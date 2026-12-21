@@ -67,3 +67,11 @@ add_executable(edgecase_rules_and_di_tests
 )
 target_link_libraries(edgecase_rules_and_di_tests PRIVATE edgecase_sim edgecase_warnings)
 add_test(NAME rules_and_di_tests COMMAND edgecase_rules_and_di_tests)
+
+add_executable(edgecase_lab_tests
+    tests/test_lab_logic.cpp
+    app/dummy_driver.cpp
+    app/session_controller.cpp
+)
+target_link_libraries(edgecase_lab_tests PRIVATE edgecase_net edgecase_warnings)
+add_test(NAME lab_tests COMMAND edgecase_lab_tests)

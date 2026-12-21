@@ -1,0 +1,355 @@
+#include "app/dummy_driver.hpp"
+#include "app/session_controller.hpp"
+#include "sim/fixed.hpp"
+#include "sim/input.hpp"
+#include "sim/rules.hpp"
+#include "sim/sim.hpp"
+#include "sim/state.hpp"
+#include "tests/test_harness.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+using namespace edgecase::app;
+using namespace edgecase::sim;
+
+EDGECASE_TEST(test_dummy_behaviors_and_hitlag_di_edge) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Crouch holds down stick
+    {
+        DummyDriver drv{};
+        DummyConfig cfg{};
+        cfg.behavior = DummyBehavior::Crouch;
+        GameState s = init_game_state(1u, 2u, roster, 0u, rules);
+        const PlayerInput in = drv.compute_input(s, 1u, cfg, rules);
+        EXPECT_TRUE(in.stick_y <= -100);
+    }
+
+    // 2. FullHop vs ShortHop produce different apexes through real sim::step_frame
+    auto measure_hop_apex = [&](DummyBehavior beh) -> Fixed32 {
+        DummyDriver drv{};
+        DummyConfig cfg{};
+        cfg.behavior = beh;
+        GameState s = init_game_state(1u, 2u, roster, 0u, rules);
+        s.fighters[1].pos = Vec2::zero();
+        Fixed32 apex = Fixed32::zero();
+        for (int f = 0; f < 45; ++f) {
+            FrameInputs fi{};
+            fi.players[1] = drv.compute_input(s, 1u, cfg, rules);
+            step_frame(s, fi, rules);
+            if (s.fighters[1].pos.y > apex) {
+                apex = s.fighters[1].pos.y;
+            }
+        }
+        return apex;
+    };
+    const Fixed32 sh_apex = measure_hop_apex(DummyBehavior::ShortHop);
+    const Fixed32 fh_apex = measure_hop_apex(DummyBehavior::FullHop);
+    EXPECT_TRUE(sh_apex > Fixed32::from_int(1));
+    EXPECT_TRUE(fh_apex > sh_apex + Fixed32::from_int(2));
+
+    // 3. Shield holds Shield button; JabSpam presses Attack periodically
+    {
+        DummyDriver drv{};
+        DummyConfig cfg{};
+        cfg.behavior = DummyBehavior::Shield;
+        GameState s = init_game_state(1u, 2u, roster, 0u, rules);
+        const PlayerInput in = drv.compute_input(s, 1u, cfg, rules);
+        EXPECT_TRUE(in.has_button(InputButton::Shield));
+    }
+    {
+        DummyDriver drv{};
+        DummyConfig cfg{};
+        cfg.behavior = DummyBehavior::JabSpam;
+        GameState s = init_game_state(1u, 2u, roster, 0u, rules);
+        int atk_frames = 0;
+        for (int f = 0; f < 40; ++f) {
+            FrameInputs fi{};
+            fi.players[1] = drv.compute_input(s, 1u, cfg, rules);
+            if (fi.players[1].has_button(InputButton::Attack)) {
+                ++atk_frames;
+            }
+            step_frame(s, fi, rules);
+        }
+        EXPECT_TRUE(atk_frames >= 1 && atk_frames < 40);
+    }
+
+    // 4. UpSpecialRecover steers toward center and presses Jump/Up-Special off-stage below floor
+    {
+        DummyDriver drv{};
+        DummyConfig cfg{};
+        cfg.behavior = DummyBehavior::UpSpecialRecover;
+        GameState s = init_game_state(1u, 2u, roster, 0u, rules);
+        s.fighters[1].pos = Vec2{Fixed32::from_int(18), Fixed32::from_int(-4)};
+        s.fighters[1].grounded = 0u;
+        s.fighters[1].action_state = ActionState::Fall;
+        s.fighters[1].jumps_remaining = 1u;
+        const PlayerInput jump_in = drv.compute_input(s, 1u, cfg, rules);
+        EXPECT_TRUE(jump_in.stick_x < 0);
+        EXPECT_TRUE(jump_in.has_button(InputButton::Jump));
+
+        s.fighters[1].jumps_remaining = 0u;
+        const PlayerInput upb_in = drv.compute_input(s, 1u, cfg, rules);
+        EXPECT_TRUE(upb_in.stick_x < 0);
+        EXPECT_TRUE(upb_in.stick_y >= 100);
+        EXPECT_TRUE(upb_in.has_button(InputButton::Special));
+    }
+
+    // 5. Non-Neutral DI emits neutral on Hitlag entry tick, then snaps to DI direction on tick 2+
+    //    so BOTH Hitlag SDI and Hitlag-exit Trajectory DI fire cleanly in sim::step_frame.
+    {
+        DummyDriver drv{};
+        DummyConfig cfg{};
+        cfg.behavior = DummyBehavior::Stand;
+        cfg.di_mode = DummyDIMode::Up;
+
+        GameState s = init_game_state(1u, 2u, roster, 0u, rules);
+        s.fighters[1].pos = Vec2{Fixed32::zero(), Fixed32::from_int(4)};
+        s.fighters[1].grounded = 0u;
+        s.fighters[1].action_state = ActionState::Hitlag;
+        s.fighters[1].hitlag_frames = 4u;
+        s.fighters[1].hitstun_frames = 25u;
+        s.fighters[1].knockback_vel = Vec2{Fixed32::from_int(1), Fixed32::zero()};
+
+        const Vec2 start_pos = s.fighters[1].pos;
+
+        // Tick 1 of hitlag: neutral entry frame so next frame produces a clean SDI tap edge
+        const PlayerInput hl0 = drv.compute_input(s, 1u, cfg, rules);
+        EXPECT_EQ(hl0.stick_x, static_cast<int8_t>(0));
+        EXPECT_EQ(hl0.stick_y, static_cast<int8_t>(0));
+        FrameInputs fi0{};
+        fi0.players[1] = hl0;
+        step_frame(s, fi0, rules);
+
+        // Remaining hitlag ticks: snaps Up (+127), triggering SDI and Trajectory DI on exit
+        for (int f = 0; f < 3; ++f) {
+            const PlayerInput hli = drv.compute_input(s, 1u, cfg, rules);
+            EXPECT_EQ(hli.stick_y, static_cast<int8_t>(127));
+            FrameInputs fi{};
+            fi.players[1] = hli;
+            step_frame(s, fi, rules);
+        }
+        EXPECT_EQ(s.fighters[1].action_state, ActionState::Hitstun);
+        EXPECT_TRUE(s.fighters[1].pos.y > start_pos.y + Fixed32::from_ratio(20, 100));  // SDI shifted up
+        EXPECT_TRUE(s.fighters[1].knockback_vel.y > Fixed32::from_ratio(20, 100));      // Trajectory DI tilted up
+    }
+}
+
+EDGECASE_TEST(test_rewind_buffer_wrap_600_and_scrub_resume) {
+    SessionController ctrl{};
+    ctrl.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x1111u);
+    DummyConfig dummy_cfg{};
+
+    EXPECT_EQ(ctrl.history_count(), static_cast<std::size_t>(1));
+    EXPECT_EQ(ctrl.state().frame, 0u);
+
+    // Advance 720 frames (> 600 rewind capacity)
+    for (int f = 0; f < 720; ++f) {
+        FrameInputs in{};
+        in.players[0].stick_x = ((f % 40) < 20) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+        ctrl.advance_live_tick(in, dummy_cfg);
+    }
+    EXPECT_EQ(ctrl.state().frame, 720u);
+    EXPECT_EQ(ctrl.history_count(), SessionController::kRewindCapacity);
+    EXPECT_EQ(ctrl.history_cursor(), SessionController::kRewindCapacity - 1u);
+
+    // Pause and step back 30 frames -> frame 690
+    ctrl.set_paused(true);
+    for (int i = 0; i < 30; ++i) {
+        EXPECT_TRUE(ctrl.step_back_one_frame());
+    }
+    EXPECT_EQ(ctrl.state().frame, 690u);
+
+    // Scrub to oldest slot (offset 0 -> frame 121)
+    EXPECT_TRUE(ctrl.scrub_to_offset(0u));
+    EXPECT_EQ(ctrl.state().frame, 121u);
+    EXPECT_TRUE(!ctrl.step_back_one_frame());
+
+    // Scrub to offset 570 (frame 691), resume, and advance 10 frames -> tail truncated cleanly
+    EXPECT_TRUE(ctrl.scrub_to_offset(570u));
+    EXPECT_EQ(ctrl.state().frame, 691u);
+    ctrl.set_paused(false);
+    for (int i = 0; i < 10; ++i) {
+        FrameInputs in{};
+        in.players[0].buttons = InputButton::Jump;
+        ctrl.advance_live_tick(in, dummy_cfg);
+    }
+    EXPECT_EQ(ctrl.state().frame, 701u);
+    EXPECT_EQ(ctrl.history_count(), static_cast<std::size_t>(581));
+    EXPECT_EQ(ctrl.history_cursor(), static_cast<std::size_t>(580));
+}
+
+EDGECASE_TEST(test_dummy_damage_auto_reset_locked_and_rollback_suspension) {
+    SessionController ctrl{};
+    ctrl.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x2222u);
+
+    auto position_for_jab = [&]() {
+        DummyConfig idle{};
+        // Walk P0 toward P1 until within ~0.95 units, then stop cleanly before swinging.
+        for (int f = 0; f < 40 && (ctrl.state().fighters[1].pos.x - ctrl.state().fighters[0].pos.x) > Fixed32::from_ratio(95, 100); ++f) {
+            FrameInputs in{};
+            in.players[0].stick_x = 64;  // Controlled walk so P0 does not overshoot past P1
+            ctrl.advance_live_tick(in, idle);
+        }
+        for (int f = 0; f < 10 && ctrl.state().fighters[0].vel.x != Fixed32::zero(); ++f) {
+            ctrl.advance_live_tick(FrameInputs{}, idle);
+        }
+    };
+    position_for_jab();
+
+    // 1. Locked mode keeps dummy at reset_damage_percent (60%) right after hit while still launching
+    DummyConfig locked_cfg{};
+    locked_cfg.damage_mode = DummyDamageMode::Locked;
+    locked_cfg.reset_damage_percent = 60;
+    ctrl.advance_live_tick(FrameInputs{}, locked_cfg);  // Apply initial lock to 60%
+    EXPECT_EQ(ctrl.state().fighters[1].damage, Fixed32::from_int(60));
+
+    bool saw_hitlag = false;
+    for (int f = 0; f < 10; ++f) {
+        FrameInputs in{};
+        if (f == 0) {
+            in.players[0].buttons = InputButton::Attack;
+        }
+        ctrl.advance_live_tick(in, locked_cfg);
+        if (ctrl.state().fighters[1].action_state == ActionState::Hitlag ||
+            ctrl.state().fighters[1].action_state == ActionState::Hitstun) {
+            saw_hitlag = true;
+            // Damage remains locked at 60%, while KB velocity was computed from 60% + 4% = 64%!
+            EXPECT_EQ(ctrl.state().fighters[1].damage, Fixed32::from_int(60));
+            EXPECT_TRUE(ctrl.state().fighters[1].knockback_vel.length() > Fixed32::zero());
+            break;
+        }
+    }
+    EXPECT_TRUE(saw_hitlag);
+
+    // 2. AutoReset restores damage to reset_damage_percent (25%) after 45 frames outside Hitlag/Hitstun
+    ctrl.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x3333u);
+    position_for_jab();
+    DummyConfig auto_cfg{};
+    auto_cfg.damage_mode = DummyDamageMode::AutoReset;
+    auto_cfg.reset_damage_percent = 25;
+    ctrl.reset_dummy(1u, Fixed32::from_int(25));
+    EXPECT_EQ(ctrl.state().fighters[1].damage, Fixed32::from_int(25));
+
+    // Land a Jab -> damage climbs above 25%
+    for (int f = 0; f < 10; ++f) {
+        FrameInputs in{};
+        if (f == 0) {
+            in.players[0].buttons = InputButton::Attack;
+        }
+        ctrl.advance_live_tick(in, auto_cfg);
+    }
+    EXPECT_TRUE(ctrl.state().fighters[1].damage > Fixed32::from_int(25));
+
+    // Wait out hitlag/hitstun + 45 neutral frames -> damage resets cleanly to 25%
+    for (int f = 0; f < 90; ++f) {
+        ctrl.advance_live_tick(FrameInputs{}, auto_cfg);
+    }
+    EXPECT_EQ(ctrl.state().fighters[1].damage, Fixed32::from_int(25));
+
+    // 3. Rollback Stress Mode suspends continuous damage overrides so peers never desync
+    RollbackSimConfig rb{};
+    rb.enabled = true;
+    rb.ping_rtt_ms = 80u;
+    rb.jitter_ms = 10u;
+    rb.input_delay = 2u;
+    ctrl.set_rollback_config(rb);
+    EXPECT_TRUE(ctrl.is_damage_override_suspended());
+
+    // Even with Locked mode set to 99%, Rollback Stress Mode must not mutate Peer 0 damage externally
+    DummyConfig locked99{};
+    locked99.damage_mode = DummyDamageMode::Locked;
+    locked99.reset_damage_percent = 99;
+    for (int f = 0; f < 20; ++f) {
+        ctrl.advance_live_tick(FrameInputs{}, locked99);
+    }
+    EXPECT_TRUE(ctrl.state().fighters[1].damage != Fixed32::from_int(99));
+    EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
+}
+
+EDGECASE_TEST(test_rollback_stress_mode_live_tuning_rules_rebuild_and_scrub_resume) {
+    SessionController ctrl{};
+    ctrl.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x4444u);
+
+    RollbackSimConfig rb{};
+    rb.enabled = true;
+    rb.ping_rtt_ms = 80u;
+    rb.jitter_ms = 15u;
+    rb.packet_drop_percent = 0u;
+    rb.input_delay = 2u;
+    ctrl.set_rollback_config(rb);
+
+    DummyConfig dummy_cfg{};
+    dummy_cfg.behavior = DummyBehavior::JabSpam;
+
+    auto feed_active_frame = [&](int f) {
+        FrameInputs in{};
+        in.players[0].stick_x = ((f % 24) < 12) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+        if ((f % 17) == 0) {
+            in.players[0].buttons = InputButton::Attack;
+        }
+        if ((f % 29) == 0) {
+            in.players[0].buttons = static_cast<uint16_t>(in.players[0].buttons | InputButton::Jump);
+        }
+        ctrl.advance_live_tick(in, dummy_cfg);
+    };
+
+    for (int f = 0; f < 120; ++f) {
+        if (f == 40) {
+            ctrl.trigger_rollback_spike(6u);
+        }
+        if (f == 70) {
+            // Live Ping drag: updates LoopbackNetwork without rebuilding peers
+            rb.ping_rtt_ms = 120u;
+            ctrl.set_rollback_config(rb);
+        }
+        feed_active_frame(f);
+    }
+
+    const uint64_t rb_before_rules_edit = ctrl.rollback_stats().rollback_count;
+    EXPECT_TRUE(rb_before_rules_edit > 0u);
+    EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
+
+    // Edit SimRules gravity mid-match -> cleanly rebuilds peers and preserves cumulative rollback stats
+    SimRules tuned = ctrl.rules();
+    tuned.characters[0].gravity = tuned.characters[0].gravity * Fixed32::from_ratio(15, 10);
+    ctrl.set_rules(tuned);
+    EXPECT_TRUE(ctrl.rollback_stats().rollback_count >= rb_before_rules_edit);
+
+    for (int f = 120; f < 160; ++f) {
+        feed_active_frame(f);
+    }
+    EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
+
+    // Scrub back 15 frames while paused, then resume for 60 more frames -> zero desyncs
+    ctrl.set_paused(true);
+    for (int i = 0; i < 15; ++i) {
+        EXPECT_TRUE(ctrl.step_back_one_frame());
+    }
+    const uint32_t scrubbed_frame = ctrl.state().frame;
+    ctrl.set_paused(false);
+    for (int f = 0; f < 60; ++f) {
+        feed_active_frame(f + 200);
+    }
+    EXPECT_TRUE(ctrl.state().frame > scrubbed_frame + 40u);
+    EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
+    EXPECT_TRUE(ctrl.rollback_stats().rollback_count >= rb_before_rules_edit);
+
+    // Explicit reset_dummy in Rollback Stress Mode rebuilds peers cleanly with zero desyncs
+    ctrl.reset_dummy(1u, Fixed32::from_int(50));
+    EXPECT_EQ(ctrl.state().fighters[1].damage, Fixed32::from_int(50));
+    for (int f = 0; f < 30; ++f) {
+        feed_active_frame(f + 300);
+    }
+    EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
+}
+
+int main() {
+    return edgecase::test::run_all();
+}
