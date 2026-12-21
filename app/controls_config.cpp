@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <optional>
 #include <sstream>
@@ -143,7 +144,7 @@ ControlsConfig ControlsConfig::defaults() noexcept {
     ControlsConfig cfg{};
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         cfg.profiles[i].keyboard =
-            (i == 1u) ? sim::default_keyboard_p2_binding() : sim::default_keyboard_p1_binding();
+            ((i % 2u) == 1u) ? sim::default_keyboard_p2_binding() : sim::default_keyboard_p1_binding();
         cfg.profiles[i].gamepad = sim::default_gamepad_binding();
     }
     return cfg;
@@ -491,15 +492,36 @@ bool deserialize_controls_json(const std::string& json_text, ControlsConfig& out
 }
 
 bool save_controls_file(const std::string& path, const ControlsConfig& cfg) {
-    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
-    if (!ofs.is_open()) {
-        return false;
+    const std::string tmp_path = path + ".tmp";
+    {
+        std::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
+        if (!ofs.is_open()) {
+            return false;
+        }
+        const std::string text = serialize_controls_json(cfg);
+        ofs.write(text.data(), static_cast<std::streamsize>(text.size()));
+        ofs.put('\n');
+        ofs.flush();
+        if (!ofs) {
+            ofs.close();
+            std::error_code rm_ec;
+            std::filesystem::remove(tmp_path, rm_ec);
+            return false;
+        }
     }
-    const std::string text = serialize_controls_json(cfg);
-    ofs.write(text.data(), static_cast<std::streamsize>(text.size()));
-    ofs.put('\n');
-    ofs.flush();
-    return static_cast<bool>(ofs);
+    std::error_code ec;
+    std::filesystem::rename(tmp_path, path, ec);
+    if (ec) {
+        std::error_code rm_ec;
+        std::filesystem::remove(path, rm_ec);
+        ec.clear();
+        std::filesystem::rename(tmp_path, path, ec);
+        if (ec) {
+            std::filesystem::remove(tmp_path, rm_ec);
+            return false;
+        }
+    }
+    return true;
 }
 
 bool load_controls_file(const std::string& path, ControlsConfig& out_cfg) {

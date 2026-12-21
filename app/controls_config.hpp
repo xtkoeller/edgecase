@@ -51,6 +51,45 @@ struct ControlsConfig {
 [[nodiscard]] std::string serialize_controls_json(const ControlsConfig& cfg);
 [[nodiscard]] bool deserialize_controls_json(const std::string& json_text, ControlsConfig& out_cfg);
 
+// Coalesces rapid UI edits (slider drags, multi-clicks) so disk writes never stall rendering.
+class ControlsSaveDebouncer {
+public:
+    explicit ControlsSaveDebouncer(float delay_sec = 0.25f) noexcept
+        : delay_sec_(delay_sec > 0.0f ? delay_sec : 0.0f) {}
+
+    void mark_dirty() noexcept {
+        dirty_ = true;
+        remaining_sec_ = delay_sec_;
+    }
+
+    [[nodiscard]] bool is_dirty() const noexcept { return dirty_; }
+
+    [[nodiscard]] bool tick(float dt_sec) noexcept {
+        if (!dirty_) {
+            return false;
+        }
+        if (dt_sec > 0.0f) {
+            remaining_sec_ -= dt_sec;
+        }
+        if (remaining_sec_ <= 0.0f) {
+            dirty_ = false;
+            remaining_sec_ = 0.0f;
+            return true;
+        }
+        return false;
+    }
+
+    void clear() noexcept {
+        dirty_ = false;
+        remaining_sec_ = 0.0f;
+    }
+
+private:
+    float delay_sec_{0.25f};
+    float remaining_sec_{0.0f};
+    bool dirty_{false};
+};
+
 [[nodiscard]] bool save_controls_file(const std::string& path, const ControlsConfig& cfg);
 [[nodiscard]] bool load_controls_file(const std::string& path, ControlsConfig& out_cfg);
 

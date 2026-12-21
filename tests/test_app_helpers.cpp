@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 using namespace edgecase::app;
 using namespace edgecase::sim;
@@ -502,6 +503,108 @@ EDGECASE_TEST(test_input_driver_rebind_capture_cancel_and_held_button_guard) {
     EXPECT_EQ(find_fresh_bindable_gamepad_button(held_south, held_south), static_cast<uint16_t>(0u));
     EXPECT_EQ(find_fresh_bindable_gamepad_button(0u, start_only), static_cast<uint16_t>(0u));
     EXPECT_EQ(find_fresh_bindable_gamepad_button(held_south, south_and_west), gamepad_bit(GamepadButton::West));
+}
+
+EDGECASE_TEST(test_local_versus_keyboard_defaults_never_collide_across_gamepad_counts) {
+    // Review Fix (Important #1): For any number of connected gamepads (0..4), two consecutive
+    // auto-assigned keyboard slots in ControlsConfig::defaults() must never share WASD/WASD.
+    const ControlsConfig def = ControlsConfig::defaults();
+    for (std::size_t i = 0; i + 1u < kMaxPlayers; ++i) {
+        const auto& a = def.profiles[i].keyboard;
+        const auto& b = def.profiles[i + 1u].keyboard;
+        EXPECT_TRUE(a.move_left != b.move_left);
+        EXPECT_TRUE(a.move_right != b.move_right);
+        EXPECT_TRUE(a.jump != b.jump);
+        EXPECT_TRUE(a.attack != b.attack);
+    }
+}
+
+EDGECASE_TEST(test_post_rebind_swallow_blocks_held_key_and_gamepad_button_until_release) {
+    // Review Fix (Important #2): After capturing a key or gamepad button, holding that key/button
+    // on the same/next poll must be masked out until a poll observes it released.
+    InputDriver driver{};
+    driver.begin_rebind_keyboard(0u, ControlAction::Attack);
+    // While rebinding, poll_frame_inputs must return neutral inputs.
+    const FrameInputs during_rebind = driver.poll_frame_inputs(false);
+    EXPECT_EQ(during_rebind.players[0].buttons, static_cast<uint16_t>(0u));
+    EXPECT_EQ(static_cast<int>(during_rebind.players[0].stick_x), 0);
+
+    // Complete capture with Z
+    SDL_Event z_ev{};
+    z_ev.type = SDL_EVENT_KEY_DOWN;
+    z_ev.key.scancode = SDL_SCANCODE_Z;
+    z_ev.key.repeat = false;
+    driver.handle_event(z_ev);
+    EXPECT_TRUE(!driver.is_rebinding());
+    EXPECT_EQ(static_cast<int>(driver.controls().profiles[0].keyboard.attack), static_cast<int>(KeyCode::Z));
+
+    // Poll while Z is still held -> swallowed (not emitted!)
+    KeyboardState kb_held{};
+    kb_held.set(KeyCode::Z, true);
+    driver.apply_keyboard_swallow(kb_held, false);
+    EXPECT_TRUE(!kb_held.is_down(KeyCode::Z));
+
+    // Poll while Z is released -> clears swallow
+    KeyboardState kb_released{};
+    driver.apply_keyboard_swallow(kb_released, false);
+
+    // Subsequent fresh press of Z -> NOT swallowed, fires Attack cleanly!
+    KeyboardState kb_fresh{};
+    kb_fresh.set(KeyCode::Z, true);
+    driver.apply_keyboard_swallow(kb_fresh, false);
+    EXPECT_TRUE(kb_fresh.is_down(KeyCode::Z));
+
+    // Gamepad swallow guard: arm West on GP0 -> held masks West, release clears, fresh press passes
+    driver.arm_gamepad_swallow_for_test(0, gamepad_bit(GamepadButton::West));
+    GamepadState gp_held{};
+    gp_held.buttons = static_cast<uint16_t>(gamepad_bit(GamepadButton::West) | gamepad_bit(GamepadButton::South));
+    driver.update_gamepad_swallow(0, gp_held.buttons);
+    driver.apply_gamepad_swallow(0, gp_held);
+    EXPECT_EQ(static_cast<uint16_t>(gp_held.buttons & gamepad_bit(GamepadButton::West)), static_cast<uint16_t>(0u));
+    EXPECT_EQ(static_cast<uint16_t>(gp_held.buttons & gamepad_bit(GamepadButton::South)), gamepad_bit(GamepadButton::South));
+
+    // Release West -> clears swallow
+    driver.update_gamepad_swallow(0, 0u);
+    GamepadState gp_fresh{};
+    gp_fresh.buttons = gamepad_bit(GamepadButton::West);
+    driver.apply_gamepad_swallow(0, gp_fresh);
+    EXPECT_EQ(gp_fresh.buttons, gamepad_bit(GamepadButton::West));
+}
+
+EDGECASE_TEST(test_controls_save_debouncer_and_atomic_file_roundtrip) {
+    // Review Fix (Important #3): Rapid edits coalesce via ControlsSaveDebouncer instead of flushing
+    // on every frame, and save_controls_file / load_controls_file round-trip safely on overwrite.
+    ControlsSaveDebouncer db{0.25f};
+    EXPECT_TRUE(!db.is_dirty());
+    EXPECT_TRUE(!db.tick(0.10f));
+
+    // Simulate 10 rapid frames of edits: must NOT trigger a disk write during drag
+    for (int f = 0; f < 10; ++f) {
+        db.mark_dirty();
+        EXPECT_TRUE(!db.tick(1.0f / 60.0f));
+    }
+    EXPECT_TRUE(db.is_dirty());
+    // After 0.25s idle, debouncer triggers exactly one save and clears dirty
+    EXPECT_TRUE(db.tick(0.26f));
+    EXPECT_TRUE(!db.is_dirty());
+    EXPECT_TRUE(!db.tick(0.50f));
+
+    // Atomic file write & overwrite round-trip
+    const std::string test_path = "edgecase_test_controls_roundtrip.json";
+    ControlsConfig cfg1 = ControlsConfig::defaults();
+    cfg1.profiles[0].keyboard.jump = KeyCode::Q;
+    EXPECT_TRUE(save_controls_file(test_path, cfg1));
+
+    ControlsConfig cfg2 = cfg1;
+    cfg2.profiles[0].keyboard.jump = KeyCode::E;
+    cfg2.profiles[3].gamepad.deadzone = 6200;
+    EXPECT_TRUE(save_controls_file(test_path, cfg2));
+
+    ControlsConfig loaded{};
+    EXPECT_TRUE(load_controls_file(test_path, loaded));
+    EXPECT_EQ(static_cast<int>(loaded.profiles[0].keyboard.jump), static_cast<int>(KeyCode::E));
+    EXPECT_EQ(static_cast<int>(loaded.profiles[3].gamepad.deadzone), 6200);
+    std::remove(test_path.c_str());
 }
 
 int main() {

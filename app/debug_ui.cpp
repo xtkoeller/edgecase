@@ -423,6 +423,8 @@ bool draw_match_hud_and_lab_ui(
                 int walk_mag = static_cast<int>(prof.keyboard.walk_stick_mag);
                 if (ImGui::SliderInt("Walk Stick Mag", &walk_mag, 10, 127)) {
                     prof.keyboard.walk_stick_mag = static_cast<int8_t>(walk_mag);
+                }
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
                     input.mark_controls_dirty();
                 }
                 bool kb_tj = (prof.keyboard.tap_jump != 0u);
@@ -490,6 +492,8 @@ bool draw_match_hud_and_lab_ui(
                 int dz = static_cast<int>(prof.gamepad.deadzone);
                 if (ImGui::SliderInt("Stick Deadzone", &dz, 0, 28000)) {
                     prof.gamepad.deadzone = static_cast<int16_t>(dz);
+                }
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
                     input.mark_controls_dirty();
                 }
                 bool inv_y = (prof.gamepad.invert_y != 0u);

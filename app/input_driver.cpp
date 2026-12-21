@@ -172,6 +172,10 @@ void InputDriver::shutdown() {
         }
     }
     slot_table_.clear();
+    cancel_rebind();
+    swallow_key_ = sim::KeyCode::None;
+    swallow_gamepad_slot_ = -1;
+    swallow_gamepad_bit_ = 0u;
 }
 
 void InputDriver::open_gamepad(SDL_JoystickID id) {
@@ -214,6 +218,10 @@ void InputDriver::close_gamepad(SDL_JoystickID id) {
     if (rebind_.active && rebind_.is_gamepad && rebind_.gamepad_slot == removed) {
         cancel_rebind();
     }
+    if (removed >= 0 && removed == swallow_gamepad_slot_) {
+        swallow_gamepad_slot_ = -1;
+        swallow_gamepad_bit_ = 0u;
+    }
 
     // Only auto-fallback P1 to Keyboard P1 if P1 wasn't manually locked and its assigned pad left.
     if (!slot_manual_[0] &&
@@ -247,6 +255,7 @@ void InputDriver::handle_event(const SDL_Event& ev) {
                 if (dst != nullptr) {
                     *dst = kc;
                     controls_dirty_ = true;
+                    swallow_key_ = kc;
                 }
                 cancel_rebind();
             }
@@ -409,6 +418,38 @@ bool InputDriver::consume_controls_dirty() noexcept {
     return dirty;
 }
 
+void InputDriver::apply_keyboard_swallow(sim::KeyboardState& kb, bool keyboard_suppressed) noexcept {
+    if (swallow_key_ == sim::KeyCode::None) {
+        return;
+    }
+    if (kb.is_down(swallow_key_)) {
+        kb.set(swallow_key_, false);
+    } else if (!keyboard_suppressed) {
+        swallow_key_ = sim::KeyCode::None;
+    }
+}
+
+void InputDriver::update_gamepad_swallow(int gp_slot, uint16_t curr_buttons) noexcept {
+    if (swallow_gamepad_slot_ < 0 || swallow_gamepad_bit_ == 0u || gp_slot != swallow_gamepad_slot_) {
+        return;
+    }
+    if ((curr_buttons & swallow_gamepad_bit_) == 0u) {
+        swallow_gamepad_slot_ = -1;
+        swallow_gamepad_bit_ = 0u;
+    }
+}
+
+void InputDriver::apply_gamepad_swallow(int gp_slot, sim::GamepadState& gs) const noexcept {
+    if (swallow_gamepad_slot_ >= 0 && swallow_gamepad_bit_ != 0u && gp_slot == swallow_gamepad_slot_) {
+        gs.buttons = static_cast<uint16_t>(gs.buttons & static_cast<uint16_t>(~swallow_gamepad_bit_));
+    }
+}
+
+void InputDriver::arm_gamepad_swallow_for_test(int gp_slot, uint16_t bit) noexcept {
+    swallow_gamepad_slot_ = gp_slot;
+    swallow_gamepad_bit_ = bit;
+}
+
 sim::KeyboardState InputDriver::poll_keyboard_state() const noexcept {
     sim::KeyboardState kb{};
     int num_keys = 0;
@@ -556,6 +597,8 @@ sim::FrameInputs InputDriver::poll_frame_inputs(bool suppress_keyboard) {
                     if (dst != nullptr) {
                         *dst = rebind_.add_secondary ? static_cast<uint16_t>(*dst | fresh) : fresh;
                         controls_dirty_ = true;
+                        swallow_gamepad_slot_ = rebind_.gamepad_slot;
+                        swallow_gamepad_bit_ = fresh;
                     }
                     cancel_rebind();
                 }
@@ -564,7 +607,23 @@ sim::FrameInputs InputDriver::poll_frame_inputs(bool suppress_keyboard) {
         return sim::FrameInputs{};
     }
 
-    const sim::KeyboardState kb = suppress_keyboard ? sim::KeyboardState{} : poll_keyboard_state();
+    // Poll physical keyboard when needed to track swallow-until-release even across ImGui focus
+    sim::KeyboardState raw_kb =
+        (!suppress_keyboard || swallow_key_ != sim::KeyCode::None)
+            ? poll_keyboard_state()
+            : sim::KeyboardState{};
+    apply_keyboard_swallow(raw_kb, false);
+    const sim::KeyboardState kb = suppress_keyboard ? sim::KeyboardState{} : raw_kb;
+
+    if (swallow_gamepad_slot_ >= 0 && swallow_gamepad_bit_ != 0u) {
+        const std::size_t sw_idx = static_cast<std::size_t>(swallow_gamepad_slot_);
+        if (sw_idx >= GamepadSlotTable::kMaxSlots || !slot_table_.is_connected(sw_idx) || handles_[sw_idx] == nullptr) {
+            swallow_gamepad_slot_ = -1;
+            swallow_gamepad_bit_ = 0u;
+        } else {
+            update_gamepad_swallow(swallow_gamepad_slot_, poll_gamepad_state(handles_[sw_idx]).buttons);
+        }
+    }
 
     sim::FrameInputs out{};
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
@@ -579,8 +638,9 @@ sim::FrameInputs InputDriver::poll_frame_inputs(bool suppress_keyboard) {
                 if (slot.gamepad_slot >= 0 &&
                     static_cast<std::size_t>(slot.gamepad_slot) < GamepadSlotTable::kMaxSlots &&
                     slot_table_.is_connected(static_cast<std::size_t>(slot.gamepad_slot))) {
-                    const sim::GamepadState gs =
+                    sim::GamepadState gs =
                         poll_gamepad_state(handles_[static_cast<std::size_t>(slot.gamepad_slot)]);
+                    apply_gamepad_swallow(slot.gamepad_slot, gs);
                     out.players[i] = sim::map_gamepad_to_input(gs, controls_.profiles[i].gamepad);
                 }
                 break;

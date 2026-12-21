@@ -104,6 +104,7 @@ int main(int argc, char** argv) {
     }
 
     constexpr const char* kControlsConfigPath = "edgecase_controls.json";
+    ControlsSaveDebouncer controls_save_debouncer{0.25f};
 
     InputDriver input{};
     input.init();
@@ -261,8 +262,13 @@ int main(int argc, char** argv) {
             SDL_GL_SetSwapInterval(ui.vsync_enabled ? 1 : 0);
         }
 
-        if (smoke_test_frames == 0 && input.consume_controls_dirty()) {
-            (void)save_controls_file(kControlsConfigPath, input.controls());
+        if (smoke_test_frames == 0) {
+            if (input.consume_controls_dirty()) {
+                controls_save_debouncer.mark_dirty();
+            }
+            if (controls_save_debouncer.tick(static_cast<float>(frame_dt))) {
+                (void)save_controls_file(kControlsConfigPath, input.controls());
+            }
         }
 
         if (req_step_back) {
@@ -325,6 +331,11 @@ int main(int argc, char** argv) {
     const auto final_rb_stats = session.rollback_stats();
     const uint32_t final_sim_frame = session.state().frame;
     const uint64_t final_chk = checksum(session.state());
+
+    if (smoke_test_frames == 0 &&
+        (input.consume_controls_dirty() || controls_save_debouncer.is_dirty())) {
+        (void)save_controls_file(kControlsConfigPath, input.controls());
+    }
 
     audio.shutdown();
     input.shutdown();
