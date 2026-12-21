@@ -35,3 +35,9 @@ add_executable(edgecase_tests
 )
 target_link_libraries(edgecase_tests PRIVATE edgecase_sim edgecase_warnings)
 add_test(NAME foundation_tests COMMAND edgecase_tests)
+
+add_executable(edgecase_input_map_tests
+    tests/test_input_map.cpp
+)
+target_link_libraries(edgecase_input_map_tests PRIVATE edgecase_sim edgecase_warnings)
+add_test(NAME input_map_tests COMMAND edgecase_input_map_tests)

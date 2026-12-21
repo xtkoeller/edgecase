@@ -23,6 +23,7 @@ inline constexpr uint16_t Down = static_cast<uint16_t>(1u << 6);
 inline constexpr uint16_t Left = static_cast<uint16_t>(1u << 7);
 inline constexpr uint16_t Right = static_cast<uint16_t>(1u << 8);
 inline constexpr uint16_t Taunt = static_cast<uint16_t>(1u << 9);
+inline constexpr uint16_t TapJumpEnabled = static_cast<uint16_t>(1u << 10);
 }  // namespace InputButton
 
 struct PlayerInput {

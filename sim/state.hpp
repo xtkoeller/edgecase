@@ -15,6 +15,7 @@ namespace edgecase::sim {
 inline constexpr uint32_t kTickRateHz = 60u;
 inline constexpr std::size_t kMaxProjectiles = 16;
 inline constexpr std::size_t kMaxLedges = 2;
+inline constexpr Fixed32 kShieldMaxHp = Fixed32::from_int(50);
 
 enum class ActionState : uint8_t {
     Inactive = 0,
@@ -31,6 +32,16 @@ enum class ActionState : uint8_t {
     LedgeAttack = 11,
     LedgeRoll = 12,
     LedgeDrop = 13,
+    Walk = 14,
+    Jumpsquat = 15,
+    Crouch = 16,
+    Landing = 17,
+    Shield = 18,
+    ShieldBreak = 19,
+    Roll = 20,
+    Grab = 21,
+    GrabHold = 22,
+    Grabbed = 23,
 };
 
 struct FighterState {
@@ -38,6 +49,7 @@ struct FighterState {
     Vec2 vel{};
     Vec2 knockback_vel{};
     Fixed32 damage{};
+    Fixed32 shield_hp{kShieldMaxHp};
     PlayerInput prev_input{};
     uint16_t state_frame{0};
     uint16_t hitlag_frames{0};
@@ -45,6 +57,8 @@ struct FighterState {
     uint16_t invuln_frames{0};
     uint16_t ledge_cooldown{0};
     uint16_t active_move_id{0};
+    uint16_t shieldstun_frames{0};
+    uint16_t grab_timer{0};
     CharacterId character_id{CharacterId::Base};
     ActionState action_state{ActionState::Inactive};
     int8_t facing{1};
@@ -53,11 +67,19 @@ struct FighterState {
     uint8_t grounded{0};
     uint8_t active{0};
     int8_t grabbed_ledge{-1};
+    uint8_t hit_targets_mask{0};
+    int8_t grab_partner{-1};
+    uint8_t drop_through_timer{0};
+    uint8_t fast_falling{0};
+    uint8_t smash_tap_x{0};
+    uint8_t smash_tap_y{0};
+    uint8_t helpless{0};
+    uint8_t _pad{0};
 
     [[nodiscard]] constexpr bool operator==(const FighterState&) const noexcept = default;
 };
 
-static_assert(sizeof(FighterState) == 52);
+static_assert(sizeof(FighterState) == 68);
 static_assert(std::is_trivially_copyable_v<FighterState>);
 static_assert(std::is_standard_layout_v<FighterState>);
 static_assert(std::has_unique_object_representations_v<FighterState>);
@@ -106,7 +128,7 @@ struct GameState {
     [[nodiscard]] constexpr bool operator==(const GameState&) const noexcept = default;
 };
 
-static_assert(sizeof(GameState) == 716);
+static_assert(sizeof(GameState) == 812);
 static_assert(std::is_trivially_copyable_v<GameState>);
 static_assert(std::is_standard_layout_v<GameState>);
 static_assert(std::has_unique_object_representations_v<GameState>);

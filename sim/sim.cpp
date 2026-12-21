@@ -38,6 +38,7 @@ GameState init_game_state(
         f.vel = Vec2::zero();
         f.knockback_vel = Vec2::zero();
         f.damage = Fixed32::zero();
+        f.shield_hp = kShieldMaxHp;
         f.prev_input = PlayerInput{};
         f.state_frame = 0u;
         f.hitlag_frames = 0u;
@@ -45,6 +46,8 @@ GameState init_game_state(
         f.invuln_frames = 0u;
         f.ledge_cooldown = 0u;
         f.active_move_id = 0u;
+        f.shieldstun_frames = 0u;
+        f.grab_timer = 0u;
         f.character_id = cid;
         f.action_state = ActionState::Idle;
         f.facing = (f.pos.x <= Fixed32::zero()) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
@@ -53,6 +56,14 @@ GameState init_game_state(
         f.grounded = 1u;
         f.active = 1u;
         f.grabbed_ledge = -1;
+        f.hit_targets_mask = 0u;
+        f.grab_partner = -1;
+        f.drop_through_timer = 0u;
+        f.fast_falling = 0u;
+        f.smash_tap_x = 0u;
+        f.smash_tap_y = 0u;
+        f.helpless = 0u;
+        f._pad = 0u;
     }
 
     return state;

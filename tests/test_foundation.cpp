@@ -383,6 +383,9 @@ EDGECASE_TEST(test_gamestate_pod_and_poisoned_memory_checksum) {
     EXPECT_EQ(clean._pad[0], static_cast<uint8_t>(0));
     EXPECT_EQ(clean._pad[1], static_cast<uint8_t>(0));
     EXPECT_EQ(clean._pad[2], static_cast<uint8_t>(0));
+    for (const auto& f : clean.fighters) {
+        EXPECT_EQ(f._pad, static_cast<uint8_t>(0));
+    }
     for (const auto& proj : clean.projectiles) {
         EXPECT_EQ(proj._pad, static_cast<uint8_t>(0));
     }
@@ -449,7 +452,14 @@ EDGECASE_TEST(test_init_and_step_frame_determinism) {
 
     EXPECT_EQ(sim_a.frame, 1000u);
     EXPECT_EQ(sim_a.stage.stage_timer, 1000u);
-    EXPECT_EQ(sim_a.fighters[0].state_frame, static_cast<uint16_t>(1000u));
+
+    // Neutral-input run preserves monotonic state_frame in Idle.
+    GameState idle_sim = init_game_state(0x42u, 2, roster, 4);
+    const FrameInputs neutral{};
+    for (uint32_t f = 0; f < 60u; ++f) {
+        step_frame(idle_sim, neutral);
+    }
+    EXPECT_EQ(idle_sim.fighters[0].state_frame, static_cast<uint16_t>(60u));
 
     // Diverge 1 button bit on player 5 on frame 500 -> checksums immediately diverge.
     GameState div_a = init_game_state(0x5555u, 6, roster, 4);
