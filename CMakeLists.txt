@@ -132,6 +132,7 @@ if(EDGECASE_BUILD_APP)
         app/audio.cpp
         app/renderer.cpp
         app/controls_config.cpp
+        app/content_io.cpp
         app/dummy_driver.cpp
         app/session_controller.cpp
     )

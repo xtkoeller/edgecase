@@ -1,5 +1,6 @@
 #include "app/audio.hpp"
 #include "app/camera.hpp"
+#include "app/content_io.hpp"
 #include "app/controls_config.hpp"
 #include "app/input_driver.hpp"
 #include "app/renderer.hpp"
@@ -15,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 
 using namespace edgecase::app;
 using namespace edgecase::sim;
@@ -605,6 +607,117 @@ EDGECASE_TEST(test_controls_save_debouncer_and_atomic_file_roundtrip) {
     EXPECT_EQ(static_cast<int>(loaded.profiles[0].keyboard.jump), static_cast<int>(KeyCode::E));
     EXPECT_EQ(static_cast<int>(loaded.profiles[3].gamepad.deadzone), 6200);
     std::remove(test_path.c_str());
+}
+
+EDGECASE_TEST(test_content_io_stage_and_character_json_roundtrip_sanitization_and_autoload) {
+    // 1. Stage round-trip
+    const SimRules def_rules = SimRules::defaults();
+    StageDef orig_st = def_rules.stage(StageId::Spire);
+    orig_st.floor_y = Fixed32::from_ratio(15, 10);
+    orig_st.respawn_pos = Vec2{Fixed32::from_int(2), Fixed32::from_int(14)};
+    const std::string st_json = serialize_stage_json("Sky Fortress", orig_st, 5);
+    std::string rt_st_name;
+    StageDef rt_st{};
+    int rt_st_slot = -1;
+    EXPECT_TRUE(deserialize_stage_json(st_json, rt_st_name, rt_st, rt_st_slot));
+    EXPECT_EQ(rt_st_name, std::string("Sky Fortress"));
+    EXPECT_EQ(rt_st_slot, 5);
+    EXPECT_EQ(rt_st.platform_count, static_cast<uint8_t>(4));
+    EXPECT_NEAR_RAW(rt_st.floor_y.raw, orig_st.floor_y.raw, 64);
+    EXPECT_NEAR_RAW(rt_st.platforms[3].y.raw, orig_st.platforms[3].y.raw, 64);
+    EXPECT_NEAR_RAW(rt_st.blast_x_max.raw, orig_st.blast_x_max.raw, 64);
+
+    // 2. Character round-trip (attributes, rest_offsets, hurtboxes, anim_style, 24 moves)
+    CharacterDef orig_ch = def_rules.character(CharacterId::Titan);
+    orig_ch.run_speed = Fixed32::from_ratio(34, 100);
+    orig_ch.moves[static_cast<std::size_t>(MoveId::SideSpecial)].boost_mode = MoveBoostMode::LungeNoHelpless;
+    orig_ch.moves[static_cast<std::size_t>(MoveId::SideSpecial)].boost_vel_x = Fixed32::from_ratio(48, 100);
+    const std::string ch_json = serialize_character_json("Mega Titan", orig_ch, 6);
+    std::string rt_ch_name;
+    CharacterDef rt_ch{};
+    int rt_ch_slot = -1;
+    EXPECT_TRUE(deserialize_character_json(ch_json, rt_ch_name, rt_ch, rt_ch_slot));
+    EXPECT_EQ(rt_ch_name, std::string("Mega Titan"));
+    EXPECT_EQ(rt_ch_slot, 6);
+    EXPECT_EQ(static_cast<int>(rt_ch.anim_style), static_cast<int>(AnimStyle::Heavy));
+    EXPECT_NEAR_RAW(rt_ch.run_speed.raw, orig_ch.run_speed.raw, 64);
+    EXPECT_NEAR_RAW(
+        rt_ch.rest_offsets[static_cast<std::size_t>(BoneId::ShoulderR)].z.raw,
+        orig_ch.rest_offsets[static_cast<std::size_t>(BoneId::ShoulderR)].z.raw, 64);
+    EXPECT_EQ(
+        static_cast<int>(rt_ch.moves[static_cast<std::size_t>(MoveId::SideSpecial)].boost_mode),
+        static_cast<int>(MoveBoostMode::LungeNoHelpless));
+    EXPECT_NEAR_RAW(
+        rt_ch.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].proj_speed.raw,
+        orig_ch.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].proj_speed.raw, 64);
+
+    // 3. Corrupt JSON fallback + hostile out-of-range sanitization (Review Focus #3)
+    {
+        std::string n;
+        StageDef bad_st{};
+        int sl = 99;
+        EXPECT_TRUE(!deserialize_stage_json("{bad", n, bad_st, sl));
+        EXPECT_EQ(sl, -1);
+
+        CharacterDef bad_ch{};
+        EXPECT_TRUE(!deserialize_character_json("not json", n, bad_ch, sl));
+
+        const std::string hostile_stage = R"({"version":1,"name":"Broken","floor":{"x_min":50,"x_max":-50,"y":2,"bottom_y":10}})";
+        EXPECT_TRUE(deserialize_stage_json(hostile_stage, n, bad_st, sl));
+        EXPECT_TRUE(bad_st.floor_x_max >= bad_st.floor_x_min + Fixed32::from_int(4));
+        EXPECT_TRUE(bad_st.bottom_y <= bad_st.floor_y - Fixed32::one());
+
+        const std::string hostile_char = R"({"version":1,"name":"Broken","attributes":{"gravity":-9,"weight_factor":0,"max_jumps":0},"moves":{"Jab":{"total_frames":0}}})";
+        EXPECT_TRUE(deserialize_character_json(hostile_char, n, bad_ch, sl));
+        EXPECT_TRUE(bad_ch.gravity > Fixed32::zero());
+        EXPECT_TRUE(bad_ch.weight_factor > Fixed32::zero());
+        EXPECT_TRUE(bad_ch.max_jumps >= 1u);
+        EXPECT_TRUE(bad_ch.moves[static_cast<std::size_t>(MoveId::Jab)].total_frames >= 1u);
+    }
+
+    // 4. Path-traversal slug sanitization
+    const std::string slug = sanitize_content_slug("../evil/..\\My Stage!!");
+    EXPECT_TRUE(slug.find("..") == std::string::npos);
+    EXPECT_TRUE(slug.find('/') == std::string::npos);
+    EXPECT_TRUE(slug.find('\\') == std::string::npos);
+    EXPECT_EQ(slug, std::string("evilmy_stage"));
+
+    // 5. Startup custom-slot auto-load protects built-ins and respects preferred_slot
+    {
+        const std::string tmp_root = "edgecase_test_data_autoload";
+        std::error_code ec;
+        std::filesystem::remove_all(tmp_root, ec);
+
+        // File targeting built-in slot 0 MUST NOT overwrite Arena (slot 0); goes to a custom slot (4..7) instead!
+        StageDef custom_st = orig_st;
+        custom_st.floor_y = Fixed32::from_int(2);
+        EXPECT_TRUE(save_stage_file(tmp_root + "/stages", "TryBuiltin", custom_st, 0));
+        EXPECT_TRUE(save_stage_file(tmp_root + "/stages", "PreferredSix", custom_st, 6));
+
+        CharacterDef custom_ch = orig_ch;
+        custom_ch.max_jumps = 6u;
+        EXPECT_TRUE(save_character_file(tmp_root + "/characters", "TryBuiltinChar", custom_ch, 0));
+        EXPECT_TRUE(save_character_file(tmp_root + "/characters", "PreferredSeven", custom_ch, 7));
+
+        SimRules loaded_rules = SimRules::defaults();
+        ContentMetadata meta = ContentMetadata::defaults();
+        autoload_custom_content(tmp_root, loaded_rules, meta);
+
+        // Built-in slots 0 remain untouched!
+        EXPECT_EQ(meta.stage_names[0], std::string("Arena"));
+        EXPECT_EQ(loaded_rules.stage(StageId::Arena).floor_y, Fixed32::zero());
+        EXPECT_EQ(meta.character_names[0], std::string("Vanguard"));
+        EXPECT_EQ(loaded_rules.character(CharacterId::Base).max_jumps, static_cast<uint8_t>(2));
+
+        // Preferred custom slots loaded cleanly
+        EXPECT_EQ(meta.stage_names[6], std::string("PreferredSix"));
+        EXPECT_EQ(meta.stage_names[4], std::string("TryBuiltin"));
+        EXPECT_EQ(meta.character_names[7], std::string("PreferredSeven"));
+        EXPECT_EQ(meta.character_names[5], std::string("TryBuiltinChar"));
+        EXPECT_EQ(loaded_rules.character(CharacterId::Custom3).max_jumps, static_cast<uint8_t>(6));
+
+        std::filesystem::remove_all(tmp_root, ec);
+    }
 }
 
 int main() {

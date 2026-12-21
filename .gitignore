@@ -14,3 +14,4 @@ CMakeUserPresets.json
 .superpowers/
 imgui.ini
 edgecase_controls.json
+data/
