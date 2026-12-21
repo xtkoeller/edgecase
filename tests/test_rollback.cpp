@@ -354,6 +354,235 @@ EDGECASE_TEST(test_rollback_cap_stall_and_stale_packet_guard) {
     EXPECT_EQ(sim::checksum(s1.state()), sim::checksum(ref));
 }
 
+static sim::PlayerInput synth_combat_input(uint32_t frame, uint8_t player) noexcept {
+    sim::PlayerInput in{};
+    const uint32_t phase = frame + static_cast<uint32_t>(player) * 19u;
+    in.stick_x = ((phase / 17u) % 2u == 0u) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+    if ((phase % 29u) < 4u) {
+        in.stick_y = 127;
+    } else if ((phase % 37u) < 3u) {
+        in.stick_y = -127;
+    }
+    if ((phase % 11u) == 0u) {
+        in.buttons = static_cast<uint16_t>(in.buttons | sim::InputButton::Attack);
+    }
+    if ((phase % 23u) == 0u) {
+        in.buttons = static_cast<uint16_t>(in.buttons | sim::InputButton::Special);
+    }
+    if ((phase % 19u) == 0u) {
+        in.buttons = static_cast<uint16_t>(in.buttons | sim::InputButton::Jump);
+    }
+    if ((phase % 31u) < 3u) {
+        in.buttons = static_cast<uint16_t>(in.buttons | sim::InputButton::Shield);
+    }
+    if ((phase % 43u) == 0u) {
+        in.buttons = static_cast<uint16_t>(in.buttons | sim::InputButton::Grab);
+    }
+    return in;
+}
+
+EDGECASE_TEST(test_packet_drop_reordering_and_burst_recovery) {
+    constexpr uint8_t kPlayers = 4;
+    constexpr uint32_t kTargetFrames = 500;
+    const sim::GameState init = make_net_match(kPlayers, 0);
+
+    NetworkSimConfig cfg{};
+    cfg.seed = 0x7777AAAAu;
+    cfg.one_way_latency_ms = 40;
+    cfg.jitter_ms = 15;
+    cfg.packet_drop_percent = 15;
+
+    LoopbackNetwork net(kPlayers, cfg);
+    std::array<LoopbackPeerTransport, kPlayers> transports = {
+        LoopbackPeerTransport(net, 0), LoopbackPeerTransport(net, 1),
+        LoopbackPeerTransport(net, 2), LoopbackPeerTransport(net, 3),
+    };
+    std::array<RollbackSession, kPlayers> sessions = {
+        RollbackSession(init, RollbackConfig{kPlayers, 0, kDefaultInputDelay, kMaxRollbackFrames}, &transports[0]),
+        RollbackSession(init, RollbackConfig{kPlayers, 1, kDefaultInputDelay, kMaxRollbackFrames}, &transports[1]),
+        RollbackSession(init, RollbackConfig{kPlayers, 2, kDefaultInputDelay, kMaxRollbackFrames}, &transports[2]),
+        RollbackSession(init, RollbackConfig{kPlayers, 3, kDefaultInputDelay, kMaxRollbackFrames}, &transports[3]),
+    };
+
+    // Golden ground-truth reference + scheduled input table.
+    sim::GameState ref = init;
+    std::vector<sim::FrameInputs> scheduled(kTargetFrames + 16u);
+    std::vector<uint64_t> golden_hash(kTargetFrames + 1u, 0u);
+    golden_hash[0] = sim::checksum(ref);
+    uint32_t ref_computed_to = 0u;
+
+    std::array<uint32_t, kPlayers> verified_up_to{};
+    uint64_t mismatches = 0u;
+
+    auto verify_synced = [&]() {
+        uint32_t max_needed = 0u;
+        for (uint8_t p = 0; p < kPlayers; ++p) {
+            const uint32_t sf = sessions[p].last_synced_state_frame();
+            if (sf > max_needed) {
+                max_needed = sf;
+            }
+        }
+        if (max_needed > kTargetFrames) {
+            max_needed = kTargetFrames;
+        }
+        while (ref_computed_to < max_needed) {
+            sim::step_frame(ref, scheduled[ref_computed_to]);
+            ++ref_computed_to;
+            golden_hash[ref_computed_to] = sim::checksum(ref);
+        }
+        for (uint8_t p = 0; p < kPlayers; ++p) {
+            uint32_t sf = sessions[p].last_synced_state_frame();
+            if (sf > kTargetFrames) {
+                sf = kTargetFrames;
+            }
+            while (verified_up_to[p] < sf) {
+                ++verified_up_to[p];
+                uint64_t h = 0u;
+                const bool ok = sessions[p].confirmed_checksum(verified_up_to[p], h);
+                if (!ok || h != golden_hash[verified_up_to[p]]) {
+                    ++mismatches;
+                }
+            }
+        }
+    };
+
+    for (uint32_t tick = 0; tick < 3000u; ++tick) {
+        // Review Focus #2: 12-tick total outbound drop burst on P1 (> kRedundantInputCount = 8!)
+        net.set_drop_outbound(1, tick >= 200u && tick < 212u);
+
+        bool all_reached = true;
+        for (uint8_t p = 0; p < kPlayers; ++p) {
+            if (sessions[p].local_frame() < kTargetFrames) {
+                all_reached = false;
+                const uint32_t lf = sessions[p].local_frame();
+                const sim::PlayerInput pi = synth_combat_input(lf, p);
+                if (sessions[p].advance_frame(pi) == StepStatus::Advanced) {
+                    scheduled[lf + kDefaultInputDelay].players[p] = pi;
+                }
+            } else {
+                sessions[p].poll_and_resimulate();
+                sessions[p].send_keepalive();
+            }
+        }
+        net.advance_network_tick();
+        verify_synced();
+
+        bool all_synced = all_reached;
+        for (uint8_t p = 0; p < kPlayers; ++p) {
+            if (sessions[p].last_synced_state_frame() < kTargetFrames) {
+                all_synced = false;
+            }
+        }
+        if (all_synced) {
+            break;
+        }
+    }
+
+    EXPECT_TRUE(net.dropped_packets() > 50u);
+    EXPECT_EQ(mismatches, 0u);
+    for (uint8_t p = 0; p < kPlayers; ++p) {
+        EXPECT_EQ(sessions[p].local_frame(), kTargetFrames);
+        EXPECT_EQ(sessions[p].last_synced_state_frame(), kTargetFrames);
+        EXPECT_EQ(verified_up_to[p], kTargetFrames);
+        EXPECT_EQ(sim::checksum(sessions[p].state()), golden_hash[kTargetFrames]);
+        EXPECT_TRUE(!sessions[p].desync_detected());
+    }
+}
+
+namespace {
+
+class CorruptingTransport final : public ITransport {
+public:
+    CorruptingTransport(ITransport& inner, uint32_t corrupt_sync_frame) noexcept
+        : inner_(inner), corrupt_sync_frame_(corrupt_sync_frame) {}
+
+    void send_to_peer(uint8_t dest_player, const InputPacket& packet) override {
+        InputPacket copy = packet;
+        if (copy.sync_frame == corrupt_sync_frame_) {
+            copy.sync_checksum ^= 1ULL;
+        }
+        inner_.send_to_peer(dest_player, copy);
+    }
+
+    bool poll_packet(InputPacket& out_packet) override {
+        return inner_.poll_packet(out_packet);
+    }
+
+private:
+    ITransport& inner_;
+    uint32_t corrupt_sync_frame_{kNoFrame};
+};
+
+}  // namespace
+
+EDGECASE_TEST(test_live_desync_detection) {
+    const sim::GameState init = make_net_match(2);
+    NetworkSimConfig zero_net{};
+    zero_net.one_way_latency_ms = 0;
+    zero_net.jitter_ms = 0;
+
+    // 1. In-order desync detection (P0 already confirmed frame 8 when P1's corrupted sync_frame=8 arrives)
+    {
+        LoopbackNetwork net(2, zero_net);
+        LoopbackPeerTransport t0(net, 0);
+        LoopbackPeerTransport raw_t1(net, 1);
+        CorruptingTransport bad_t1(raw_t1, 8u);
+
+        RollbackSession s0(init, RollbackConfig{2, 0, 2, 8}, &t0);
+        RollbackSession s1(init, RollbackConfig{2, 1, 2, 8}, &bad_t1);
+
+        for (uint32_t f = 0; f < 15u; ++f) {
+            EXPECT_EQ(s0.advance_frame(sim::PlayerInput{0, 64, 0}), StepStatus::Advanced);
+            EXPECT_EQ(s1.advance_frame(sim::PlayerInput{0, -64, 0}), StepStatus::Advanced);
+            s0.poll_and_resimulate();
+            s1.poll_and_resimulate();
+        }
+        EXPECT_TRUE(s0.desync_detected());
+        EXPECT_TRUE(s0.stats().desync_count >= 1u);
+        EXPECT_EQ(s0.stats().first_desync_frame, 8u);
+    }
+
+    // 2. Review Focus #3: Out-of-order desync detection (corrupted sync_frame=10 arrives at P0
+    //    BEFORE P0 has confirmed frame 10; P0 caches it and flags desync once frame 10 confirms!)
+    {
+        LoopbackNetwork net(2, zero_net);
+        LoopbackPeerTransport t0(net, 0);
+        LoopbackPeerTransport raw_t1(net, 1);
+        CorruptingTransport bad_t1(raw_t1, 10u);
+
+        RollbackSession s0(init, RollbackConfig{2, 0, 2, 8}, &t0);
+        RollbackSession s1(init, RollbackConfig{2, 1, 2, 8}, &bad_t1);
+
+        // Advance both to frame 8 cleanly.
+        for (uint32_t f = 0; f < 8u; ++f) {
+            EXPECT_EQ(s0.advance_frame(sim::PlayerInput{0, 64, 0}), StepStatus::Advanced);
+            EXPECT_EQ(s1.advance_frame(sim::PlayerInput{0, -64, 0}), StepStatus::Advanced);
+            s0.poll_and_resimulate();
+            s1.poll_and_resimulate();
+        }
+        // Hold P1's packets while P0 advances frames 8 & 9, so P1 receives P0's frames 10..11 first!
+        // Then let P1 advance to frame 11 (confirming state frame 10 and emitting corrupted sync_frame=10)
+        // while P0 is still at local_frame 9 (last_synced_state_frame == 9 < 10)!
+        EXPECT_EQ(s0.advance_frame(sim::PlayerInput{0, 64, 0}), StepStatus::Advanced);
+        // s0 is at local_frame 9 (sent input for frame 10); advance s1 twice (8 -> 9 -> 10)
+        // so s1 confirms state frame 10 while s0 is still at local_frame 9!
+        EXPECT_EQ(s1.advance_frame(sim::PlayerInput{0, -64, 0}), StepStatus::Advanced);
+        EXPECT_EQ(s1.advance_frame(sim::PlayerInput{0, -64, 0}), StepStatus::Advanced);
+        EXPECT_EQ(s1.last_synced_state_frame(), 10u);
+        s1.send_keepalive();  // Emits corrupted sync_frame = 10 while s0 is still at local_frame = 9!
+
+        s0.poll_and_resimulate();
+        EXPECT_EQ(s0.last_synced_state_frame(), 9u);
+        EXPECT_TRUE(!s0.desync_detected());  // Not yet at frame 10, cached in pending_remote_sync_!
+
+        // Now P0 advances frame 9 -> 10 (confirming state frame 10) -> must trigger cached desync!
+        EXPECT_EQ(s0.advance_frame(sim::PlayerInput{0, 64, 0}), StepStatus::Advanced);
+        EXPECT_EQ(s0.last_synced_state_frame(), 10u);
+        EXPECT_TRUE(s0.desync_detected());
+        EXPECT_EQ(s0.stats().first_desync_frame, 10u);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }
