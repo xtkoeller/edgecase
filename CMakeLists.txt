@@ -14,6 +14,7 @@ endif()
 
 # Zero-dependency deterministic simulation static library
 add_library(edgecase_sim STATIC
+    sim/physics.cpp
     sim/sim.cpp
 )
 target_include_directories(edgecase_sim PUBLIC
