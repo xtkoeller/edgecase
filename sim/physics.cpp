@@ -14,10 +14,17 @@ inline constexpr uint16_t kLedgeGraceFrames = 4u;
 inline constexpr uint16_t kLedgeClimbFrames = 16u;
 inline constexpr uint16_t kLedgeRollFrames = 28u;
 inline constexpr uint16_t kRollFrames = 24u;
+inline constexpr uint16_t kAirDodgeFrames = 26u;
+inline constexpr uint16_t kSpotDodgeFrames = 22u;
+inline constexpr uint16_t kWavedashLandingLag = 10u;
 inline constexpr uint16_t kShieldBreakFrames = 180u;
 inline constexpr uint16_t kRespawnDurationFrames = 45u;
 inline constexpr uint16_t kRespawnMinWaitFrames = 10u;
 inline constexpr uint16_t kRespawnInvulnFrames = 120u;
+
+inline constexpr uint8_t kLCancelledFlag = 0x80u;
+inline constexpr uint8_t kWavedashLandingFlag = 0x40u;
+inline constexpr uint8_t kTechTimerMask = 0x3Fu;
 
 void set_state(FighterState& f, ActionState next) noexcept {
     f.action_state = next;
@@ -25,6 +32,9 @@ void set_state(FighterState& f, ActionState next) noexcept {
     if (next != ActionState::Attack && next != ActionState::LedgeAttack &&
         next != ActionState::Grab && next != ActionState::Landing) {
         f.active_move_id = static_cast<uint16_t>(MoveId::None);
+    }
+    if (next != ActionState::Landing) {
+        f.tech_window = static_cast<uint8_t>(f.tech_window & kTechTimerMask);
     }
 }
 
@@ -110,14 +120,19 @@ MoveId select_air_attack(const FighterState& f, Fixed32 sx, Fixed32 sy) noexcept
 }
 
 MoveId select_special(FighterState& f, Fixed32 sx, Fixed32 sy, const PhysicsTuning& phys) noexcept {
-    if (sy >= Fixed32::from_ratio(50, 100)) {
+    const Fixed32 dir_thresh = Fixed32::from_ratio(50, 100);
+    if (sy >= dir_thresh && abs(sy) >= abs(sx)) {
         if (abs(sx) >= phys.stick_deadzone) {
             f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
         }
         return MoveId::UpSpecial;
     }
-    if (sy <= -Fixed32::from_ratio(50, 100)) {
+    if (sy <= -dir_thresh && abs(sy) >= abs(sx)) {
         return MoveId::DownSpecial;
+    }
+    if (abs(sx) >= dir_thresh) {
+        f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+        return MoveId::SideSpecial;
     }
     if (abs(sx) >= phys.stick_deadzone) {
         f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
@@ -399,10 +414,20 @@ void on_land_surface(
     f.helpless = 0u;
     f.jumps_remaining = def.max_jumps;
 
+    if (f.action_state == ActionState::AirDodge) {
+        // Wavedash: keep horizontal momentum and enter 10f landing lag!
+        f.tech_window = kWavedashLandingFlag;
+        set_state(f, ActionState::Landing);
+        return;
+    }
+
     if (f.action_state == ActionState::Attack) {
         const MoveDef& m = rules.move(f.character_id, static_cast<MoveId>(f.active_move_id));
         if (m.is_aerial != 0u) {
+            const uint8_t tap_timer = static_cast<uint8_t>(f.tech_window & kTechTimerMask);
+            const bool l_cancelled = (rules.physics.l_cancel_enabled != 0u && tap_timer >= 4u);
             f.hit_targets_mask = 0u;
+            f.tech_window = l_cancelled ? kLCancelledFlag : 0u;
             set_state(f, ActionState::Landing);
             return;
         }
@@ -411,6 +436,36 @@ void on_land_surface(
         f.action_state == ActionState::LedgeDrop) {
         set_state(f, ActionState::Idle);
     }
+}
+
+[[nodiscard]] bool try_ground_tech(
+    FighterState& f,
+    Fixed32 surface_y,
+    const CharacterDef& def,
+    const PhysicsTuning& phys,
+    Fixed32 sx) noexcept {
+    if (f.action_state != ActionState::Hitstun ||
+        phys.teching_enabled == 0u ||
+        (f.tech_window & kTechTimerMask) == 0u) {
+        return false;
+    }
+    f.pos.y = surface_y;
+    f.vel = Vec2::zero();
+    f.knockback_vel = Vec2::zero();
+    f.hitstun_frames = 0u;
+    f.grounded = 1u;
+    f.fast_falling = 0u;
+    f.helpless = 0u;
+    f.jumps_remaining = def.max_jumps;
+    f.invuln_frames = 14u;
+    f.tech_window = 0u;
+    if (abs(sx) >= Fixed32::from_ratio(50, 100)) {
+        f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+        set_state(f, ActionState::Roll);
+    } else {
+        set_state(f, ActionState::Landing);
+    }
+    return true;
 }
 
 Fixed32 interpolate_crossing_x(const Vec2& prev_pos, const Vec2& pos, Fixed32 surface_y) noexcept {
@@ -432,7 +487,8 @@ void resolve_stage_collision(
     const Vec2& prev_pos,
     const CharacterDef& def,
     const StageDef& stage,
-    const SimRules& rules) noexcept {
+    const SimRules& rules,
+    Fixed32 sx) noexcept {
     const Fixed32 total_vy = f.vel.y + f.knockback_vel.y;
     const Fixed32 bounce_min = Fixed32::from_ratio(15, 100);
     const Fixed32 restitution = rules.physics.hitstun_bounce_restitution;
@@ -455,6 +511,10 @@ void resolve_stage_collision(
         }
         if (best_plat >= 0) {
             const PlatformDef& plat = stage.platforms[static_cast<std::size_t>(best_plat)];
+            f.pos.x = clamp(best_x, plat.x_min, plat.x_max);
+            if (try_ground_tech(f, plat.y, def, rules.physics, sx)) {
+                return;
+            }
             if (f.action_state == ActionState::Hitstun && f.knockback_vel.y < -bounce_min) {
                 f.pos.y = plat.y;
                 f.knockback_vel.y = -(f.knockback_vel.y * restitution);
@@ -462,7 +522,6 @@ void resolve_stage_collision(
                 f.grounded = 0u;
                 return;
             }
-            f.pos.x = clamp(best_x, plat.x_min, plat.x_max);
             on_land_surface(f, plat.y, def, rules);
             return;
         }
@@ -472,6 +531,10 @@ void resolve_stage_collision(
     if (total_vy <= Fixed32::zero() && prev_pos.y >= stage.floor_y && f.pos.y <= stage.floor_y) {
         const Fixed32 x_cross = interpolate_crossing_x(prev_pos, f.pos, stage.floor_y);
         if (x_cross >= stage.floor_x_min && x_cross <= stage.floor_x_max) {
+            f.pos.x = clamp(x_cross, stage.floor_x_min, stage.floor_x_max);
+            if (try_ground_tech(f, stage.floor_y, def, rules.physics, sx)) {
+                return;
+            }
             if (f.action_state == ActionState::Hitstun && f.knockback_vel.y < -bounce_min) {
                 f.pos.y = stage.floor_y;
                 f.knockback_vel.y = -(f.knockback_vel.y * restitution);
@@ -479,7 +542,6 @@ void resolve_stage_collision(
                 f.grounded = 0u;
                 return;
             }
-            f.pos.x = clamp(x_cross, stage.floor_x_min, stage.floor_x_max);
             on_land_surface(f, stage.floor_y, def, rules);
             return;
         }
@@ -633,6 +695,11 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
         if (f.drop_through_timer > 0u) {
             --f.drop_through_timer;
         }
+        const uint8_t tw_timer = static_cast<uint8_t>(f.tech_window & kTechTimerMask);
+        if (tw_timer > 0u) {
+            f.tech_window = static_cast<uint8_t>(
+                (f.tech_window & static_cast<uint8_t>(~kTechTimerMask)) | (tw_timer - 1u));
+        }
 
         // Hitlag freezes fighter in place until hitlag_frames expires (with SDI & exit Trajectory DI).
         if (f.hitlag_frames > 0u) {
@@ -663,6 +730,14 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
         const bool grab_pressed = in.pressed(f.prev_input, InputButton::Grab);
         const bool tap_jump = wants_tap_jump(f, in, sy, phys);
 
+        // Fresh Shield tap during airborne aerial or Hitstun arms 10-frame Tech / 7-frame L-Cancel window
+        if (shield_pressed &&
+            (f.action_state == ActionState::Hitstun ||
+             (f.action_state == ActionState::Attack && f.grounded == 0u))) {
+            f.tech_window = static_cast<uint8_t>(
+                (f.tech_window & static_cast<uint8_t>(~kTechTimerMask)) | 10u);
+        }
+
         switch (f.action_state) {
             case ActionState::Respawn: {
                 inc_state_frame(f);
@@ -690,8 +765,12 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     const MoveId sp = select_special(f, sx, sy, phys);
                     start_move(f, ActionState::Attack, sp);
                 } else if (attack_pressed) {
-                    const MoveId atk = select_ground_attack(f, sx, sy, phys);
-                    start_move(f, ActionState::Attack, atk);
+                    if (f.action_state == ActionState::Run && abs(sy) < Fixed32::from_ratio(25, 100)) {
+                        start_move(f, ActionState::Attack, MoveId::DashAttack);
+                    } else {
+                        const MoveId atk = select_ground_attack(f, sx, sy, phys);
+                        start_move(f, ActionState::Attack, atk);
+                    }
                 } else if (shield_held) {
                     apply_ground_friction(f, def);
                     set_state(f, ActionState::Shield);
@@ -771,7 +850,21 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             case ActionState::Jump:
             case ActionState::Fall: {
                 inc_state_frame(f);
-                if (f.helpless == 0u && special_pressed) {
+                if (f.helpless == 0u && shield_pressed && phys.air_dodge_enabled != 0u) {
+                    const Fixed32 ad_speed = Fixed32::from_ratio(62, 100);
+                    const Vec2 stick{sx, sy};
+                    const Fixed32 slen = stick.length();
+                    if (slen >= phys.stick_deadzone && slen.raw > 0) {
+                        f.vel.x = Fixed32::from_raw(
+                            detail::clamp_to_i32((static_cast<int64_t>(sx.raw) * ad_speed.raw) / slen.raw));
+                        f.vel.y = Fixed32::from_raw(
+                            detail::clamp_to_i32((static_cast<int64_t>(sy.raw) * ad_speed.raw) / slen.raw));
+                    } else {
+                        f.vel = Vec2::zero();
+                    }
+                    f.fast_falling = 0u;
+                    set_state(f, ActionState::AirDodge);
+                } else if (f.helpless == 0u && special_pressed) {
                     const MoveId sp = select_special(f, sx, sy, phys);
                     start_move(f, ActionState::Attack, sp);
                     apply_air_drift_and_gravity(f, def, phys, sx, true);
@@ -805,14 +898,50 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 apply_ground_friction(f, def);
                 inc_state_frame(f);
                 uint16_t lag = 4u;
-                if (f.active_move_id != static_cast<uint16_t>(MoveId::None)) {
+                if ((f.tech_window & kWavedashLandingFlag) != 0u) {
+                    lag = kWavedashLandingLag;
+                } else if (f.active_move_id != static_cast<uint16_t>(MoveId::None)) {
                     const MoveDef& m = rules.move(f.character_id, static_cast<MoveId>(f.active_move_id));
                     if (m.landing_lag_frames > 0u) {
                         lag = m.landing_lag_frames;
                     }
+                    if ((f.tech_window & kLCancelledFlag) != 0u) {
+                        lag = static_cast<uint16_t>(lag / 2u);
+                        if (lag < 2u) {
+                            lag = 2u;
+                        }
+                    }
                 }
                 if (f.state_frame >= lag) {
                     set_state(f, ActionState::Idle);
+                }
+                break;
+            }
+
+            case ActionState::AirDodge: {
+                inc_state_frame(f);
+                if (f.state_frame == 3u) {
+                    f.invuln_frames = 16u;
+                }
+                f.vel.x = f.vel.x * Fixed32::from_ratio(90, 100);
+                f.vel.y = f.vel.y * Fixed32::from_ratio(90, 100);
+                if (f.state_frame >= kAirDodgeFrames) {
+                    if (phys.air_dodge_helpless != 0u) {
+                        f.helpless = 1u;
+                    }
+                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                }
+                break;
+            }
+
+            case ActionState::SpotDodge: {
+                apply_ground_friction(f, def);
+                inc_state_frame(f);
+                if (f.state_frame == 3u) {
+                    f.invuln_frames = 12u;
+                }
+                if (f.state_frame >= kSpotDodgeFrames) {
+                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
                 }
                 break;
             }
@@ -825,6 +954,13 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 } else if (attack_pressed || grab_pressed) {
                     f.vel.x = Fixed32::zero();
                     start_move(f, ActionState::Grab, MoveId::Grab);
+                    break;
+                } else if (jump_pressed || tap_jump) {
+                    set_state(f, ActionState::Jumpsquat);
+                    break;
+                } else if (sy <= -phys.smash_stick_threshold &&
+                           f.smash_tap_y >= 1u && f.smash_tap_y <= 4u) {
+                    set_state(f, ActionState::SpotDodge);
                     break;
                 } else if (abs(sx) >= phys.smash_stick_threshold &&
                            f.smash_tap_x >= 1u && f.smash_tap_x <= 4u) {
@@ -904,7 +1040,11 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     --f.grab_timer;
                 }
                 const Fixed32 toward = sx * Fixed32::from_int(f.facing);
-                if (toward >= Fixed32::from_ratio(50, 100) || attack_pressed) {
+                if (sy >= Fixed32::from_ratio(50, 100) && abs(sy) >= abs(sx)) {
+                    start_move(f, ActionState::Attack, MoveId::UpThrow);
+                } else if (sy <= -Fixed32::from_ratio(50, 100) && abs(sy) >= abs(sx)) {
+                    start_move(f, ActionState::Attack, MoveId::DownThrow);
+                } else if (toward >= Fixed32::from_ratio(50, 100) || attack_pressed) {
                     start_move(f, ActionState::Attack, MoveId::ForwardThrow);
                 } else if (toward <= -Fixed32::from_ratio(50, 100)) {
                     start_move(f, ActionState::Attack, MoveId::BackThrow);
@@ -931,7 +1071,9 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     holder.action_state == ActionState::GrabHold ||
                     (holder.action_state == ActionState::Attack &&
                      (holder.active_move_id == static_cast<uint16_t>(MoveId::ForwardThrow) ||
-                      holder.active_move_id == static_cast<uint16_t>(MoveId::BackThrow)));
+                      holder.active_move_id == static_cast<uint16_t>(MoveId::BackThrow) ||
+                      holder.active_move_id == static_cast<uint16_t>(MoveId::UpThrow) ||
+                      holder.active_move_id == static_cast<uint16_t>(MoveId::DownThrow)));
                 if (!holding_state) {
                     release_grab_pair(state, i, rules);
                     set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
@@ -1094,7 +1236,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             apply_linear_knockback_decay(f, phys.launch_decay_per_frame);
 
             if (f.grounded == 0u) {
-                resolve_stage_collision(f, prev_pos, def, stage, rules);
+                resolve_stage_collision(f, prev_pos, def, stage, rules, sx);
                 try_grab_ledge(state, i, def, stage, sy);
             } else if (!is_supported_on_stage(f, stage)) {
                 f.grounded = 0u;
@@ -1109,6 +1251,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                            f.action_state == ActionState::Run ||
                            f.action_state == ActionState::Crouch ||
                            f.action_state == ActionState::Roll ||
+                           f.action_state == ActionState::SpotDodge ||
                            f.action_state == ActionState::Landing ||
                            f.action_state == ActionState::Jumpsquat ||
                            f.action_state == ActionState::Grab ||

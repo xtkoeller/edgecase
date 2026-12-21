@@ -19,6 +19,8 @@ enum class SoundCue : uint8_t {
     LedgeGrab = 4,
     Projectile = 5,
     KO = 6,
+    Dodge = 7,
+    Tech = 8,
 };
 
 class FeelAudio {

@@ -501,7 +501,8 @@ EDGECASE_TEST(test_all_ground_tilts_smashes_and_jab) {
     };
 
     EXPECT_EQ(run_ground_attack(0, 0, 0), MoveId::Jab);
-    EXPECT_EQ(run_ground_attack(127, 0, 8), MoveId::ForwardTilt);
+    EXPECT_EQ(run_ground_attack(64, 0, 8), MoveId::ForwardTilt);
+    EXPECT_EQ(run_ground_attack(127, 0, 8), MoveId::DashAttack);
     EXPECT_EQ(run_ground_attack(0, 127, 8), MoveId::UpTilt);
     EXPECT_EQ(run_ground_attack(0, -127, 8), MoveId::DownTilt);
 
@@ -1294,6 +1295,248 @@ EDGECASE_TEST(test_review_fixes_asymmetric_trade_stage_clip_and_edge_cases) {
     EXPECT_TRUE(kb_r.x > Fixed32::zero());
     EXPECT_EQ(kb_l.x, -kb_r.x);
     EXPECT_EQ(kb_l.y, kb_r.y);
+}
+
+EDGECASE_TEST(test_modernized_smash_mechanics_air_dodge_spot_dodge_oos_throws_lcancel_tech) {
+    // 1. Directional Air Dodge + Wavedash (Review Focus #2)
+    {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2::zero();
+        s.fighters[0].facing = 1;
+        FrameInputs jmp{};
+        jmp.players[0].buttons = InputButton::Jump;
+        step_frame(s, jmp);
+        // Wait through 4f jumpsquat until airborne Jump frame
+        for (int f = 0; f < 5 && s.fighters[0].action_state != ActionState::Jump; ++f) {
+            step_frame(s, FrameInputs{});
+        }
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::Jump);
+
+        // Press Shield + shallow down-right diagonal (classic Melee wavedash angle)
+        FrameInputs wd{};
+        wd.players[0].stick_x = 120;
+        wd.players[0].stick_y = -45;
+        wd.players[0].buttons = InputButton::Shield;
+        step_frame(s, wd);
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::AirDodge);
+
+        bool saw_landing = false;
+        Fixed32 landing_x = Fixed32::zero();
+        for (int f = 0; f < 16; ++f) {
+            step_frame(s, FrameInputs{});
+            EXPECT_TRUE(s.fighters[0].pos.y >= Fixed32::zero());  // Never clips below floor
+            if (!saw_landing && s.fighters[0].action_state == ActionState::Landing) {
+                saw_landing = true;
+                landing_x = s.fighters[0].pos.x;
+            }
+        }
+        EXPECT_TRUE(saw_landing);
+        EXPECT_TRUE(s.fighters[0].pos.x > landing_x + Fixed32::from_ratio(15, 100));  // Slid across deck!
+
+        // Midair AirDodge completion: helpless when air_dodge_helpless=1, free when 0
+        auto run_midair_airdodge = [](uint8_t helpless_flag) -> FighterState {
+            SimRules r = SimRules::defaults();
+            r.physics.air_dodge_helpless = helpless_flag;
+            GameState m = make_test_match(1);
+            m.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(12)};
+            m.fighters[0].grounded = 0u;
+            m.fighters[0].action_state = ActionState::Fall;
+            FrameInputs ad{};
+            ad.players[0].stick_x = 127;
+            ad.players[0].buttons = InputButton::Shield;
+            step_frame(m, ad, r);
+            EXPECT_EQ(m.fighters[0].action_state, ActionState::AirDodge);
+            bool saw_invuln = false;
+            for (int f = 0; f < 28; ++f) {
+                step_frame(m, FrameInputs{}, r);
+                if (m.fighters[0].invuln_frames > 0u) {
+                    saw_invuln = true;
+                }
+            }
+            EXPECT_TRUE(saw_invuln);
+            return m.fighters[0];
+        };
+        EXPECT_EQ(run_midair_airdodge(1u).helpless, static_cast<uint8_t>(1));
+        EXPECT_EQ(run_midair_airdodge(0u).helpless, static_cast<uint8_t>(0));
+    }
+
+    // 2. Spot Dodge (Shield + Down tap)
+    {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2::zero();
+        FrameInputs sh{};
+        sh.players[0].buttons = InputButton::Shield;
+        step_frame(s, sh);
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::Shield);
+
+        FrameInputs spot = sh;
+        spot.players[0].stick_y = -127;
+        step_frame(s, spot);
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::SpotDodge);
+        bool saw_invuln = false;
+        for (int f = 0; f < 22; ++f) {
+            step_frame(s, FrameInputs{});
+            if (s.fighters[0].invuln_frames > 0u) {
+                saw_invuln = true;
+            }
+        }
+        EXPECT_TRUE(saw_invuln);
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::Idle);
+    }
+
+    // 3. Jump Out of Shield
+    {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2::zero();
+        FrameInputs sh{};
+        sh.players[0].buttons = InputButton::Shield;
+        step_frame(s, sh);
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::Shield);
+
+        FrameInputs oos = sh;
+        oos.players[0].buttons = static_cast<uint16_t>(InputButton::Shield | InputButton::Jump);
+        step_frame(s, oos);
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::Jumpsquat);
+    }
+
+    // 4. Side Special & Dash Attack
+    {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2::zero();
+        FrameInputs sb{};
+        sb.players[0].stick_x = 127;
+        sb.players[0].buttons = InputButton::Special;
+        step_frame(s, sb);
+        EXPECT_EQ(s.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::SideSpecial));
+
+        GameState da = make_test_match(1);
+        da.fighters[0].pos = Vec2::zero();
+        FrameInputs run_in{};
+        run_in.players[0].stick_x = 127;
+        for (int f = 0; f < 4; ++f) {
+            step_frame(da, run_in);
+        }
+        EXPECT_EQ(da.fighters[0].action_state, ActionState::Run);
+        run_in.players[0].buttons = InputButton::Attack;
+        step_frame(da, run_in);
+        EXPECT_EQ(da.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::DashAttack));
+    }
+
+    // 5. Up Throw & Down Throw
+    {
+        auto run_throw = [](int8_t sy) -> GameState {
+            GameState s = make_test_match(2);
+            s.fighters[0].pos = Vec2::zero();
+            s.fighters[0].facing = 1;
+            s.fighters[0].action_state = ActionState::GrabHold;
+            s.fighters[0].grab_partner = 1;
+            s.fighters[0].grab_timer = 60;
+            s.fighters[1].pos = Vec2{Fixed32::from_ratio(85, 100), Fixed32::zero()};
+            s.fighters[1].action_state = ActionState::Grabbed;
+            s.fighters[1].grab_partner = 0;
+
+            FrameInputs dir{};
+            dir.players[0].stick_y = sy;
+            step_frame(s, dir);
+            for (int f = 0; f < 14; ++f) {
+                step_frame(s, FrameInputs{});
+            }
+            return s;
+        };
+        const GameState ut = run_throw(127);
+        EXPECT_TRUE(ut.fighters[1].damage > Fixed32::zero());
+        EXPECT_TRUE(ut.fighters[1].knockback_vel.y > Fixed32::from_ratio(15, 100));
+
+        const GameState dt = run_throw(-127);
+        EXPECT_TRUE(dt.fighters[1].damage > Fixed32::zero());
+        EXPECT_TRUE(dt.fighters[1].knockback_vel.y > Fixed32::zero());
+    }
+
+    // 6. L-Cancel / Z-Cancel (fresh Shield tap halves aerial landing lag; continuous hold does NOT)
+    {
+        auto measure_dair_landing_lag = [](bool fresh_tap, bool continuous_hold, uint8_t enabled) -> int {
+            SimRules r = SimRules::defaults();
+            r.physics.l_cancel_enabled = enabled;
+            GameState s = make_test_match(1);
+            s.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(14, 10)};
+            s.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-25, 100)};
+            s.fighters[0].grounded = 0u;
+            s.fighters[0].action_state = ActionState::Attack;
+            s.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::DownAir);
+            s.fighters[0].state_frame = 2u;
+            if (continuous_hold) {
+                s.fighters[0].prev_input.buttons = InputButton::Shield;
+            }
+
+            int landing_frames = 0;
+            bool landed = false;
+            for (int f = 0; f < 40; ++f) {
+                FrameInputs in{};
+                if (fresh_tap && f == 2) {
+                    in.players[0].buttons = InputButton::Shield;
+                } else if (continuous_hold) {
+                    in.players[0].buttons = InputButton::Shield;
+                }
+                step_frame(s, in, r);
+                if (s.fighters[0].action_state == ActionState::Landing) {
+                    landed = true;
+                    ++landing_frames;
+                } else if (landed) {
+                    break;
+                }
+            }
+            EXPECT_TRUE(landed);
+            return landing_frames;
+        };
+
+        const int normal_lag = measure_dair_landing_lag(false, false, 1u);
+        const int lcancel_lag = measure_dair_landing_lag(true, false, 1u);
+        const int held_lag = measure_dair_landing_lag(false, true, 1u);
+        const int disabled_lag = measure_dair_landing_lag(true, false, 0u);
+        EXPECT_TRUE(normal_lag >= 12);
+        EXPECT_TRUE(lcancel_lag <= (normal_lag / 2) + 1);
+        EXPECT_EQ(held_lag, normal_lag);
+        EXPECT_EQ(disabled_lag, normal_lag);
+    }
+
+    // 7. Ground Teching (cancels hitstun bounce with fresh Shield tap -> Landing or Roll + invuln)
+    {
+        auto run_hitstun_floor_impact = [](bool tap_tech, int8_t roll_sx) -> FighterState {
+            GameState s = make_test_match(1);
+            s.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(12, 10)};
+            s.fighters[0].grounded = 0u;
+            s.fighters[0].action_state = ActionState::Hitstun;
+            s.fighters[0].hitstun_frames = 30u;
+            s.fighters[0].knockback_vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-50, 100)};
+            for (int f = 0; f < 6; ++f) {
+                FrameInputs in{};
+                in.players[0].stick_x = roll_sx;
+                if (tap_tech && f == 1) {
+                    in.players[0].buttons = InputButton::Shield;
+                }
+                step_frame(s, in);
+                if (s.fighters[0].grounded != 0u || s.fighters[0].knockback_vel.y > Fixed32::zero()) {
+                    break;
+                }
+            }
+            return s.fighters[0];
+        };
+
+        const FighterState bounced = run_hitstun_floor_impact(false, 0);
+        EXPECT_TRUE(bounced.knockback_vel.y > Fixed32::zero());
+        EXPECT_EQ(bounced.action_state, ActionState::Hitstun);
+
+        const FighterState tech_stand = run_hitstun_floor_impact(true, 0);
+        EXPECT_EQ(tech_stand.action_state, ActionState::Landing);
+        EXPECT_EQ(tech_stand.hitstun_frames, static_cast<uint16_t>(0));
+        EXPECT_EQ(tech_stand.knockback_vel, Vec2::zero());
+        EXPECT_TRUE(tech_stand.invuln_frames >= 12u);
+
+        const FighterState tech_roll = run_hitstun_floor_impact(true, 127);
+        EXPECT_EQ(tech_roll.action_state, ActionState::Roll);
+        EXPECT_EQ(tech_roll.hitstun_frames, static_cast<uint16_t>(0));
+        EXPECT_TRUE(tech_roll.invuln_frames >= 12u);
+    }
 }
 
 int main() {

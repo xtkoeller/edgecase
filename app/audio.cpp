@@ -156,6 +156,22 @@ void FeelAudio::trigger_cue(SoundCue cue, float intensity) {
             v.noise_mix = 0.55f;
             v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.42f);
             break;
+
+        case SoundCue::Dodge:
+            v.start_freq = 480.0f;
+            v.end_freq = 220.0f;
+            v.gain = 0.28f;
+            v.noise_mix = 0.45f;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.08f);
+            break;
+
+        case SoundCue::Tech:
+            v.start_freq = 860.0f;
+            v.end_freq = 1320.0f;
+            v.gain = 0.34f;
+            v.noise_mix = 0.05f;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.065f);
+            break;
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
@@ -223,6 +239,24 @@ void FeelAudio::on_state_step(const sim::GameState& prev, const sim::GameState& 
         if (c.action_state == sim::ActionState::LedgeHang &&
             p.action_state != sim::ActionState::LedgeHang) {
             trigger_cue(SoundCue::LedgeGrab, 1.0f);
+            ++last_triggered_count_;
+        }
+
+        if ((c.action_state == sim::ActionState::AirDodge && p.action_state != sim::ActionState::AirDodge) ||
+            (c.action_state == sim::ActionState::SpotDodge && p.action_state != sim::ActionState::SpotDodge)) {
+            trigger_cue(SoundCue::Dodge, 1.0f);
+            ++last_triggered_count_;
+        }
+
+        const bool ground_teched =
+            (p.action_state == sim::ActionState::Hitstun) &&
+            (c.action_state == sim::ActionState::Landing || c.action_state == sim::ActionState::Roll) &&
+            (c.invuln_frames > 0u);
+        const bool l_cancelled =
+            (c.action_state == sim::ActionState::Landing && p.action_state != sim::ActionState::Landing) &&
+            ((c.tech_window & 0x80u) != 0u);
+        if (ground_teched || l_cancelled) {
+            trigger_cue(SoundCue::Tech, 1.0f);
             ++last_triggered_count_;
         }
     }
