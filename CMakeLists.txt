@@ -25,6 +25,7 @@ target_link_libraries(edgecase_sim PRIVATE edgecase_warnings)
 
 # Rollback netcode static library
 add_library(edgecase_net STATIC
+    net/rollback.cpp
     net/transport.cpp
 )
 target_include_directories(edgecase_net PUBLIC
