@@ -604,6 +604,8 @@ EDGECASE_TEST(test_specials_projectiles_and_pool_exhaustion) {
     }
     for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
         EXPECT_EQ(full.projectiles[p].active, static_cast<uint8_t>(1));
+        EXPECT_EQ(full.projectiles[p].pos.y, Fixed32::from_int(5));
+        EXPECT_EQ(full.projectiles[p].move_id, static_cast<uint16_t>(MoveId::NeutralSpecialProjectile));
     }
 
     // UpSpecial boosts upward on frame 4 and finishes in helpless Fall
@@ -1105,6 +1107,19 @@ EDGECASE_TEST(test_six_player_combat_determinism_and_frame_budget) {
                           static_cast<int8_t>(l));
             }
         }
+        // Reverse invariants: grabbed_ledge -> ledge_occupant, inactive -> clean links.
+        for (std::size_t p = 0; p < kMaxPlayers; ++p) {
+            const FighterState& fa = sim_a.fighters[p];
+            if (fa.grabbed_ledge >= 0) {
+                EXPECT_TRUE(static_cast<std::size_t>(fa.grabbed_ledge) < kMaxLedges);
+                EXPECT_EQ(sim_a.stage.ledge_occupant[static_cast<std::size_t>(fa.grabbed_ledge)],
+                          static_cast<int8_t>(p));
+            }
+            if (fa.active == 0u) {
+                EXPECT_EQ(fa.grab_partner, static_cast<int8_t>(-1));
+                EXPECT_EQ(fa.grabbed_ledge, static_cast<int8_t>(-1));
+            }
+        }
     }
     const auto t1 = std::chrono::steady_clock::now();
     const auto elapsed_us =
@@ -1118,6 +1133,167 @@ EDGECASE_TEST(test_six_player_combat_determinism_and_frame_budget) {
 #ifdef NDEBUG
     EXPECT_TRUE(avg_us_per_frame < 1000);
 #endif
+}
+
+EDGECASE_TEST(test_review_fixes_asymmetric_trade_stage_clip_and_edge_cases) {
+    // Fix #1: Asymmetric same-frame trade (Jab hl=4 vs ForwardSmash hl=8) must be slot-order independent.
+    auto run_asym_trade = [](bool smash_in_slot_0) -> std::array<uint16_t, 2> {
+        GameState s = make_test_match(2);
+        const std::size_t smash_slot = smash_in_slot_0 ? 0u : 1u;
+        const std::size_t jab_slot = smash_in_slot_0 ? 1u : 0u;
+        s.fighters[smash_slot].pos = Vec2{Fixed32::from_ratio(-45, 100), Fixed32::zero()};
+        s.fighters[smash_slot].facing = 1;
+        s.fighters[jab_slot].pos = Vec2{Fixed32::from_ratio(45, 100), Fixed32::zero()};
+        s.fighters[jab_slot].facing = -1;
+
+        // ForwardSmash activates on frame 11; Jab activates on frame 3.
+        // Start ForwardSmash on tick 0, then start Jab 8 ticks later so both connect on the exact same tick!
+        FrameInputs f0{};
+        f0.players[smash_slot].stick_x = 127;
+        f0.players[smash_slot].buttons = InputButton::Attack;
+        step_frame(s, f0);
+        for (int f = 1; f < 8; ++f) {
+            step_frame(s, FrameInputs{});
+        }
+        FrameInputs f8{};
+        f8.players[jab_slot].buttons = InputButton::Attack;
+        step_frame(s, f8);
+        for (int f = 0; f < 5 && s.fighters[jab_slot].damage == Fixed32::zero(); ++f) {
+            step_frame(s, FrameInputs{});
+        }
+        EXPECT_EQ(s.fighters[jab_slot].damage, Fixed32::from_int(16));
+        EXPECT_EQ(s.fighters[smash_slot].damage, Fixed32::from_int(4));
+        return {s.fighters[smash_slot].hitlag_frames, s.fighters[jab_slot].hitlag_frames};
+    };
+    const auto order_ab = run_asym_trade(true);
+    const auto order_ba = run_asym_trade(false);
+    EXPECT_EQ(order_ab[0], static_cast<uint16_t>(8));
+    EXPECT_EQ(order_ab[1], static_cast<uint16_t>(8));
+    EXPECT_EQ(order_ba[0], order_ab[0]);
+    EXPECT_EQ(order_ba[1], order_ab[1]);
+
+    // Fix #2: Walking/drifting off right edge into (14.0, 14.4) and drifting inward cannot clip inside stage.
+    GameState clip = make_test_match(1);
+    const CharacterDef& base = get_character_def(CharacterId::Base);
+    const StageDef& arena = get_stage_def(StageId::Arena);
+    const Fixed32 right_wall = arena.floor_x_max + base.ecb_half_width;
+    clip.fighters[0].pos = Vec2{Fixed32::from_ratio(142, 10), Fixed32::from_ratio(-10, 100)};
+    clip.fighters[0].vel = Vec2{Fixed32::from_ratio(-20, 100), Fixed32::from_ratio(-20, 100)};
+    clip.fighters[0].grounded = 0;
+    clip.fighters[0].action_state = ActionState::Fall;
+    for (int f = 0; f < 10; ++f) {
+        FrameInputs left{};
+        left.players[0].stick_x = -127;
+        step_frame(clip, left);
+        if (clip.fighters[0].pos.y < arena.floor_y &&
+            (clip.fighters[0].pos.y + base.ecb_height) > arena.bottom_y) {
+            EXPECT_TRUE(clip.fighters[0].pos.x >= right_wall);
+        }
+    }
+
+    // Fix #3: Sliding off a platform edge during Landing immediately drops to Fall with gravity (no floating).
+    GameState slide = make_test_match(1);
+    slide.fighters[0].pos = Vec2{Fixed32::from_ratio(-41, 10), Fixed32::from_int(4)};
+    slide.fighters[0].vel = Vec2{Fixed32::from_ratio(22, 100), Fixed32::zero()};
+    slide.fighters[0].grounded = 1;
+    slide.fighters[0].action_state = ActionState::Landing;
+    slide.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::DownAir);
+    step_frame(slide, FrameInputs{});
+    EXPECT_EQ(slide.fighters[0].grounded, static_cast<uint8_t>(0));
+    EXPECT_EQ(slide.fighters[0].action_state, ActionState::Fall);
+    step_frame(slide, FrameInputs{});
+    EXPECT_TRUE(slide.fighters[0].pos.y < Fixed32::from_int(4));
+
+    // Fix #4: Releasing a grabbed victim pinned off-stage immediately sets grounded = 0 and Fall.
+    GameState off_grab = make_test_match(2);
+    off_grab.fighters[0].pos = Vec2{Fixed32::from_ratio(138, 10), Fixed32::zero()};
+    off_grab.fighters[0].facing = 1;
+    off_grab.fighters[0].grounded = 1;
+    off_grab.fighters[0].action_state = ActionState::GrabHold;
+    off_grab.fighters[0].grab_partner = 1;
+    off_grab.fighters[0].grab_timer = 30;
+    off_grab.fighters[1].pos = Vec2{Fixed32::from_ratio(1465, 100), Fixed32::zero()};
+    off_grab.fighters[1].grounded = 1;
+    off_grab.fighters[1].action_state = ActionState::Grabbed;
+    off_grab.fighters[1].grab_partner = 0;
+    release_grab_pair(off_grab, 0u);
+    EXPECT_EQ(off_grab.fighters[1].grounded, static_cast<uint8_t>(0));
+    EXPECT_EQ(off_grab.fighters[1].action_state, ActionState::Fall);
+
+    // Fix #5: Diagonal downward sweep across left platform corner uses crossing X rather than endpoint X.
+    GameState diag = make_test_match(1);
+    // Start at (-4.1, 4.1) moving (+0.3, -0.3) -> crosses y=4.0 at x=-4.0 (on platform [-10, -4]),
+    // even though endpoint is (-3.8, 3.8) (past x_max = -4.0)!
+    diag.fighters[0].pos = Vec2{Fixed32::from_ratio(-41, 10), Fixed32::from_ratio(41, 10)};
+    diag.fighters[0].vel = Vec2{Fixed32::from_ratio(30, 100), Fixed32::from_ratio(-30, 100)};
+    diag.fighters[0].grounded = 0;
+    diag.fighters[0].action_state = ActionState::Fall;
+    step_frame(diag, FrameInputs{});
+    EXPECT_EQ(diag.fighters[0].grounded, static_cast<uint8_t>(1));
+    EXPECT_EQ(diag.fighters[0].pos.y, Fixed32::from_int(4));
+
+    // Fix #6: Right ledge (index 1, facing -1), hit clearing ledge_occupant, and KO clearing grab_partner.
+    GameState rl = make_test_match(2);
+    rl.fighters[0].pos = Vec2{Fixed32::from_ratio(145, 10), Fixed32::from_ratio(-12, 10)};
+    rl.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-1, 10)};
+    rl.fighters[0].facing = -1;
+    rl.fighters[0].grounded = 0;
+    rl.fighters[0].action_state = ActionState::Fall;
+    step_frame(rl, FrameInputs{});
+    EXPECT_EQ(rl.fighters[0].action_state, ActionState::LedgeHang);
+    EXPECT_EQ(rl.fighters[0].grabbed_ledge, static_cast<int8_t>(1));
+    EXPECT_EQ(rl.stage.ledge_occupant[1], static_cast<int8_t>(0));
+    EXPECT_EQ(rl.fighters[0].facing, static_cast<int8_t>(-1));
+
+    // Striking a vulnerable LedgeHang fighter clears stage.ledge_occupant cleanly.
+    rl.fighters[0].invuln_frames = 0;
+    rl.fighters[1].pos = Vec2{Fixed32::from_ratio(134, 10), Fixed32::zero()};
+    rl.fighters[1].facing = 1;
+    FrameInputs ledge_hit{};
+    ledge_hit.players[1].stick_y = -127;
+    ledge_hit.players[1].buttons = InputButton::Attack;  // DownSmash hits near ledge
+    step_frame(rl, ledge_hit);
+    for (int f = 0; f < 14 && rl.stage.ledge_occupant[1] != -1; ++f) {
+        step_frame(rl, FrameInputs{});
+    }
+    EXPECT_EQ(rl.stage.ledge_occupant[1], static_cast<int8_t>(-1));
+    EXPECT_EQ(rl.fighters[0].grabbed_ledge, static_cast<int8_t>(-1));
+
+    // KO'ing a fighter in GrabHold clears partner's grab_partner and releases them cleanly.
+    GameState ko_grab = make_test_match(2, 3);
+    ko_grab.fighters[0].pos = Vec2{Fixed32::from_int(35), Fixed32::zero()};
+    ko_grab.fighters[0].action_state = ActionState::GrabHold;
+    ko_grab.fighters[0].grab_partner = 1;
+    ko_grab.fighters[0].grab_timer = 50;
+    ko_grab.fighters[1].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+    ko_grab.fighters[1].action_state = ActionState::Grabbed;
+    ko_grab.fighters[1].grab_partner = 0;
+    step_blast_zones(ko_grab);
+    EXPECT_EQ(ko_grab.fighters[0].grab_partner, static_cast<int8_t>(-1));
+    EXPECT_EQ(ko_grab.fighters[1].grab_partner, static_cast<int8_t>(-1));
+    EXPECT_TRUE(ko_grab.fighters[1].action_state != ActionState::Grabbed);
+
+    // Non-trade left/right knockback mirror symmetry (facing +1 vs facing -1).
+    auto run_single_fsmash = [](int8_t dir) -> Vec2 {
+        GameState s = make_test_match(2);
+        s.fighters[0].pos = Vec2::zero();
+        s.fighters[0].facing = dir;
+        s.fighters[1].pos = Vec2{Fixed32::from_ratio(90, 100) * Fixed32::from_int(dir), Fixed32::zero()};
+        s.fighters[1].damage = Fixed32::from_int(50);
+        FrameInputs in{};
+        in.players[0].stick_x = static_cast<int8_t>(127 * dir);
+        in.players[0].buttons = InputButton::Attack;
+        step_frame(s, in);
+        for (int f = 0; f < 16 && s.fighters[1].action_state != ActionState::Hitlag; ++f) {
+            step_frame(s, FrameInputs{});
+        }
+        return s.fighters[1].knockback_vel;
+    };
+    const Vec2 kb_r = run_single_fsmash(1);
+    const Vec2 kb_l = run_single_fsmash(-1);
+    EXPECT_TRUE(kb_r.x > Fixed32::zero());
+    EXPECT_EQ(kb_l.x, -kb_r.x);
+    EXPECT_EQ(kb_l.y, kb_r.y);
 }
 
 int main() {

@@ -282,6 +282,20 @@ void on_land_surface(FighterState& f, Fixed32 surface_y, const CharacterDef& def
     }
 }
 
+Fixed32 interpolate_crossing_x(const Vec2& prev_pos, const Vec2& pos, Fixed32 surface_y) noexcept {
+    const int64_t dy_total =
+        static_cast<int64_t>(prev_pos.y.raw) - static_cast<int64_t>(pos.y.raw);
+    if (dy_total <= 0) {
+        return pos.x;
+    }
+    const int64_t dy_part =
+        static_cast<int64_t>(prev_pos.y.raw) - static_cast<int64_t>(surface_y.raw);
+    const int64_t dx =
+        static_cast<int64_t>(pos.x.raw) - static_cast<int64_t>(prev_pos.x.raw);
+    return Fixed32::from_raw(
+        detail::clamp_to_i32(static_cast<int64_t>(prev_pos.x.raw) + ((dx * dy_part) / dy_total)));
+}
+
 void resolve_stage_collision(
     FighterState& f,
     const Vec2& prev_pos,
@@ -290,41 +304,55 @@ void resolve_stage_collision(
     const Fixed32 total_vy = f.vel.y + f.knockback_vel.y;
     const Fixed32 bounce_min = Fixed32::from_ratio(15, 100);
 
-    // 1. Solid stage floor (top surface)
-    if (total_vy <= Fixed32::zero() &&
-        prev_pos.y >= stage.floor_y && f.pos.y <= stage.floor_y &&
-        f.pos.x >= stage.floor_x_min && f.pos.x <= stage.floor_x_max) {
-        if (f.action_state == ActionState::Hitstun && f.knockback_vel.y < -bounce_min) {
-            f.pos.y = stage.floor_y;
-            f.knockback_vel.y = -(f.knockback_vel.y * kHitstunBounceRestitution);
-            f.vel.y = Fixed32::zero();
-            f.grounded = 0u;
-            return;
-        }
-        on_land_surface(f, stage.floor_y, def);
-        return;
-    }
-
-    // 2. Pass-through platforms (continuous downward sweep prevents fast-fall tunneling)
+    // 1. Pass-through platforms (highest crossed platform wins; interpolated X prevents corner misses)
     if (f.drop_through_timer == 0u && total_vy <= Fixed32::zero()) {
+        int best_plat = -1;
+        Fixed32 best_y = Fixed32::min_val();
+        Fixed32 best_x = f.pos.x;
         for (uint8_t p = 0u; p < stage.platform_count && p < kMaxPlatforms; ++p) {
             const PlatformDef& plat = stage.platforms[p];
-            if (prev_pos.y >= plat.y && f.pos.y <= plat.y &&
-                f.pos.x >= plat.x_min && f.pos.x <= plat.x_max) {
-                if (f.action_state == ActionState::Hitstun && f.knockback_vel.y < -bounce_min) {
-                    f.pos.y = plat.y;
-                    f.knockback_vel.y = -(f.knockback_vel.y * kHitstunBounceRestitution);
-                    f.vel.y = Fixed32::zero();
-                    f.grounded = 0u;
-                    return;
+            if (prev_pos.y >= plat.y && f.pos.y <= plat.y) {
+                const Fixed32 x_cross = interpolate_crossing_x(prev_pos, f.pos, plat.y);
+                if (x_cross >= plat.x_min && x_cross <= plat.x_max && plat.y > best_y) {
+                    best_plat = static_cast<int>(p);
+                    best_y = plat.y;
+                    best_x = x_cross;
                 }
-                on_land_surface(f, plat.y, def);
+            }
+        }
+        if (best_plat >= 0) {
+            const PlatformDef& plat = stage.platforms[static_cast<std::size_t>(best_plat)];
+            if (f.action_state == ActionState::Hitstun && f.knockback_vel.y < -bounce_min) {
+                f.pos.y = plat.y;
+                f.knockback_vel.y = -(f.knockback_vel.y * kHitstunBounceRestitution);
+                f.vel.y = Fixed32::zero();
+                f.grounded = 0u;
                 return;
             }
+            f.pos.x = clamp(best_x, plat.x_min, plat.x_max);
+            on_land_surface(f, plat.y, def);
+            return;
         }
     }
 
-    // 3. Solid stage side walls & underside (when below floor_y)
+    // 2. Solid stage floor (top surface, using interpolated crossing X)
+    if (total_vy <= Fixed32::zero() && prev_pos.y >= stage.floor_y && f.pos.y <= stage.floor_y) {
+        const Fixed32 x_cross = interpolate_crossing_x(prev_pos, f.pos, stage.floor_y);
+        if (x_cross >= stage.floor_x_min && x_cross <= stage.floor_x_max) {
+            if (f.action_state == ActionState::Hitstun && f.knockback_vel.y < -bounce_min) {
+                f.pos.y = stage.floor_y;
+                f.knockback_vel.y = -(f.knockback_vel.y * kHitstunBounceRestitution);
+                f.vel.y = Fixed32::zero();
+                f.grounded = 0u;
+                return;
+            }
+            f.pos.x = clamp(x_cross, stage.floor_x_min, stage.floor_x_max);
+            on_land_surface(f, stage.floor_y, def);
+            return;
+        }
+    }
+
+    // 3. Solid stage side walls & underside (resolve penetration unconditionally so no interior clip occurs)
     if (f.pos.y < stage.floor_y && (f.pos.y + def.ecb_height) > stage.bottom_y) {
         const Fixed32 left_wall = stage.floor_x_min - def.ecb_half_width;
         const Fixed32 right_wall = stage.floor_x_max + def.ecb_half_width;
@@ -337,21 +365,25 @@ void resolve_stage_collision(
                 if (f.vel.y > Fixed32::zero()) {
                     f.vel.y = Fixed32::zero();
                 }
-            } else if (prev_pos.x <= left_wall) {
-                f.pos.x = left_wall;
-                if (f.action_state == ActionState::Hitstun && f.knockback_vel.x > Fixed32::zero()) {
-                    f.knockback_vel.x = -(f.knockback_vel.x * kHitstunBounceRestitution);
-                }
-                if (f.vel.x > Fixed32::zero()) {
-                    f.vel.x = Fixed32::zero();
-                }
-            } else if (prev_pos.x >= right_wall) {
-                f.pos.x = right_wall;
-                if (f.action_state == ActionState::Hitstun && f.knockback_vel.x < Fixed32::zero()) {
-                    f.knockback_vel.x = -(f.knockback_vel.x * kHitstunBounceRestitution);
-                }
-                if (f.vel.x < Fixed32::zero()) {
-                    f.vel.x = Fixed32::zero();
+            } else {
+                const Fixed32 dist_left = f.pos.x - left_wall;
+                const Fixed32 dist_right = right_wall - f.pos.x;
+                if (prev_pos.x <= left_wall || (prev_pos.x < right_wall && dist_left <= dist_right)) {
+                    f.pos.x = left_wall;
+                    if (f.action_state == ActionState::Hitstun && f.knockback_vel.x > Fixed32::zero()) {
+                        f.knockback_vel.x = -(f.knockback_vel.x * kHitstunBounceRestitution);
+                    }
+                    if (f.vel.x > Fixed32::zero()) {
+                        f.vel.x = Fixed32::zero();
+                    }
+                } else {
+                    f.pos.x = right_wall;
+                    if (f.action_state == ActionState::Hitstun && f.knockback_vel.x < Fixed32::zero()) {
+                        f.knockback_vel.x = -(f.knockback_vel.x * kHitstunBounceRestitution);
+                    }
+                    if (f.vel.x < Fixed32::zero()) {
+                        f.vel.x = Fixed32::zero();
+                    }
                 }
             }
         }
@@ -422,9 +454,12 @@ void release_grab_pair(GameState& state, std::size_t player_idx) noexcept {
         if (other.grab_partner == static_cast<int8_t>(player_idx)) {
             other.grab_partner = -1;
             other.grab_timer = 0u;
+            const StageDef& stage = get_stage_def(static_cast<StageId>(state.stage.stage_id));
+            const bool supported = is_supported_on_stage(other, stage);
+            other.grounded = supported ? static_cast<uint8_t>(1u) : static_cast<uint8_t>(0u);
             if (other.action_state == ActionState::Grabbed ||
                 other.action_state == ActionState::GrabHold) {
-                set_state(other, other.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                set_state(other, supported ? ActionState::Idle : ActionState::Fall);
             }
         }
     }
@@ -472,7 +507,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexce
             f.shield_hp = min(kShieldMaxHp, f.shield_hp + kShieldRegenPerFrame);
         }
 
-        const Vec2 prev_pos = f.pos;
+        Vec2 prev_pos = f.pos;
         const bool jump_pressed = in.pressed(f.prev_input, InputButton::Jump);
         const bool attack_pressed = in.pressed(f.prev_input, InputButton::Attack);
         const bool special_pressed = in.pressed(f.prev_input, InputButton::Special);
@@ -796,6 +831,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexce
                                   (Fixed32::from_int(f.facing) *
                                    (def.ecb_half_width + Fixed32::from_ratio(5, 100)));
                         f.pos.y = ledge.grab_pos.y - Fixed32::from_ratio(20, 100);
+                        prev_pos = f.pos;
                         f.vel = Vec2{Fixed32::zero(), -def.gravity};
                         f.ledge_cooldown = 20u;
                         f.grounded = 0u;
@@ -906,12 +942,19 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexce
                 try_grab_ledge(state, i, def, stage, sy);
             } else if (!is_supported_on_stage(f, stage)) {
                 f.grounded = 0u;
-                if (f.action_state == ActionState::Idle ||
-                    f.action_state == ActionState::Walk ||
-                    f.action_state == ActionState::Run ||
-                    f.action_state == ActionState::Crouch ||
-                    f.action_state == ActionState::Shield ||
-                    f.action_state == ActionState::Roll) {
+                if (f.action_state == ActionState::GrabHold) {
+                    release_grab_pair(state, i);
+                    set_state(f, ActionState::Fall);
+                } else if (f.action_state == ActionState::Idle ||
+                           f.action_state == ActionState::Walk ||
+                           f.action_state == ActionState::Run ||
+                           f.action_state == ActionState::Crouch ||
+                           f.action_state == ActionState::Shield ||
+                           f.action_state == ActionState::Roll ||
+                           f.action_state == ActionState::Landing ||
+                           f.action_state == ActionState::Jumpsquat ||
+                           f.action_state == ActionState::Grab ||
+                           f.action_state == ActionState::LedgeRoll) {
                     set_state(f, ActionState::Fall);
                 }
             }

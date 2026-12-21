@@ -280,7 +280,9 @@ void step_combat(GameState& state) noexcept {
                 def_f.knockback_vel = Vec2::zero();
                 def_f.grounded = 0u;
                 def_f.shieldstun_frames = 0u;
-                def_f.hitlag_frames = hl;
+                if (def_f.hitlag_frames < hl) {
+                    def_f.hitlag_frames = hl;
+                }
                 def_f.action_state = ActionState::ShieldBreak;
                 def_f.active_move_id = static_cast<uint16_t>(MoveId::None);
                 def_f.state_frame = 0u;
@@ -290,7 +292,9 @@ void step_combat(GameState& state) noexcept {
                     stun_i = 4;
                 }
                 def_f.shieldstun_frames = static_cast<uint16_t>(stun_i);
-                def_f.hitlag_frames = hl;
+                if (def_f.hitlag_frames < hl) {
+                    def_f.hitlag_frames = hl;
+                }
                 def_f.vel.x = Fixed32::from_int(hit.attacker_facing) * Fixed32::from_ratio(22, 100);
             }
             continue;
@@ -347,7 +351,9 @@ void step_combat(GameState& state) noexcept {
         def_f.vel = Vec2::zero();
         def_f.knockback_vel = Vec2{kbx, kby};
         def_f.hitstun_frames = static_cast<uint16_t>(stun_i);
-        def_f.hitlag_frames = hl;
+        if (def_f.hitlag_frames < hl) {
+            def_f.hitlag_frames = hl;
+        }
         def_f.fast_falling = 0u;
         def_f.helpless = 0u;
         def_f.action_state = ActionState::Hitlag;
