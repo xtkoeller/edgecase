@@ -1,5 +1,6 @@
 #include "sim/anim.hpp"
 #include "sim/character.hpp"
+#include "sim/combat.hpp"
 #include "sim/fixed.hpp"
 #include "sim/input.hpp"
 #include "sim/moves.hpp"
@@ -693,6 +694,325 @@ EDGECASE_TEST(test_shield_drain_regen_roll_and_grab_input) {
     step_frame(g2, sh_atk);
     EXPECT_EQ(g2.fighters[0].action_state, ActionState::Grab);
     EXPECT_EQ(g2.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::Grab));
+}
+
+EDGECASE_TEST(test_smash64_knockback_crouch_cancel_hitlag_and_linear_decay) {
+    // 1. Exact Smash 64 KB formula & hitstun check
+    const Fixed32 kb = compute_smash64_knockback(
+        Fixed32::from_int(100), Fixed32::from_int(16), Fixed32::one(),
+        Fixed32::from_ratio(108, 100), Fixed32::from_int(32), Fixed32::one());
+    // (((10 + 80) * 1.4 + 18) * 1.08 + 32) = (144 * 1.08 + 32) = 187.52
+    // Q16.16 truncation of 1.4 and 1.08 accumulates ~0.0025 KB (~165 raw).
+    EXPECT_NEAR_RAW(kb.raw, Fixed32::from_ratio(18752, 100).raw, 256);
+
+    // 2. Crouch-cancel applies 0.67 ratio to KB and hitstun
+    GameState idle_hit = make_test_match(2);
+    GameState crouch_hit = make_test_match(2);
+    idle_hit.fighters[0].pos = Vec2::zero();
+    idle_hit.fighters[0].facing = 1;
+    idle_hit.fighters[1].pos = Vec2{Fixed32::from_ratio(85, 100), Fixed32::zero()};
+    idle_hit.fighters[1].facing = -1;
+    idle_hit.fighters[1].damage = Fixed32::from_int(60);
+
+    crouch_hit = idle_hit;
+    crouch_hit.fighters[1].action_state = ActionState::Crouch;
+
+    FrameInputs jab_in{};
+    jab_in.players[0].buttons = InputButton::Attack;
+    FrameInputs crouch_in = jab_in;
+    crouch_in.players[1].stick_y = -127;
+
+    step_frame(idle_hit, jab_in);
+    step_frame(crouch_hit, crouch_in);
+    for (int f = 0; f < 5; ++f) {
+        FrameInputs hold_crouch{};
+        hold_crouch.players[1].stick_y = -127;
+        step_frame(idle_hit, FrameInputs{});
+        step_frame(crouch_hit, hold_crouch);
+        if (idle_hit.fighters[1].action_state == ActionState::Hitlag) {
+            break;
+        }
+    }
+
+    EXPECT_EQ(idle_hit.fighters[1].action_state, ActionState::Hitlag);
+    EXPECT_EQ(crouch_hit.fighters[1].action_state, ActionState::Hitlag);
+    // Jab d=4 -> hitlag = floor(4/3)+3 = 4
+    EXPECT_EQ(idle_hit.fighters[1].hitlag_frames, static_cast<uint16_t>(4));
+    EXPECT_EQ(idle_hit.fighters[0].hitlag_frames, static_cast<uint16_t>(4));
+    EXPECT_TRUE(crouch_hit.fighters[1].hitstun_frames < idle_hit.fighters[1].hitstun_frames);
+    EXPECT_TRUE(crouch_hit.fighters[1].knockback_vel.length() <
+                idle_hit.fighters[1].knockback_vel.length());
+
+    // 3. Hitlag freezes defender until expiry, then launches and decays linearly by kLaunchDecayPerFrame
+    const Vec2 frozen_pos = idle_hit.fighters[1].pos;
+    for (int f = 0; f < 3; ++f) {
+        step_frame(idle_hit, FrameInputs{});
+        EXPECT_EQ(idle_hit.fighters[1].pos, frozen_pos);
+    }
+    step_frame(idle_hit, FrameInputs{});  // 4th hitlag tick exits Hitlag -> Hitstun
+    EXPECT_EQ(idle_hit.fighters[1].action_state, ActionState::Hitstun);
+    const Fixed32 mag0 = idle_hit.fighters[1].knockback_vel.length();
+    step_frame(idle_hit, FrameInputs{});
+    const Fixed32 mag1 = idle_hit.fighters[1].knockback_vel.length();
+    EXPECT_NEAR_RAW((mag0 - mag1).raw, kLaunchDecayPerFrame.raw, 4);
+    for (int f = 0; f < 100; ++f) {
+        step_frame(idle_hit, FrameInputs{});
+    }
+    EXPECT_EQ(idle_hit.fighters[1].knockback_vel, Vec2::zero());
+
+    // 4. ForwardSmash at 110% from center KOs defender past blast_x_max
+    GameState fko = make_test_match(2, 3);
+    fko.fighters[0].pos = Vec2::zero();
+    fko.fighters[0].facing = 1;
+    fko.fighters[1].pos = Vec2{Fixed32::from_ratio(90, 100), Fixed32::zero()};
+    fko.fighters[1].facing = -1;
+    fko.fighters[1].damage = Fixed32::from_int(110);
+    FrameInputs fsmash{};
+    fsmash.players[0].stick_x = 127;
+    fsmash.players[0].buttons = InputButton::Attack;
+    step_frame(fko, fsmash);
+    for (int f = 0; f < 160 && fko.fighters[1].stocks == 3u; ++f) {
+        step_frame(fko, FrameInputs{});
+    }
+    EXPECT_EQ(fko.fighters[1].stocks, static_cast<uint8_t>(2));
+
+    // 5. UpSmash at 135% KOs defender past blast_y_max
+    GameState uko = make_test_match(2, 3);
+    uko.fighters[0].pos = Vec2::zero();
+    uko.fighters[0].facing = 1;
+    uko.fighters[1].pos = Vec2{Fixed32::from_ratio(45, 100), Fixed32::zero()};
+    uko.fighters[1].facing = -1;
+    uko.fighters[1].damage = Fixed32::from_int(135);
+    FrameInputs usmash{};
+    usmash.players[0].stick_y = 127;
+    usmash.players[0].buttons = InputButton::Attack;
+    step_frame(uko, usmash);
+    for (int f = 0; f < 160 && uko.fighters[1].stocks == 3u; ++f) {
+        step_frame(uko, FrameInputs{});
+    }
+    EXPECT_EQ(uko.fighters[1].stocks, static_cast<uint8_t>(2));
+}
+
+EDGECASE_TEST(test_bone_hitboxes_backair_meteor_and_projectile_hit) {
+    // 1. BackAir facing +1 launches defender behind attacker (-X)
+    GameState ba = make_test_match(2);
+    ba.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(2)};
+    ba.fighters[0].facing = 1;
+    ba.fighters[0].grounded = 0;
+    ba.fighters[0].action_state = ActionState::Fall;
+    ba.fighters[1].pos = Vec2{Fixed32::from_ratio(-90, 100), Fixed32::from_int(2)};
+    ba.fighters[1].grounded = 0;
+    ba.fighters[1].action_state = ActionState::Fall;
+    ba.fighters[1].damage = Fixed32::from_int(40);
+
+    FrameInputs bair{};
+    bair.players[0].stick_x = -127;
+    bair.players[0].buttons = InputButton::Attack;
+    step_frame(ba, bair);
+    for (int f = 0; f < 12 && ba.fighters[1].action_state != ActionState::Hitlag; ++f) {
+        step_frame(ba, FrameInputs{});
+    }
+    EXPECT_EQ(ba.fighters[1].action_state, ActionState::Hitlag);
+    EXPECT_TRUE(ba.fighters[1].knockback_vel.x < Fixed32::zero());
+
+    // 2. Grounded DownAir meteor bounces grounded defender upward (+Y knockback, airborne)
+    GameState da = make_test_match(2);
+    da.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(18, 10)};
+    da.fighters[0].facing = 1;
+    da.fighters[0].grounded = 0;
+    da.fighters[0].action_state = ActionState::Jump;
+    da.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(20, 100)};
+    da.fighters[1].pos = Vec2::zero();
+    da.fighters[1].grounded = 1;
+    da.fighters[1].damage = Fixed32::from_int(50);
+
+    FrameInputs dair{};
+    dair.players[0].stick_y = -127;
+    dair.players[0].buttons = InputButton::Attack;
+    step_frame(da, dair);
+    for (int f = 0; f < 16 && da.fighters[1].action_state != ActionState::Hitlag; ++f) {
+        step_frame(da, FrameInputs{});
+    }
+    EXPECT_EQ(da.fighters[1].action_state, ActionState::Hitlag);
+    EXPECT_TRUE(da.fighters[1].knockback_vel.y > Fixed32::zero());
+    EXPECT_EQ(da.fighters[1].grounded, static_cast<uint8_t>(0));
+
+    // 3. NeutralSpecial projectile hits opponent and deactivates; never hits its owner (Review Focus #3)
+    GameState pr = make_test_match(2);
+    pr.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+    pr.fighters[0].facing = 1;
+    pr.fighters[1].pos = Vec2{Fixed32::from_int(2), Fixed32::zero()};
+    pr.fighters[1].facing = -1;
+    FrameInputs nb{};
+    nb.players[0].buttons = InputButton::Special;
+    step_frame(pr, nb);
+    for (int f = 0; f < 40; ++f) {
+        step_frame(pr, FrameInputs{});
+    }
+    EXPECT_EQ(pr.fighters[0].damage, Fixed32::zero());
+    EXPECT_TRUE(pr.fighters[1].damage > Fixed32::zero());
+    EXPECT_EQ(pr.projectiles[0].active, static_cast<uint8_t>(0));
+}
+
+EDGECASE_TEST(test_shield_block_shieldbreak_and_grab_beats_shield) {
+    // 1. ForwardSmash vs Shield deals 0% damage, drains shield_hp, applies shieldstun & pushback
+    GameState sh = make_test_match(2);
+    sh.fighters[0].pos = Vec2::zero();
+    sh.fighters[0].facing = 1;
+    sh.fighters[1].pos = Vec2{Fixed32::from_ratio(90, 100), Fixed32::zero()};
+    sh.fighters[1].facing = -1;
+    sh.fighters[1].action_state = ActionState::Shield;
+    sh.fighters[1].shield_hp = kShieldMaxHp;
+
+    FrameInputs fsmash_and_sh{};
+    fsmash_and_sh.players[0].stick_x = 127;
+    fsmash_and_sh.players[0].buttons = InputButton::Attack;
+    fsmash_and_sh.players[1].buttons = InputButton::Shield;
+    step_frame(sh, fsmash_and_sh);
+
+    FrameInputs hold_sh{};
+    hold_sh.players[1].buttons = InputButton::Shield;
+    for (int f = 0; f < 16 && sh.fighters[1].shieldstun_frames == 0u; ++f) {
+        step_frame(sh, hold_sh);
+    }
+    EXPECT_EQ(sh.fighters[1].damage, Fixed32::zero());
+    EXPECT_TRUE(sh.fighters[1].shield_hp < kShieldMaxHp - Fixed32::from_int(10));
+    EXPECT_TRUE(sh.fighters[1].shieldstun_frames > 0u);
+    EXPECT_TRUE(sh.fighters[1].vel.x > Fixed32::zero());
+
+    // 2. Low shield_hp hit breaks shield -> ShieldBreak
+    GameState brk = make_test_match(2);
+    brk.fighters[0].pos = Vec2::zero();
+    brk.fighters[0].facing = 1;
+    brk.fighters[1].pos = Vec2{Fixed32::from_ratio(90, 100), Fixed32::zero()};
+    brk.fighters[1].facing = -1;
+    brk.fighters[1].action_state = ActionState::Shield;
+    brk.fighters[1].shield_hp = Fixed32::from_int(10);
+    step_frame(brk, fsmash_and_sh);
+    for (int f = 0; f < 16 && brk.fighters[1].action_state != ActionState::ShieldBreak; ++f) {
+        step_frame(brk, hold_sh);
+    }
+    EXPECT_EQ(brk.fighters[1].action_state, ActionState::ShieldBreak);
+
+    // 3. Grab beats Shield -> GrabHold/Grabbed -> ForwardThrow & BackThrow launch opposite ways
+    GameState gr = make_test_match(2);
+    gr.fighters[0].pos = Vec2::zero();
+    gr.fighters[0].facing = 1;
+    gr.fighters[1].pos = Vec2{Fixed32::from_ratio(85, 100), Fixed32::zero()};
+    gr.fighters[1].facing = -1;
+    gr.fighters[1].action_state = ActionState::Shield;
+    FrameInputs grab_in{};
+    grab_in.players[0].buttons = InputButton::Grab;
+    grab_in.players[1].buttons = InputButton::Shield;
+    step_frame(gr, grab_in);
+    for (int f = 0; f < 10 && gr.fighters[0].action_state != ActionState::GrabHold; ++f) {
+        step_frame(gr, hold_sh);
+    }
+    EXPECT_EQ(gr.fighters[0].action_state, ActionState::GrabHold);
+    EXPECT_EQ(gr.fighters[1].action_state, ActionState::Grabbed);
+    EXPECT_EQ(gr.fighters[0].grab_partner, static_cast<int8_t>(1));
+    EXPECT_EQ(gr.fighters[1].grab_partner, static_cast<int8_t>(0));
+
+    // ForwardThrow launches +X and clears grab_partner
+    {
+        GameState ft = gr;
+        FrameInputs fth{};
+        fth.players[0].stick_x = 127;
+        step_frame(ft, fth);
+        for (int f = 0; f < 12; ++f) {
+            step_frame(ft, FrameInputs{});
+        }
+        EXPECT_TRUE(ft.fighters[1].damage > Fixed32::zero());
+        EXPECT_TRUE(ft.fighters[1].knockback_vel.x > Fixed32::zero());
+        EXPECT_EQ(ft.fighters[0].grab_partner, static_cast<int8_t>(-1));
+        EXPECT_EQ(ft.fighters[1].grab_partner, static_cast<int8_t>(-1));
+    }
+
+    // BackThrow launches -X and clears grab_partner
+    {
+        GameState bt = gr;
+        FrameInputs bth{};
+        bth.players[0].stick_x = -127;
+        step_frame(bt, bth);
+        for (int f = 0; f < 12; ++f) {
+            step_frame(bt, FrameInputs{});
+        }
+        EXPECT_TRUE(bt.fighters[1].damage > Fixed32::zero());
+        EXPECT_TRUE(bt.fighters[1].knockback_vel.x < Fixed32::zero());
+        EXPECT_EQ(bt.fighters[0].grab_partner, static_cast<int8_t>(-1));
+        EXPECT_EQ(bt.fighters[1].grab_partner, static_cast<int8_t>(-1));
+    }
+
+    // Review Focus #1: Third fighter P2 hitting holder P0 releases victim P1 cleanly
+    {
+        GameState ffa = make_test_match(3);
+        ffa.fighters[0] = gr.fighters[0];
+        ffa.fighters[1] = gr.fighters[1];
+        ffa.fighters[2].pos = Vec2{Fixed32::from_ratio(-85, 100), Fixed32::zero()};
+        ffa.fighters[2].facing = 1;
+        FrameInputs p2_jab{};
+        p2_jab.players[2].buttons = InputButton::Attack;
+        step_frame(ffa, p2_jab);
+        for (int f = 0; f < 6; ++f) {
+            step_frame(ffa, FrameInputs{});
+        }
+        EXPECT_EQ(ffa.fighters[0].grab_partner, static_cast<int8_t>(-1));
+        EXPECT_EQ(ffa.fighters[1].grab_partner, static_cast<int8_t>(-1));
+        EXPECT_TRUE(ffa.fighters[1].action_state != ActionState::Grabbed);
+    }
+}
+
+EDGECASE_TEST(test_hit_once_mask_and_simultaneous_trade_symmetry) {
+    // Review Focus #2: multi-frame ForwardSmash hits P1 once, while still hitting P2 on a later active frame
+    GameState mask_s = make_test_match(3);
+    mask_s.fighters[0].pos = Vec2::zero();
+    mask_s.fighters[0].facing = 1;
+    mask_s.fighters[1].pos = Vec2{Fixed32::from_ratio(85, 100), Fixed32::zero()};
+    mask_s.fighters[2].pos = Vec2{Fixed32::from_int(5), Fixed32::zero()};
+
+    FrameInputs fsmash{};
+    fsmash.players[0].stick_x = 127;
+    fsmash.players[0].buttons = InputButton::Attack;
+    step_frame(mask_s, fsmash);
+
+    // Step until P1 is hit on active frame 11
+    for (int f = 0; f < 15 && mask_s.fighters[1].damage == Fixed32::zero(); ++f) {
+        step_frame(mask_s, FrameInputs{});
+    }
+    const Fixed32 dmg_p1 = mask_s.fighters[1].damage;
+    EXPECT_EQ(dmg_p1, Fixed32::from_int(16));
+
+    // Wait out attacker hitlag, keep P1 inside hitbox range and move P2 into range for remaining active frames
+    for (int f = 0; f < 10; ++f) {
+        mask_s.fighters[1].pos = Vec2{Fixed32::from_ratio(85, 100), Fixed32::zero()};
+        mask_s.fighters[1].invuln_frames = 0;
+        if (mask_s.fighters[0].hitlag_frames == 0u) {
+            mask_s.fighters[2].pos = Vec2{Fixed32::from_ratio(90, 100), Fixed32::zero()};
+        }
+        step_frame(mask_s, FrameInputs{});
+    }
+    EXPECT_EQ(mask_s.fighters[1].damage, dmg_p1);  // Never double-hit!
+    EXPECT_EQ(mask_s.fighters[2].damage, Fixed32::from_int(16));  // Third fighter still hit!
+
+    // Review Focus #2: Same-frame simultaneous trade hits BOTH P0 and P1 symmetrically
+    GameState trade = make_test_match(2);
+    trade.fighters[0].pos = Vec2{Fixed32::from_ratio(-45, 100), Fixed32::zero()};
+    trade.fighters[0].facing = 1;
+    trade.fighters[1].pos = Vec2{Fixed32::from_ratio(45, 100), Fixed32::zero()};
+    trade.fighters[1].facing = -1;
+
+    FrameInputs both_jab{};
+    both_jab.players[0].buttons = InputButton::Attack;
+    both_jab.players[1].buttons = InputButton::Attack;
+    step_frame(trade, both_jab);
+    for (int f = 0; f < 6 && trade.fighters[0].damage == Fixed32::zero(); ++f) {
+        step_frame(trade, FrameInputs{});
+    }
+    EXPECT_EQ(trade.fighters[0].damage, Fixed32::from_int(4));
+    EXPECT_EQ(trade.fighters[1].damage, Fixed32::from_int(4));
+    EXPECT_EQ(trade.fighters[0].hitlag_frames, trade.fighters[1].hitlag_frames);
+    EXPECT_EQ(trade.fighters[0].knockback_vel.x, -trade.fighters[1].knockback_vel.x);
+    EXPECT_EQ(trade.fighters[0].knockback_vel.y, trade.fighters[1].knockback_vel.y);
 }
 
 int main() {

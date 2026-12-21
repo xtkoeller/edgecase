@@ -1,5 +1,6 @@
 #include "sim/sim.hpp"
 
+#include "sim/combat.hpp"
 #include "sim/physics.hpp"
 
 #include <cstddef>
@@ -76,6 +77,7 @@ void step_frame(GameState& state, const FrameInputs& inputs) noexcept {
     ++state.stage.stage_timer;
 
     step_physics_pre_combat(state, inputs);
+    step_combat(state);
     step_blast_zones(state);
 
     for (std::size_t i = 0; i < kMaxPlayers; ++i) {
