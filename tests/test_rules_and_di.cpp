@@ -586,6 +586,96 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     }
 }
 
+EDGECASE_TEST(test_saucy_combat_and_jump_animations_articulation) {
+    auto signed_bam = [](Angle16 a) -> int32_t {
+        return static_cast<int32_t>(static_cast<int16_t>(a));
+    };
+    auto pose_differs = [](const SkeletonLocalPose& a, const SkeletonLocalPose& b) -> bool {
+        for (std::size_t i = 0; i < kBoneCount; ++i) {
+            if (!(a.bones[i].offset == b.bones[i].offset) ||
+                a.bones[i].rx != b.bones[i].rx ||
+                a.bones[i].ry != b.bones[i].ry ||
+                a.bones[i].rz != b.bones[i].rz) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // 1. Jab & ForwardSmash: full-body punch articulation (elbow flex delta >= 35 deg, torso twist, knee bend)
+    for (MoveId punch_move : {MoveId::Jab, MoveId::ForwardSmash}) {
+        const uint16_t max_f = (punch_move == MoveId::Jab) ? 16u : 38u;
+        int32_t min_er = 100000, max_er = -100000;
+        bool saw_twist = false;
+        bool saw_knee = false;
+        for (uint16_t f = 0; f < max_f; ++f) {
+            const SkeletonLocalPose p = sample_local_pose(AnimStyle::Balanced, ActionState::Attack, punch_move, f);
+            const int32_t er = signed_bam(p.bones[static_cast<std::size_t>(BoneId::ElbowR)].rz);
+            if (er < min_er) min_er = er;
+            if (er > max_er) max_er = er;
+            if (signed_bam(p.bones[static_cast<std::size_t>(BoneId::Chest)].ry) != 0 ||
+                signed_bam(p.bones[static_cast<std::size_t>(BoneId::Spine)].ry) != 0) {
+                saw_twist = true;
+            }
+            if (signed_bam(p.bones[static_cast<std::size_t>(BoneId::KneeL)].rz) != 0 ||
+                signed_bam(p.bones[static_cast<std::size_t>(BoneId::KneeR)].rz) != 0) {
+                saw_knee = true;
+            }
+        }
+        EXPECT_TRUE((max_er - min_er) >= static_cast<int32_t>(degrees_to_bam(35)));
+        EXPECT_TRUE(saw_twist);
+        EXPECT_TRUE(saw_knee);
+    }
+
+    // 2. ForwardTilt & ForwardAir: chambered-knee -> snap-kick articulation
+    for (MoveId kick_move : {MoveId::ForwardTilt, MoveId::ForwardAir}) {
+        const uint16_t max_f = (kick_move == MoveId::ForwardTilt) ? 24u : 32u;
+        int32_t min_kr = 100000, max_kr = -100000;
+        bool saw_lean = false;
+        for (uint16_t f = 0; f < max_f; ++f) {
+            const SkeletonLocalPose p = sample_local_pose(AnimStyle::Balanced, ActionState::Attack, kick_move, f);
+            const int32_t kr = signed_bam(p.bones[static_cast<std::size_t>(BoneId::KneeR)].rz);
+            if (kr < min_kr) min_kr = kr;
+            if (kr > max_kr) max_kr = kr;
+            if (signed_bam(p.bones[static_cast<std::size_t>(BoneId::Spine)].rz) != 0) {
+                saw_lean = true;
+            }
+        }
+        EXPECT_TRUE((max_kr - min_kr) >= static_cast<int32_t>(degrees_to_bam(35)));
+        EXPECT_TRUE(saw_lean);
+    }
+
+    // 3. Jumpsquat compresses pelvis with deep knees <= -35 deg; Jump animates from launch into athletic tuck
+    {
+        const SkeletonLocalPose jsq = sample_local_pose(AnimStyle::Balanced, ActionState::Jumpsquat, MoveId::None, 2u);
+        EXPECT_TRUE(jsq.bones[static_cast<std::size_t>(BoneId::Pelvis)].offset.y < Fixed32::zero());
+        EXPECT_TRUE(signed_bam(jsq.bones[static_cast<std::size_t>(BoneId::KneeL)].rz) <= -static_cast<int32_t>(degrees_to_bam(35)));
+        EXPECT_TRUE(signed_bam(jsq.bones[static_cast<std::size_t>(BoneId::KneeR)].rz) <= -static_cast<int32_t>(degrees_to_bam(35)));
+
+        const SkeletonLocalPose j0 = sample_local_pose(AnimStyle::Balanced, ActionState::Jump, MoveId::None, 0u);
+        const SkeletonLocalPose j10 = sample_local_pose(AnimStyle::Balanced, ActionState::Jump, MoveId::None, 10u);
+        EXPECT_TRUE(pose_differs(j0, j10));
+    }
+
+    // 4. AirDodge, SpotDodge, DashAttack, SideSpecial, UpThrow, DownThrow produce distinct non-idle poses
+    const SkeletonLocalPose idle = sample_local_pose(AnimStyle::Balanced, ActionState::Idle, MoveId::None, 0u);
+    EXPECT_TRUE(pose_differs(sample_local_pose(AnimStyle::Balanced, ActionState::AirDodge, MoveId::None, 6u), idle));
+    EXPECT_TRUE(pose_differs(sample_local_pose(AnimStyle::Balanced, ActionState::SpotDodge, MoveId::None, 6u), idle));
+    EXPECT_TRUE(pose_differs(sample_local_pose(AnimStyle::Balanced, ActionState::Attack, MoveId::DashAttack, 7u), idle));
+    EXPECT_TRUE(pose_differs(sample_local_pose(AnimStyle::Balanced, ActionState::Attack, MoveId::SideSpecial, 9u), idle));
+    EXPECT_TRUE(pose_differs(sample_local_pose(AnimStyle::Balanced, ActionState::Attack, MoveId::UpThrow, 8u), idle));
+    EXPECT_TRUE(pose_differs(sample_local_pose(AnimStyle::Balanced, ActionState::Attack, MoveId::DownThrow, 10u), idle));
+
+    // 5. Per-AnimStyle flagship silhouette flair
+    const SkeletonLocalPose bal_fair = sample_local_pose(AnimStyle::Balanced, ActionState::Attack, MoveId::ForwardAir, 10u);
+    const SkeletonLocalPose rush_fair = sample_local_pose(AnimStyle::Rushdown, ActionState::Attack, MoveId::ForwardAir, 10u);
+    EXPECT_TRUE(pose_differs(bal_fair, rush_fair));
+
+    const SkeletonLocalPose bal_fsmash = sample_local_pose(AnimStyle::Balanced, ActionState::Attack, MoveId::ForwardSmash, 12u);
+    const SkeletonLocalPose heavy_fsmash = sample_local_pose(AnimStyle::Heavy, ActionState::Attack, MoveId::ForwardSmash, 12u);
+    EXPECT_TRUE(pose_differs(bal_fsmash, heavy_fsmash));
+}
+
 int main() {
     return edgecase::test::run_all();
 }
