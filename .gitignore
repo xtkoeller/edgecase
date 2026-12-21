@@ -1,0 +1,14 @@
+# Build directories
+build/
+out/
+cmake-build-*/
+
+# Visual Studio / IDE artifacts
+.vs/
+*.user
+*.suo
+*.sln.docstates
+CMakeUserPresets.json
+
+# Superpowers local execution scratch
+.superpowers/
