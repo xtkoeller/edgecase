@@ -1,5 +1,6 @@
 #include "sim/sim.hpp"
 
+#include <cstddef>
 #include <limits>
 
 namespace edgecase::sim {

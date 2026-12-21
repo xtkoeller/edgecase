@@ -2,6 +2,7 @@
 
 #include <array>
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <type_traits>
@@ -74,6 +75,9 @@ struct Fixed32 {
                 return min_val();
             }
             return zero();
+        }
+        if (num == std::numeric_limits<int64_t>::min() && den == -1) {
+            return max_val();
         }
         const int64_t q = num / den;
         if (q > 32768) {

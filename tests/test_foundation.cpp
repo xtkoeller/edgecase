@@ -8,6 +8,7 @@
 #include "tests/test_harness.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -32,6 +33,9 @@ EDGECASE_TEST(test_fixed32_construction_and_traits) {
     EXPECT_EQ(Fixed32::from_ratio(1, 0), Fixed32::max_val());
     EXPECT_EQ(Fixed32::from_ratio(-1, 0), Fixed32::min_val());
     EXPECT_EQ(Fixed32::from_ratio(0, 0), Fixed32::zero());
+    constexpr Fixed32 min_div_neg1 =
+        Fixed32::from_ratio(std::numeric_limits<int64_t>::min(), -1);
+    EXPECT_EQ(min_div_neg1, Fixed32::max_val());
 }
 
 EDGECASE_TEST(test_fixed32_saturating_arithmetic) {
@@ -366,12 +370,22 @@ EDGECASE_TEST(test_gamestate_pod_and_poisoned_memory_checksum) {
 
     const GameState clean = init_game_state(0xC0FFEEu, 6, roster, 4);
 
-    // Review Focus #5: placement-new over 0xAA-poisoned memory must hash identically.
+    // Review Focus #5: compile-time has_unique_object_representations_v proves zero implicit
+    // padding; also verify direct placement-new into 0xAA-poisoned storage hashes identically
+    // and every explicit _pad byte is zeroed by init_game_state.
     alignas(GameState) uint8_t poisoned_storage[sizeof(GameState)];
     std::memset(poisoned_storage, 0xAA, sizeof(poisoned_storage));
-    GameState* poisoned = ::new (static_cast<void*>(poisoned_storage)) GameState{};
-    *poisoned = init_game_state(0xC0FFEEu, 6, roster, 4);
+    GameState* poisoned = ::new (static_cast<void*>(poisoned_storage))
+        GameState(init_game_state(0xC0FFEEu, 6, roster, 4));
     EXPECT_EQ(checksum(*poisoned), checksum(clean));
+
+    EXPECT_EQ(clean.stage._pad, static_cast<uint8_t>(0));
+    EXPECT_EQ(clean._pad[0], static_cast<uint8_t>(0));
+    EXPECT_EQ(clean._pad[1], static_cast<uint8_t>(0));
+    EXPECT_EQ(clean._pad[2], static_cast<uint8_t>(0));
+    for (const auto& proj : clean.projectiles) {
+        EXPECT_EQ(proj._pad, static_cast<uint8_t>(0));
+    }
 
     // memcpy round-trip produces identical state & checksum.
     alignas(GameState) uint8_t snapshot_bytes[sizeof(GameState)];
