@@ -4,7 +4,9 @@
 #include "tests/test_harness.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <type_traits>
 #include <vector>
 
@@ -581,6 +583,157 @@ EDGECASE_TEST(test_live_desync_detection) {
         EXPECT_TRUE(s0.desync_detected());
         EXPECT_EQ(s0.stats().first_desync_frame, 10u);
     }
+}
+
+EDGECASE_TEST(test_six_player_10000_frame_soak_exit_gate) {
+    constexpr uint8_t kPlayers = 6;
+    constexpr uint32_t kTargetFrames = 10000;
+    const sim::GameState init = make_net_match(kPlayers, 0);  // Infinite stocks for 10,000f active brawl
+
+    NetworkSimConfig cfg{};
+    cfg.seed = 0xED6ECA5Eu;
+    cfg.one_way_latency_ms = 40;  // 80 ms RTT ping
+    cfg.jitter_ms = 15;           // +/- 15 ms jitter
+    cfg.packet_drop_percent = 0;
+    cfg.forced_spike_period_ticks = 250;
+    cfg.forced_spike_extra_frames = 6;  // Forces genuine 6-frame rollbacks!
+
+    LoopbackNetwork net(kPlayers, cfg);
+    std::array<LoopbackPeerTransport, kPlayers> transports = {
+        LoopbackPeerTransport(net, 0), LoopbackPeerTransport(net, 1),
+        LoopbackPeerTransport(net, 2), LoopbackPeerTransport(net, 3),
+        LoopbackPeerTransport(net, 4), LoopbackPeerTransport(net, 5),
+    };
+    std::array<RollbackSession, kPlayers> sessions = {
+        RollbackSession(init, RollbackConfig{kPlayers, 0, kDefaultInputDelay, kMaxRollbackFrames}, &transports[0]),
+        RollbackSession(init, RollbackConfig{kPlayers, 1, kDefaultInputDelay, kMaxRollbackFrames}, &transports[1]),
+        RollbackSession(init, RollbackConfig{kPlayers, 2, kDefaultInputDelay, kMaxRollbackFrames}, &transports[2]),
+        RollbackSession(init, RollbackConfig{kPlayers, 3, kDefaultInputDelay, kMaxRollbackFrames}, &transports[3]),
+        RollbackSession(init, RollbackConfig{kPlayers, 4, kDefaultInputDelay, kMaxRollbackFrames}, &transports[4]),
+        RollbackSession(init, RollbackConfig{kPlayers, 5, kDefaultInputDelay, kMaxRollbackFrames}, &transports[5]),
+    };
+
+    // 7th zero-latency golden reference GameState stepped linearly with the exact same inputs.
+    sim::GameState ref = init;
+    std::vector<sim::FrameInputs> scheduled(kTargetFrames + 16u);
+    std::vector<uint64_t> golden_hash(kTargetFrames + 1u, 0u);
+    golden_hash[0] = sim::checksum(ref);
+    uint32_t ref_computed_to = 0u;
+
+    std::array<uint32_t, kPlayers> verified_up_to{};
+    uint64_t checksum_mismatches = 0u;
+    int64_t total_client_us = 0;
+
+    auto verify_all_synced = [&]() {
+        uint32_t max_needed = 0u;
+        for (uint8_t p = 0; p < kPlayers; ++p) {
+            const uint32_t sf = sessions[p].last_synced_state_frame();
+            if (sf > max_needed) {
+                max_needed = sf;
+            }
+        }
+        if (max_needed > kTargetFrames) {
+            max_needed = kTargetFrames;
+        }
+        while (ref_computed_to < max_needed) {
+            sim::step_frame(ref, scheduled[ref_computed_to]);
+            ++ref_computed_to;
+            golden_hash[ref_computed_to] = sim::checksum(ref);
+        }
+        for (uint8_t p = 0; p < kPlayers; ++p) {
+            uint32_t sf = sessions[p].last_synced_state_frame();
+            if (sf > kTargetFrames) {
+                sf = kTargetFrames;
+            }
+            while (verified_up_to[p] < sf) {
+                ++verified_up_to[p];
+                uint64_t h = 0u;
+                const bool ok = sessions[p].confirmed_checksum(verified_up_to[p], h);
+                if (!ok || h != golden_hash[verified_up_to[p]]) {
+                    ++checksum_mismatches;
+                }
+            }
+        }
+    };
+
+    constexpr uint32_t kMaxTicks = 20000u;
+    for (uint32_t tick = 0; tick < kMaxTicks; ++tick) {
+        bool all_reached = true;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (uint8_t p = 0; p < kPlayers; ++p) {
+            if (sessions[p].local_frame() < kTargetFrames) {
+                all_reached = false;
+                const uint32_t lf = sessions[p].local_frame();
+                const sim::PlayerInput pi = synth_combat_input(lf, p);
+                if (sessions[p].advance_frame(pi) == StepStatus::Advanced) {
+                    scheduled[lf + kDefaultInputDelay].players[p] = pi;
+                }
+            } else {
+                sessions[p].poll_and_resimulate();
+                if (sessions[p].last_synced_state_frame() < kTargetFrames) {
+                    sessions[p].send_keepalive();
+                }
+            }
+        }
+        const auto t1 = std::chrono::steady_clock::now();
+        total_client_us += std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
+
+        net.advance_network_tick();
+        verify_all_synced();
+
+        bool all_synced = all_reached;
+        for (uint8_t p = 0; p < kPlayers; ++p) {
+            if (sessions[p].last_synced_state_frame() < kTargetFrames) {
+                all_synced = false;
+            }
+        }
+        if (all_synced) {
+            break;
+        }
+    }
+
+    uint64_t total_rollbacks = 0u;
+    uint64_t total_resim_frames = 0u;
+    uint32_t max_depth = 0u;
+    uint64_t total_stalls = 0u;
+
+    for (uint8_t p = 0; p < kPlayers; ++p) {
+        const RollbackStats& st = sessions[p].stats();
+        total_rollbacks += st.rollback_count;
+        total_resim_frames += st.frames_resimulated;
+        if (st.max_rollback_depth > max_depth) {
+            max_depth = st.max_rollback_depth;
+        }
+        total_stalls += st.stall_frames;
+
+        EXPECT_EQ(sessions[p].local_frame(), kTargetFrames);
+        EXPECT_EQ(sessions[p].last_synced_state_frame(), kTargetFrames);
+        EXPECT_EQ(verified_up_to[p], kTargetFrames);
+        EXPECT_EQ(sim::checksum(sessions[p].state()), golden_hash[kTargetFrames]);
+        EXPECT_TRUE(!sessions[p].desync_detected());
+    }
+
+    const uint64_t total_stepped_frames =
+        (static_cast<uint64_t>(kPlayers) * kTargetFrames) + total_resim_frames;
+    const int64_t avg_us_per_frame =
+        total_stepped_frames > 0u ? (total_client_us / static_cast<int64_t>(total_stepped_frames)) : 0;
+
+    std::printf(
+        "  [soak] 6p x 10,000f: mismatches=%llu, rollbacks=%llu, resim_frames=%llu, max_depth=%u, stalls=%llu, avg=%lld us/frame\n",
+        static_cast<unsigned long long>(checksum_mismatches),
+        static_cast<unsigned long long>(total_rollbacks),
+        static_cast<unsigned long long>(total_resim_frames),
+        max_depth,
+        static_cast<unsigned long long>(total_stalls),
+        static_cast<long long>(avg_us_per_frame));
+
+    EXPECT_EQ(checksum_mismatches, 0u);
+    EXPECT_TRUE(total_rollbacks > 100u);
+    EXPECT_TRUE(max_depth >= 6u);
+    EXPECT_TRUE(max_depth <= kMaxRollbackFrames);
+#ifdef NDEBUG
+    EXPECT_TRUE(avg_us_per_frame < 1000);
+#endif
 }
 
 int main() {
