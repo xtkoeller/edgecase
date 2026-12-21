@@ -1,5 +1,9 @@
 #include "sim/fixed.hpp"
+#include "sim/input.hpp"
+#include "sim/rng.hpp"
 #include "tests/test_harness.hpp"
+
+#include <array>
 
 #include <cstdint>
 #include <limits>
@@ -177,6 +181,75 @@ EDGECASE_TEST(test_mat3x3_rotations) {
     const Mat3x3 rot = Mat3x3::from_euler_xyz(
         degrees_to_bam(35), degrees_to_bam(120), degrees_to_bam(210));
     EXPECT_NEAR_RAW(rot.determinant().raw, Fixed32::one().raw, 512);
+}
+
+EDGECASE_TEST(test_rng_determinism_and_zero_guard) {
+    static_assert(std::is_trivially_copyable_v<Xorshift32>);
+    static_assert(std::is_standard_layout_v<Xorshift32>);
+    static_assert(std::has_unique_object_representations_v<Xorshift32>);
+
+    Xorshift32 zero_rng = Xorshift32::from_seed(0u);
+    EXPECT_EQ(zero_rng.state, Xorshift32::kDefaultSeed);
+    EXPECT_TRUE(zero_rng.next_u32() != 0u);
+
+    // Also guard manually zeroed state
+    Xorshift32 raw_zero{0u};
+    EXPECT_TRUE(raw_zero.next_u32() != 0u);
+
+    Xorshift32 a = Xorshift32::from_seed(0x12345678u);
+    Xorshift32 b = Xorshift32::from_seed(0x12345678u);
+    for (int i = 0; i < 1000; ++i) {
+        EXPECT_EQ(a.next_u32(), b.next_u32());
+    }
+
+    EXPECT_EQ(a.next_range(0u), 0u);
+    EXPECT_EQ(a.next_range(1u), 0u);
+    EXPECT_TRUE(a.next_range(std::numeric_limits<uint32_t>::max()) <
+                std::numeric_limits<uint32_t>::max());
+
+    std::array<uint32_t, 7> buckets{};
+    for (int i = 0; i < 10000; ++i) {
+        const uint32_t v = a.next_range(7u);
+        EXPECT_TRUE(v < 7u);
+        if (v < 7u) {
+            ++buckets[v];
+        }
+    }
+    for (uint32_t count : buckets) {
+        EXPECT_TRUE(count > 0u);
+    }
+
+    for (int i = 0; i < 1000; ++i) {
+        const Fixed32 f = a.next_fixed_01();
+        EXPECT_TRUE(f >= Fixed32::zero());
+        EXPECT_TRUE(f < Fixed32::one());
+    }
+}
+
+EDGECASE_TEST(test_input_packing_edges_and_stick_symmetry) {
+    static_assert(sizeof(PlayerInput) == 4);
+    static_assert(sizeof(FrameInputs) == 24);
+    static_assert(std::is_trivially_copyable_v<PlayerInput>);
+    static_assert(std::has_unique_object_representations_v<PlayerInput>);
+    static_assert(std::is_trivially_copyable_v<FrameInputs>);
+    static_assert(std::has_unique_object_representations_v<FrameInputs>);
+
+    const PlayerInput prev{InputButton::Jump, 0, 0};
+    const PlayerInput curr{InputButton::Attack, 0, 0};
+    EXPECT_TRUE(curr.has_button(InputButton::Attack));
+    EXPECT_TRUE(!curr.has_button(InputButton::Jump));
+    EXPECT_TRUE(curr.pressed(prev, InputButton::Attack));
+    EXPECT_TRUE(!curr.pressed(prev, InputButton::Jump));
+    EXPECT_TRUE(curr.released(prev, InputButton::Jump));
+    EXPECT_TRUE(!curr.released(prev, InputButton::Attack));
+
+    EXPECT_EQ((PlayerInput{0, 127, 0}).stick_x_fixed(), Fixed32::one());
+    EXPECT_EQ((PlayerInput{0, -127, 0}).stick_x_fixed(), -Fixed32::one());
+    EXPECT_EQ((PlayerInput{0, 0, 0}).stick_x_fixed(), Fixed32::zero());
+
+    // Review Focus #3: INT8_MIN (-128) must clamp to -127 so stick stays symmetric in [-1, +1]
+    EXPECT_EQ((PlayerInput{0, -128, -128}).stick_x_fixed(), -Fixed32::one());
+    EXPECT_EQ((PlayerInput{0, -128, -128}).stick_y_fixed(), -Fixed32::one());
 }
 
 int main() {
