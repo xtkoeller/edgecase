@@ -3,6 +3,7 @@
 #include "sim/character.hpp"
 #include "sim/fixed.hpp"
 #include "sim/moves.hpp"
+#include "sim/rules.hpp"
 #include "sim/skeleton.hpp"
 #include "sim/state.hpp"
 
@@ -332,6 +333,31 @@ namespace detail {
             break;
 
         case ActionState::ShieldBreak:
+            c.loop = 1;
+            c.keyframe_count = 3;
+            c.keyframes[0] = AnimKeyframe{0, {
+                bk(BoneId::Pelvis, 0, -20, 0, 0, 0, 0),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -22),
+                bk(BoneId::Head, 0, 0, 0, -25, 0, -15),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, -25),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, -25),
+            }, 5};
+            c.keyframes[1] = AnimKeyframe{20, {
+                bk(BoneId::Pelvis, 0, -20, 0, 0, 0, 0),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -22),
+                bk(BoneId::Head, 0, 0, 0, 25, 0, -15),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, -20),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, -20),
+            }, 5};
+            c.keyframes[2] = AnimKeyframe{40, {
+                bk(BoneId::Pelvis, 0, -20, 0, 0, 0, 0),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -22),
+                bk(BoneId::Head, 0, 0, 0, -25, 0, -15),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, -25),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, -25),
+            }, 5};
+            break;
+
         case ActionState::Hitlag:
         case ActionState::Hitstun:
         case ActionState::Grabbed:
@@ -351,6 +377,73 @@ namespace detail {
                 bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 165),
                 bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 165),
             }, 3};
+            break;
+
+        case ActionState::LedgeClimb:
+            c.keyframe_count = 3;
+            c.keyframes[0] = AnimKeyframe{0, {
+                bk(BoneId::Pelvis, 0, -135, 0, 0, 0, 0),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 160),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 160),
+            }, 3};
+            c.keyframes[1] = AnimKeyframe{8, {
+                bk(BoneId::Pelvis, 0, -55, 0, 0, 0, 0),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -25),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 65),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 65),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 55),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -85),
+            }, 6};
+            c.keyframes[2] = AnimKeyframe{16, {
+                bk(BoneId::Pelvis, 0, 0, 0, 0, 0, 0),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 20),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 20),
+            }, 3};
+            break;
+
+        case ActionState::LedgeDrop:
+            c.keyframe_count = 1;
+            c.keyframes[0] = AnimKeyframe{0, {
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, 15),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 42),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -70),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 35),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -65),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 110),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 110),
+            }, 7};
+            break;
+
+        case ActionState::Respawn:
+            c.loop = 1;
+            c.keyframe_count = 3;
+            c.keyframes[0] = AnimKeyframe{0, {
+                bk(BoneId::Pelvis, 0, 12, 0, 0, 0, 0),
+                bk(BoneId::ShoulderL, 0, 0, 0, -25, 0, 35),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 65),
+                bk(BoneId::ShoulderR, 0, 0, 0, 25, 0, 35),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 65),
+                bk(BoneId::HipL, 0, 0, 0, -10, 0, 10),
+                bk(BoneId::HipR, 0, 0, 0, 10, 0, -10),
+            }, 7};
+            c.keyframes[1] = AnimKeyframe{22, {
+                bk(BoneId::Pelvis, 0, 20, 0, 0, 0, 0),
+                bk(BoneId::ShoulderL, 0, 0, 0, -25, 0, 42),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 65),
+                bk(BoneId::ShoulderR, 0, 0, 0, 25, 0, 42),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 65),
+                bk(BoneId::HipL, 0, 0, 0, -10, 0, 10),
+                bk(BoneId::HipR, 0, 0, 0, 10, 0, -10),
+            }, 7};
+            c.keyframes[2] = AnimKeyframe{44, {
+                bk(BoneId::Pelvis, 0, 12, 0, 0, 0, 0),
+                bk(BoneId::ShoulderL, 0, 0, 0, -25, 0, 35),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 65),
+                bk(BoneId::ShoulderR, 0, 0, 0, 25, 0, 35),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 65),
+                bk(BoneId::HipL, 0, 0, 0, -10, 0, 10),
+                bk(BoneId::HipR, 0, 0, 0, 10, 0, -10),
+            }, 7};
             break;
 
         case ActionState::GrabHold:
@@ -392,8 +485,10 @@ namespace detail {
     return detail::eval_clip(clip, state_frame);
 }
 
-[[nodiscard]] constexpr SkeletonWorldPose sample_fighter_pose(const FighterState& fighter) noexcept {
-    const CharacterDef& def = get_character_def(fighter.character_id);
+[[nodiscard]] constexpr SkeletonWorldPose sample_fighter_pose(
+    const FighterState& fighter,
+    const SimRules& rules) noexcept {
+    const CharacterDef& def = rules.character(fighter.character_id);
     const MoveId move = static_cast<MoveId>(fighter.active_move_id);
     const SkeletonLocalPose local =
         sample_local_pose(fighter.character_id, fighter.action_state, move, fighter.state_frame);
@@ -402,6 +497,10 @@ namespace detail {
         fighter.facing,
         def.rest_offsets,
         local);
+}
+
+[[nodiscard]] constexpr SkeletonWorldPose sample_fighter_pose(const FighterState& fighter) noexcept {
+    return sample_fighter_pose(fighter, default_rules());
 }
 
 }  // namespace edgecase::sim

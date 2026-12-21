@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sim/fixed.hpp"
+#include "sim/rules.hpp"
 #include "sim/state.hpp"
 
 namespace edgecase::sim {
@@ -13,6 +14,7 @@ namespace edgecase::sim {
     Fixed32 kb_base,
     Fixed32 ratio) noexcept;
 
+void step_combat(GameState& state, const SimRules& rules) noexcept;
 void step_combat(GameState& state) noexcept;
 
 }  // namespace edgecase::sim

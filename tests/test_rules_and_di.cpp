@@ -1,0 +1,344 @@
+#include "sim/anim.hpp"
+#include "sim/character.hpp"
+#include "sim/combat.hpp"
+#include "sim/fixed.hpp"
+#include "sim/input.hpp"
+#include "sim/moves.hpp"
+#include "sim/physics.hpp"
+#include "sim/rules.hpp"
+#include "sim/sim.hpp"
+#include "sim/skeleton.hpp"
+#include "sim/stage.hpp"
+#include "sim/state.hpp"
+#include "tests/test_harness.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+using namespace edgecase::sim;
+
+namespace {
+
+GameState make_match(uint8_t players = 2, uint8_t stocks = 4, const SimRules& rules = default_rules()) {
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    return init_game_state(0xBEEFu, players, roster, stocks, rules);
+}
+
+}  // namespace
+
+EDGECASE_TEST(test_default_rules_parity_and_checksum) {
+    const SimRules defaults = SimRules::defaults();
+    GameState a = make_match(2, 4);
+    GameState b = make_match(2, 4, defaults);
+    EXPECT_EQ(checksum(a), checksum(b));
+
+    for (int f = 0; f < 180; ++f) {
+        FrameInputs in{};
+        in.players[0].stick_x = ((f % 30) < 18) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+        if ((f % 19) == 0) {
+            in.players[0].buttons = InputButton::Attack;
+        }
+        if ((f % 41) == 0) {
+            in.players[0].buttons = static_cast<uint16_t>(in.players[0].buttons | InputButton::Jump);
+        }
+        in.players[1].stick_x = ((f % 26) < 13) ? static_cast<int8_t>(-127) : static_cast<int8_t>(127);
+        if ((f % 23) == 0) {
+            in.players[1].buttons = InputButton::Special;
+        }
+
+        step_frame(a, in);
+        step_frame(b, in, defaults);
+        EXPECT_EQ(checksum(a), checksum(b));
+    }
+
+    const uint64_t h0 = checksum_rules(defaults);
+    SimRules mod_phys = defaults;
+    mod_phys.physics.kb_to_vel_scale = Fixed32::from_ratio(12, 1000);
+    EXPECT_TRUE(h0 != checksum_rules(mod_phys));
+
+    SimRules mod_char = defaults;
+    mod_char.characters[0].gravity = Fixed32::from_ratio(50, 1000);
+    EXPECT_TRUE(h0 != checksum_rules(mod_char));
+
+    SimRules mod_move = defaults;
+    mod_move.moves[static_cast<std::size_t>(MoveId::Jab)].hitboxes[0].damage = Fixed32::from_int(9);
+    EXPECT_TRUE(h0 != checksum_rules(mod_move));
+}
+
+EDGECASE_TEST(test_custom_rules_gravity_kb_and_hitlag_scale) {
+    // 1. Doubling gravity lowers full-hop apex cleanly.
+    const SimRules def_rules = SimRules::defaults();
+    SimRules heavy_grav = def_rules;
+    heavy_grav.characters[0].gravity = def_rules.characters[0].gravity * Fixed32::from_int(2);
+
+    GameState norm_j = make_match(1, 4, def_rules);
+    GameState heavy_j = make_match(1, 4, heavy_grav);
+    norm_j.fighters[0].pos = Vec2::zero();
+    heavy_j.fighters[0].pos = Vec2::zero();
+    Fixed32 norm_apex = Fixed32::zero();
+    Fixed32 heavy_apex = Fixed32::zero();
+    for (int f = 0; f < 45; ++f) {
+        FrameInputs in{};
+        if (f < 8) {
+            in.players[0].buttons = InputButton::Jump;
+        }
+        step_frame(norm_j, in, def_rules);
+        step_frame(heavy_j, in, heavy_grav);
+        if (norm_j.fighters[0].pos.y > norm_apex) {
+            norm_apex = norm_j.fighters[0].pos.y;
+        }
+        if (heavy_j.fighters[0].pos.y > heavy_apex) {
+            heavy_apex = heavy_j.fighters[0].pos.y;
+        }
+    }
+    EXPECT_TRUE(heavy_apex > Fixed32::zero());
+    EXPECT_TRUE(heavy_apex < norm_apex - Fixed32::from_int(1));
+
+    // 2. Doubling kb_to_vel_scale doubles launch speed; hitlag_scale = 2 doubles hitlag; hitlag_scale = 0 enters Hitstun directly.
+    auto run_jab_hit = [](const SimRules& rules) -> GameState {
+        GameState s = make_match(2, 4, rules);
+        s.fighters[0].pos = Vec2::zero();
+        s.fighters[0].facing = 1;
+        s.fighters[1].pos = Vec2{Fixed32::from_ratio(85, 100), Fixed32::zero()};
+        s.fighters[1].facing = -1;
+        s.fighters[1].damage = Fixed32::from_int(50);
+
+        FrameInputs atk{};
+        atk.players[0].buttons = InputButton::Attack;
+        step_frame(s, atk, rules);
+        for (int f = 0; f < 6 && s.fighters[1].damage == Fixed32::from_int(50); ++f) {
+            step_frame(s, FrameInputs{}, rules);
+        }
+        return s;
+    };
+
+    const GameState s_def = run_jab_hit(def_rules);
+    EXPECT_EQ(s_def.fighters[1].action_state, ActionState::Hitlag);
+    EXPECT_EQ(s_def.fighters[1].hitlag_frames, static_cast<uint16_t>(4));
+
+    SimRules double_kb = def_rules;
+    double_kb.physics.kb_to_vel_scale = def_rules.physics.kb_to_vel_scale * Fixed32::from_int(2);
+    const GameState s_kb2 = run_jab_hit(double_kb);
+    const GameState s_kb2_repeat = run_jab_hit(double_kb);
+    EXPECT_EQ(checksum(s_kb2), checksum(s_kb2_repeat));
+    EXPECT_NEAR_RAW(
+        s_kb2.fighters[1].knockback_vel.length().raw,
+        (s_def.fighters[1].knockback_vel.length() * Fixed32::from_int(2)).raw,
+        16);
+
+    SimRules double_hl = def_rules;
+    double_hl.physics.hitlag_scale = Fixed32::from_int(2);
+    const GameState s_hl2 = run_jab_hit(double_hl);
+    EXPECT_EQ(s_hl2.fighters[1].hitlag_frames, static_cast<uint16_t>(8));
+    EXPECT_EQ(s_hl2.fighters[0].hitlag_frames, static_cast<uint16_t>(8));
+
+    SimRules zero_hl = def_rules;
+    zero_hl.physics.hitlag_scale = Fixed32::zero();
+    const GameState s_hl0 = run_jab_hit(zero_hl);
+    EXPECT_EQ(s_hl0.fighters[1].hitlag_frames, static_cast<uint16_t>(0));
+    EXPECT_EQ(s_hl0.fighters[1].action_state, ActionState::Hitstun);
+}
+
+EDGECASE_TEST(test_hitlag_sdi_nudge_and_solid_stage_clamp) {
+    const SimRules rules = SimRules::defaults();
+
+    // 1. Fresh stick tap during Hitlag nudges defender by sdi_distance; holding same stick does NOT re-trigger.
+    GameState s = make_match(2, 4, rules);
+    s.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(3)};
+    s.fighters[0].grounded = 0;
+    s.fighters[0].action_state = ActionState::Attack;
+    s.fighters[0].hitlag_frames = 6;
+
+    s.fighters[1].pos = Vec2{Fixed32::from_int(2), Fixed32::from_int(3)};
+    s.fighters[1].grounded = 0;
+    s.fighters[1].action_state = ActionState::Hitlag;
+    s.fighters[1].hitlag_frames = 6;
+    s.fighters[1].hitstun_frames = 20;
+    s.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(40, 100), Fixed32::from_ratio(40, 100)};
+
+    const Vec2 p0_start = s.fighters[0].pos;
+    const Vec2 p1_start = s.fighters[1].pos;
+
+    FrameInputs tap_right{};
+    tap_right.players[0].stick_x = 127;  // Attacker melee hitlag must NOT SDI
+    tap_right.players[1].stick_x = 127;  // Defender fresh tap right -> SDI +0.35
+    step_frame(s, tap_right, rules);
+
+    EXPECT_EQ(s.fighters[0].pos, p0_start);
+    EXPECT_NEAR_RAW(
+        (s.fighters[1].pos.x - p1_start.x).raw,
+        rules.physics.sdi_distance.raw,
+        8);
+    EXPECT_EQ(s.fighters[1].pos.y, p1_start.y);
+
+    // Holding exact same stick on next frame does NOT trigger second SDI nudge.
+    const Vec2 after_first_sdi = s.fighters[1].pos;
+    step_frame(s, tap_right, rules);
+    EXPECT_EQ(s.fighters[1].pos, after_first_sdi);
+
+    // Snapping to opposite/orthogonal direction DOES trigger another SDI nudge.
+    FrameInputs snap_up{};
+    snap_up.players[1].stick_y = 127;
+    step_frame(s, snap_up, rules);
+    EXPECT_NEAR_RAW(
+        (s.fighters[1].pos.y - after_first_sdi.y).raw,
+        rules.physics.sdi_distance.raw,
+        8);
+
+    // 2. Grounded downward SDI clamps at stage.floor_y (never clips below stage floor).
+    GameState g = make_match(1, 4, rules);
+    g.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+    g.fighters[0].grounded = 1;
+    g.fighters[0].action_state = ActionState::Hitlag;
+    g.fighters[0].hitlag_frames = 4;
+    g.fighters[0].hitstun_frames = 10;
+    FrameInputs tap_down{};
+    tap_down.players[0].stick_y = -127;
+    step_frame(g, tap_down, rules);
+    EXPECT_TRUE(g.fighters[0].pos.y >= rules.stage(StageId::Arena).floor_y);
+
+    // 3. SDI inward beside right stage wall (x = 14.4, y = -1.5) cannot clip inside stage solid body.
+    GameState w = make_match(1, 4, rules);
+    const StageDef& arena = rules.stage(StageId::Arena);
+    const CharacterDef& ch = rules.character(CharacterId::Base);
+    const Fixed32 right_wall = arena.floor_x_max + ch.ecb_half_width;
+    w.fighters[0].pos = Vec2{right_wall, Fixed32::from_ratio(-15, 10)};
+    w.fighters[0].grounded = 0;
+    w.fighters[0].action_state = ActionState::Hitlag;
+    w.fighters[0].hitlag_frames = 4;
+    w.fighters[0].hitstun_frames = 10;
+    FrameInputs tap_inward{};
+    tap_inward.players[0].stick_x = -127;
+    step_frame(w, tap_inward, rules);
+    EXPECT_TRUE(w.fighters[0].pos.x >= right_wall);
+}
+
+EDGECASE_TEST(test_trajectory_di_angle_floor_guard_and_symmetry) {
+    const SimRules rules = SimRules::defaults();
+
+    auto exit_hitlag_with_di = [&](Vec2 initial_kb, uint8_t grounded, int8_t sx, int8_t sy, const SimRules& r) -> Vec2 {
+        GameState s = make_match(1, 4, r);
+        s.fighters[0].pos = Vec2{Fixed32::zero(), grounded ? Fixed32::zero() : Fixed32::from_int(5)};
+        s.fighters[0].grounded = grounded;
+        s.fighters[0].action_state = ActionState::Hitlag;
+        s.fighters[0].hitlag_frames = 1;
+        s.fighters[0].hitstun_frames = 25;
+        s.fighters[0].knockback_vel = initial_kb;
+        FrameInputs in{};
+        in.players[0].stick_x = sx;
+        in.players[0].stick_y = sy;
+        step_frame(s, in, r);
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::Hitstun);
+        return s.fighters[0].knockback_vel;
+    };
+
+    const Fixed32 speed = Fixed32::from_int(1);
+    const Vec2 kb_right{speed, Fixed32::zero()};
+    const Vec2 kb_left{-speed, Fixed32::zero()};
+
+    // Holding Up (+Y, perpendicular to +X launch) rotates upward by +18° preserving magnitude.
+    const Vec2 di_up = exit_hitlag_with_di(kb_right, 0u, 0, 127, rules);
+    EXPECT_TRUE(di_up.y > Fixed32::from_ratio(25, 100));
+    EXPECT_NEAR_RAW(di_up.length().raw, speed.raw, 32);
+
+    // Pure Smash 64 mode (di_max_angle = 0) produces zero rotation.
+    SimRules s64 = rules;
+    s64.physics.di_max_angle = 0u;
+    const Vec2 no_di = exit_hitlag_with_di(kb_right, 0u, 0, 127, s64);
+    EXPECT_EQ(no_di, kb_right);
+
+    // Grounded downward DI cannot drive knockback_vel.y < 0 into the floor.
+    const Vec2 grounded_down = exit_hitlag_with_di(kb_right, 1u, 0, -127, rules);
+    EXPECT_TRUE(grounded_down.y >= Fixed32::zero());
+
+    // Mirrored left/right hits with mirrored DI sticks produce exact symmetric knockback.
+    const Vec2 kb_diag_r{Fixed32::from_ratio(70, 100), Fixed32::from_ratio(70, 100)};
+    const Vec2 kb_diag_l{Fixed32::from_ratio(-70, 100), Fixed32::from_ratio(70, 100)};
+    const Vec2 sym_r = exit_hitlag_with_di(kb_diag_r, 0u, -127, 127, rules);
+    const Vec2 sym_l = exit_hitlag_with_di(kb_diag_l, 0u, 127, 127, rules);
+    EXPECT_EQ(sym_l.x, -sym_r.x);
+    EXPECT_EQ(sym_l.y, sym_r.y);
+    (void)kb_left;
+}
+
+EDGECASE_TEST(test_deferred_polish_kb_overflow_priority_shieldstun_and_anim_clips) {
+    // 1. int64_t intermediate prevents overflow for extreme 999% x 40% damage KB.
+    // Exact: (((999/10 + 999*40/20) * 1.4) + 18) * 1.0 + 20 = ((99.9 + 1998) * 1.4 + 18) + 20 = 2975.06
+    const Fixed32 big_kb = compute_smash64_knockback(
+        Fixed32::from_int(999), Fixed32::from_int(40), Fixed32::one(),
+        Fixed32::one(), Fixed32::from_int(20), Fixed32::one());
+    EXPECT_TRUE(big_kb > Fixed32::from_int(2900));
+    EXPECT_TRUE(big_kb < Fixed32::from_int(3050));
+
+    // 2. Arbitrary hitbox priority ordering (priorities {5, 2} -> priority 2 wins).
+    SimRules prio_rules = SimRules::defaults();
+    MoveDef& jab = prio_rules.moves[static_cast<std::size_t>(MoveId::Jab)];
+    jab.hitbox_count = 2;
+    jab.hitboxes[0].priority = 5;
+    jab.hitboxes[0].damage = Fixed32::from_int(3);
+    jab.hitboxes[1] = jab.hitboxes[0];
+    jab.hitboxes[1].priority = 2;
+    jab.hitboxes[1].damage = Fixed32::from_int(11);
+
+    GameState ps = make_match(2, 4, prio_rules);
+    ps.fighters[0].pos = Vec2::zero();
+    ps.fighters[0].facing = 1;
+    ps.fighters[1].pos = Vec2{Fixed32::from_ratio(85, 100), Fixed32::zero()};
+    FrameInputs atk{};
+    atk.players[0].buttons = InputButton::Attack;
+    step_frame(ps, atk, prio_rules);
+    for (int f = 0; f < 6 && ps.fighters[1].damage == Fixed32::zero(); ++f) {
+        step_frame(ps, FrameInputs{}, prio_rules);
+    }
+    EXPECT_EQ(ps.fighters[1].damage, Fixed32::from_int(11));
+
+    // 3. Sliding off a platform edge while in Shield clears shieldstun_frames to 0.
+    GameState sh = make_match(1, 4);
+    sh.fighters[0].pos = Vec2{Fixed32::from_ratio(-41, 10), Fixed32::from_int(4)};
+    sh.fighters[0].vel = Vec2{Fixed32::from_ratio(25, 100), Fixed32::zero()};
+    sh.fighters[0].grounded = 1;
+    sh.fighters[0].action_state = ActionState::Shield;
+    sh.fighters[0].shieldstun_frames = 12;
+    FrameInputs hold_sh{};
+    hold_sh.players[0].buttons = InputButton::Shield;
+    step_frame(sh, hold_sh);
+    EXPECT_EQ(sh.fighters[0].action_state, ActionState::Fall);
+    EXPECT_EQ(sh.fighters[0].shieldstun_frames, static_cast<uint16_t>(0));
+
+    // 4. Distinct non-Idle bone poses for LedgeClimb, LedgeDrop, Respawn, ShieldBreak.
+    FighterState f{};
+    f.character_id = CharacterId::Base;
+    f.facing = 1;
+    f.state_frame = 4;
+    f.action_state = ActionState::Idle;
+    const SkeletonWorldPose idle_p = sample_fighter_pose(f);
+    f.action_state = ActionState::Hitstun;
+    const SkeletonWorldPose hitstun_p = sample_fighter_pose(f);
+
+    auto pose_differs = [](const SkeletonWorldPose& a, const SkeletonWorldPose& b) -> bool {
+        for (std::size_t i = 0; i < kBoneCount; ++i) {
+            if (!(a.bones[i].pos == b.bones[i].pos)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    f.action_state = ActionState::LedgeClimb;
+    EXPECT_TRUE(pose_differs(sample_fighter_pose(f), idle_p));
+    f.action_state = ActionState::LedgeDrop;
+    EXPECT_TRUE(pose_differs(sample_fighter_pose(f), idle_p));
+    f.action_state = ActionState::Respawn;
+    EXPECT_TRUE(pose_differs(sample_fighter_pose(f), idle_p));
+    f.action_state = ActionState::ShieldBreak;
+    EXPECT_TRUE(pose_differs(sample_fighter_pose(f), hitstun_p));
+    EXPECT_TRUE(pose_differs(sample_fighter_pose(f), idle_p));
+}
+
+int main() {
+    return edgecase::test::run_all();
+}

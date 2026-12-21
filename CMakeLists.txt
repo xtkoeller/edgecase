@@ -61,3 +61,9 @@ add_executable(edgecase_rollback_tests
 )
 target_link_libraries(edgecase_rollback_tests PRIVATE edgecase_net edgecase_warnings)
 add_test(NAME rollback_tests COMMAND edgecase_rollback_tests)
+
+add_executable(edgecase_rules_and_di_tests
+    tests/test_rules_and_di.cpp
+)
+target_link_libraries(edgecase_rules_and_di_tests PRIVATE edgecase_sim edgecase_warnings)
+add_test(NAME rules_and_di_tests COMMAND edgecase_rules_and_di_tests)

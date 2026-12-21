@@ -59,6 +59,22 @@ struct PendingHit {
     return false;
 }
 
+[[nodiscard]] uint16_t compute_hitlag_frames(Fixed32 damage, Fixed32 hitlag_scale) noexcept {
+    int32_t hl_i = floor_int(damage / Fixed32::from_int(3)) + 3;
+    if (hl_i < 3) {
+        hl_i = 3;
+    }
+    if (hitlag_scale != Fixed32::one()) {
+        hl_i = floor_int(Fixed32::from_int(hl_i) * hitlag_scale);
+        if (hl_i < 0) {
+            hl_i = 0;
+        } else if (hl_i > 65535) {
+            hl_i = 65535;
+        }
+    }
+    return static_cast<uint16_t>(hl_i);
+}
+
 }  // namespace
 
 Fixed32 compute_smash64_knockback(
@@ -68,15 +84,18 @@ Fixed32 compute_smash64_knockback(
     Fixed32 kb_scaling,
     Fixed32 kb_base,
     Fixed32 ratio) noexcept {
-    const Fixed32 term =
-        (post_hit_percent / Fixed32::from_int(10)) +
-        ((post_hit_percent * damage) / Fixed32::from_int(20));
+    const int64_t pd_scaled =
+        (static_cast<int64_t>(post_hit_percent.raw) * static_cast<int64_t>(damage.raw)) >> kFracBits;
+    const Fixed32 pd_div_20 = Fixed32::from_raw(detail::clamp_to_i32(pd_scaled / 20));
+    const Fixed32 term = (post_hit_percent / Fixed32::from_int(10)) + pd_div_20;
     const Fixed32 inner =
         (term * weight_factor * Fixed32::from_ratio(14, 10)) + Fixed32::from_int(18);
     return ((inner * kb_scaling) + kb_base) * ratio;
 }
 
-void step_combat(GameState& state) noexcept {
+void step_combat(GameState& state, const SimRules& rules) noexcept {
+    const PhysicsTuning& phys = rules.physics;
+
     // 1. Evaluate start-of-combat 3D bone poses symmetrically before mutating any state.
     std::array<SkeletonWorldPose, kMaxPlayers> poses{};
     std::array<bool, kMaxPlayers> vulnerable{};
@@ -85,7 +104,7 @@ void step_combat(GameState& state) noexcept {
         if (f.active == 0u) {
             continue;
         }
-        poses[i] = sample_fighter_pose(f);
+        poses[i] = sample_fighter_pose(f, rules);
         vulnerable[i] =
             f.invuln_frames == 0u &&
             f.action_state != ActionState::Respawn &&
@@ -105,7 +124,7 @@ void step_combat(GameState& state) noexcept {
         if (move_id != MoveId::ForwardThrow && move_id != MoveId::BackThrow) {
             continue;
         }
-        const MoveDef& m = get_move_def(move_id);
+        const MoveDef& m = rules.move(move_id);
         if (m.hitbox_count == 0u || atk.state_frame != m.hitboxes[0].start_frame) {
             continue;
         }
@@ -143,13 +162,26 @@ void step_combat(GameState& state) noexcept {
             move_id == MoveId::ForwardThrow || move_id == MoveId::BackThrow) {
             continue;
         }
-        const MoveDef& m = get_move_def(move_id);
+        const MoveDef& m = rules.move(move_id);
 
-        // Evaluate hitboxes in ascending priority order (lower priority wins ties).
-        for (uint8_t prio = 0u; prio < kMaxHitboxesPerMove; ++prio) {
+        // Evaluate hitboxes in ascending priority order (lower priority value wins ties).
+        int32_t prev_prio = -1;
+        while (true) {
+            int32_t next_prio = 256;
+            for (uint8_t h = 0u; h < m.hitbox_count && h < kMaxHitboxesPerMove; ++h) {
+                const int32_t pv = static_cast<int32_t>(m.hitboxes[h].priority);
+                if (pv > prev_prio && pv < next_prio) {
+                    next_prio = pv;
+                }
+            }
+            if (next_prio > 255) {
+                break;
+            }
+            prev_prio = next_prio;
+
             for (uint8_t h = 0u; h < m.hitbox_count && h < kMaxHitboxesPerMove; ++h) {
                 const HitboxDef& hb = m.hitboxes[h];
-                if (hb.priority != prio) {
+                if (static_cast<int32_t>(hb.priority) != next_prio) {
                     continue;
                 }
                 if (atk.state_frame < hb.start_frame || atk.state_frame > hb.end_frame) {
@@ -173,7 +205,7 @@ void step_combat(GameState& state) noexcept {
                             continue;
                         }
                     }
-                    const CharacterDef& def_char = get_character_def(def_f.character_id);
+                    const CharacterDef& def_char = rules.character(def_f.character_id);
                     if (hitbox_overlaps_defender(hb_pos.x, hb_pos.y, hb.radius, def_char, poses[d])) {
                         atk.hit_targets_mask = static_cast<uint8_t>(atk.hit_targets_mask | bit);
                         pending[d] = PendingHit{
@@ -190,7 +222,7 @@ void step_combat(GameState& state) noexcept {
         if (proj.active == 0u) {
             continue;
         }
-        const MoveDef& pm = get_move_def(static_cast<MoveId>(proj.move_id));
+        const MoveDef& pm = rules.move(static_cast<MoveId>(proj.move_id));
         if (pm.hitbox_count == 0u) {
             continue;
         }
@@ -199,7 +231,7 @@ void step_combat(GameState& state) noexcept {
             if (static_cast<int8_t>(d) == proj.owner || !vulnerable[d] || pending[d].valid) {
                 continue;
             }
-            const CharacterDef& def_char = get_character_def(state.fighters[d].character_id);
+            const CharacterDef& def_char = rules.character(state.fighters[d].character_id);
             if (hitbox_overlaps_defender(proj.pos.x, proj.pos.y, hb.radius, def_char, poses[d])) {
                 pending[d] = PendingHit{
                     true, proj.owner, proj.facing, static_cast<int8_t>(p), hb};
@@ -227,7 +259,7 @@ void step_combat(GameState& state) noexcept {
 
         // Clear any ledge or grab links on struck defender before transitioning.
         release_ledge(state, d);
-        release_grab_pair(state, d);
+        release_grab_pair(state, d, rules);
 
         // Case A: Grab connect (beats Shield).
         if (hb.is_grab != 0u) {
@@ -260,11 +292,7 @@ void step_combat(GameState& state) noexcept {
 
         // Case B: Shield block.
         if (def_f.action_state == ActionState::Shield && hb.unblockable == 0u) {
-            int32_t hl_i = floor_int(hb.damage / Fixed32::from_int(3)) + 3;
-            if (hl_i < 3) {
-                hl_i = 3;
-            }
-            const uint16_t hl = static_cast<uint16_t>(hl_i);
+            const uint16_t hl = compute_hitlag_frames(hb.damage, phys.hitlag_scale);
             if (hit.projectile_slot < 0 &&
                 hit.attacker >= 0 && static_cast<std::size_t>(hit.attacker) < kMaxPlayers) {
                 FighterState& atk_f = state.fighters[static_cast<std::size_t>(hit.attacker)];
@@ -305,28 +333,24 @@ void step_combat(GameState& state) noexcept {
             def_f.action_state == ActionState::Crouch &&
             def_f.grounded != 0u &&
             hb.unblockable == 0u;
-        const Fixed32 ratio = crouch_cancel ? kCrouchCancelRatio : Fixed32::one();
+        const Fixed32 ratio = crouch_cancel ? phys.crouch_cancel_ratio : Fixed32::one();
 
         def_f.damage = clamp(def_f.damage + hb.damage, Fixed32::zero(), Fixed32::from_int(999));
-        const CharacterDef& def_char = get_character_def(def_f.character_id);
+        const CharacterDef& def_char = rules.character(def_f.character_id);
         const Fixed32 kb = compute_smash64_knockback(
             def_f.damage, hb.damage, def_char.weight_factor,
             hb.kb_scaling, hb.kb_base, ratio);
 
-        int32_t stun_i = floor_int(kb * kHitstunMultiplier);
+        int32_t stun_i = floor_int(kb * phys.hitstun_multiplier);
         if (stun_i < 1) {
             stun_i = 1;
         } else if (stun_i > 65535) {
             stun_i = 65535;
         }
 
-        int32_t hl_i = floor_int(hb.damage / Fixed32::from_int(3)) + 3;
-        if (hl_i < 3) {
-            hl_i = 3;
-        }
-        const uint16_t hl = static_cast<uint16_t>(hl_i);
+        const uint16_t hl = compute_hitlag_frames(hb.damage, phys.hitlag_scale);
 
-        const Fixed32 launch_speed = kb * kKbToVelScale;
+        const Fixed32 launch_speed = kb * phys.kb_to_vel_scale;
         // Compute from canonical launch_angle and mirror X symmetrically so facing -1
         // has bit-exact negated X velocity without arithmetic-shift 1-LSB bias.
         Fixed32 kbx = cos_bam(hb.launch_angle) * launch_speed;
@@ -337,9 +361,9 @@ void step_combat(GameState& state) noexcept {
 
         if (def_f.grounded != 0u && kby < Fixed32::zero()) {
             // Grounded meteor bounce (e.g. DownAir): reflect downward KB upward and lift airborne.
-            kby = -(kby * kHitstunBounceRestitution);
+            kby = -(kby * phys.hitstun_bounce_restitution);
             def_f.grounded = 0u;
-        } else if (def_f.grounded != 0u && kb < kTumbleKbThreshold &&
+        } else if (def_f.grounded != 0u && kb < phys.tumble_kb_threshold &&
                    sin_bam(hb.launch_angle) < Fixed32::from_ratio(25, 100)) {
             // Low-KB shallow/crouch-canceled grounded poke slides horizontally along floor.
             kby = Fixed32::zero();
@@ -356,7 +380,8 @@ void step_combat(GameState& state) noexcept {
         }
         def_f.fast_falling = 0u;
         def_f.helpless = 0u;
-        def_f.action_state = ActionState::Hitlag;
+        def_f.action_state =
+            (def_f.hitlag_frames > 0u) ? ActionState::Hitlag : ActionState::Hitstun;
         def_f.active_move_id = static_cast<uint16_t>(MoveId::None);
         def_f.state_frame = 0u;
 
@@ -369,6 +394,10 @@ void step_combat(GameState& state) noexcept {
             }
         }
     }
+}
+
+void step_combat(GameState& state) noexcept {
+    step_combat(state, default_rules());
 }
 
 }  // namespace edgecase::sim

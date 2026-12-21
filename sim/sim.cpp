@@ -12,7 +12,8 @@ GameState init_game_state(
     uint32_t seed,
     uint8_t player_count,
     const std::array<CharacterId, kMaxPlayers>& roster,
-    uint8_t starting_stocks) noexcept {
+    uint8_t starting_stocks,
+    const SimRules& rules) noexcept {
     GameState state{};
     state.frame = 0u;
     state.rng = Xorshift32::from_seed(seed);
@@ -33,7 +34,7 @@ GameState init_game_state(
         FighterState& f = state.fighters[i];
         const std::size_t raw_cid = static_cast<std::size_t>(roster[i]);
         const CharacterId cid = raw_cid < kCharacterCount ? roster[i] : CharacterId::Base;
-        const CharacterDef& def = get_character_def(cid);
+        const CharacterDef& def = rules.character(cid);
 
         const int32_t slot_offset =
             (2 * static_cast<int32_t>(i)) - (static_cast<int32_t>(clamped_count) - 1);
@@ -72,13 +73,13 @@ GameState init_game_state(
     return state;
 }
 
-void step_frame(GameState& state, const FrameInputs& inputs) noexcept {
+void step_frame(GameState& state, const FrameInputs& inputs, const SimRules& rules) noexcept {
     ++state.frame;
     ++state.stage.stage_timer;
 
-    step_physics_pre_combat(state, inputs);
-    step_combat(state);
-    step_blast_zones(state);
+    step_physics_pre_combat(state, inputs, rules);
+    step_combat(state, rules);
+    step_blast_zones(state, rules);
 
     for (std::size_t i = 0; i < kMaxPlayers; ++i) {
         FighterState& f = state.fighters[i];
@@ -87,6 +88,10 @@ void step_frame(GameState& state, const FrameInputs& inputs) noexcept {
         }
         f.prev_input = inputs.players[i];
     }
+}
+
+void step_frame(GameState& state, const FrameInputs& inputs) noexcept {
+    step_frame(state, inputs, default_rules());
 }
 
 uint64_t checksum(const GameState& state) noexcept {
