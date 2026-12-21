@@ -1,0 +1,61 @@
+#pragma once
+
+#include "sim/stage.hpp"
+#include "sim/state.hpp"
+
+#include <array>
+
+namespace edgecase::app {
+
+struct Vec3f {
+    float x{0.0f};
+    float y{0.0f};
+    float z{0.0f};
+};
+
+// Column-major 4x4 matrix matching OpenGL conventions (m[col * 4 + row]).
+struct Mat4 {
+    std::array<float, 16> m{
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f,
+    };
+
+    [[nodiscard]] static Mat4 identity() noexcept { return Mat4{}; }
+    [[nodiscard]] static Mat4 mul(const Mat4& a, const Mat4& b) noexcept;
+    [[nodiscard]] static Mat4 perspective(float fov_y_rad, float aspect, float near_z, float far_z) noexcept;
+    [[nodiscard]] static Mat4 look_at(Vec3f eye, Vec3f target, Vec3f up) noexcept;
+};
+
+struct CameraConfig {
+    bool manual_lock{false};
+    float manual_x{0.0f};
+    float manual_y{3.5f};
+    float manual_z{24.0f};
+    float pitch_offset_y{-0.8f};
+};
+
+class SmashCamera {
+public:
+    void set_config(const CameraConfig& cfg) noexcept { cfg_ = cfg; }
+    [[nodiscard]] const CameraConfig& config() const noexcept { return cfg_; }
+    [[nodiscard]] CameraConfig& config() noexcept { return cfg_; }
+
+    void update(const sim::GameState& state, const sim::StageDef& stage, float dt_sec) noexcept;
+
+    [[nodiscard]] Mat4 view_matrix() const noexcept;
+    [[nodiscard]] Mat4 proj_matrix(int viewport_w, int viewport_h) const noexcept;
+    [[nodiscard]] Mat4 view_proj(int viewport_w, int viewport_h) const noexcept;
+
+    [[nodiscard]] Vec3f eye() const noexcept { return eye_; }
+    [[nodiscard]] Vec3f target() const noexcept { return target_; }
+
+private:
+    CameraConfig cfg_{};
+    Vec3f eye_{0.0f, 4.5f, 24.0f};
+    Vec3f target_{0.0f, 3.0f, 0.0f};
+    bool initialized_{false};
+};
+
+}  // namespace edgecase::app

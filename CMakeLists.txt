@@ -75,3 +75,55 @@ add_executable(edgecase_lab_tests
 )
 target_link_libraries(edgecase_lab_tests PRIVATE edgecase_net edgecase_warnings)
 add_test(NAME lab_tests COMMAND edgecase_lab_tests)
+
+option(EDGECASE_BUILD_APP "Build SDL3 + OpenGL + Dear ImGui desktop app" ON)
+
+if(EDGECASE_BUILD_APP)
+    include(FetchContent)
+    find_package(OpenGL REQUIRED)
+
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(SDL_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
+
+    FetchContent_Declare(
+        SDL3
+        GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+        GIT_TAG release-3.2.30
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_Declare(
+        imgui
+        GIT_REPOSITORY https://github.com/ocornut/imgui.git
+        GIT_TAG v1.91.9b
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(SDL3 imgui)
+
+    add_library(edgecase_imgui STATIC
+        ${imgui_SOURCE_DIR}/imgui.cpp
+        ${imgui_SOURCE_DIR}/imgui_draw.cpp
+        ${imgui_SOURCE_DIR}/imgui_tables.cpp
+        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
+    )
+    target_include_directories(edgecase_imgui SYSTEM PUBLIC
+        ${imgui_SOURCE_DIR}
+        ${imgui_SOURCE_DIR}/backends
+    )
+    target_link_libraries(edgecase_imgui PUBLIC SDL3::SDL3-static OpenGL::GL)
+
+    add_executable(edgecase_app_helpers_tests
+        tests/test_app_helpers.cpp
+        app/camera.cpp
+        app/audio.cpp
+    )
+    target_link_libraries(edgecase_app_helpers_tests
+        PRIVATE edgecase_sim SDL3::SDL3-static edgecase_warnings
+    )
+    add_test(NAME app_helpers_tests COMMAND edgecase_app_helpers_tests)
+endif()
