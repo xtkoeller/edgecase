@@ -114,7 +114,7 @@ constexpr void sanitize_stage_def(StageDef& s) noexcept {
     if (s.platform_count > static_cast<uint8_t>(kMaxPlatforms)) {
         s.platform_count = static_cast<uint8_t>(kMaxPlatforms);
     }
-    for (std::size_t p = 0; p < kMaxPlatforms; ++p) {
+    for (std::size_t p = 0; p < static_cast<std::size_t>(s.platform_count); ++p) {
         PlatformDef& pl = s.platforms[p];
         pl.x_min = clamp(pl.x_min, F::from_int(-60), F::from_int(59));
         pl.x_max = clamp(pl.x_max, F::from_int(-59), F::from_int(60));
@@ -122,6 +122,9 @@ constexpr void sanitize_stage_def(StageDef& s) noexcept {
             pl.x_max = pl.x_min + F::one();
         }
         pl.y = clamp(pl.y, s.floor_y + F::from_ratio(5, 10), s.floor_y + F::from_int(25));
+    }
+    for (std::size_t p = static_cast<std::size_t>(s.platform_count); p < kMaxPlatforms; ++p) {
+        s.platforms[p] = PlatformDef{};
     }
 
     for (std::size_t l = 0; l < kMaxLedges; ++l) {
@@ -211,6 +214,9 @@ constexpr void sanitize_character_def(CharacterDef& c) noexcept {
         if (idx == 0u) {
             m.total_frames = 0u;
             m.hitbox_count = 0u;
+            for (std::size_t h = 0; h < kMaxHitboxesPerMove; ++h) {
+                m.hitboxes[h] = HitboxDef{};
+            }
             continue;
         }
         if (m.total_frames < 1u) {
@@ -272,6 +278,9 @@ constexpr void sanitize_character_def(CharacterDef& c) noexcept {
             hb.kb_scaling = clamp(hb.kb_scaling, F::zero(), F::from_int(5));
             hb.is_grab = (hb.is_grab != 0u) ? 1u : 0u;
             hb.unblockable = (hb.unblockable != 0u) ? 1u : 0u;
+        }
+        for (std::size_t h = static_cast<std::size_t>(m.hitbox_count); h < kMaxHitboxesPerMove; ++h) {
+            m.hitboxes[h] = HitboxDef{};
         }
     }
 }

@@ -1539,6 +1539,119 @@ EDGECASE_TEST(test_modernized_smash_mechanics_air_dodge_spot_dodge_oos_throws_lc
     }
 }
 
+EDGECASE_TEST(test_review_fixes_tech_stand_lag_wavedash_invuln_and_tech_lockout) {
+    // Review Fix (Important #1): Neutral Tech-Stand lasts 10 frames (not 4 frames),
+    // preventing 10 actionable invulnerable frames.
+    {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(12, 10)};
+        s.fighters[0].grounded = 0u;
+        s.fighters[0].action_state = ActionState::Hitstun;
+        s.fighters[0].hitstun_frames = 30u;
+        s.fighters[0].knockback_vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-50, 100)};
+
+        bool entered_landing = false;
+        int landing_frames = 0;
+        for (int f = 0; f < 25; ++f) {
+            FrameInputs in{};
+            if (f == 1) {
+                in.players[0].buttons = InputButton::Shield;
+            }
+            step_frame(s, in);
+            if (s.fighters[0].action_state == ActionState::Landing) {
+                entered_landing = true;
+                ++landing_frames;
+            } else if (entered_landing) {
+                break;
+            }
+        }
+        EXPECT_TRUE(entered_landing);
+        EXPECT_EQ(landing_frames, 10);
+    }
+
+    // Review Fix (Important #2): Wavedashing clears remaining AirDodge invulnerability on landing.
+    {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(14, 10)};
+        s.fighters[0].grounded = 0u;
+        s.fighters[0].action_state = ActionState::Fall;
+
+        FrameInputs ad{};
+        ad.players[0].stick_x = 110;
+        ad.players[0].stick_y = -65;
+        ad.players[0].buttons = InputButton::Shield;
+        step_frame(s, ad);
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::AirDodge);
+
+        bool saw_airdodge_invuln = false;
+        bool saw_wavedash_land = false;
+        for (int f = 0; f < 16; ++f) {
+            step_frame(s, FrameInputs{});
+            if (s.fighters[0].action_state == ActionState::AirDodge && s.fighters[0].invuln_frames > 0u) {
+                saw_airdodge_invuln = true;
+            }
+            if (s.fighters[0].action_state == ActionState::Landing) {
+                saw_wavedash_land = true;
+                EXPECT_EQ(s.fighters[0].invuln_frames, static_cast<uint16_t>(0));
+                break;
+            }
+        }
+        EXPECT_TRUE(saw_airdodge_invuln);
+        EXPECT_TRUE(saw_wavedash_land);
+    }
+
+    // Review Fix (Important #5): 30-frame Ground Tech lockout blocks Shield-mashing in Hitstun,
+    // and re-enables cleanly after lockout expires.
+    {
+        // Case A: Shield tap at f=0, expires after 10f, mashed at f=12/14/16 during 30f lockout,
+        // hits floor at f=18 -> MUST bounce (no tech)!
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(14)};
+        s.fighters[0].grounded = 0u;
+        s.fighters[0].action_state = ActionState::Hitstun;
+        s.fighters[0].hitstun_frames = 60u;
+        s.fighters[0].knockback_vel = Vec2{Fixed32::zero(), Fixed32::zero()};
+
+        for (int f = 0; f < 17; ++f) {
+            FrameInputs in{};
+            if (f == 0 || f == 12 || f == 14 || f == 16) {
+                in.players[0].buttons = InputButton::Shield;
+            }
+            step_frame(s, in);
+        }
+        // Now slam into floor while still inside the 30f lockout window!
+        s.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(30, 100)};
+        s.fighters[0].vel = Vec2::zero();
+        s.fighters[0].knockback_vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-50, 100)};
+        step_frame(s, FrameInputs{});
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::Hitstun);
+        EXPECT_TRUE(s.fighters[0].knockback_vel.y > Fixed32::zero());
+
+        // Case B: Shield tap at f=0, wait 41 frames (10f window + 30f lockout expired),
+        // tap fresh Shield right before floor impact -> techs cleanly into Landing!
+        GameState s2 = make_test_match(1);
+        s2.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(25)};
+        s2.fighters[0].grounded = 0u;
+        s2.fighters[0].action_state = ActionState::Hitstun;
+        s2.fighters[0].hitstun_frames = 80u;
+        for (int f = 0; f < 41; ++f) {
+            FrameInputs in{};
+            if (f == 0) {
+                in.players[0].buttons = InputButton::Shield;
+            }
+            step_frame(s2, in);
+            s2.fighters[0].pos.y = Fixed32::from_int(20);
+            s2.fighters[0].vel = Vec2::zero();
+        }
+        s2.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(30, 100)};
+        s2.fighters[0].knockback_vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-50, 100)};
+        FrameInputs fresh_tech{};
+        fresh_tech.players[0].buttons = InputButton::Shield;
+        step_frame(s2, fresh_tech);
+        EXPECT_EQ(s2.fighters[0].action_state, ActionState::Landing);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

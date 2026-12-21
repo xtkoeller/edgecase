@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 
 using namespace edgecase::app;
 using namespace edgecase::sim;
@@ -717,6 +718,72 @@ EDGECASE_TEST(test_content_io_stage_and_character_json_roundtrip_sanitization_an
         EXPECT_EQ(loaded_rules.character(CharacterId::Custom3).max_jumps, static_cast<uint8_t>(6));
 
         std::filesystem::remove_all(tmp_root, ec);
+    }
+}
+
+EDGECASE_TEST(test_review_fixes_content_io_empty_cross_type_and_canonical_roundtrip) {
+    // Review Fix (Important #4): Empty {} and cross-type JSON objects MUST be rejected
+    // rather than silently accepted as Arena/Base clones.
+    const SimRules def_rules = SimRules::defaults();
+    {
+        std::string name;
+        StageDef st{};
+        CharacterDef ch{};
+        int slot = 0;
+
+        EXPECT_TRUE(!deserialize_stage_json("{}", name, st, slot));
+        EXPECT_TRUE(!deserialize_character_json("{}", name, ch, slot));
+
+        const std::string char_json = serialize_character_json("Titan", def_rules.character(CharacterId::Titan), 5);
+        const std::string stage_json = serialize_stage_json("Arena", def_rules.stage(StageId::Arena), 4);
+        EXPECT_TRUE(!deserialize_stage_json(char_json, name, st, slot));
+        EXPECT_TRUE(!deserialize_character_json(stage_json, name, ch, slot));
+
+        // Misplaced files in data/characters/ must NOT consume custom slots during autoload
+        const std::string tmp_root = "edgecase_test_data_crosstype";
+        std::error_code ec;
+        std::filesystem::remove_all(tmp_root, ec);
+        std::filesystem::create_directories(tmp_root + "/characters", ec);
+        {
+            std::ofstream f1(tmp_root + "/characters/empty.json", std::ios::binary | std::ios::trunc);
+            EXPECT_TRUE(f1.is_open());
+            f1 << "{}\n";
+            std::ofstream f2(tmp_root + "/characters/wrong_stage.json", std::ios::binary | std::ios::trunc);
+            EXPECT_TRUE(f2.is_open());
+            f2 << stage_json;
+        }
+        SimRules r = SimRules::defaults();
+        ContentMetadata meta = ContentMetadata::defaults();
+        autoload_custom_content(tmp_root, r, meta);
+        EXPECT_EQ(meta.character_names[5], std::string("Custom 1"));
+        EXPECT_EQ(meta.character_names[6], std::string("Custom 2"));
+        EXPECT_EQ(meta.character_names[7], std::string("Custom 3"));
+        std::filesystem::remove_all(tmp_root, ec);
+    }
+
+    // Review Fix (Important #3): Canonical checksum_rules parity across serialize/deserialize
+    // when platforms/hitboxes are removed (unused trailing slots zeroed).
+    {
+        SimRules r_edit = SimRules::defaults();
+        StageDef& st = r_edit.stages[static_cast<std::size_t>(StageId::Custom1)];
+        st.platform_count = 1u;
+        st.platforms[1] = PlatformDef{Fixed32::from_int(3), Fixed32::from_int(9), Fixed32::from_int(7)};
+        sanitize_stage_def(st);
+
+        const std::string st_json = serialize_stage_json("OnePlat", st, 4);
+        SimRules r_loaded = SimRules::defaults();
+        std::string lname;
+        int lslot = -1;
+        EXPECT_TRUE(deserialize_stage_json(st_json, lname, r_loaded.stages[static_cast<std::size_t>(StageId::Custom1)], lslot));
+        EXPECT_EQ(checksum_rules(r_edit), checksum_rules(r_loaded));
+
+        CharacterDef& ch = r_edit.characters[static_cast<std::size_t>(CharacterId::Custom1)];
+        ch.moves[static_cast<std::size_t>(MoveId::Jab)].hitbox_count = 0u;
+        sanitize_character_def(ch);
+
+        const std::string ch_json = serialize_character_json("NoJab", ch, 5);
+        EXPECT_TRUE(deserialize_character_json(ch_json, lname, r_loaded.characters[static_cast<std::size_t>(CharacterId::Custom1)], lslot));
+        EXPECT_EQ(checksum_rules(r_edit), checksum_rules(r_loaded));
     }
 }
 

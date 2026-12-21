@@ -23,8 +23,9 @@ constexpr std::size_t kFirstCustomStageSlot = static_cast<std::size_t>(sim::Stag
 constexpr std::size_t kFirstCustomCharacterSlot = static_cast<std::size_t>(sim::CharacterId::Custom1);
 
 [[nodiscard]] double fixed_to_json(sim::Fixed32 f) noexcept {
+    // 6 decimal places (< 0.033 Q16.16 raw units) guarantees bit-exact Fixed32 round-trip.
     const double d = static_cast<double>(f.raw) / static_cast<double>(sim::kOneRaw);
-    return std::round(d * 10000.0) / 10000.0;
+    return std::round(d * 1000000.0) / 1000000.0;
 }
 
 [[nodiscard]] sim::Fixed32 json_to_fixed(double v, sim::Fixed32 fallback) noexcept {
@@ -37,8 +38,9 @@ constexpr std::size_t kFirstCustomCharacterSlot = static_cast<std::size_t>(sim::
 }
 
 [[nodiscard]] double bam_to_degrees(sim::Angle16 angle) noexcept {
+    // 4 decimal places (< 0.01 BAM) guarantees bit-exact Angle16 round-trip.
     const double deg = static_cast<double>(angle) * 360.0 / 65536.0;
-    return std::round(deg * 100.0) / 100.0;
+    return std::round(deg * 10000.0) / 10000.0;
 }
 
 [[nodiscard]] sim::Angle16 degrees_to_bam_double(double deg, sim::Angle16 fallback) noexcept {
@@ -386,6 +388,7 @@ std::string serialize_stage_json(
     int preferred_slot) {
     nlohmann::json root;
     root["version"] = 1;
+    root["kind"] = "stage";
     root["name"] = sanitize_display_name(name, "Custom Stage");
     if (preferred_slot >= 0) {
         root["preferred_slot"] = preferred_slot;
@@ -450,6 +453,15 @@ bool deserialize_stage_json(
     try {
         const nlohmann::json root = nlohmann::json::parse(json_text, nullptr, false);
         if (root.is_discarded() || !root.is_object()) {
+            return false;
+        }
+        if (const auto kit = root.find("kind"); kit != root.end()) {
+            if (!kit->is_string() || kit->get<std::string>() != "stage") {
+                return false;
+            }
+        }
+        const auto floor_req = root.find("floor");
+        if (floor_req == root.end() || !floor_req->is_object()) {
             return false;
         }
 
@@ -538,6 +550,7 @@ std::string serialize_character_json(
     int preferred_slot) {
     nlohmann::json root;
     root["version"] = 1;
+    root["kind"] = "character";
     root["name"] = sanitize_display_name(name, "Custom Fighter");
     if (preferred_slot >= 0) {
         root["preferred_slot"] = preferred_slot;
@@ -642,6 +655,19 @@ bool deserialize_character_json(
     try {
         const nlohmann::json root = nlohmann::json::parse(json_text, nullptr, false);
         if (root.is_discarded() || !root.is_object()) {
+            return false;
+        }
+        if (const auto kit = root.find("kind"); kit != root.end()) {
+            if (!kit->is_string() || kit->get<std::string>() != "character") {
+                return false;
+            }
+        }
+        const auto attr_req = root.find("attributes");
+        const auto moves_req = root.find("moves");
+        const bool has_char_domain =
+            (attr_req != root.end() && attr_req->is_object()) ||
+            (moves_req != root.end() && moves_req->is_object());
+        if (!has_char_domain) {
             return false;
         }
 

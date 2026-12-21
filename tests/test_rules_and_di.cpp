@@ -676,6 +676,40 @@ EDGECASE_TEST(test_saucy_combat_and_jump_animations_articulation) {
     EXPECT_TRUE(pose_differs(bal_fsmash, heavy_fsmash));
 }
 
+EDGECASE_TEST(test_review_fix_canonical_checksum_rules_inactive_slots) {
+    // Review Fix (Important #3): Unused trailing platforms[p >= platform_count] and
+    // hitboxes[h >= hitbox_count] MUST canonicalize identically so checksum_rules() matches.
+    SimRules a = SimRules::defaults();
+    SimRules b = SimRules::defaults();
+
+    StageDef& sa = a.stages[static_cast<std::size_t>(StageId::Custom1)];
+    StageDef& sb = b.stages[static_cast<std::size_t>(StageId::Custom1)];
+    sa.platform_count = 1u;
+    sb.platform_count = 1u;
+    sa.platforms[1] = PlatformDef{Fixed32::from_int(-9), Fixed32::from_int(-2), Fixed32::from_int(7)};
+    sa.platforms[2] = PlatformDef{Fixed32::from_int(2), Fixed32::from_int(8), Fixed32::from_int(11)};
+    sb.platforms[1] = PlatformDef{};
+    sb.platforms[2] = PlatformDef{};
+    sb.platforms[3] = PlatformDef{};
+    sanitize_stage_def(sa);
+    sanitize_stage_def(sb);
+    EXPECT_EQ(checksum_rules(a), checksum_rules(b));
+
+    CharacterDef& ca = a.characters[static_cast<std::size_t>(CharacterId::Custom1)];
+    CharacterDef& cb = b.characters[static_cast<std::size_t>(CharacterId::Custom1)];
+    auto& ma = ca.moves[static_cast<std::size_t>(MoveId::Jab)];
+    auto& mb = cb.moves[static_cast<std::size_t>(MoveId::Jab)];
+    ma.hitbox_count = 0u;
+    mb.hitbox_count = 0u;
+    ma.hitboxes[0].damage = Fixed32::from_int(77);
+    ma.hitboxes[1].radius = Fixed32::from_int(2);
+    mb.hitboxes[0] = HitboxDef{};
+    mb.hitboxes[1] = HitboxDef{};
+    sanitize_character_def(ca);
+    sanitize_character_def(cb);
+    EXPECT_EQ(checksum_rules(a), checksum_rules(b));
+}
+
 int main() {
     return edgecase::test::run_all();
 }

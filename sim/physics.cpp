@@ -23,8 +23,12 @@ inline constexpr uint16_t kRespawnMinWaitFrames = 10u;
 inline constexpr uint16_t kRespawnInvulnFrames = 120u;
 
 inline constexpr uint8_t kLCancelledFlag = 0x80u;
-inline constexpr uint8_t kWavedashLandingFlag = 0x40u;
+inline constexpr uint8_t kWavedashLandingFlag = 0x40u;  // Shared 10f lag (Wavedash & Neutral Tech-Stand)
 inline constexpr uint8_t kTechTimerMask = 0x3Fu;
+inline constexpr uint8_t kTechLockoutFrames = 30u;
+inline constexpr uint8_t kTechWindowFrames = 10u;
+inline constexpr uint8_t kTechArmValue = static_cast<uint8_t>(kTechLockoutFrames + kTechWindowFrames);
+inline constexpr uint8_t kLCancelArmValue = 10u;
 
 void set_state(FighterState& f, ActionState next) noexcept {
     f.action_state = next;
@@ -415,7 +419,8 @@ void on_land_surface(
     f.jumps_remaining = def.max_jumps;
 
     if (f.action_state == ActionState::AirDodge) {
-        // Wavedash: keep horizontal momentum and enter 10f landing lag!
+        // Wavedash: keep horizontal momentum, clear remaining AirDodge invuln, and enter 10f landing lag.
+        f.invuln_frames = 0u;
         f.tech_window = kWavedashLandingFlag;
         set_state(f, ActionState::Landing);
         return;
@@ -425,7 +430,9 @@ void on_land_surface(
         const MoveDef& m = rules.move(f.character_id, static_cast<MoveId>(f.active_move_id));
         if (m.is_aerial != 0u) {
             const uint8_t tap_timer = static_cast<uint8_t>(f.tech_window & kTechTimerMask);
-            const bool l_cancelled = (rules.physics.l_cancel_enabled != 0u && tap_timer >= 4u);
+            const bool l_cancelled =
+                (rules.physics.l_cancel_enabled != 0u &&
+                 tap_timer >= 4u && tap_timer <= kLCancelArmValue);
             f.hit_targets_mask = 0u;
             f.tech_window = l_cancelled ? kLCancelledFlag : 0u;
             set_state(f, ActionState::Landing);
@@ -446,7 +453,7 @@ void on_land_surface(
     Fixed32 sx) noexcept {
     if (f.action_state != ActionState::Hitstun ||
         phys.teching_enabled == 0u ||
-        (f.tech_window & kTechTimerMask) == 0u) {
+        static_cast<uint8_t>(f.tech_window & kTechTimerMask) <= kTechLockoutFrames) {
         return false;
     }
     f.pos.y = surface_y;
@@ -458,11 +465,13 @@ void on_land_surface(
     f.helpless = 0u;
     f.jumps_remaining = def.max_jumps;
     f.invuln_frames = 14u;
-    f.tech_window = 0u;
+    f.active_move_id = static_cast<uint16_t>(MoveId::None);
     if (abs(sx) >= Fixed32::from_ratio(50, 100)) {
+        f.tech_window = 0u;
         f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
         set_state(f, ActionState::Roll);
     } else {
+        f.tech_window = kWavedashLandingFlag;
         set_state(f, ActionState::Landing);
     }
     return true;
@@ -730,12 +739,18 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
         const bool grab_pressed = in.pressed(f.prev_input, InputButton::Grab);
         const bool tap_jump = wants_tap_jump(f, in, sy, phys);
 
-        // Fresh Shield tap during airborne aerial or Hitstun arms 10-frame Tech / 7-frame L-Cancel window
-        if (shield_pressed &&
-            (f.action_state == ActionState::Hitstun ||
-             (f.action_state == ActionState::Attack && f.grounded == 0u))) {
-            f.tech_window = static_cast<uint8_t>(
-                (f.tech_window & static_cast<uint8_t>(~kTechTimerMask)) | 10u);
+        // Fresh Shield tap during Hitstun arms 10f tech window + 30f anti-mash lockout (only when timer == 0).
+        // Fresh Shield tap during airborne aerial arms 7f L-Cancel window (10..4 inclusive).
+        if (shield_pressed) {
+            if (f.action_state == ActionState::Hitstun) {
+                if ((f.tech_window & kTechTimerMask) == 0u) {
+                    f.tech_window = static_cast<uint8_t>(
+                        (f.tech_window & static_cast<uint8_t>(~kTechTimerMask)) | kTechArmValue);
+                }
+            } else if (f.action_state == ActionState::Attack && f.grounded == 0u) {
+                f.tech_window = static_cast<uint8_t>(
+                    (f.tech_window & static_cast<uint8_t>(~kTechTimerMask)) | kLCancelArmValue);
+            }
         }
 
         switch (f.action_state) {
@@ -1217,6 +1232,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     --f.hitstun_frames;
                 }
                 if (f.hitstun_frames == 0u) {
+                    f.tech_window = 0u;
                     set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
                 }
                 break;
