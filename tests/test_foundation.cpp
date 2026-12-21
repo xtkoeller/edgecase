@@ -384,7 +384,7 @@ EDGECASE_TEST(test_gamestate_pod_and_poisoned_memory_checksum) {
     EXPECT_EQ(clean._pad[1], static_cast<uint8_t>(0));
     EXPECT_EQ(clean._pad[2], static_cast<uint8_t>(0));
     for (const auto& f : clean.fighters) {
-        EXPECT_EQ(f._pad, static_cast<uint8_t>(0));
+        EXPECT_EQ(f.tech_window, static_cast<uint8_t>(0));
     }
     for (const auto& proj : clean.projectiles) {
         EXPECT_EQ(proj._pad, static_cast<uint8_t>(0));

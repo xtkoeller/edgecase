@@ -13,13 +13,21 @@ GameState init_game_state(
     uint8_t player_count,
     const std::array<CharacterId, kMaxPlayers>& roster,
     uint8_t starting_stocks,
+    StageId stage_id,
     const SimRules& rules) noexcept {
     GameState state{};
     state.frame = 0u;
     state.rng = Xorshift32::from_seed(seed);
     state.stage.stage_timer = 0u;
-    state.stage.stage_id = 0u;
+    const std::size_t raw_sid = static_cast<std::size_t>(stage_id);
+    const StageId valid_sid = raw_sid < kStageCount ? stage_id : StageId::Arena;
+    state.stage.stage_id = static_cast<uint8_t>(valid_sid);
     state.stage.ledge_occupant.fill(-1);
+
+    const StageDef& stage = rules.stage(valid_sid);
+    const Fixed32 spawn_min_x = stage.floor_x_min + Fixed32::one();
+    const Fixed32 spawn_max_x = stage.floor_x_max - Fixed32::one();
+    const Fixed32 deck_mid_x = (stage.floor_x_min + stage.floor_x_max) / Fixed32::from_int(2);
 
     uint8_t clamped_count = player_count;
     if (clamped_count < 1u) {
@@ -38,7 +46,10 @@ GameState init_game_state(
 
         const int32_t slot_offset =
             (2 * static_cast<int32_t>(i)) - (static_cast<int32_t>(clamped_count) - 1);
-        f.pos = Vec2{Fixed32::from_int(slot_offset) * half_spacing, Fixed32::zero()};
+        const Fixed32 ideal_x = deck_mid_x + (Fixed32::from_int(slot_offset) * half_spacing);
+        const Fixed32 clamped_x =
+            (spawn_min_x <= spawn_max_x) ? clamp(ideal_x, spawn_min_x, spawn_max_x) : deck_mid_x;
+        f.pos = Vec2{clamped_x, stage.floor_y};
         f.vel = Vec2::zero();
         f.knockback_vel = Vec2::zero();
         f.damage = Fixed32::zero();
@@ -54,7 +65,7 @@ GameState init_game_state(
         f.grab_timer = 0u;
         f.character_id = cid;
         f.action_state = ActionState::Idle;
-        f.facing = (f.pos.x <= Fixed32::zero()) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+        f.facing = (f.pos.x <= deck_mid_x) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
         f.stocks = starting_stocks;
         f.jumps_remaining = def.max_jumps;
         f.grounded = 1u;
@@ -67,10 +78,19 @@ GameState init_game_state(
         f.smash_tap_x = 0u;
         f.smash_tap_y = 0u;
         f.helpless = 0u;
-        f._pad = 0u;
+        f.tech_window = 0u;
     }
 
     return state;
+}
+
+GameState init_game_state(
+    uint32_t seed,
+    uint8_t player_count,
+    const std::array<CharacterId, kMaxPlayers>& roster,
+    uint8_t starting_stocks,
+    const SimRules& rules) noexcept {
+    return init_game_state(seed, player_count, roster, starting_stocks, StageId::Arena, rules);
 }
 
 void step_frame(GameState& state, const FrameInputs& inputs, const SimRules& rules) noexcept {

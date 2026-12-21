@@ -400,7 +400,7 @@ void on_land_surface(
     f.jumps_remaining = def.max_jumps;
 
     if (f.action_state == ActionState::Attack) {
-        const MoveDef& m = rules.move(static_cast<MoveId>(f.active_move_id));
+        const MoveDef& m = rules.move(f.character_id, static_cast<MoveId>(f.active_move_id));
         if (m.is_aerial != 0u) {
             f.hit_targets_mask = 0u;
             set_state(f, ActionState::Landing);
@@ -806,7 +806,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 inc_state_frame(f);
                 uint16_t lag = 4u;
                 if (f.active_move_id != static_cast<uint16_t>(MoveId::None)) {
-                    const MoveDef& m = rules.move(static_cast<MoveId>(f.active_move_id));
+                    const MoveDef& m = rules.move(f.character_id, static_cast<MoveId>(f.active_move_id));
                     if (m.landing_lag_frames > 0u) {
                         lag = m.landing_lag_frames;
                     }
@@ -880,7 +880,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             case ActionState::Grab: {
                 apply_ground_friction(f, def);
                 inc_state_frame(f);
-                const MoveDef& m = rules.move(MoveId::Grab);
+                const MoveDef& m = rules.move(f.character_id, MoveId::Grab);
                 if (f.state_frame >= m.total_frames) {
                     set_state(f, ActionState::Idle);
                 }
@@ -1026,17 +1026,25 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             case ActionState::LedgeAttack:
             case ActionState::Attack: {
                 inc_state_frame(f);
-                const MoveDef& m = rules.move(static_cast<MoveId>(f.active_move_id));
+                const MoveDef& m = rules.move(f.character_id, static_cast<MoveId>(f.active_move_id));
                 if (m.spawns_projectile != 0u && f.state_frame == m.projectile_spawn_frame) {
                     spawn_projectile(state, i, m);
                 }
-                if (m.grants_up_special_boost != 0u && f.state_frame == 4u) {
+                if (m.boost_mode == MoveBoostMode::UpSpecialHelpless && f.state_frame == m.boost_frame) {
                     f.grounded = 0u;
                     f.fast_falling = 0u;
                     f.vel.y = m.boost_vel_y;
                     f.vel.x = (abs(sx) >= phys.stick_deadzone)
                                   ? (sx * m.boost_vel_x * Fixed32::from_int(2))
                                   : (Fixed32::from_int(f.facing) * m.boost_vel_x);
+                } else if (m.boost_mode == MoveBoostMode::LungeNoHelpless && f.state_frame == m.boost_frame) {
+                    f.vel.x = Fixed32::from_int(f.facing) * m.boost_vel_x;
+                    if (f.grounded == 0u || m.boost_vel_y > Fixed32::zero()) {
+                        f.vel.y = m.boost_vel_y;
+                        if (m.boost_vel_y > Fixed32::zero()) {
+                            f.grounded = 0u;
+                        }
+                    }
                 }
                 if (f.grounded != 0u) {
                     apply_ground_friction(f, def);
@@ -1044,10 +1052,11 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     apply_air_drift_and_gravity(f, def, phys, sx, true);
                 }
                 if (m.total_frames == 0u || f.state_frame >= m.total_frames) {
-                    if (m.grants_up_special_boost != 0u && f.grounded == 0u) {
+                    if (m.boost_mode == MoveBoostMode::UpSpecialHelpless && f.grounded == 0u) {
                         f.helpless = 1u;
                     }
-                    if (m.id == MoveId::ForwardThrow || m.id == MoveId::BackThrow) {
+                    if (m.id == MoveId::ForwardThrow || m.id == MoveId::BackThrow ||
+                        m.id == MoveId::UpThrow || m.id == MoveId::DownThrow) {
                         release_grab_pair(state, i, rules);
                     }
                     set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);

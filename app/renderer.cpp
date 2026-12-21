@@ -1078,7 +1078,7 @@ void TelemetryRenderer::render(
                 f.action_state == sim::ActionState::LedgeAttack ||
                 f.action_state == sim::ActionState::Grab;
             if (attacking) {
-                const sim::MoveDef& m = rules.move(static_cast<sim::MoveId>(f.active_move_id));
+                const sim::MoveDef& m = rules.move(f.character_id, static_cast<sim::MoveId>(f.active_move_id));
                 for (uint8_t h = 0u; h < m.hitbox_count && h < sim::kMaxHitboxesPerMove; ++h) {
                     const sim::HitboxDef& hb = m.hitboxes[h];
                     if (f.state_frame < hb.start_frame || f.state_frame > hb.end_frame) {
@@ -1168,7 +1168,11 @@ void TelemetryRenderer::render(
         push_circle_xy(opaque_lines_, pp.x, pp.y, 0.0f, 0.32f, 16, acc[0], acc[1], acc[2], 0.85f);
 
         if (overlays.show_hitboxes) {
-            const sim::MoveDef& pm = rules.move(static_cast<sim::MoveId>(proj.move_id));
+            const sim::CharacterId owner_cid =
+                (proj.owner >= 0 && static_cast<std::size_t>(proj.owner) < sim::kMaxPlayers)
+                    ? state.fighters[static_cast<std::size_t>(proj.owner)].character_id
+                    : sim::CharacterId::Base;
+            const sim::MoveDef& pm = rules.move(owner_cid, static_cast<sim::MoveId>(proj.move_id));
             if (pm.hitbox_count > 0u) {
                 const float r = to_f(pm.hitboxes[0].radius);
                 alpha_solids_.push_back(SolidDraw{

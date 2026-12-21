@@ -42,6 +42,8 @@ enum class ActionState : uint8_t {
     Grab = 21,
     GrabHold = 22,
     Grabbed = 23,
+    AirDodge = 24,
+    SpotDodge = 25,
 };
 
 struct FighterState {
@@ -74,7 +76,8 @@ struct FighterState {
     uint8_t smash_tap_x{0};
     uint8_t smash_tap_y{0};
     uint8_t helpless{0};
-    uint8_t _pad{0};
+    // Bit 7 (0x80): L-cancel active in Landing; bits 0..6 (0x7F): Shield tap window (0..10f).
+    uint8_t tech_window{0};
 
     [[nodiscard]] constexpr bool operator==(const FighterState&) const noexcept = default;
 };

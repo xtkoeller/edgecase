@@ -10,8 +10,15 @@
 namespace edgecase::sim {
 
 enum class StageId : uint8_t {
-    Arena = 0,
-    Count = 1,
+    Arena = 0,       // Classic Battlefield tri-platform
+    Dreamscape = 1,  // Dream Land 64-inspired wide high-ceiling tri-plat
+    FinalGrid = 2,   // Final Destination-style flat competitive deck
+    Spire = 3,       // Hyrule/Congo-inspired asymmetric 4-platform arena
+    Custom1 = 4,
+    Custom2 = 5,
+    Custom3 = 6,
+    Custom4 = 7,
+    Count = 8,
 };
 
 inline constexpr std::size_t kStageCount = static_cast<std::size_t>(StageId::Count);
@@ -77,8 +84,91 @@ namespace detail {
     return s;
 }
 
+[[nodiscard]] constexpr StageDef make_dreamscape_stage_def() noexcept {
+    using F = Fixed32;
+    StageDef s{};
+
+    s.floor_x_min = F::from_int(-16);
+    s.floor_x_max = F::from_int(16);
+    s.floor_y = F::zero();
+    s.bottom_y = F::from_int(-7);
+
+    s.platform_count = 3;
+    s.platforms[0] = PlatformDef{F::from_ratio(-115, 10), F::from_int(-5), F::from_ratio(42, 10)};
+    s.platforms[1] = PlatformDef{F::from_int(5), F::from_ratio(115, 10), F::from_ratio(42, 10)};
+    s.platforms[2] = PlatformDef{F::from_int(-4), F::from_int(4), F::from_ratio(92, 10)};
+
+    s.ledges[0] = LedgeDef{Vec2{F::from_int(-16), F::zero()}, Vec2{F::from_int(-15), F::zero()}, 1};
+    s.ledges[1] = LedgeDef{Vec2{F::from_int(16), F::zero()}, Vec2{F::from_int(15), F::zero()}, -1};
+
+    s.blast_x_min = F::from_int(-36);
+    s.blast_x_max = F::from_int(36);
+    s.blast_y_min = F::from_int(-20);
+    s.blast_y_max = F::from_int(32);
+
+    s.respawn_pos = Vec2{F::zero(), F::from_int(12)};
+    return s;
+}
+
+[[nodiscard]] constexpr StageDef make_final_grid_stage_def() noexcept {
+    using F = Fixed32;
+    StageDef s{};
+
+    s.floor_x_min = F::from_ratio(-155, 10);
+    s.floor_x_max = F::from_ratio(155, 10);
+    s.floor_y = F::zero();
+    s.bottom_y = F::from_int(-5);
+
+    s.platform_count = 0;
+
+    s.ledges[0] = LedgeDef{Vec2{s.floor_x_min, F::zero()}, Vec2{F::from_ratio(-145, 10), F::zero()}, 1};
+    s.ledges[1] = LedgeDef{Vec2{s.floor_x_max, F::zero()}, Vec2{F::from_ratio(145, 10), F::zero()}, -1};
+
+    s.blast_x_min = F::from_int(-32);
+    s.blast_x_max = F::from_int(32);
+    s.blast_y_min = F::from_int(-18);
+    s.blast_y_max = F::from_int(27);
+
+    s.respawn_pos = Vec2{F::zero(), F::from_int(9)};
+    return s;
+}
+
+[[nodiscard]] constexpr StageDef make_spire_stage_def() noexcept {
+    using F = Fixed32;
+    StageDef s{};
+
+    s.floor_x_min = F::from_ratio(-175, 10);
+    s.floor_x_max = F::from_ratio(175, 10);
+    s.floor_y = F::zero();
+    s.bottom_y = F::from_int(-7);
+
+    s.platform_count = 4;
+    s.platforms[0] = PlatformDef{F::from_int(-14), F::from_int(-8), F::from_ratio(35, 10)};
+    s.platforms[1] = PlatformDef{F::from_int(6), F::from_int(13), F::from_ratio(52, 10)};
+    s.platforms[2] = PlatformDef{F::from_int(-6), F::from_ratio(15, 10), F::from_ratio(88, 10)};
+    s.platforms[3] = PlatformDef{F::from_int(10), F::from_int(16), F::from_ratio(96, 10)};
+
+    s.ledges[0] = LedgeDef{Vec2{s.floor_x_min, F::zero()}, Vec2{F::from_ratio(-165, 10), F::zero()}, 1};
+    s.ledges[1] = LedgeDef{Vec2{s.floor_x_max, F::zero()}, Vec2{F::from_ratio(165, 10), F::zero()}, -1};
+
+    s.blast_x_min = F::from_int(-38);
+    s.blast_x_max = F::from_int(38);
+    s.blast_y_min = F::from_int(-20);
+    s.blast_y_max = F::from_int(34);
+
+    s.respawn_pos = Vec2{F::zero(), F::from_int(13)};
+    return s;
+}
+
 inline constexpr std::array<StageDef, kStageCount> kStageDefs = {
     make_arena_stage_def(),
+    make_dreamscape_stage_def(),
+    make_final_grid_stage_def(),
+    make_spire_stage_def(),
+    make_arena_stage_def(),  // Custom1
+    make_arena_stage_def(),  // Custom2
+    make_arena_stage_def(),  // Custom3
+    make_arena_stage_def(),  // Custom4
 };
 
 }  // namespace detail

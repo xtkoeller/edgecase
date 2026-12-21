@@ -66,7 +66,7 @@ EDGECASE_TEST(test_default_rules_parity_and_checksum) {
     EXPECT_TRUE(h0 != checksum_rules(mod_char));
 
     SimRules mod_move = defaults;
-    mod_move.moves[static_cast<std::size_t>(MoveId::Jab)].hitboxes[0].damage = Fixed32::from_int(9);
+    mod_move.characters[0].moves[static_cast<std::size_t>(MoveId::Jab)].hitboxes[0].damage = Fixed32::from_int(9);
     EXPECT_TRUE(h0 != checksum_rules(mod_move));
 }
 
@@ -304,7 +304,7 @@ EDGECASE_TEST(test_deferred_polish_kb_overflow_priority_shieldstun_and_anim_clip
 
     // 2. Arbitrary hitbox priority ordering (priorities {5, 2} -> priority 2 wins).
     SimRules prio_rules = SimRules::defaults();
-    MoveDef& jab = prio_rules.moves[static_cast<std::size_t>(MoveId::Jab)];
+    MoveDef& jab = prio_rules.characters[0].moves[static_cast<std::size_t>(MoveId::Jab)];
     jab.hitbox_count = 2;
     jab.hitboxes[0].priority = 5;
     jab.hitboxes[0].damage = Fixed32::from_int(3);
@@ -418,6 +418,172 @@ EDGECASE_TEST(test_articulated_walk_run_knees_and_elbows) {
     EXPECT_TRUE(run_max_er >= static_cast<int32_t>(degrees_to_bam(55)));
     EXPECT_TRUE(max_pelvis_y > min_pelvis_y);
     EXPECT_TRUE(saw_opposite_arm_leg);
+}
+
+EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
+    // 1. Multi-slot capacities & stack-safe POD guarantees
+    EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(8));
+    EXPECT_EQ(kStageCount, static_cast<std::size_t>(8));
+    EXPECT_EQ(kMoveCount, static_cast<std::size_t>(25));
+    EXPECT_TRUE(sizeof(SimRules) <= 48u * 1024u);
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(812));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(68));
+
+    const SimRules rules = SimRules::defaults();
+    const CharacterDef& base = rules.character(CharacterId::Base);
+    const CharacterDef& striker = rules.character(CharacterId::Striker);
+    const CharacterDef& blitz = rules.character(CharacterId::Blitz);
+    const CharacterDef& zephyr = rules.character(CharacterId::Zephyr);
+    const CharacterDef& titan = rules.character(CharacterId::Titan);
+
+    // 2. Distinct Smash 64-inspired archetype physics & kits
+    EXPECT_TRUE(striker.run_speed > base.run_speed);
+    EXPECT_EQ(striker.moves[static_cast<std::size_t>(MoveId::DownSpecial)].boost_mode,
+              MoveBoostMode::LungeNoHelpless);
+    EXPECT_EQ(blitz.jumpsquat_frames, static_cast<uint8_t>(3));
+    EXPECT_TRUE(blitz.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].proj_speed >
+                base.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].proj_speed);
+    EXPECT_EQ(zephyr.max_jumps, static_cast<uint8_t>(5));
+    EXPECT_TRUE(titan.weight_factor < base.weight_factor);
+
+    // 3. Distinct preloaded stage layouts
+    const StageDef& arena = rules.stage(StageId::Arena);
+    const StageDef& dream = rules.stage(StageId::Dreamscape);
+    const StageDef& final_g = rules.stage(StageId::FinalGrid);
+    const StageDef& spire = rules.stage(StageId::Spire);
+    EXPECT_EQ(arena.platform_count, static_cast<uint8_t>(3));
+    EXPECT_TRUE(dream.floor_x_max > arena.floor_x_max);
+    EXPECT_TRUE(dream.platforms[2].y > arena.platforms[2].y);
+    EXPECT_EQ(final_g.platform_count, static_cast<uint8_t>(0));
+    EXPECT_EQ(spire.platform_count, static_cast<uint8_t>(4));
+
+    // 4. Per-character projectile & move lookup independence (Review Focus #5)
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Blitz, CharacterId::Titan, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState s = init_game_state(42u, 2u, roster, 4u, StageId::FinalGrid, rules);
+        EXPECT_EQ(s.stage.stage_id, static_cast<uint8_t>(StageId::FinalGrid));
+        s.fighters[0].pos = Vec2{Fixed32::from_int(-8), Fixed32::zero()};
+        s.fighters[0].facing = 1;
+        s.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        s.fighters[1].facing = -1;
+
+        FrameInputs sp{};
+        sp.players[0].buttons = InputButton::Special;
+        sp.players[1].buttons = InputButton::Special;
+        step_frame(s, sp, rules);
+        for (int f = 0; f < 20; ++f) {
+            step_frame(s, FrameInputs{}, rules);
+        }
+        Fixed32 blitz_speed = Fixed32::zero();
+        Fixed32 titan_speed = Fixed32::zero();
+        for (const ProjectileState& p : s.projectiles) {
+            if (p.active != 0u && p.owner == 0) {
+                blitz_speed = abs(p.vel.x);
+            } else if (p.active != 0u && p.owner == 1) {
+                titan_speed = abs(p.vel.x);
+            }
+        }
+        EXPECT_TRUE(blitz_speed > Fixed32::zero());
+        EXPECT_TRUE(titan_speed > Fixed32::zero());
+        EXPECT_TRUE(blitz_speed > titan_speed);
+        EXPECT_TRUE(
+            rules.move(CharacterId::Blitz, MoveId::NeutralSpecialProjectile).hitboxes[0].kb_base <
+            rules.move(CharacterId::Titan, MoveId::NeutralSpecialProjectile).hitboxes[0].kb_base);
+    }
+
+    // 5. LungeNoHelpless velocity boost fires at boost_frame without setting helpless
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Striker, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState s = init_game_state(7u, 1u, roster, 4u, StageId::FinalGrid, rules);
+        s.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(4)};
+        s.fighters[0].grounded = 0u;
+        s.fighters[0].action_state = ActionState::Fall;
+        s.fighters[0].facing = 1;
+
+        FrameInputs dn_b{};
+        dn_b.players[0].stick_y = -127;
+        dn_b.players[0].buttons = InputButton::Special;
+        step_frame(s, dn_b, rules);
+        bool saw_lunge = false;
+        for (int f = 0; f < 35; ++f) {
+            step_frame(s, FrameInputs{}, rules);
+            if (s.fighters[0].vel.x >= Fixed32::from_ratio(40, 100)) {
+                saw_lunge = true;
+            }
+        }
+        EXPECT_TRUE(saw_lunge);
+        EXPECT_EQ(s.fighters[0].helpless, static_cast<uint8_t>(0));
+    }
+
+    // 6. Sanitizers & custom elevated narrow stage spawn clamping (Review Focus #1)
+    {
+        StageDef bad_s{};
+        bad_s.floor_x_min = Fixed32::from_int(10);
+        bad_s.floor_x_max = Fixed32::from_int(-10);
+        bad_s.floor_y = Fixed32::from_int(3);
+        bad_s.bottom_y = Fixed32::from_int(8);
+        bad_s.platform_count = 99u;
+        bad_s.platforms[0] = PlatformDef{Fixed32::from_int(5), Fixed32::from_int(2), Fixed32::from_int(6)};
+        bad_s.blast_x_min = Fixed32::from_int(-2);
+        bad_s.blast_x_max = Fixed32::from_int(2);
+        bad_s.blast_y_min = Fixed32::from_int(5);
+        bad_s.blast_y_max = Fixed32::from_int(1);
+        sanitize_stage_def(bad_s);
+        EXPECT_TRUE(bad_s.floor_x_max >= bad_s.floor_x_min + Fixed32::from_int(4));
+        EXPECT_TRUE(bad_s.bottom_y <= bad_s.floor_y - Fixed32::one());
+        EXPECT_TRUE(bad_s.platform_count <= static_cast<uint8_t>(kMaxPlatforms));
+        EXPECT_TRUE(bad_s.platforms[0].x_max > bad_s.platforms[0].x_min);
+        EXPECT_TRUE(bad_s.blast_x_min < bad_s.floor_x_min);
+        EXPECT_TRUE(bad_s.blast_x_max > bad_s.floor_x_max);
+        EXPECT_TRUE(bad_s.blast_y_min < bad_s.bottom_y);
+        EXPECT_TRUE(bad_s.blast_y_max > bad_s.floor_y);
+
+        CharacterDef bad_c{};
+        bad_c.weight_factor = Fixed32::zero();
+        bad_c.gravity = Fixed32::from_int(-1);
+        bad_c.max_jumps = 0u;
+        bad_c.jumpsquat_frames = 0u;
+        bad_c.moves[static_cast<std::size_t>(MoveId::Jab)].id = MoveId::Jab;
+        bad_c.moves[static_cast<std::size_t>(MoveId::Jab)].total_frames = 0u;
+        bad_c.moves[static_cast<std::size_t>(MoveId::Jab)].hitbox_count = 1u;
+        bad_c.moves[static_cast<std::size_t>(MoveId::Jab)].hitboxes[0].start_frame = 10u;
+        bad_c.moves[static_cast<std::size_t>(MoveId::Jab)].hitboxes[0].end_frame = 2u;
+        bad_c.moves[static_cast<std::size_t>(MoveId::Jab)].hitboxes[0].radius = Fixed32::from_int(-2);
+        sanitize_character_def(bad_c);
+        EXPECT_TRUE(bad_c.weight_factor > Fixed32::zero());
+        EXPECT_TRUE(bad_c.gravity > Fixed32::zero());
+        EXPECT_TRUE(bad_c.max_jumps >= 1u);
+        EXPECT_TRUE(bad_c.jumpsquat_frames >= 1u);
+        const MoveDef& san_jab = bad_c.moves[static_cast<std::size_t>(MoveId::Jab)];
+        EXPECT_TRUE(san_jab.total_frames >= 1u);
+        EXPECT_TRUE(san_jab.hitboxes[0].end_frame >= san_jab.hitboxes[0].start_frame);
+        EXPECT_TRUE(san_jab.hitboxes[0].radius >= Fixed32::from_ratio(5, 100));
+
+        // Elevated narrow custom stage spawn clamping
+        SimRules custom_r = rules;
+        StageDef& st = custom_r.stages[static_cast<std::size_t>(StageId::Custom1)];
+        st.floor_x_min = Fixed32::from_int(-3);
+        st.floor_x_max = Fixed32::from_int(3);
+        st.floor_y = Fixed32::from_int(5);
+        st.bottom_y = Fixed32::from_int(1);
+        sanitize_stage_def(st);
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        const GameState g = init_game_state(99u, 6u, roster, 4u, StageId::Custom1, custom_r);
+        for (std::size_t i = 0; i < 6u; ++i) {
+            EXPECT_EQ(g.fighters[i].pos.y, st.floor_y);
+            EXPECT_TRUE(g.fighters[i].pos.x >= st.floor_x_min);
+            EXPECT_TRUE(g.fighters[i].pos.x <= st.floor_x_max);
+        }
+    }
 }
 
 int main() {

@@ -45,6 +45,10 @@ struct PhysicsTuning {
     Fixed32 stick_deadzone{kStickDeadzone};
     Fixed32 smash_stick_threshold{kSmashStickThreshold};
     uint8_t smash_tap_window{kSmashTapWindow};
+    uint8_t air_dodge_enabled{1};
+    uint8_t air_dodge_helpless{1};
+    uint8_t l_cancel_enabled{1};
+    uint8_t teching_enabled{1};
     std::array<uint8_t, 3> _pad_tail{0, 0, 0};
 };
 
@@ -53,14 +57,12 @@ struct SimRules {
     PhysicsTuning physics{};
     std::array<CharacterDef, kCharacterCount> characters{};
     std::array<StageDef, kStageCount> stages{};
-    std::array<MoveDef, kMoveCount> moves{};
 
     [[nodiscard]] static constexpr SimRules defaults() noexcept {
         SimRules r{};
         r.physics = PhysicsTuning{};
         r.characters = detail::kCharacterDefs;
         r.stages = detail::kStageDefs;
-        r.moves = detail::kMoveDefs;
         return r;
     }
 
@@ -80,14 +82,199 @@ struct SimRules {
         return stages[static_cast<std::size_t>(StageId::Arena)];
     }
 
-    [[nodiscard]] constexpr const MoveDef& move(MoveId id) const noexcept {
-        const std::size_t idx = static_cast<std::size_t>(id);
+    [[nodiscard]] constexpr const MoveDef& move(CharacterId cid, MoveId mid) const noexcept {
+        const CharacterDef& ch = character(cid);
+        const std::size_t idx = static_cast<std::size_t>(mid);
         if (idx < kMoveCount) {
-            return moves[idx];
+            return ch.moves[idx];
         }
-        return moves[static_cast<std::size_t>(MoveId::None)];
+        return ch.moves[static_cast<std::size_t>(MoveId::None)];
+    }
+
+    [[nodiscard]] constexpr const MoveDef& move(MoveId mid) const noexcept {
+        return move(CharacterId::Base, mid);
     }
 };
+
+static_assert(sizeof(SimRules) <= 48u * 1024u);
+
+constexpr void sanitize_stage_def(StageDef& s) noexcept {
+    using F = Fixed32;
+    s.floor_x_min = clamp(s.floor_x_min, F::from_int(-60), F::from_int(56));
+    s.floor_x_max = clamp(s.floor_x_max, F::from_int(-56), F::from_int(60));
+    if (s.floor_x_max < s.floor_x_min + F::from_int(4)) {
+        const F mid = (s.floor_x_min + s.floor_x_max) / F::from_int(2);
+        s.floor_x_min = clamp(mid - F::from_int(2), F::from_int(-60), F::from_int(56));
+        s.floor_x_max = s.floor_x_min + F::from_int(4);
+    }
+
+    s.floor_y = clamp(s.floor_y, F::from_int(-20), F::from_int(20));
+    s.bottom_y = clamp(s.bottom_y, s.floor_y - F::from_int(25), s.floor_y - F::one());
+
+    if (s.platform_count > static_cast<uint8_t>(kMaxPlatforms)) {
+        s.platform_count = static_cast<uint8_t>(kMaxPlatforms);
+    }
+    for (std::size_t p = 0; p < kMaxPlatforms; ++p) {
+        PlatformDef& pl = s.platforms[p];
+        pl.x_min = clamp(pl.x_min, F::from_int(-60), F::from_int(59));
+        pl.x_max = clamp(pl.x_max, F::from_int(-59), F::from_int(60));
+        if (pl.x_max < pl.x_min + F::one()) {
+            pl.x_max = pl.x_min + F::one();
+        }
+        pl.y = clamp(pl.y, s.floor_y + F::from_ratio(5, 10), s.floor_y + F::from_int(25));
+    }
+
+    for (std::size_t l = 0; l < kMaxLedges; ++l) {
+        LedgeDef& ld = s.ledges[l];
+        ld.grab_pos.x = clamp(ld.grab_pos.x, F::from_int(-60), F::from_int(60));
+        ld.grab_pos.y = clamp(ld.grab_pos.y, F::from_int(-25), F::from_int(25));
+        ld.stand_pos.x = clamp(ld.stand_pos.x, s.floor_x_min, s.floor_x_max);
+        ld.stand_pos.y = clamp(ld.stand_pos.y, F::from_int(-25), F::from_int(25));
+        if (ld.facing == 0) {
+            ld.facing = (l == 0u) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+        } else {
+            ld.facing = (ld.facing > 0) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+        }
+    }
+
+    s.blast_x_min = clamp(s.blast_x_min, F::from_int(-120), s.floor_x_min - F::from_int(4));
+    s.blast_x_max = clamp(s.blast_x_max, s.floor_x_max + F::from_int(4), F::from_int(120));
+    s.blast_y_min = clamp(s.blast_y_min, F::from_int(-120), s.bottom_y - F::from_int(4));
+    s.blast_y_max = clamp(s.blast_y_max, s.floor_y + F::from_int(10), F::from_int(120));
+
+    s.respawn_pos.x = clamp(s.respawn_pos.x, s.floor_x_min + F::one(), s.floor_x_max - F::one());
+    s.respawn_pos.y = clamp(s.respawn_pos.y, s.floor_y + F::from_int(2), s.blast_y_max - F::from_int(2));
+}
+
+constexpr void sanitize_character_def(CharacterDef& c) noexcept {
+    using F = Fixed32;
+    c.weight_factor = clamp(c.weight_factor, F::from_ratio(25, 100), F::from_int(3));
+    c.gravity = clamp(c.gravity, F::from_ratio(4, 1000), F::from_ratio(25, 100));
+    c.max_fall_speed = clamp(c.max_fall_speed, F::from_ratio(10, 100), F::from_int(2));
+    c.fast_fall_speed = clamp(c.fast_fall_speed, c.max_fall_speed, F::from_ratio(25, 10));
+
+    c.walk_speed = clamp(c.walk_speed, F::from_ratio(2, 100), F::one());
+    c.run_speed = clamp(c.run_speed, c.walk_speed, F::from_ratio(15, 10));
+    c.ground_accel = clamp(c.ground_accel, F::from_ratio(5, 1000), F::from_ratio(5, 10));
+    c.ground_friction = clamp(c.ground_friction, F::from_ratio(2, 1000), F::from_ratio(5, 10));
+
+    c.air_speed = clamp(c.air_speed, F::from_ratio(2, 100), F::one());
+    c.air_accel = clamp(c.air_accel, F::from_ratio(2, 1000), F::from_ratio(5, 10));
+    c.air_friction = clamp(c.air_friction, F::zero(), F::from_ratio(5, 10));
+
+    c.full_hop_vel = clamp(c.full_hop_vel, F::from_ratio(10, 100), F::from_int(2));
+    c.short_hop_vel = clamp(c.short_hop_vel, F::from_ratio(5, 100), c.full_hop_vel);
+    c.double_jump_vel = clamp(c.double_jump_vel, F::from_ratio(10, 100), F::from_int(2));
+
+    c.ecb_half_width = clamp(c.ecb_half_width, F::from_ratio(15, 100), F::from_int(2));
+    c.ecb_height = clamp(c.ecb_height, F::from_ratio(50, 100), F::from_int(4));
+
+    c.ledge_grab_offset_x = clamp(c.ledge_grab_offset_x, F::zero(), F::from_int(3));
+    c.ledge_grab_offset_y = clamp(c.ledge_grab_offset_y, F::from_ratio(20, 100), F::from_int(4));
+    c.ledge_grab_half_w = clamp(c.ledge_grab_half_w, F::from_ratio(10, 100), F::from_int(2));
+    c.ledge_grab_half_h = clamp(c.ledge_grab_half_h, F::from_ratio(10, 100), F::from_int(2));
+
+    if (c.max_jumps < 1u) {
+        c.max_jumps = 1u;
+    } else if (c.max_jumps > 8u) {
+        c.max_jumps = 8u;
+    }
+    if (c.jumpsquat_frames < 1u) {
+        c.jumpsquat_frames = 1u;
+    } else if (c.jumpsquat_frames > 15u) {
+        c.jumpsquat_frames = 15u;
+    }
+    if (static_cast<uint8_t>(c.anim_style) > static_cast<uint8_t>(AnimStyle::Heavy)) {
+        c.anim_style = AnimStyle::Balanced;
+    }
+
+    for (std::size_t b = 0; b < kBoneCount; ++b) {
+        c.rest_offsets[b].x = clamp(c.rest_offsets[b].x, F::from_int(-2), F::from_int(2));
+        c.rest_offsets[b].y = clamp(c.rest_offsets[b].y, F::from_int(-2), F::from_int(2));
+        c.rest_offsets[b].z = clamp(c.rest_offsets[b].z, F::from_int(-2), F::from_int(2));
+    }
+
+    for (std::size_t h = 0; h < kMaxHurtboxes; ++h) {
+        HurtboxDef& hb = c.hurtboxes[h];
+        if (static_cast<std::size_t>(hb.bone) >= kBoneCount) {
+            hb.bone = BoneId::Pelvis;
+        }
+        hb.local_offset.x = clamp(hb.local_offset.x, F::from_int(-2), F::from_int(2));
+        hb.local_offset.y = clamp(hb.local_offset.y, F::from_int(-2), F::from_int(2));
+        hb.local_offset.z = clamp(hb.local_offset.z, F::from_int(-2), F::from_int(2));
+        hb.radius = clamp(hb.radius, F::from_ratio(5, 100), F::from_ratio(15, 10));
+    }
+
+    for (std::size_t idx = 0; idx < kMoveCount; ++idx) {
+        MoveDef& m = c.moves[idx];
+        m.id = static_cast<MoveId>(idx);
+        if (idx == 0u) {
+            m.total_frames = 0u;
+            m.hitbox_count = 0u;
+            continue;
+        }
+        if (m.total_frames < 1u) {
+            m.total_frames = 1u;
+        } else if (m.total_frames > 240u) {
+            m.total_frames = 240u;
+        }
+        if (m.landing_lag_frames > 60u) {
+            m.landing_lag_frames = 60u;
+        }
+        m.is_aerial = (m.is_aerial != 0u) ? 1u : 0u;
+        m.spawns_projectile = (m.spawns_projectile != 0u) ? 1u : 0u;
+        if (m.spawns_projectile != 0u) {
+            if (m.projectile_spawn_frame < 1u) {
+                m.projectile_spawn_frame = 1u;
+            } else if (m.projectile_spawn_frame > m.total_frames) {
+                m.projectile_spawn_frame = static_cast<uint8_t>(m.total_frames > 255u ? 255u : m.total_frames);
+            }
+            m.proj_speed = clamp(m.proj_speed, F::from_ratio(5, 100), F::from_int(2));
+            if (m.proj_lifetime < 1u) {
+                m.proj_lifetime = 1u;
+            } else if (m.proj_lifetime > 300u) {
+                m.proj_lifetime = 300u;
+            }
+        }
+        if (static_cast<uint8_t>(m.boost_mode) > static_cast<uint8_t>(MoveBoostMode::LungeNoHelpless)) {
+            m.boost_mode = MoveBoostMode::None;
+        }
+        if (m.boost_frame < 1u) {
+            m.boost_frame = 1u;
+        } else if (m.boost_frame > m.total_frames) {
+            m.boost_frame = static_cast<uint8_t>(m.total_frames > 255u ? 255u : m.total_frames);
+        }
+        m.boost_vel_x = clamp(m.boost_vel_x, F::from_int(-2), F::from_int(2));
+        m.boost_vel_y = clamp(m.boost_vel_y, F::from_int(-2), F::from_int(2));
+
+        if (m.hitbox_count > static_cast<uint8_t>(kMaxHitboxesPerMove)) {
+            m.hitbox_count = static_cast<uint8_t>(kMaxHitboxesPerMove);
+        }
+        for (uint8_t h = 0u; h < m.hitbox_count; ++h) {
+            HitboxDef& hb = m.hitboxes[h];
+            if (static_cast<std::size_t>(hb.bone) >= kBoneCount) {
+                hb.bone = BoneId::HandR;
+            }
+            hb.local_offset.x = clamp(hb.local_offset.x, F::from_int(-3), F::from_int(3));
+            hb.local_offset.y = clamp(hb.local_offset.y, F::from_int(-3), F::from_int(3));
+            hb.local_offset.z = clamp(hb.local_offset.z, F::from_int(-3), F::from_int(3));
+            hb.radius = clamp(hb.radius, F::from_ratio(5, 100), F::from_ratio(25, 10));
+            if (hb.start_frame > m.total_frames) {
+                hb.start_frame = m.total_frames;
+            }
+            if (hb.end_frame < hb.start_frame) {
+                hb.end_frame = hb.start_frame;
+            } else if (hb.end_frame > m.total_frames) {
+                hb.end_frame = m.total_frames;
+            }
+            hb.damage = clamp(hb.damage, F::zero(), F::from_int(99));
+            hb.kb_base = clamp(hb.kb_base, F::zero(), F::from_int(250));
+            hb.kb_scaling = clamp(hb.kb_scaling, F::zero(), F::from_int(5));
+            hb.is_grab = (hb.is_grab != 0u) ? 1u : 0u;
+            hb.unblockable = (hb.unblockable != 0u) ? 1u : 0u;
+        }
+    }
+}
 
 namespace detail {
 
@@ -144,6 +331,10 @@ constexpr void fnv1a_mix_vec3(uint64_t& hash, Vec3 v) noexcept {
     detail::fnv1a_mix_fixed(h, p.stick_deadzone);
     detail::fnv1a_mix_fixed(h, p.smash_stick_threshold);
     detail::fnv1a_mix_u64(h, p.smash_tap_window);
+    detail::fnv1a_mix_u64(h, p.air_dodge_enabled);
+    detail::fnv1a_mix_u64(h, p.air_dodge_helpless);
+    detail::fnv1a_mix_u64(h, p.l_cancel_enabled);
+    detail::fnv1a_mix_u64(h, p.teching_enabled);
 
     for (const CharacterDef& c : rules.characters) {
         detail::fnv1a_mix_fixed(h, c.weight_factor);
@@ -168,6 +359,7 @@ constexpr void fnv1a_mix_vec3(uint64_t& hash, Vec3 v) noexcept {
         detail::fnv1a_mix_fixed(h, c.ledge_grab_half_h);
         detail::fnv1a_mix_u64(h, c.max_jumps);
         detail::fnv1a_mix_u64(h, c.jumpsquat_frames);
+        detail::fnv1a_mix_u64(h, static_cast<uint8_t>(c.anim_style));
         for (const Vec3& off : c.rest_offsets) {
             detail::fnv1a_mix_vec3(h, off);
         }
@@ -175,6 +367,35 @@ constexpr void fnv1a_mix_vec3(uint64_t& hash, Vec3 v) noexcept {
             detail::fnv1a_mix_u64(h, static_cast<uint8_t>(hb.bone));
             detail::fnv1a_mix_vec3(h, hb.local_offset);
             detail::fnv1a_mix_fixed(h, hb.radius);
+        }
+        for (const MoveDef& m : c.moves) {
+            detail::fnv1a_mix_u64(h, static_cast<uint16_t>(m.id));
+            detail::fnv1a_mix_u64(h, m.total_frames);
+            detail::fnv1a_mix_u64(h, m.landing_lag_frames);
+            detail::fnv1a_mix_u64(h, m.is_aerial);
+            detail::fnv1a_mix_u64(h, m.spawns_projectile);
+            detail::fnv1a_mix_u64(h, m.projectile_spawn_frame);
+            detail::fnv1a_mix_u64(h, static_cast<uint8_t>(m.boost_mode));
+            detail::fnv1a_mix_u64(h, m.boost_frame);
+            detail::fnv1a_mix_fixed(h, m.boost_vel_x);
+            detail::fnv1a_mix_fixed(h, m.boost_vel_y);
+            detail::fnv1a_mix_fixed(h, m.proj_speed);
+            detail::fnv1a_mix_u64(h, m.proj_lifetime);
+            detail::fnv1a_mix_u64(h, m.hitbox_count);
+            for (const HitboxDef& hb : m.hitboxes) {
+                detail::fnv1a_mix_u64(h, static_cast<uint8_t>(hb.bone));
+                detail::fnv1a_mix_vec3(h, hb.local_offset);
+                detail::fnv1a_mix_fixed(h, hb.radius);
+                detail::fnv1a_mix_u64(h, hb.start_frame);
+                detail::fnv1a_mix_u64(h, hb.end_frame);
+                detail::fnv1a_mix_fixed(h, hb.damage);
+                detail::fnv1a_mix_fixed(h, hb.kb_base);
+                detail::fnv1a_mix_fixed(h, hb.kb_scaling);
+                detail::fnv1a_mix_u64(h, hb.launch_angle);
+                detail::fnv1a_mix_u64(h, hb.priority);
+                detail::fnv1a_mix_u64(h, hb.is_grab);
+                detail::fnv1a_mix_u64(h, hb.unblockable);
+            }
         }
     }
 
@@ -199,35 +420,6 @@ constexpr void fnv1a_mix_vec3(uint64_t& hash, Vec3 v) noexcept {
         detail::fnv1a_mix_fixed(h, s.blast_y_min);
         detail::fnv1a_mix_fixed(h, s.blast_y_max);
         detail::fnv1a_mix_vec2(h, s.respawn_pos);
-    }
-
-    for (const MoveDef& m : rules.moves) {
-        detail::fnv1a_mix_u64(h, static_cast<uint16_t>(m.id));
-        detail::fnv1a_mix_u64(h, m.total_frames);
-        detail::fnv1a_mix_u64(h, m.landing_lag_frames);
-        detail::fnv1a_mix_u64(h, m.is_aerial);
-        detail::fnv1a_mix_u64(h, m.spawns_projectile);
-        detail::fnv1a_mix_u64(h, m.projectile_spawn_frame);
-        detail::fnv1a_mix_u64(h, m.grants_up_special_boost);
-        detail::fnv1a_mix_fixed(h, m.boost_vel_x);
-        detail::fnv1a_mix_fixed(h, m.boost_vel_y);
-        detail::fnv1a_mix_fixed(h, m.proj_speed);
-        detail::fnv1a_mix_u64(h, m.proj_lifetime);
-        detail::fnv1a_mix_u64(h, m.hitbox_count);
-        for (const HitboxDef& hb : m.hitboxes) {
-            detail::fnv1a_mix_u64(h, static_cast<uint8_t>(hb.bone));
-            detail::fnv1a_mix_vec3(h, hb.local_offset);
-            detail::fnv1a_mix_fixed(h, hb.radius);
-            detail::fnv1a_mix_u64(h, hb.start_frame);
-            detail::fnv1a_mix_u64(h, hb.end_frame);
-            detail::fnv1a_mix_fixed(h, hb.damage);
-            detail::fnv1a_mix_fixed(h, hb.kb_base);
-            detail::fnv1a_mix_fixed(h, hb.kb_scaling);
-            detail::fnv1a_mix_u64(h, hb.launch_angle);
-            detail::fnv1a_mix_u64(h, hb.priority);
-            detail::fnv1a_mix_u64(h, hb.is_grab);
-            detail::fnv1a_mix_u64(h, hb.unblockable);
-        }
     }
 
     return h;

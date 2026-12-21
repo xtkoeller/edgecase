@@ -121,10 +121,11 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             continue;
         }
         const MoveId move_id = static_cast<MoveId>(atk.active_move_id);
-        if (move_id != MoveId::ForwardThrow && move_id != MoveId::BackThrow) {
+        if (move_id != MoveId::ForwardThrow && move_id != MoveId::BackThrow &&
+            move_id != MoveId::UpThrow && move_id != MoveId::DownThrow) {
             continue;
         }
-        const MoveDef& m = rules.move(move_id);
+        const MoveDef& m = rules.move(atk.character_id, move_id);
         if (m.hitbox_count == 0u || atk.state_frame != m.hitboxes[0].start_frame) {
             continue;
         }
@@ -159,10 +160,11 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         }
         const MoveId move_id = static_cast<MoveId>(atk.active_move_id);
         if (move_id == MoveId::None ||
-            move_id == MoveId::ForwardThrow || move_id == MoveId::BackThrow) {
+            move_id == MoveId::ForwardThrow || move_id == MoveId::BackThrow ||
+            move_id == MoveId::UpThrow || move_id == MoveId::DownThrow) {
             continue;
         }
-        const MoveDef& m = rules.move(move_id);
+        const MoveDef& m = rules.move(atk.character_id, move_id);
 
         // Evaluate hitboxes in ascending priority order (lower priority value wins ties).
         int32_t prev_prio = -1;
@@ -222,7 +224,11 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         if (proj.active == 0u) {
             continue;
         }
-        const MoveDef& pm = rules.move(static_cast<MoveId>(proj.move_id));
+        const CharacterId owner_cid =
+            (proj.owner >= 0 && static_cast<std::size_t>(proj.owner) < kMaxPlayers)
+                ? state.fighters[static_cast<std::size_t>(proj.owner)].character_id
+                : CharacterId::Base;
+        const MoveDef& pm = rules.move(owner_cid, static_cast<MoveId>(proj.move_id));
         if (pm.hitbox_count == 0u) {
             continue;
         }
