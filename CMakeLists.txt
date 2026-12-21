@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.20)
+project(edgecase LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(edgecase_warnings INTERFACE)
+if(MSVC)
+    target_compile_options(edgecase_warnings INTERFACE /W4 /permissive- /utf-8)
+else()
+    target_compile_options(edgecase_warnings INTERFACE -Wall -Wextra -Wpedantic)
+endif()
+
+# Zero-dependency deterministic simulation static library
+add_library(edgecase_sim STATIC
+    sim/sim.cpp
+)
+target_include_directories(edgecase_sim PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+target_link_libraries(edgecase_sim PRIVATE edgecase_warnings)
+
+# Rollback netcode scaffold (populated in Milestone 1.3)
+add_library(edgecase_net INTERFACE)
+target_include_directories(edgecase_net INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+target_link_libraries(edgecase_net INTERFACE edgecase_sim)
+
+# Zero-dependency unit tests via CTest
+enable_testing()
+add_executable(edgecase_tests
+    tests/test_foundation.cpp
+)
+target_link_libraries(edgecase_tests PRIVATE edgecase_sim edgecase_warnings)
+add_test(NAME foundation_tests COMMAND edgecase_tests)
