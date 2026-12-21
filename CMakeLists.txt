@@ -117,6 +117,20 @@ if(EDGECASE_BUILD_APP)
     )
     target_link_libraries(edgecase_imgui PUBLIC SDL3::SDL3-static OpenGL::GL)
 
+    add_library(edgecase_app_core STATIC
+        app/gl_loader.cpp
+        app/camera.cpp
+        app/audio.cpp
+        app/renderer.cpp
+        app/dummy_driver.cpp
+        app/session_controller.cpp
+    )
+    target_include_directories(edgecase_app_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(edgecase_app_core
+        PUBLIC edgecase_net SDL3::SDL3-static OpenGL::GL
+        PRIVATE edgecase_warnings
+    )
+
     add_executable(edgecase_app_helpers_tests
         tests/test_app_helpers.cpp
         app/camera.cpp

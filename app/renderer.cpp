@@ -1,0 +1,1063 @@
+#include "app/renderer.hpp"
+
+#include "app/gl_loader.hpp"
+#include "sim/anim.hpp"
+#include "sim/character.hpp"
+#include "sim/moves.hpp"
+#include "sim/skeleton.hpp"
+#include "sim/stage.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace edgecase::app {
+
+namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
+constexpr float kTwoPi = 6.28318530717958647692f;
+
+struct PosNormVertex {
+    float px, py, pz;
+    float nx, ny, nz;
+};
+
+[[nodiscard]] float to_f(sim::Fixed32 f) noexcept {
+    return static_cast<float>(f.raw) / 65536.0f;
+}
+
+[[nodiscard]] Vec3f to_v3(sim::Vec3 v) noexcept {
+    return Vec3f{to_f(v.x), to_f(v.y), to_f(v.z)};
+}
+
+[[nodiscard]] Vec3f add(Vec3f a, Vec3f b) noexcept {
+    return Vec3f{a.x + b.x, a.y + b.y, a.z + b.z};
+}
+
+[[nodiscard]] Vec3f sub(Vec3f a, Vec3f b) noexcept {
+    return Vec3f{a.x - b.x, a.y - b.y, a.z - b.z};
+}
+
+[[nodiscard]] Vec3f scale_v(Vec3f v, float s) noexcept {
+    return Vec3f{v.x * s, v.y * s, v.z * s};
+}
+
+[[nodiscard]] Vec3f cross_v(Vec3f a, Vec3f b) noexcept {
+    return Vec3f{
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x,
+    };
+}
+
+[[nodiscard]] float len_v(Vec3f v) noexcept {
+    return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+}
+
+[[nodiscard]] Vec3f norm_v(Vec3f v) noexcept {
+    const float l = len_v(v);
+    if (l < 1e-6f) {
+        return Vec3f{0.0f, 1.0f, 0.0f};
+    }
+    return Vec3f{v.x / l, v.y / l, v.z / l};
+}
+
+[[nodiscard]] Mat4 make_trs(Vec3f pos, Vec3f scale) noexcept {
+    Mat4 out = Mat4::identity();
+    out.m[0] = scale.x;
+    out.m[5] = scale.y;
+    out.m[10] = scale.z;
+    out.m[12] = pos.x;
+    out.m[13] = pos.y;
+    out.m[14] = pos.z;
+    return out;
+}
+
+[[nodiscard]] Mat4 make_rot_y_trs(Vec3f pos, float angle_rad, Vec3f scale) noexcept {
+    const float c = std::cos(angle_rad);
+    const float s = std::sin(angle_rad);
+    Mat4 out = Mat4::identity();
+    out.m[0] = c * scale.x;
+    out.m[2] = -s * scale.x;
+    out.m[5] = scale.y;
+    out.m[8] = s * scale.z;
+    out.m[10] = c * scale.z;
+    out.m[12] = pos.x;
+    out.m[13] = pos.y;
+    out.m[14] = pos.z;
+    return out;
+}
+
+// Oriented transform aligning local +Y with segment (a -> b) and scaling X/Z by (rx, rz).
+[[nodiscard]] Mat4 make_segment_mat(Vec3f a, Vec3f b, float rx, float rz) noexcept {
+    const Vec3f d = sub(b, a);
+    const float length = len_v(d);
+    const Vec3f mid = scale_v(add(a, b), 0.5f);
+    if (length < 1e-4f) {
+        return make_trs(mid, Vec3f{rx, 0.05f, rz});
+    }
+    const Vec3f up = scale_v(d, 1.0f / length);
+    const Vec3f ref = (std::fabs(up.z) < 0.9f) ? Vec3f{0.0f, 0.0f, 1.0f} : Vec3f{1.0f, 0.0f, 0.0f};
+    const Vec3f right = norm_v(cross_v(up, ref));
+    const Vec3f fwd = cross_v(right, up);
+
+    Mat4 out = Mat4::identity();
+    out.m[0] = right.x * rx;
+    out.m[1] = right.y * rx;
+    out.m[2] = right.z * rx;
+
+    out.m[4] = up.x * length;
+    out.m[5] = up.y * length;
+    out.m[6] = up.z * length;
+
+    out.m[8] = fwd.x * rz;
+    out.m[9] = fwd.y * rz;
+    out.m[10] = fwd.z * rz;
+
+    out.m[12] = mid.x;
+    out.m[13] = mid.y;
+    out.m[14] = mid.z;
+    return out;
+}
+
+[[nodiscard]] Mat4 make_bone_mat(const sim::BoneWorldTransform& bt, Vec3f jitter, Vec3f local_off, Vec3f scale) noexcept {
+    // sim::Mat3x3 stores row-major m[row * 3 + col].
+    const float r00 = to_f(bt.rot.m[0]), r01 = to_f(bt.rot.m[1]), r02 = to_f(bt.rot.m[2]);
+    const float r10 = to_f(bt.rot.m[3]), r11 = to_f(bt.rot.m[4]), r12 = to_f(bt.rot.m[5]);
+    const float r20 = to_f(bt.rot.m[6]), r21 = to_f(bt.rot.m[7]), r22 = to_f(bt.rot.m[8]);
+
+    const Vec3f p = add(to_v3(bt.pos), jitter);
+    const Vec3f world_off{
+        r00 * local_off.x + r01 * local_off.y + r02 * local_off.z,
+        r10 * local_off.x + r11 * local_off.y + r12 * local_off.z,
+        r20 * local_off.x + r21 * local_off.y + r22 * local_off.z,
+    };
+
+    Mat4 out = Mat4::identity();
+    out.m[0] = r00 * scale.x;
+    out.m[1] = r10 * scale.x;
+    out.m[2] = r20 * scale.x;
+
+    out.m[4] = r01 * scale.y;
+    out.m[5] = r11 * scale.y;
+    out.m[6] = r21 * scale.y;
+
+    out.m[8] = r02 * scale.z;
+    out.m[9] = r12 * scale.z;
+    out.m[10] = r22 * scale.z;
+
+    out.m[12] = p.x + world_off.x;
+    out.m[13] = p.y + world_off.y;
+    out.m[14] = p.z + world_off.z;
+    return out;
+}
+
+void push_tri(std::vector<PosNormVertex>& verts, Vec3f a, Vec3f b, Vec3f c) {
+    const Vec3f n = norm_v(cross_v(sub(b, a), sub(c, a)));
+    verts.push_back(PosNormVertex{a.x, a.y, a.z, n.x, n.y, n.z});
+    verts.push_back(PosNormVertex{b.x, b.y, b.z, n.x, n.y, n.z});
+    verts.push_back(PosNormVertex{c.x, c.y, c.z, n.x, n.y, n.z});
+}
+
+void push_quad(std::vector<PosNormVertex>& verts, Vec3f a, Vec3f b, Vec3f c, Vec3f d) {
+    push_tri(verts, a, b, c);
+    push_tri(verts, a, c, d);
+}
+
+uint32_t compile_shader(GLenum type, const char* src) {
+    const GLuint sh = gl::CreateShader(type);
+    gl::ShaderSource(sh, 1, &src, nullptr);
+    gl::CompileShader(sh);
+    GLint ok = 0;
+    gl::GetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+    if (ok == 0) {
+        char log[512]{};
+        gl::GetShaderInfoLog(sh, static_cast<GLsizei>(sizeof(log)), nullptr, log);
+        std::fprintf(stderr, "[renderer] Shader compile error: %s\n", log);
+        gl::DeleteShader(sh);
+        return 0u;
+    }
+    return sh;
+}
+
+uint32_t link_program(const char* vs_src, const char* fs_src) {
+    const GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src);
+    if (vs == 0u) {
+        return 0u;
+    }
+    const GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fs_src);
+    if (fs == 0u) {
+        gl::DeleteShader(vs);
+        return 0u;
+    }
+    const GLuint prog = gl::CreateProgram();
+    gl::AttachShader(prog, vs);
+    gl::AttachShader(prog, fs);
+    gl::LinkProgram(prog);
+    gl::DeleteShader(vs);
+    gl::DeleteShader(fs);
+
+    GLint ok = 0;
+    gl::GetProgramiv(prog, GL_LINK_STATUS, &ok);
+    if (ok == 0) {
+        char log[512]{};
+        gl::GetProgramInfoLog(prog, static_cast<GLsizei>(sizeof(log)), nullptr, log);
+        std::fprintf(stderr, "[renderer] Program link error: %s\n", log);
+        gl::DeleteProgram(prog);
+        return 0u;
+    }
+    return prog;
+}
+
+const char* kSolidVS = R"GLSL(
+#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+out vec3 vWorldPos;
+out vec3 vNormal;
+void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vNormal = normalize(mat3(transpose(inverse(uModel))) * aNormal);
+    gl_Position = uViewProj * wp;
+}
+)GLSL";
+
+const char* kSolidFS = R"GLSL(
+#version 330 core
+in vec3 vWorldPos;
+in vec3 vNormal;
+uniform vec3 uCamPos;
+uniform vec3 uBaseColor;
+uniform vec3 uRimColor;
+uniform float uAlpha;
+out vec4 FragColor;
+void main() {
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 L1 = normalize(vec3(0.45, 0.80, 0.65));
+    vec3 L2 = normalize(vec3(-0.60, 0.25, 0.45));
+    float diff1 = max(dot(N, L1), 0.0);
+    float diff2 = max(dot(N, L2), 0.0) * 0.35;
+    float ambient = 0.28;
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.3);
+    vec3 col = uBaseColor * (ambient + diff1 * 0.72 + diff2) + uRimColor * (fresnel * 0.85);
+    FragColor = vec4(col, uAlpha);
+}
+)GLSL";
+
+const char* kLineVS = R"GLSL(
+#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec4 aColor;
+uniform mat4 uViewProj;
+out vec4 vColor;
+void main() {
+    vColor = aColor;
+    gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+)GLSL";
+
+const char* kLineFS = R"GLSL(
+#version 330 core
+in vec4 vColor;
+out vec4 FragColor;
+void main() {
+    FragColor = vColor;
+}
+)GLSL";
+
+}  // namespace
+
+std::array<float, 4> player_accent_color(std::size_t slot) noexcept {
+    static constexpr std::array<std::array<float, 4>, 6> kPalette = {{
+        {0.133f, 0.827f, 0.933f, 1.0f},  // P1 Cyan (#22D3EE)
+        {0.961f, 0.620f, 0.043f, 1.0f},  // P2 Amber (#F59E0B)
+        {0.925f, 0.282f, 0.600f, 1.0f},  // P3 Magenta (#EC4899)
+        {0.518f, 0.800f, 0.086f, 1.0f},  // P4 Lime (#84CC16)
+        {0.659f, 0.333f, 0.969f, 1.0f},  // P5 Violet (#A855F7)
+        {0.984f, 0.443f, 0.522f, 1.0f},  // P6 Coral (#FB7185)
+    }};
+    return kPalette[slot % kPalette.size()];
+}
+
+TelemetryRenderer::~TelemetryRenderer() {
+    shutdown();
+}
+
+bool TelemetryRenderer::init() {
+    shutdown();
+
+    solid_prog_ = link_program(kSolidVS, kSolidFS);
+    line_prog_ = link_program(kLineVS, kLineFS);
+    if (solid_prog_ == 0u || line_prog_ == 0u) {
+        shutdown();
+        return false;
+    }
+
+    u_solid_vp_ = gl::GetUniformLocation(solid_prog_, "uViewProj");
+    u_solid_model_ = gl::GetUniformLocation(solid_prog_, "uModel");
+    u_solid_cam_ = gl::GetUniformLocation(solid_prog_, "uCamPos");
+    u_solid_base_ = gl::GetUniformLocation(solid_prog_, "uBaseColor");
+    u_solid_rim_ = gl::GetUniformLocation(solid_prog_, "uRimColor");
+    u_solid_alpha_ = gl::GetUniformLocation(solid_prog_, "uAlpha");
+    u_line_vp_ = gl::GetUniformLocation(line_prog_, "uViewProj");
+
+    auto upload_mesh = [](const std::vector<PosNormVertex>& verts) -> Mesh {
+        Mesh m{};
+        m.vertex_count = static_cast<int>(verts.size());
+        gl::GenVertexArrays(1, &m.vao);
+        gl::GenBuffers(1, &m.vbo);
+        gl::BindVertexArray(m.vao);
+        gl::BindBuffer(GL_ARRAY_BUFFER, m.vbo);
+        gl::BufferData(
+            GL_ARRAY_BUFFER,
+            static_cast<GLsizeiptr>(verts.size() * sizeof(PosNormVertex)),
+            verts.data(),
+            GL_STATIC_DRAW);
+        gl::EnableVertexAttribArray(0);
+        gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(PosNormVertex), nullptr);
+        gl::EnableVertexAttribArray(1);
+        gl::VertexAttribPointer(
+            1, 3, GL_FLOAT, GL_FALSE, sizeof(PosNormVertex),
+            reinterpret_cast<const void*>(sizeof(float) * 3));
+        gl::BindVertexArray(0);
+        return m;
+    };
+
+    // 1. Unit Box [-0.5, 0.5]^3
+    {
+        std::vector<PosNormVertex> v;
+        const Vec3f p000{-0.5f, -0.5f, -0.5f}, p100{0.5f, -0.5f, -0.5f};
+        const Vec3f p110{0.5f, 0.5f, -0.5f}, p010{-0.5f, 0.5f, -0.5f};
+        const Vec3f p001{-0.5f, -0.5f, 0.5f}, p101{0.5f, -0.5f, 0.5f};
+        const Vec3f p111{0.5f, 0.5f, 0.5f}, p011{-0.5f, 0.5f, 0.5f};
+        push_quad(v, p001, p101, p111, p011);  // +Z
+        push_quad(v, p100, p000, p010, p110);  // -Z
+        push_quad(v, p101, p100, p110, p111);  // +X
+        push_quad(v, p000, p001, p011, p010);  // -X
+        push_quad(v, p011, p111, p110, p010);  // +Y
+        push_quad(v, p000, p100, p101, p001);  // -Y
+        unit_box_ = upload_mesh(v);
+    }
+
+    // 2. Unit 8-sided faceted limb prism along Y [-0.5, +0.5], slightly tapered
+    {
+        std::vector<PosNormVertex> v;
+        constexpr int kSides = 8;
+        const float r_bot = 0.44f;
+        const float r_top = 0.52f;
+        const Vec3f c_bot{0.0f, -0.5f, 0.0f};
+        const Vec3f c_top{0.0f, 0.5f, 0.0f};
+        for (int i = 0; i < kSides; ++i) {
+            const float a0 = (static_cast<float>(i) / static_cast<float>(kSides)) * kTwoPi;
+            const float a1 = (static_cast<float>(i + 1) / static_cast<float>(kSides)) * kTwoPi;
+            const Vec3f b0{std::cos(a0) * r_bot, -0.5f, std::sin(a0) * r_bot};
+            const Vec3f b1{std::cos(a1) * r_bot, -0.5f, std::sin(a1) * r_bot};
+            const Vec3f t0{std::cos(a0) * r_top, 0.5f, std::sin(a0) * r_top};
+            const Vec3f t1{std::cos(a1) * r_top, 0.5f, std::sin(a1) * r_top};
+            push_quad(v, b0, b1, t1, t0);
+            push_tri(v, c_top, t0, t1);
+            push_tri(v, c_bot, b1, b0);
+        }
+        unit_prism_ = upload_mesh(v);
+    }
+
+    // 3. Flat-shaded low-poly sphere (radius 1.0)
+    {
+        std::vector<PosNormVertex> v;
+        constexpr int kStacks = 8;
+        constexpr int kSlices = 14;
+        for (int s = 0; s < kStacks; ++s) {
+            const float phi0 = -0.5f * kPi + kPi * (static_cast<float>(s) / static_cast<float>(kStacks));
+            const float phi1 = -0.5f * kPi + kPi * (static_cast<float>(s + 1) / static_cast<float>(kStacks));
+            for (int k = 0; k < kSlices; ++k) {
+                const float th0 = kTwoPi * (static_cast<float>(k) / static_cast<float>(kSlices));
+                const float th1 = kTwoPi * (static_cast<float>(k + 1) / static_cast<float>(kSlices));
+                auto pt = [](float phi, float th) -> Vec3f {
+                    return Vec3f{std::cos(phi) * std::cos(th), std::sin(phi), std::cos(phi) * std::sin(th)};
+                };
+                const Vec3f p00 = pt(phi0, th0);
+                const Vec3f p10 = pt(phi0, th1);
+                const Vec3f p11 = pt(phi1, th1);
+                const Vec3f p01 = pt(phi1, th0);
+                if (s > 0) {
+                    push_tri(v, p00, p10, p11);
+                }
+                if (s + 1 < kStacks) {
+                    push_tri(v, p00, p11, p01);
+                }
+            }
+        }
+        unit_sphere_ = upload_mesh(v);
+    }
+
+    // 4. Crisp 8-face octahedron diamond for projectiles
+    {
+        std::vector<PosNormVertex> v;
+        const Vec3f top{0.0f, 1.0f, 0.0f}, bot{0.0f, -1.0f, 0.0f};
+        const Vec3f px{1.0f, 0.0f, 0.0f}, nx{-1.0f, 0.0f, 0.0f};
+        const Vec3f pz{0.0f, 0.0f, 1.0f}, nz{0.0f, 0.0f, -1.0f};
+        push_tri(v, top, pz, px);
+        push_tri(v, top, px, nz);
+        push_tri(v, top, nz, nx);
+        push_tri(v, top, nx, pz);
+        push_tri(v, bot, px, pz);
+        push_tri(v, bot, nz, px);
+        push_tri(v, bot, nx, nz);
+        push_tri(v, bot, pz, nx);
+        unit_octa_ = upload_mesh(v);
+    }
+
+    // 5. Dynamic line batch VAO/VBO
+    gl::GenVertexArrays(1, &line_vao_);
+    gl::GenBuffers(1, &line_vbo_);
+    gl::BindVertexArray(line_vao_);
+    gl::BindBuffer(GL_ARRAY_BUFFER, line_vbo_);
+    line_vbo_capacity_ = 4096u;
+    gl::BufferData(
+        GL_ARRAY_BUFFER,
+        static_cast<GLsizeiptr>(line_vbo_capacity_ * sizeof(LineVertex)),
+        nullptr,
+        GL_DYNAMIC_DRAW);
+    gl::EnableVertexAttribArray(0);
+    gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(LineVertex), nullptr);
+    gl::EnableVertexAttribArray(1);
+    gl::VertexAttribPointer(
+        1, 4, GL_FLOAT, GL_FALSE, sizeof(LineVertex),
+        reinterpret_cast<const void*>(sizeof(float) * 3));
+    gl::BindVertexArray(0);
+
+    return true;
+}
+
+void TelemetryRenderer::shutdown() {
+    auto free_mesh = [](Mesh& m) {
+        if (m.vbo != 0u) {
+            gl::DeleteBuffers(1, &m.vbo);
+            m.vbo = 0u;
+        }
+        if (m.vao != 0u) {
+            gl::DeleteVertexArrays(1, &m.vao);
+            m.vao = 0u;
+        }
+        m.vertex_count = 0;
+    };
+    free_mesh(unit_box_);
+    free_mesh(unit_prism_);
+    free_mesh(unit_sphere_);
+    free_mesh(unit_octa_);
+
+    if (line_vbo_ != 0u) {
+        gl::DeleteBuffers(1, &line_vbo_);
+        line_vbo_ = 0u;
+    }
+    if (line_vao_ != 0u) {
+        gl::DeleteVertexArrays(1, &line_vao_);
+        line_vao_ = 0u;
+    }
+    line_vbo_capacity_ = 0u;
+
+    if (solid_prog_ != 0u) {
+        gl::DeleteProgram(solid_prog_);
+        solid_prog_ = 0u;
+    }
+    if (line_prog_ != 0u) {
+        gl::DeleteProgram(line_prog_);
+        line_prog_ = 0u;
+    }
+}
+
+void TelemetryRenderer::push_line(
+    std::vector<LineVertex>& target,
+    Vec3f a, Vec3f b,
+    float r, float g, float bl, float al) {
+    target.push_back(LineVertex{a.x, a.y, a.z, r, g, bl, al});
+    target.push_back(LineVertex{b.x, b.y, b.z, r, g, bl, al});
+}
+
+void TelemetryRenderer::push_rect_xy(
+    std::vector<LineVertex>& target,
+    float x0, float y0, float x1, float y1, float z,
+    float r, float g, float b, float a) {
+    const Vec3f p0{x0, y0, z}, p1{x1, y0, z}, p2{x1, y1, z}, p3{x0, y1, z};
+    push_line(target, p0, p1, r, g, b, a);
+    push_line(target, p1, p2, r, g, b, a);
+    push_line(target, p2, p3, r, g, b, a);
+    push_line(target, p3, p0, r, g, b, a);
+}
+
+void TelemetryRenderer::push_circle_xy(
+    std::vector<LineVertex>& target,
+    float cx, float cy, float z, float radius, int segments,
+    float r, float g, float b, float a) {
+    for (int i = 0; i < segments; ++i) {
+        const float a0 = (static_cast<float>(i) / static_cast<float>(segments)) * kTwoPi;
+        const float a1 = (static_cast<float>(i + 1) / static_cast<float>(segments)) * kTwoPi;
+        push_line(
+            target,
+            Vec3f{cx + std::cos(a0) * radius, cy + std::sin(a0) * radius, z},
+            Vec3f{cx + std::cos(a1) * radius, cy + std::sin(a1) * radius, z},
+            r, g, b, a);
+    }
+}
+
+void TelemetryRenderer::push_circle_xz(
+    std::vector<LineVertex>& target,
+    float cx, float cy, float cz, float radius, int segments,
+    float r, float g, float b, float a) {
+    for (int i = 0; i < segments; ++i) {
+        const float a0 = (static_cast<float>(i) / static_cast<float>(segments)) * kTwoPi;
+        const float a1 = (static_cast<float>(i + 1) / static_cast<float>(segments)) * kTwoPi;
+        push_line(
+            target,
+            Vec3f{cx + std::cos(a0) * radius, cy, cz + std::sin(a0) * radius},
+            Vec3f{cx + std::cos(a1) * radius, cy, cz + std::sin(a1) * radius},
+            r, g, b, a);
+    }
+}
+
+void TelemetryRenderer::push_arrow_xy(
+    std::vector<LineVertex>& target,
+    Vec3f start, float dx, float dy,
+    float r, float g, float b, float a) {
+    const float mag = std::sqrt(dx * dx + dy * dy);
+    if (mag < 0.05f) {
+        return;
+    }
+    const Vec3f end{start.x + dx, start.y + dy, start.z};
+    push_line(target, start, end, r, g, b, a);
+    const float ux = dx / mag;
+    const float uy = dy / mag;
+    const float head = std::min(0.35f, mag * 0.35f);
+    const Vec3f h1{end.x - (ux * head) + (uy * head * 0.5f), end.y - (uy * head) - (ux * head * 0.5f), start.z};
+    const Vec3f h2{end.x - (ux * head) - (uy * head * 0.5f), end.y - (uy * head) + (ux * head * 0.5f), start.z};
+    push_line(target, end, h1, r, g, b, a);
+    push_line(target, end, h2, r, g, b, a);
+}
+
+void TelemetryRenderer::draw_solid_list(
+    const std::vector<SolidDraw>& list,
+    const Mat4& vp,
+    Vec3f cam_pos) {
+    if (list.empty()) {
+        return;
+    }
+    gl::UseProgram(solid_prog_);
+    gl::UniformMatrix4fv(u_solid_vp_, 1, GL_FALSE, vp.m.data());
+    gl::Uniform3f(u_solid_cam_, cam_pos.x, cam_pos.y, cam_pos.z);
+
+    uint32_t bound_vao = 0u;
+    for (const SolidDraw& d : list) {
+        if (d.mesh == nullptr || d.mesh->vao == 0u) {
+            continue;
+        }
+        if (bound_vao != d.mesh->vao) {
+            gl::BindVertexArray(d.mesh->vao);
+            bound_vao = d.mesh->vao;
+        }
+        gl::UniformMatrix4fv(u_solid_model_, 1, GL_FALSE, d.model.m.data());
+        gl::Uniform3f(u_solid_base_, d.base_color[0], d.base_color[1], d.base_color[2]);
+        gl::Uniform3f(u_solid_rim_, d.rim_color[0], d.rim_color[1], d.rim_color[2]);
+        gl::Uniform1f(u_solid_alpha_, d.alpha);
+        glDrawArrays(GL_TRIANGLES, 0, d.mesh->vertex_count);
+    }
+    gl::BindVertexArray(0);
+}
+
+void TelemetryRenderer::flush_lines(const std::vector<LineVertex>& lines, const Mat4& vp) {
+    if (lines.empty() || line_prog_ == 0u) {
+        return;
+    }
+    gl::UseProgram(line_prog_);
+    gl::UniformMatrix4fv(u_line_vp_, 1, GL_FALSE, vp.m.data());
+    gl::BindVertexArray(line_vao_);
+    gl::BindBuffer(GL_ARRAY_BUFFER, line_vbo_);
+    if (lines.size() > line_vbo_capacity_) {
+        line_vbo_capacity_ = lines.size() * 2u;
+        gl::BufferData(
+            GL_ARRAY_BUFFER,
+            static_cast<GLsizeiptr>(line_vbo_capacity_ * sizeof(LineVertex)),
+            nullptr,
+            GL_DYNAMIC_DRAW);
+    }
+    gl::BufferSubData(
+        GL_ARRAY_BUFFER,
+        0,
+        static_cast<GLsizeiptr>(lines.size() * sizeof(LineVertex)),
+        lines.data());
+    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(lines.size()));
+    gl::BindVertexArray(0);
+}
+
+void TelemetryRenderer::render(
+    const sim::GameState& state,
+    const sim::SimRules& rules,
+    const SmashCamera& camera,
+    int viewport_w,
+    int viewport_h,
+    const RenderOverlays& overlays,
+    uint32_t render_tick) {
+    if (viewport_w <= 0 || viewport_h <= 0 || solid_prog_ == 0u) {
+        return;
+    }
+
+    glViewport(0, 0, viewport_w, viewport_h);
+    glClearColor(0.031f, 0.047f, 0.071f, 1.0f);  // #080C12 high-contrast telemetry dark
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    opaque_solids_.clear();
+    alpha_solids_.clear();
+    opaque_lines_.clear();
+    overlay_lines_.clear();
+
+    const sim::StageDef& stage = rules.stage(static_cast<sim::StageId>(state.stage.stage_id));
+    const float fx0 = to_f(stage.floor_x_min);
+    const float fx1 = to_f(stage.floor_x_max);
+    const float fy = to_f(stage.floor_y);
+    const float by = to_f(stage.bottom_y);
+    const float bx0 = to_f(stage.blast_x_min);
+    const float bx1 = to_f(stage.blast_x_max);
+    const float by0 = to_f(stage.blast_y_min);
+    const float by1 = to_f(stage.blast_y_max);
+
+    // 1. Background telemetry grid at z = -6.0
+    for (int gx = -40; gx <= 40; gx += 2) {
+        const bool major = (gx % 8 == 0);
+        const float al = major ? 0.28f : 0.12f;
+        push_line(
+            opaque_lines_,
+            Vec3f{static_cast<float>(gx), -22.0f, -6.0f},
+            Vec3f{static_cast<float>(gx), 32.0f, -6.0f},
+            0.14f, 0.26f, 0.38f, al);
+    }
+    for (int gy = -22; gy <= 32; gy += 2) {
+        const bool major = (gy % 8 == 0);
+        const float al = major ? 0.28f : 0.12f;
+        push_line(
+            opaque_lines_,
+            Vec3f{-40.0f, static_cast<float>(gy), -6.0f},
+            Vec3f{40.0f, static_cast<float>(gy), -6.0f},
+            0.14f, 0.26f, 0.38f, al);
+    }
+
+    // Subtle blast-zone corner ticks (always on) + full dashed perimeter when toggled
+    const float tick = 2.0f;
+    push_line(opaque_lines_, Vec3f{bx0, by0, 0.0f}, Vec3f{bx0 + tick, by0, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
+    push_line(opaque_lines_, Vec3f{bx0, by0, 0.0f}, Vec3f{bx0, by0 + tick, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
+    push_line(opaque_lines_, Vec3f{bx1, by0, 0.0f}, Vec3f{bx1 - tick, by0, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
+    push_line(opaque_lines_, Vec3f{bx1, by0, 0.0f}, Vec3f{bx1, by0 + tick, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
+    push_line(opaque_lines_, Vec3f{bx0, by1, 0.0f}, Vec3f{bx0 + tick, by1, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
+    push_line(opaque_lines_, Vec3f{bx0, by1, 0.0f}, Vec3f{bx0, by1 - tick, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
+    push_line(opaque_lines_, Vec3f{bx1, by1, 0.0f}, Vec3f{bx1 - tick, by1, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
+    push_line(opaque_lines_, Vec3f{bx1, by1, 0.0f}, Vec3f{bx1, by1 - tick, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
+
+    if (overlays.show_blast_zones) {
+        push_rect_xy(overlay_lines_, bx0, by0, bx1, by1, 0.0f, 0.96f, 0.25f, 0.35f, 0.85f);
+    }
+
+    // 2. Main solid Arena deck + beveled top trim + glowing ledge caps
+    {
+        const float deck_w = fx1 - fx0;
+        const float deck_h = fy - by;
+        const float deck_cx = 0.5f * (fx0 + fx1);
+        const float deck_cy = 0.5f * (fy + by);
+        opaque_solids_.push_back(SolidDraw{
+            &unit_box_,
+            make_trs(Vec3f{deck_cx, deck_cy, 0.0f}, Vec3f{deck_w, deck_h, 3.0f}),
+            {0.10f, 0.145f, 0.205f},
+            {0.20f, 0.38f, 0.52f},
+            1.0f,
+        });
+        // Crisp silver-cyan top deck rail
+        push_line(opaque_lines_, Vec3f{fx0, fy + 0.02f, 1.52f}, Vec3f{fx1, fy + 0.02f, 1.52f}, 0.70f, 0.84f, 0.94f, 0.95f);
+        push_line(opaque_lines_, Vec3f{fx0, fy + 0.02f, -1.52f}, Vec3f{fx1, fy + 0.02f, -1.52f}, 0.45f, 0.62f, 0.74f, 0.65f);
+        push_rect_xy(opaque_lines_, fx0, by, fx1, fy, 1.52f, 0.22f, 0.34f, 0.46f, 0.85f);
+
+        // Glowing ledge grab caps (highlight with occupant player accent when held)
+        for (std::size_t l = 0; l < sim::kMaxLedges; ++l) {
+            const sim::LedgeDef& ledge = stage.ledges[l];
+            const float lx = to_f(ledge.grab_pos.x) + (ledge.facing > 0 ? 0.28f : -0.28f);
+            const float ly = to_f(ledge.grab_pos.y) - 0.14f;
+            const int8_t occ = state.stage.ledge_occupant[l];
+            std::array<float, 3> cap_col = {0.13f, 0.83f, 0.93f};
+            if (occ >= 0) {
+                const auto acc = player_accent_color(static_cast<std::size_t>(occ));
+                cap_col = {acc[0], acc[1], acc[2]};
+            }
+            opaque_solids_.push_back(SolidDraw{
+                &unit_box_,
+                make_trs(Vec3f{lx, ly, 0.0f}, Vec3f{0.62f, 0.32f, 3.16f}),
+                cap_col,
+                {1.0f, 1.0f, 1.0f},
+                1.0f,
+            });
+        }
+    }
+
+    // 3. Pass-through platforms (translucent glass-cyan slabs + crisp top rails)
+    for (uint8_t p = 0u; p < stage.platform_count && p < sim::kMaxPlatforms; ++p) {
+        const sim::PlatformDef& plat = stage.platforms[p];
+        const float px0 = to_f(plat.x_min);
+        const float px1 = to_f(plat.x_max);
+        const float py = to_f(plat.y);
+        alpha_solids_.push_back(SolidDraw{
+            &unit_box_,
+            make_trs(Vec3f{0.5f * (px0 + px1), py - 0.07f, 0.0f}, Vec3f{px1 - px0, 0.14f, 2.2f}),
+            {0.12f, 0.30f, 0.44f},
+            {0.25f, 0.78f, 0.96f},
+            0.48f,
+        });
+        push_line(opaque_lines_, Vec3f{px0, py + 0.01f, 1.12f}, Vec3f{px1, py + 0.01f, 1.12f}, 0.28f, 0.82f, 0.98f, 0.95f);
+        push_line(opaque_lines_, Vec3f{px0, py + 0.01f, -1.12f}, Vec3f{px1, py + 0.01f, -1.12f}, 0.20f, 0.56f, 0.74f, 0.65f);
+    }
+
+    // 4. Active 19-bone Option A Faceted Telemetry Fighters
+    for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
+        const sim::FighterState& f = state.fighters[i];
+        if (f.active == 0u || f.action_state == sim::ActionState::Inactive) {
+            continue;
+        }
+
+        const sim::CharacterDef& def = rules.character(f.character_id);
+        const sim::SkeletonWorldPose pose = sim::sample_fighter_pose(f, rules);
+        const auto acc = player_accent_color(i);
+
+        Vec3f jitter{0.0f, 0.0f, 0.0f};
+        if (f.hitlag_frames > 0u) {
+            jitter.x = ((render_tick & 1u) != 0u) ? 0.06f : -0.06f;
+        }
+
+        auto bone_pos = [&](sim::BoneId bid) -> Vec3f {
+            return add(to_v3(pose.bones[static_cast<std::size_t>(bid)].pos), jitter);
+        };
+
+        std::array<float, 3> body_base = {
+            0.09f + acc[0] * 0.16f,
+            0.12f + acc[1] * 0.16f,
+            0.17f + acc[2] * 0.16f,
+        };
+        std::array<float, 3> body_rim = {acc[0], acc[1], acc[2]};
+        float body_alpha = 1.0f;
+
+        if (f.helpless != 0u) {
+            body_base = {0.11f, 0.12f, 0.14f};
+            body_rim = {0.35f, 0.40f, 0.46f};
+        }
+        if (f.hitlag_frames > 0u) {
+            body_base = {0.55f, 0.65f, 0.72f};
+            body_rim = {1.0f, 1.0f, 1.0f};
+        } else if (f.invuln_frames > 0u && ((render_tick / 3u) & 1u) == 0u) {
+            body_rim = {0.75f, 0.96f, 1.0f};
+            body_alpha = 0.68f;
+        }
+
+        auto& target_solids = (body_alpha < 0.99f) ? alpha_solids_ : opaque_solids_;
+
+        auto add_limb = [&](sim::BoneId a_id, sim::BoneId b_id, float rx, float rz) {
+            const Vec3f pa = bone_pos(a_id);
+            const Vec3f pb = bone_pos(b_id);
+            target_solids.push_back(SolidDraw{
+                &unit_prism_,
+                make_segment_mat(pa, pb, rx, rz),
+                body_base,
+                body_rim,
+                body_alpha,
+            });
+            push_line(opaque_lines_, pa, pb, body_rim[0], body_rim[1], body_rim[2], 0.55f);
+        };
+
+        // Torso & neck prisms
+        add_limb(sim::BoneId::Pelvis, sim::BoneId::Spine, 0.25f, 0.30f);
+        add_limb(sim::BoneId::Spine, sim::BoneId::Chest, 0.32f, 0.42f);
+        add_limb(sim::BoneId::Chest, sim::BoneId::Neck, 0.13f, 0.13f);
+
+        // Head faceted block + bright forward visor bar (unmistakable facing cue!)
+        const auto& head_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::Head)];
+        target_solids.push_back(SolidDraw{
+            &unit_box_,
+            make_bone_mat(head_bt, jitter, Vec3f{0.0f, 0.02f, 0.0f}, Vec3f{0.31f, 0.31f, 0.29f}),
+            body_base,
+            body_rim,
+            body_alpha,
+        });
+        opaque_solids_.push_back(SolidDraw{
+            &unit_box_,
+            make_bone_mat(head_bt, jitter, Vec3f{0.15f, 0.04f, 0.0f}, Vec3f{0.06f, 0.09f, 0.24f}),
+            {std::min(1.0f, acc[0] + 0.35f), std::min(1.0f, acc[1] + 0.35f), std::min(1.0f, acc[2] + 0.35f)},
+            {1.0f, 1.0f, 1.0f},
+            1.0f,
+        });
+
+        // Arms & hands
+        add_limb(sim::BoneId::Chest, sim::BoneId::ShoulderL, 0.12f, 0.12f);
+        add_limb(sim::BoneId::ShoulderL, sim::BoneId::ElbowL, 0.12f, 0.12f);
+        add_limb(sim::BoneId::ElbowL, sim::BoneId::HandL, 0.10f, 0.10f);
+        add_limb(sim::BoneId::Chest, sim::BoneId::ShoulderR, 0.12f, 0.12f);
+        add_limb(sim::BoneId::ShoulderR, sim::BoneId::ElbowR, 0.12f, 0.12f);
+        add_limb(sim::BoneId::ElbowR, sim::BoneId::HandR, 0.10f, 0.10f);
+
+        // Fist caps
+        for (sim::BoneId hand_id : {sim::BoneId::HandL, sim::BoneId::HandR}) {
+            target_solids.push_back(SolidDraw{
+                &unit_sphere_,
+                make_trs(bone_pos(hand_id), Vec3f{0.10f, 0.10f, 0.10f}),
+                body_base,
+                body_rim,
+                body_alpha,
+            });
+        }
+
+        // Legs & feet
+        add_limb(sim::BoneId::Pelvis, sim::BoneId::HipL, 0.13f, 0.13f);
+        add_limb(sim::BoneId::HipL, sim::BoneId::KneeL, 0.14f, 0.14f);
+        add_limb(sim::BoneId::KneeL, sim::BoneId::FootL, 0.11f, 0.11f);
+        add_limb(sim::BoneId::Pelvis, sim::BoneId::HipR, 0.13f, 0.13f);
+        add_limb(sim::BoneId::HipR, sim::BoneId::KneeR, 0.14f, 0.14f);
+        add_limb(sim::BoneId::KneeR, sim::BoneId::FootR, 0.11f, 0.11f);
+
+        for (sim::BoneId foot_id : {sim::BoneId::FootL, sim::BoneId::FootR}) {
+            const auto& fbt = pose.bones[static_cast<std::size_t>(foot_id)];
+            target_solids.push_back(SolidDraw{
+                &unit_box_,
+                make_bone_mat(fbt, jitter, Vec3f{0.07f, 0.04f, 0.0f}, Vec3f{0.24f, 0.09f, 0.13f}),
+                body_base,
+                body_rim,
+                body_alpha,
+            });
+        }
+
+        // Shield bubble when shielding
+        if (f.action_state == sim::ActionState::Shield) {
+            const float hp_ratio = std::clamp(to_f(f.shield_hp) / to_f(sim::kShieldMaxHp), 0.0f, 1.0f);
+            const float rad = 0.30f + 0.78f * hp_ratio;
+            const Vec3f chest_p = bone_pos(sim::BoneId::Chest);
+            const float red_mix = 1.0f - hp_ratio;
+            const std::array<float, 3> sh_col = {
+                acc[0] * hp_ratio + 0.95f * red_mix,
+                acc[1] * hp_ratio + 0.18f * red_mix,
+                acc[2] * hp_ratio + 0.22f * red_mix,
+            };
+            alpha_solids_.push_back(SolidDraw{
+                &unit_sphere_,
+                make_trs(chest_p, Vec3f{rad, rad, rad}),
+                sh_col,
+                {1.0f, 1.0f, 1.0f},
+                0.30f,
+            });
+            push_circle_xy(opaque_lines_, chest_p.x, chest_p.y, 0.1f, rad, 24, sh_col[0], sh_col[1], sh_col[2], 0.85f);
+        }
+
+        // ShieldBreak dizzy ring orbiting above Head
+        if (f.action_state == sim::ActionState::ShieldBreak) {
+            const Vec3f hp = bone_pos(sim::BoneId::Head);
+            const float ring_y = hp.y + 0.42f;
+            push_circle_xz(opaque_lines_, hp.x, ring_y, hp.z, 0.42f, 18, 0.98f, 0.80f, 0.15f, 0.9f);
+            for (int k = 0; k < 3; ++k) {
+                const float ang = static_cast<float>(render_tick) * 0.12f + static_cast<float>(k) * (kTwoPi / 3.0f);
+                const Vec3f dp{hp.x + std::cos(ang) * 0.42f, ring_y, hp.z + std::sin(ang) * 0.42f};
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_octa_,
+                    make_trs(dp, Vec3f{0.09f, 0.09f, 0.09f}),
+                    {1.0f, 0.85f, 0.20f},
+                    {1.0f, 1.0f, 1.0f},
+                    1.0f,
+                });
+            }
+        }
+
+        // Airborne vertical ground drop-line + landing ring onto nearest surface below fighter
+        if (f.grounded == 0u) {
+            const float px = to_f(f.pos.x);
+            const float py = to_f(f.pos.y);
+            bool has_surface = false;
+            float surf_y = -1e9f;
+            if (px >= fx0 && px <= fx1 && fy <= py) {
+                has_surface = true;
+                surf_y = fy;
+            }
+            for (uint8_t p = 0u; p < stage.platform_count && p < sim::kMaxPlatforms; ++p) {
+                const sim::PlatformDef& pl = stage.platforms[p];
+                const float ply = to_f(pl.y);
+                if (px >= to_f(pl.x_min) && px <= to_f(pl.x_max) && ply <= py && ply > surf_y) {
+                    has_surface = true;
+                    surf_y = ply;
+                }
+            }
+            if (has_surface) {
+                push_line(
+                    opaque_lines_,
+                    Vec3f{px, py, 0.0f},
+                    Vec3f{px, surf_y + 0.02f, 0.0f},
+                    acc[0], acc[1], acc[2], 0.35f);
+                push_circle_xz(opaque_lines_, px, surf_y + 0.03f, 0.0f, 0.38f, 16, acc[0], acc[1], acc[2], 0.55f);
+            }
+        } else {
+            // Subtle grounded shadow ring
+            push_circle_xz(
+                opaque_lines_,
+                to_f(f.pos.x), to_f(f.pos.y) + 0.03f, 0.0f,
+                0.42f, 16, acc[0], acc[1], acc[2], 0.38f);
+        }
+
+        // ---- Debug Overlays per Fighter ----
+        if (overlays.show_hurtboxes) {
+            const bool inv = (f.invuln_frames > 0u);
+            const std::array<float, 3> hcol = inv ? std::array<float, 3>{0.20f, 0.78f, 0.98f}
+                                                  : std::array<float, 3>{0.18f, 0.88f, 0.38f};
+            for (std::size_t h = 0; h < sim::kMaxHurtboxes; ++h) {
+                const sim::HurtboxDef& hurt = def.hurtboxes[h];
+                const Vec3f hp = to_v3(sim::bone_world_point(pose, hurt.bone, hurt.local_offset));
+                const float r = to_f(hurt.radius);
+                alpha_solids_.push_back(SolidDraw{
+                    &unit_sphere_,
+                    make_trs(hp, Vec3f{r, r, r}),
+                    hcol,
+                    {1.0f, 1.0f, 1.0f},
+                    0.22f,
+                });
+                push_circle_xy(overlay_lines_, hp.x, hp.y, 0.25f, r, 18, hcol[0], hcol[1], hcol[2], 0.85f);
+            }
+        }
+
+        if (overlays.show_hitboxes) {
+            const bool attacking =
+                f.action_state == sim::ActionState::Attack ||
+                f.action_state == sim::ActionState::LedgeAttack ||
+                f.action_state == sim::ActionState::Grab;
+            if (attacking) {
+                const sim::MoveDef& m = rules.move(static_cast<sim::MoveId>(f.active_move_id));
+                for (uint8_t h = 0u; h < m.hitbox_count && h < sim::kMaxHitboxesPerMove; ++h) {
+                    const sim::HitboxDef& hb = m.hitboxes[h];
+                    if (f.state_frame < hb.start_frame || f.state_frame > hb.end_frame) {
+                        continue;
+                    }
+                    const Vec3f hp = to_v3(sim::bone_world_point(pose, hb.bone, hb.local_offset));
+                    const float r = to_f(hb.radius);
+                    const std::array<float, 3> col =
+                        (hb.is_grab != 0u) ? std::array<float, 3>{0.78f, 0.28f, 0.96f}
+                                           : std::array<float, 3>{0.96f, 0.22f, 0.22f};
+                    alpha_solids_.push_back(SolidDraw{
+                        &unit_sphere_,
+                        make_trs(hp, Vec3f{r, r, r}),
+                        col,
+                        {1.0f, 0.85f, 0.85f},
+                        0.34f,
+                    });
+                    push_circle_xy(overlay_lines_, hp.x, hp.y, 0.35f, r, 20, col[0], col[1], col[2], 0.98f);
+                }
+            }
+        }
+
+        if (overlays.show_bones) {
+            for (std::size_t b = 1; b < sim::kBoneCount; ++b) {
+                const int8_t parent = sim::kBoneParents[b];
+                if (parent >= 0) {
+                    push_line(
+                        overlay_lines_,
+                        bone_pos(static_cast<sim::BoneId>(parent)),
+                        bone_pos(static_cast<sim::BoneId>(b)),
+                        0.95f, 0.98f, 1.0f, 0.95f);
+                }
+            }
+            for (std::size_t b = 0; b < sim::kBoneCount; ++b) {
+                const Vec3f bp = bone_pos(static_cast<sim::BoneId>(b));
+                push_circle_xy(overlay_lines_, bp.x, bp.y, bp.z, 0.045f, 8, 0.25f, 0.95f, 1.0f, 0.95f);
+            }
+        }
+
+        if (overlays.show_ecb_and_ledge) {
+            const float px = to_f(f.pos.x);
+            const float py = to_f(f.pos.y);
+            const float hw = to_f(def.ecb_half_width);
+            const float eh = to_f(def.ecb_height);
+            push_rect_xy(overlay_lines_, px - hw, py, px + hw, py + eh, 0.3f, 0.98f, 0.85f, 0.18f, 0.9f);
+
+            if (f.grounded == 0u && f.ledge_cooldown == 0u) {
+                const float lx = px + to_f(def.ledge_grab_offset_x) * static_cast<float>(f.facing);
+                const float ly = py + to_f(def.ledge_grab_offset_y);
+                const float lhw = to_f(def.ledge_grab_half_w);
+                const float lhh = to_f(def.ledge_grab_half_h);
+                push_rect_xy(overlay_lines_, lx - lhw, ly - lhh, lx + lhw, ly + lhh, 0.32f, 0.18f, 0.92f, 0.98f, 0.9f);
+            }
+        }
+
+        if (overlays.show_velocity_vectors) {
+            const Vec3f origin = bone_pos(sim::BoneId::Pelvis);
+            push_arrow_xy(
+                overlay_lines_, origin,
+                to_f(f.vel.x) * 8.0f, to_f(f.vel.y) * 8.0f,
+                0.22f, 0.96f, 0.45f, 0.95f);
+            push_arrow_xy(
+                overlay_lines_, origin,
+                to_f(f.knockback_vel.x) * 8.0f, to_f(f.knockback_vel.y) * 8.0f,
+                0.98f, 0.26f, 0.30f, 0.95f);
+        }
+    }
+
+    // 5. Active Projectiles
+    for (std::size_t p = 0; p < sim::kMaxProjectiles; ++p) {
+        const sim::ProjectileState& proj = state.projectiles[p];
+        if (proj.active == 0u) {
+            continue;
+        }
+        const std::size_t owner = proj.owner >= 0 ? static_cast<std::size_t>(proj.owner) : 0u;
+        const auto acc = player_accent_color(owner);
+        const Vec3f pp{to_f(proj.pos.x), to_f(proj.pos.y), 0.0f};
+        const float spin = static_cast<float>(render_tick) * 0.18f;
+        opaque_solids_.push_back(SolidDraw{
+            &unit_octa_,
+            make_rot_y_trs(pp, spin, Vec3f{0.26f, 0.22f, 0.26f}),
+            {acc[0], acc[1], acc[2]},
+            {1.0f, 1.0f, 1.0f},
+            1.0f,
+        });
+        push_circle_xy(opaque_lines_, pp.x, pp.y, 0.0f, 0.32f, 16, acc[0], acc[1], acc[2], 0.85f);
+
+        if (overlays.show_hitboxes) {
+            const sim::MoveDef& pm = rules.move(static_cast<sim::MoveId>(proj.move_id));
+            if (pm.hitbox_count > 0u) {
+                const float r = to_f(pm.hitboxes[0].radius);
+                alpha_solids_.push_back(SolidDraw{
+                    &unit_sphere_,
+                    make_trs(pp, Vec3f{r, r, r}),
+                    {0.98f, 0.22f, 0.22f},
+                    {1.0f, 0.85f, 0.85f},
+                    0.32f,
+                });
+                push_circle_xy(overlay_lines_, pp.x, pp.y, 0.35f, r, 18, 0.98f, 0.25f, 0.25f, 0.98f);
+            }
+        }
+    }
+
+    const Mat4 vp = camera.view_proj(viewport_w, viewport_h);
+    const Vec3f cam_pos = camera.eye();
+
+    // Pass 1: Opaque 3D solids
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    draw_solid_list(opaque_solids_, vp, cam_pos);
+
+    // Pass 2: Depth-tested telemetry grid, stage rails, drop lines
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    flush_lines(opaque_lines_, vp);
+
+    // Pass 3: Translucent 3D solids (platforms, shields, hitboxes, hurtboxes)
+    draw_solid_list(alpha_solids_, vp, cam_pos);
+
+    // Pass 4: Always-on-top debug wireframes (hitboxes, hurtboxes, bones, ECB, vectors, blast zones)
+    glDisable(GL_DEPTH_TEST);
+    flush_lines(overlay_lines_, vp);
+
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+    gl::UseProgram(0);
+}
+
+}  // namespace edgecase::app
