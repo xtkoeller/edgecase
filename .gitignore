@@ -12,3 +12,4 @@ CMakeUserPresets.json
 
 # Superpowers local execution scratch
 .superpowers/
+imgui.ini
