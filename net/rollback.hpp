@@ -2,6 +2,7 @@
 
 #include "net/transport.hpp"
 #include "sim/input.hpp"
+#include "sim/rules.hpp"
 #include "sim/state.hpp"
 
 #include <array>
@@ -43,7 +44,8 @@ public:
     RollbackSession(
         const sim::GameState& initial_state,
         const RollbackConfig& config,
-        ITransport* transport) noexcept;
+        ITransport* transport,
+        const sim::SimRules* rules = nullptr) noexcept;
 
     [[nodiscard]] StepStatus advance_frame(const sim::PlayerInput& local_input);
     void poll_and_resimulate();
@@ -91,6 +93,7 @@ private:
     sim::GameState current_state_{};
     RollbackConfig config_{};
     ITransport* transport_{nullptr};
+    const sim::SimRules* rules_{nullptr};
 
     std::array<SnapshotSlot, kSnapshotBufferSize> snapshots_{};
     std::array<std::array<InputSlot, kInputHistorySize>, sim::kMaxPlayers> input_history_{};

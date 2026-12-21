@@ -60,6 +60,11 @@ public:
     void set_drop_outbound(uint8_t src_player, bool drop) noexcept;
     void set_hold_outbound(uint8_t src_player, bool hold);
 
+    void set_one_way_latency_ms(uint32_t ms) noexcept;
+    void set_jitter_ms(uint32_t ms) noexcept;
+    void set_packet_drop_percent(uint32_t pct) noexcept;
+    void trigger_spike(uint32_t hold_ticks) noexcept;
+
     [[nodiscard]] uint32_t current_tick() const noexcept { return current_tick_; }
     [[nodiscard]] uint64_t dropped_packets() const noexcept { return dropped_packets_; }
     [[nodiscard]] std::size_t in_flight_count() const noexcept { return in_flight_.size(); }
@@ -76,6 +81,7 @@ private:
     NetworkSimConfig config_{};
     sim::Xorshift32 rng_{};
     uint32_t current_tick_{0};
+    uint32_t manual_spike_end_tick_{0};
     uint64_t next_seq_{0};
     uint64_t dropped_packets_{0};
     std::array<bool, sim::kMaxPlayers> drop_outbound_{};

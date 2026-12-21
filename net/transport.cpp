@@ -68,6 +68,14 @@ void LoopbackNetwork::send(uint8_t src_player, uint8_t dest_player, const InputP
         }
     }
 
+    // One-shot manual spike burst: hold packets until manual_spike_end_tick_.
+    if (current_tick_ < manual_spike_end_tick_) {
+        const uint32_t burst_deliver = manual_spike_end_tick_ + base_delay;
+        if (burst_deliver > deliver_tick) {
+            deliver_tick = burst_deliver;
+        }
+    }
+
     InFlightPacket item{deliver_tick, next_seq_++, dest_player, packet};
     if (hold_outbound_[src_player]) {
         held_packets_[src_player].push_back(item);
@@ -136,6 +144,25 @@ void LoopbackNetwork::set_hold_outbound(uint8_t src_player, bool hold) {
             inbox_[item.dest_player].push_back(item.packet);
         }
         held_packets_[src_player].clear();
+    }
+}
+
+void LoopbackNetwork::set_one_way_latency_ms(uint32_t ms) noexcept {
+    config_.one_way_latency_ms = ms;
+}
+
+void LoopbackNetwork::set_jitter_ms(uint32_t ms) noexcept {
+    config_.jitter_ms = ms;
+}
+
+void LoopbackNetwork::set_packet_drop_percent(uint32_t pct) noexcept {
+    config_.packet_drop_percent = pct > 100u ? 100u : pct;
+}
+
+void LoopbackNetwork::trigger_spike(uint32_t hold_ticks) noexcept {
+    const uint32_t target = current_tick_ + hold_ticks;
+    if (target > manual_spike_end_tick_) {
+        manual_spike_end_tick_ = target;
     }
 }
 

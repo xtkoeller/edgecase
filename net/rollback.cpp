@@ -25,10 +25,12 @@ namespace {
 RollbackSession::RollbackSession(
     const sim::GameState& initial_state,
     const RollbackConfig& config,
-    ITransport* transport) noexcept
+    ITransport* transport,
+    const sim::SimRules* rules) noexcept
     : current_state_(initial_state),
       config_(config),
       transport_(transport),
+      rules_(rules != nullptr ? rules : &sim::default_rules()),
       local_frame_(initial_state.frame) {
     if (config_.player_count < 1u) {
         config_.player_count = 1u;
@@ -280,7 +282,7 @@ bool RollbackSession::apply_pending_rollback() {
     current_state_ = snap.state;
     for (uint32_t f = rollback_from; f < local_frame_; ++f) {
         const sim::FrameInputs fi = assemble_frame_inputs(f);
-        sim::step_frame(current_state_, fi);
+        sim::step_frame(current_state_, fi, *rules_);
         snapshots_[(f + 1u) % kSnapshotBufferSize] = SnapshotSlot{current_state_, true};
     }
 
@@ -415,7 +417,7 @@ StepStatus RollbackSession::advance_frame(const sim::PlayerInput& local_input) {
     // Snapshot pre-step state, step simulation, snapshot post-step state.
     snapshots_[local_frame_ % kSnapshotBufferSize] = SnapshotSlot{current_state_, true};
     const sim::FrameInputs fi = assemble_frame_inputs(local_frame_);
-    sim::step_frame(current_state_, fi);
+    sim::step_frame(current_state_, fi, *rules_);
     ++local_frame_;
     snapshots_[local_frame_ % kSnapshotBufferSize] = SnapshotSlot{current_state_, true};
 

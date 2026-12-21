@@ -813,6 +813,133 @@ EDGECASE_TEST(test_six_player_10000_frame_soak_exit_gate) {
 #endif
 }
 
+EDGECASE_TEST(test_rollback_custom_sim_rules_parity) {
+    sim::SimRules custom = sim::SimRules::defaults();
+    custom.characters[0].gravity = custom.characters[0].gravity * sim::Fixed32::from_ratio(16, 10);
+    custom.physics.kb_to_vel_scale = custom.physics.kb_to_vel_scale * sim::Fixed32::from_ratio(14, 10);
+    custom.physics.di_max_angle = 0u;
+
+    const std::array<sim::CharacterId, sim::kMaxPlayers> roster = {
+        sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,
+        sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,
+    };
+    const sim::GameState init = sim::init_game_state(0x9999u, 2, roster, 0, custom);
+
+    NetworkSimConfig cfg{};
+    cfg.seed = 0x2468u;
+    cfg.one_way_latency_ms = 40;
+    cfg.jitter_ms = 10;
+    LoopbackNetwork net(2, cfg);
+    LoopbackPeerTransport t0(net, 0);
+    LoopbackPeerTransport t1(net, 1);
+
+    RollbackSession s0(init, RollbackConfig{2, 0, kDefaultInputDelay, kMaxRollbackFrames}, &t0, &custom);
+    RollbackSession s1(init, RollbackConfig{2, 1, kDefaultInputDelay, kMaxRollbackFrames}, &t1, &custom);
+
+    constexpr uint32_t kFrames = 300u;
+    std::vector<sim::FrameInputs> scheduled(kFrames + 16u);
+    sim::GameState ref_custom = init;
+    sim::GameState ref_default = init;
+
+    for (uint32_t tick = 0; tick < 600u; ++tick) {
+        for (uint8_t p = 0; p < 2u; ++p) {
+            RollbackSession& s = (p == 0u) ? s0 : s1;
+            if (s.local_frame() < kFrames) {
+                const uint32_t lf = s.local_frame();
+                const sim::PlayerInput pi = synth_combat_input(lf, p);
+                if (s.advance_frame(pi) == StepStatus::Advanced) {
+                    scheduled[lf + kDefaultInputDelay].players[p] = pi;
+                }
+            } else {
+                s.poll_and_resimulate();
+                s.send_keepalive();
+            }
+        }
+        net.advance_network_tick();
+        if (s0.last_synced_state_frame() >= kFrames && s1.last_synced_state_frame() >= kFrames) {
+            break;
+        }
+    }
+
+    for (uint32_t f = 0; f < kFrames; ++f) {
+        sim::step_frame(ref_custom, scheduled[f], custom);
+        sim::step_frame(ref_default, scheduled[f], sim::default_rules());
+    }
+
+    EXPECT_EQ(s0.local_frame(), kFrames);
+    EXPECT_EQ(s1.local_frame(), kFrames);
+    EXPECT_EQ(s0.last_synced_state_frame(), kFrames);
+    EXPECT_EQ(s1.last_synced_state_frame(), kFrames);
+    EXPECT_EQ(sim::checksum(s0.state()), sim::checksum(ref_custom));
+    EXPECT_EQ(sim::checksum(s1.state()), sim::checksum(ref_custom));
+    EXPECT_TRUE(sim::checksum(ref_custom) != sim::checksum(ref_default));
+    EXPECT_EQ(s0.stats().desync_count, 0u);
+    EXPECT_EQ(s1.stats().desync_count, 0u);
+}
+
+EDGECASE_TEST(test_loopback_live_setters_and_manual_spike) {
+    const sim::GameState init = make_net_match(2, 0);
+    NetworkSimConfig cfg{};
+    cfg.seed = 0x1357u;
+    cfg.one_way_latency_ms = 0;
+    cfg.jitter_ms = 0;
+    cfg.packet_drop_percent = 0;
+
+    LoopbackNetwork net(2, cfg);
+    LoopbackPeerTransport t0(net, 0);
+    LoopbackPeerTransport t1(net, 1);
+    RollbackSession s0(init, RollbackConfig{2, 0, kDefaultInputDelay, kMaxRollbackFrames}, &t0);
+    RollbackSession s1(init, RollbackConfig{2, 1, kDefaultInputDelay, kMaxRollbackFrames}, &t1);
+
+    constexpr uint32_t kTarget = 240u;
+    std::vector<sim::FrameInputs> scheduled(kTarget + 16u);
+    bool applied_live_changes = false;
+
+    for (uint32_t tick = 0; tick < 600u; ++tick) {
+        if (!applied_live_changes && s0.local_frame() >= 60u) {
+            applied_live_changes = true;
+            net.set_one_way_latency_ms(50u);
+            net.set_jitter_ms(10u);
+            net.set_packet_drop_percent(5u);
+            net.trigger_spike(6u);
+        }
+        for (uint8_t p = 0; p < 2u; ++p) {
+            RollbackSession& s = (p == 0u) ? s0 : s1;
+            if (s.local_frame() < kTarget) {
+                const uint32_t lf = s.local_frame();
+                const sim::PlayerInput pi = synth_combat_input(lf, p);
+                if (s.advance_frame(pi) == StepStatus::Advanced) {
+                    scheduled[lf + kDefaultInputDelay].players[p] = pi;
+                }
+            } else {
+                s.poll_and_resimulate();
+                s.send_keepalive();
+            }
+        }
+        net.advance_network_tick();
+        if (s0.last_synced_state_frame() >= kTarget && s1.last_synced_state_frame() >= kTarget) {
+            break;
+        }
+    }
+
+    sim::GameState ref = init;
+    for (uint32_t f = 0; f < kTarget; ++f) {
+        sim::step_frame(ref, scheduled[f]);
+    }
+
+    EXPECT_TRUE(applied_live_changes);
+    EXPECT_EQ(s0.local_frame(), kTarget);
+    EXPECT_EQ(s1.local_frame(), kTarget);
+    EXPECT_EQ(s0.last_synced_state_frame(), kTarget);
+    EXPECT_EQ(s1.last_synced_state_frame(), kTarget);
+    EXPECT_EQ(sim::checksum(s0.state()), sim::checksum(ref));
+    EXPECT_EQ(sim::checksum(s1.state()), sim::checksum(ref));
+    EXPECT_TRUE(s0.stats().rollback_count > 0u || s1.stats().rollback_count > 0u);
+    EXPECT_TRUE(s0.stats().max_rollback_depth >= 4u || s1.stats().max_rollback_depth >= 4u);
+    EXPECT_EQ(s0.stats().desync_count, 0u);
+    EXPECT_EQ(s1.stats().desync_count, 0u);
+}
+
 int main() {
     return edgecase::test::run_all();
 }
