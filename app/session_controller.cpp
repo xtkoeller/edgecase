@@ -48,12 +48,11 @@ void SessionController::reset_match(
         starting_stocks_ = stocks;
     }
     match_seed_ = seed;
+    move_preview_active_ = false;
+    pre_preview_paused_ = false;
 
-    const std::array<sim::CharacterId, sim::kMaxPlayers> roster = {
-        sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,
-        sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,
-    };
-    current_state_ = sim::init_game_state(match_seed_, player_count_, roster, starting_stocks_, rules_);
+    current_state_ = sim::init_game_state(
+        match_seed_, player_count_, active_roster_, starting_stocks_, active_stage_, rules_);
 
     paused_ = false;
     scrubbed_since_step_ = false;
@@ -71,6 +70,95 @@ void SessionController::reset_match(
     }
 }
 
+void SessionController::set_stage(sim::StageId stage) noexcept {
+    if (static_cast<std::size_t>(stage) < sim::kStageCount) {
+        active_stage_ = stage;
+        if (move_preview_active_) {
+            rebuild_move_preview_state();
+        }
+    }
+}
+
+void SessionController::set_player_character(std::size_t slot, sim::CharacterId ch) noexcept {
+    if (slot < sim::kMaxPlayers && static_cast<std::size_t>(ch) < sim::kCharacterCount) {
+        active_roster_[slot] = ch;
+    }
+}
+
+void SessionController::begin_move_preview(sim::CharacterId ch, sim::MoveId move, uint16_t frame) noexcept {
+    if (!move_preview_active_) {
+        pre_preview_paused_ = paused_;
+        move_preview_active_ = true;
+    }
+    update_move_preview(ch, move, frame);
+}
+
+void SessionController::update_move_preview(sim::CharacterId ch, sim::MoveId move, uint16_t frame) noexcept {
+    if (static_cast<std::size_t>(ch) < sim::kCharacterCount) {
+        preview_char_ = ch;
+    }
+    if (static_cast<std::size_t>(move) < sim::kMoveCount) {
+        preview_move_ = move;
+    }
+    preview_frame_ = frame;
+    if (move_preview_active_) {
+        rebuild_move_preview_state();
+    }
+}
+
+void SessionController::end_move_preview() noexcept {
+    if (move_preview_active_) {
+        move_preview_active_ = false;
+        paused_ = pre_preview_paused_;
+    }
+}
+
+void SessionController::rebuild_move_preview_state() noexcept {
+    std::array<sim::CharacterId, sim::kMaxPlayers> preview_roster = active_roster_;
+    preview_roster[0] = preview_char_;
+    preview_state_ = sim::init_game_state(match_seed_, 2u, preview_roster, 0u, active_stage_, rules_);
+
+    const sim::StageDef& st = rules_.stage(active_stage_);
+    const sim::Fixed32 deck_mid = (st.floor_x_min + st.floor_x_max) / sim::Fixed32::from_int(2);
+    const sim::Fixed32 min_x = st.floor_x_min + sim::Fixed32::one();
+    const sim::Fixed32 max_x = st.floor_x_max - sim::Fixed32::one();
+    const sim::Fixed32 p1_x = (min_x <= max_x) ? sim::clamp(deck_mid, min_x, max_x) : deck_mid;
+    const sim::Fixed32 p2_x =
+        (min_x <= max_x) ? sim::clamp(deck_mid + sim::Fixed32::from_ratio(22, 10), min_x, max_x) : deck_mid;
+
+    const sim::MoveDef& mdef = rules_.move(preview_char_, preview_move_);
+
+    sim::FighterState& p0 = preview_state_.fighters[0];
+    p0.pos = sim::Vec2{p1_x, st.floor_y};
+    p0.vel = sim::Vec2::zero();
+    p0.knockback_vel = sim::Vec2::zero();
+    p0.facing = 1;
+    p0.grounded = (mdef.is_aerial != 0u) ? 0u : 1u;
+    p0.active_move_id = static_cast<uint16_t>(preview_move_);
+    p0.state_frame = (mdef.total_frames > 0u)
+        ? std::min<uint16_t>(preview_frame_, mdef.total_frames)
+        : preview_frame_;
+    if (preview_move_ == sim::MoveId::Grab) {
+        p0.action_state = sim::ActionState::Grab;
+    } else if (preview_move_ == sim::MoveId::LedgeAttack) {
+        p0.action_state = sim::ActionState::LedgeAttack;
+    } else if (preview_move_ == sim::MoveId::None) {
+        p0.action_state = sim::ActionState::Idle;
+    } else {
+        p0.action_state = sim::ActionState::Attack;
+    }
+
+    sim::FighterState& p1 = preview_state_.fighters[1];
+    p1.pos = sim::Vec2{p2_x, st.floor_y};
+    p1.vel = sim::Vec2::zero();
+    p1.knockback_vel = sim::Vec2::zero();
+    p1.facing = -1;
+    p1.grounded = 1u;
+    p1.action_state = sim::ActionState::Idle;
+    p1.state_frame = 0u;
+    p1.active_move_id = 0u;
+}
+
 void SessionController::reset_dummy(std::size_t dummy_slot, sim::Fixed32 reset_damage) {
     if (dummy_slot >= sim::kMaxPlayers || dummy_slot >= static_cast<std::size_t>(player_count_)) {
         return;
@@ -83,9 +171,16 @@ void SessionController::reset_dummy(std::size_t dummy_slot, sim::Fixed32 reset_d
 
     sim::FighterState& f = current_state_.fighters[dummy_slot];
     const sim::CharacterDef& def = rules_.character(f.character_id);
+    const sim::StageDef& st = rules_.stage(static_cast<sim::StageId>(current_state_.stage.stage_id));
     const sim::Fixed32 clamped_dmg = sim::clamp(reset_damage, sim::Fixed32::zero(), sim::Fixed32::from_int(999));
 
-    f.pos = sim::Vec2{sim::Fixed32::from_ratio(3, 2), sim::Fixed32::zero()};
+    const sim::Fixed32 deck_mid = (st.floor_x_min + st.floor_x_max) / sim::Fixed32::from_int(2);
+    const sim::Fixed32 min_x = st.floor_x_min + sim::Fixed32::one();
+    const sim::Fixed32 max_x = st.floor_x_max - sim::Fixed32::one();
+    const sim::Fixed32 spawn_x =
+        (min_x <= max_x) ? sim::clamp(deck_mid + sim::Fixed32::from_ratio(3, 2), min_x, max_x) : deck_mid;
+
+    f.pos = sim::Vec2{spawn_x, st.floor_y};
     f.vel = sim::Vec2::zero();
     f.knockback_vel = sim::Vec2::zero();
     f.damage = clamped_dmg;
@@ -112,6 +207,7 @@ void SessionController::reset_dummy(std::size_t dummy_slot, sim::Fixed32 reset_d
     f.smash_tap_x = 0u;
     f.smash_tap_y = 0u;
     f.helpless = 0u;
+    f.tech_window = 0u;
 
     dummy_driver_.reset();
     dummy_calm_frames_ = 0u;
@@ -136,6 +232,9 @@ void SessionController::truncate_history_if_scrubbed() noexcept {
 
 void SessionController::set_rules(const sim::SimRules& rules) {
     rules_ = rules;
+    if (move_preview_active_) {
+        rebuild_move_preview_state();
+    }
     truncate_history_if_scrubbed();
     if (rollback_cfg_.enabled) {
         bank_active_peer_stats();
@@ -357,6 +456,9 @@ bool SessionController::step_one_frame(
     const sim::FrameInputs& live_inputs,
     const DummyConfig& dummy_cfg,
     std::size_t dummy_slot) {
+    if (move_preview_active_) {
+        return false;
+    }
     // If paused and viewing historical frames behind head, stepping forward walks history first
     // so scrubbing back and stepping +1f replays recorded frames cleanly; at head, steps live!
     if (history_count_ > 0u && history_cursor_ + 1u < history_count_) {
@@ -370,7 +472,7 @@ bool SessionController::step_one_frame(
 }
 
 bool SessionController::step_back_one_frame() noexcept {
-    if (history_count_ <= 1u || history_cursor_ == 0u) {
+    if (move_preview_active_ || history_count_ <= 1u || history_cursor_ == 0u) {
         return false;
     }
     --history_cursor_;
@@ -380,7 +482,7 @@ bool SessionController::step_back_one_frame() noexcept {
 }
 
 bool SessionController::scrub_to_offset(std::size_t offset_from_oldest) noexcept {
-    if (history_count_ == 0u || offset_from_oldest >= history_count_) {
+    if (move_preview_active_ || history_count_ == 0u || offset_from_oldest >= history_count_) {
         return false;
     }
     history_cursor_ = offset_from_oldest;
@@ -393,7 +495,7 @@ void SessionController::advance_live_tick(
     const sim::FrameInputs& live_inputs,
     const DummyConfig& dummy_cfg,
     std::size_t dummy_slot) {
-    if (paused_) {
+    if (paused_ || move_preview_active_) {
         return;
     }
     step_forward_internal(live_inputs, dummy_cfg, dummy_slot);

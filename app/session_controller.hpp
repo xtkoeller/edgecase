@@ -40,6 +40,20 @@ public:
         uint8_t stocks,
         uint32_t seed = 0xED6ECA5Eu);
 
+    void set_stage(sim::StageId stage) noexcept;
+    [[nodiscard]] sim::StageId active_stage() const noexcept { return active_stage_; }
+
+    void set_player_character(std::size_t slot, sim::CharacterId ch) noexcept;
+    [[nodiscard]] const std::array<sim::CharacterId, sim::kMaxPlayers>& active_roster() const noexcept {
+        return active_roster_;
+    }
+
+    void begin_move_preview(sim::CharacterId ch, sim::MoveId move, uint16_t frame) noexcept;
+    void update_move_preview(sim::CharacterId ch, sim::MoveId move, uint16_t frame) noexcept;
+    void end_move_preview() noexcept;
+    [[nodiscard]] bool is_move_preview_active() const noexcept { return move_preview_active_; }
+    [[nodiscard]] const sim::GameState& preview_state() const noexcept { return preview_state_; }
+
     void reset_dummy(
         std::size_t dummy_slot = 1u,
         sim::Fixed32 reset_damage = sim::Fixed32::zero());
@@ -84,12 +98,18 @@ private:
     void bank_active_peer_stats() noexcept;
     void destroy_rollback_peers() noexcept;
     void rebuild_rollback_peers();
+    void rebuild_move_preview_state() noexcept;
     void step_forward_internal(
         const sim::FrameInputs& live_inputs,
         const DummyConfig& dummy_cfg,
         std::size_t dummy_slot);
 
     sim::SimRules rules_{sim::SimRules::defaults()};
+    sim::StageId active_stage_{sim::StageId::Arena};
+    std::array<sim::CharacterId, sim::kMaxPlayers> active_roster_{
+        sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,
+        sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,
+    };
     sim::GameState current_state_{};
     SessionMode mode_{SessionMode::TrainingLab};
     uint8_t player_count_{2};
@@ -97,6 +117,13 @@ private:
     uint32_t match_seed_{0xED6ECA5Eu};
     bool paused_{false};
     bool scrubbed_since_step_{false};
+
+    bool move_preview_active_{false};
+    bool pre_preview_paused_{false};
+    sim::CharacterId preview_char_{sim::CharacterId::Base};
+    sim::MoveId preview_move_{sim::MoveId::Jab};
+    uint16_t preview_frame_{0u};
+    sim::GameState preview_state_{};
 
     std::array<sim::GameState, kRewindCapacity> history_{};
     std::size_t history_start_{0};

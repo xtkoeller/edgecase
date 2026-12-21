@@ -730,8 +730,9 @@ void TelemetryRenderer::render(
     int viewport_w,
     int viewport_h,
     const RenderOverlays& overlays,
-    uint32_t render_tick) {
-    render(state, state, 1.0f, rules, camera, viewport_w, viewport_h, overlays, render_tick);
+    uint32_t render_tick,
+    const EditorVisualHighlights& highlights) {
+    render(state, state, 1.0f, rules, camera, viewport_w, viewport_h, overlays, render_tick, highlights);
 }
 
 void TelemetryRenderer::render(
@@ -743,7 +744,8 @@ void TelemetryRenderer::render(
     int viewport_w,
     int viewport_h,
     const RenderOverlays& overlays,
-    uint32_t render_tick) {
+    uint32_t render_tick,
+    const EditorVisualHighlights& highlights) {
     if (viewport_w <= 0 || viewport_h <= 0 || solid_prog_ == 0u) {
         return;
     }
@@ -841,21 +843,33 @@ void TelemetryRenderer::render(
         }
     }
 
-    // 3. Pass-through platforms (translucent glass-cyan slabs + crisp top rails)
+    // 3. Pass-through platforms (translucent glass-cyan slabs + crisp top rails; gold when selected in Studio)
     for (uint8_t p = 0u; p < stage.platform_count && p < sim::kMaxPlatforms; ++p) {
         const sim::PlatformDef& plat = stage.platforms[p];
         const float px0 = to_f(plat.x_min);
         const float px1 = to_f(plat.x_max);
         const float py = to_f(plat.y);
+        const bool is_sel = (static_cast<int>(p) == highlights.selected_platform);
+        const std::array<float, 3> p_base = is_sel
+            ? std::array<float, 3>{0.58f, 0.44f, 0.08f}
+            : std::array<float, 3>{0.12f, 0.30f, 0.44f};
+        const std::array<float, 3> p_rim = is_sel
+            ? std::array<float, 3>{1.0f, 0.85f, 0.15f}
+            : std::array<float, 3>{0.25f, 0.78f, 0.96f};
         alpha_solids_.push_back(SolidDraw{
             &unit_box_,
             make_trs(Vec3f{0.5f * (px0 + px1), py - 0.07f, 0.0f}, Vec3f{px1 - px0, 0.14f, 2.2f}),
-            {0.12f, 0.30f, 0.44f},
-            {0.25f, 0.78f, 0.96f},
-            0.48f,
+            p_base,
+            p_rim,
+            is_sel ? 0.66f : 0.48f,
         });
-        push_line(opaque_lines_, Vec3f{px0, py + 0.01f, 1.12f}, Vec3f{px1, py + 0.01f, 1.12f}, 0.28f, 0.82f, 0.98f, 0.95f);
-        push_line(opaque_lines_, Vec3f{px0, py + 0.01f, -1.12f}, Vec3f{px1, py + 0.01f, -1.12f}, 0.20f, 0.56f, 0.74f, 0.65f);
+        if (is_sel) {
+            push_rect_xy(overlay_lines_, px0, py - 0.14f, px1, py + 0.02f, 1.16f, 1.0f, 0.85f, 0.15f, 1.0f);
+            push_line(overlay_lines_, Vec3f{px0, py + 0.02f, -1.16f}, Vec3f{px1, py + 0.02f, -1.16f}, 1.0f, 0.85f, 0.15f, 0.9f);
+        } else {
+            push_line(opaque_lines_, Vec3f{px0, py + 0.01f, 1.12f}, Vec3f{px1, py + 0.01f, 1.12f}, 0.28f, 0.82f, 0.98f, 0.95f);
+            push_line(opaque_lines_, Vec3f{px0, py + 0.01f, -1.12f}, Vec3f{px1, py + 0.01f, -1.12f}, 0.20f, 0.56f, 0.74f, 0.65f);
+        }
     }
 
     // 4. Active 19-bone Option A Faceted Telemetry Fighters
@@ -914,41 +928,47 @@ void TelemetryRenderer::render(
             push_line(opaque_lines_, pa, pb, body_rim[0], body_rim[1], body_rim[2], 0.55f);
         };
 
+        // Breadth scale derived from shoulder offset so Titan looks tanky and Zephyr looks compact.
+        const float sh_z = std::fabs(to_f(def.rest_offsets[static_cast<std::size_t>(sim::BoneId::ShoulderR)].z));
+        const float bulk = std::clamp((sh_z > 0.01f ? sh_z : 0.22f) / 0.22f, 0.75f, 1.55f);
+        const float limb_s = 0.65f + 0.35f * bulk;
+        const float cap_s = 0.80f + 0.20f * bulk;
+
         // Torso & neck prisms
-        add_limb(sim::BoneId::Pelvis, sim::BoneId::Spine, 0.25f, 0.30f);
-        add_limb(sim::BoneId::Spine, sim::BoneId::Chest, 0.32f, 0.42f);
-        add_limb(sim::BoneId::Chest, sim::BoneId::Neck, 0.13f, 0.13f);
+        add_limb(sim::BoneId::Pelvis, sim::BoneId::Spine, 0.25f * limb_s, 0.30f * bulk);
+        add_limb(sim::BoneId::Spine, sim::BoneId::Chest, 0.32f * limb_s, 0.42f * bulk);
+        add_limb(sim::BoneId::Chest, sim::BoneId::Neck, 0.13f * limb_s, 0.13f * limb_s);
 
         // Head faceted block + bright forward visor bar (unmistakable facing cue!)
         const auto& head_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::Head)];
         target_solids.push_back(SolidDraw{
             &unit_box_,
-            make_bone_mat(head_bt, jitter, Vec3f{0.0f, 0.02f, 0.0f}, Vec3f{0.31f, 0.31f, 0.29f}),
+            make_bone_mat(head_bt, jitter, Vec3f{0.0f, 0.02f, 0.0f}, Vec3f{0.31f * cap_s, 0.31f * cap_s, 0.29f * cap_s}),
             body_base,
             body_rim,
             body_alpha,
         });
         opaque_solids_.push_back(SolidDraw{
             &unit_box_,
-            make_bone_mat(head_bt, jitter, Vec3f{0.15f, 0.04f, 0.0f}, Vec3f{0.06f, 0.09f, 0.24f}),
+            make_bone_mat(head_bt, jitter, Vec3f{0.15f * cap_s, 0.04f, 0.0f}, Vec3f{0.06f * cap_s, 0.09f * cap_s, 0.24f * cap_s}),
             {std::min(1.0f, acc[0] + 0.35f), std::min(1.0f, acc[1] + 0.35f), std::min(1.0f, acc[2] + 0.35f)},
             {1.0f, 1.0f, 1.0f},
             1.0f,
         });
 
         // Arms & hands
-        add_limb(sim::BoneId::Chest, sim::BoneId::ShoulderL, 0.12f, 0.12f);
-        add_limb(sim::BoneId::ShoulderL, sim::BoneId::ElbowL, 0.12f, 0.12f);
-        add_limb(sim::BoneId::ElbowL, sim::BoneId::HandL, 0.10f, 0.10f);
-        add_limb(sim::BoneId::Chest, sim::BoneId::ShoulderR, 0.12f, 0.12f);
-        add_limb(sim::BoneId::ShoulderR, sim::BoneId::ElbowR, 0.12f, 0.12f);
-        add_limb(sim::BoneId::ElbowR, sim::BoneId::HandR, 0.10f, 0.10f);
+        add_limb(sim::BoneId::Chest, sim::BoneId::ShoulderL, 0.12f * limb_s, 0.12f * limb_s);
+        add_limb(sim::BoneId::ShoulderL, sim::BoneId::ElbowL, 0.12f * limb_s, 0.12f * limb_s);
+        add_limb(sim::BoneId::ElbowL, sim::BoneId::HandL, 0.10f * limb_s, 0.10f * limb_s);
+        add_limb(sim::BoneId::Chest, sim::BoneId::ShoulderR, 0.12f * limb_s, 0.12f * limb_s);
+        add_limb(sim::BoneId::ShoulderR, sim::BoneId::ElbowR, 0.12f * limb_s, 0.12f * limb_s);
+        add_limb(sim::BoneId::ElbowR, sim::BoneId::HandR, 0.10f * limb_s, 0.10f * limb_s);
 
         // Fist caps
         for (sim::BoneId hand_id : {sim::BoneId::HandL, sim::BoneId::HandR}) {
             target_solids.push_back(SolidDraw{
                 &unit_sphere_,
-                make_trs(bone_pos(hand_id), Vec3f{0.10f, 0.10f, 0.10f}),
+                make_trs(bone_pos(hand_id), Vec3f{0.10f * limb_s, 0.10f * limb_s, 0.10f * limb_s}),
                 body_base,
                 body_rim,
                 body_alpha,
@@ -956,18 +976,18 @@ void TelemetryRenderer::render(
         }
 
         // Legs & feet
-        add_limb(sim::BoneId::Pelvis, sim::BoneId::HipL, 0.13f, 0.13f);
-        add_limb(sim::BoneId::HipL, sim::BoneId::KneeL, 0.14f, 0.14f);
-        add_limb(sim::BoneId::KneeL, sim::BoneId::FootL, 0.11f, 0.11f);
-        add_limb(sim::BoneId::Pelvis, sim::BoneId::HipR, 0.13f, 0.13f);
-        add_limb(sim::BoneId::HipR, sim::BoneId::KneeR, 0.14f, 0.14f);
-        add_limb(sim::BoneId::KneeR, sim::BoneId::FootR, 0.11f, 0.11f);
+        add_limb(sim::BoneId::Pelvis, sim::BoneId::HipL, 0.13f * limb_s, 0.13f * limb_s);
+        add_limb(sim::BoneId::HipL, sim::BoneId::KneeL, 0.14f * limb_s, 0.14f * limb_s);
+        add_limb(sim::BoneId::KneeL, sim::BoneId::FootL, 0.11f * limb_s, 0.11f * limb_s);
+        add_limb(sim::BoneId::Pelvis, sim::BoneId::HipR, 0.13f * limb_s, 0.13f * limb_s);
+        add_limb(sim::BoneId::HipR, sim::BoneId::KneeR, 0.14f * limb_s, 0.14f * limb_s);
+        add_limb(sim::BoneId::KneeR, sim::BoneId::FootR, 0.11f * limb_s, 0.11f * limb_s);
 
         for (sim::BoneId foot_id : {sim::BoneId::FootL, sim::BoneId::FootR}) {
             const auto& fbt = pose.bones[static_cast<std::size_t>(foot_id)];
             target_solids.push_back(SolidDraw{
                 &unit_box_,
-                make_bone_mat(fbt, jitter, Vec3f{0.07f, 0.04f, 0.0f}, Vec3f{0.24f, 0.09f, 0.13f}),
+                make_bone_mat(fbt, jitter, Vec3f{0.07f * cap_s, 0.04f, 0.0f}, Vec3f{0.24f * cap_s, 0.09f * cap_s, 0.13f * limb_s}),
                 body_base,
                 body_rim,
                 body_alpha,
@@ -1055,20 +1075,27 @@ void TelemetryRenderer::render(
 
         if (overlays.show_hurtboxes) {
             const bool inv = (f.invuln_frames > 0u);
-            const std::array<float, 3> hcol = inv ? std::array<float, 3>{0.20f, 0.78f, 0.98f}
-                                                  : std::array<float, 3>{0.18f, 0.88f, 0.38f};
+            const std::array<float, 3> base_hcol = inv ? std::array<float, 3>{0.20f, 0.78f, 0.98f}
+                                                       : std::array<float, 3>{0.18f, 0.88f, 0.38f};
             for (std::size_t h = 0; h < sim::kMaxHurtboxes; ++h) {
                 const sim::HurtboxDef& hurt = def.hurtboxes[h];
                 const Vec3f hp = to_v3(sim::bone_world_point(sim_pose, hurt.bone, hurt.local_offset));
                 const float r = to_f(hurt.radius);
+                const bool is_sel = (static_cast<int>(h) == highlights.selected_hurtbox);
+                const std::array<float, 3> hcol = is_sel
+                    ? std::array<float, 3>{1.0f, 0.85f, 0.15f}
+                    : base_hcol;
                 alpha_solids_.push_back(SolidDraw{
                     &unit_sphere_,
                     make_trs(hp, Vec3f{r, r, r}),
                     hcol,
                     {1.0f, 1.0f, 1.0f},
-                    0.22f,
+                    is_sel ? 0.36f : 0.22f,
                 });
-                push_circle_xy(overlay_lines_, hp.x, hp.y, 0.25f, r, 18, hcol[0], hcol[1], hcol[2], 0.85f);
+                push_circle_xy(overlay_lines_, hp.x, hp.y, 0.25f, r, 18, hcol[0], hcol[1], hcol[2], is_sel ? 1.0f : 0.85f);
+                if (is_sel) {
+                    push_circle_xy(overlay_lines_, hp.x, hp.y, 0.26f, r + 0.03f, 18, 1.0f, 0.92f, 0.35f, 1.0f);
+                }
             }
         }
 
@@ -1086,17 +1113,34 @@ void TelemetryRenderer::render(
                     }
                     const Vec3f hp = to_v3(sim::bone_world_point(sim_pose, hb.bone, hb.local_offset));
                     const float r = to_f(hb.radius);
-                    const std::array<float, 3> col =
-                        (hb.is_grab != 0u) ? std::array<float, 3>{0.78f, 0.28f, 0.96f}
-                                           : std::array<float, 3>{0.96f, 0.22f, 0.22f};
+                    const bool is_sel = (static_cast<int>(h) == highlights.selected_hitbox);
+                    const std::array<float, 3> col = is_sel
+                        ? std::array<float, 3>{1.0f, 0.85f, 0.15f}
+                        : ((hb.is_grab != 0u) ? std::array<float, 3>{0.78f, 0.28f, 0.96f}
+                                              : std::array<float, 3>{0.96f, 0.22f, 0.22f});
                     alpha_solids_.push_back(SolidDraw{
                         &unit_sphere_,
                         make_trs(hp, Vec3f{r, r, r}),
                         col,
-                        {1.0f, 0.85f, 0.85f},
-                        0.34f,
+                        {1.0f, 0.92f, 0.78f},
+                        is_sel ? 0.44f : 0.34f,
                     });
                     push_circle_xy(overlay_lines_, hp.x, hp.y, 0.35f, r, 20, col[0], col[1], col[2], 0.98f);
+                    if (is_sel) {
+                        push_circle_xy(overlay_lines_, hp.x, hp.y, 0.36f, r + 0.03f, 20, 1.0f, 0.95f, 0.45f, 1.0f);
+                    }
+                    if (highlights.show_launch_arrows && hb.is_grab == 0u) {
+                        const float rad = (static_cast<float>(hb.launch_angle) / 65536.0f) * kTwoPi;
+                        const float dx = std::cos(rad) * static_cast<float>(f.facing);
+                        const float dy = std::sin(rad);
+                        const float arrow_len = std::clamp(0.7f + to_f(hb.kb_scaling), 0.7f, 2.5f);
+                        push_arrow_xy(
+                            overlay_lines_,
+                            Vec3f{hp.x, hp.y, 0.40f},
+                            dx * arrow_len,
+                            dy * arrow_len,
+                            1.0f, is_sel ? 0.96f : 0.82f, is_sel ? 0.28f : 0.22f, 1.0f);
+                    }
                 }
             }
         }

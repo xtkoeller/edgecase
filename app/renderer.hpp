@@ -21,6 +21,13 @@ struct RenderOverlays {
     bool show_blast_zones{false};
 };
 
+struct EditorVisualHighlights {
+    int selected_platform{-1};
+    int selected_hurtbox{-1};
+    int selected_hitbox{-1};
+    bool show_launch_arrows{true};
+};
+
 struct RenderBoneTransform {
     Vec3f pos{};
     // Row-major orthonormal 3x3 rotation matrix.
@@ -82,7 +89,8 @@ public:
         int viewport_w,
         int viewport_h,
         const RenderOverlays& overlays,
-        uint32_t render_tick);
+        uint32_t render_tick,
+        const EditorVisualHighlights& highlights = {});
 
     void render(
         const sim::GameState& prev_state,
@@ -93,7 +101,8 @@ public:
         int viewport_w,
         int viewport_h,
         const RenderOverlays& overlays,
-        uint32_t render_tick);
+        uint32_t render_tick,
+        const EditorVisualHighlights& highlights = {});
 
 private:
     struct Mesh {

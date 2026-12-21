@@ -378,6 +378,101 @@ EDGECASE_TEST(test_rollback_stress_mode_live_tuning_rules_rebuild_and_scrub_resu
     EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
 }
 
+EDGECASE_TEST(test_multislot_stage_roster_persistence_and_move_preview_isolation) {
+    SessionController ctrl{};
+    ctrl.set_stage(StageId::FinalGrid);
+    ctrl.set_player_character(0u, CharacterId::Striker);
+    ctrl.set_player_character(1u, CharacterId::Titan);
+    ctrl.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x5555u);
+
+    EXPECT_EQ(static_cast<int>(ctrl.active_stage()), static_cast<int>(StageId::FinalGrid));
+    EXPECT_EQ(static_cast<int>(ctrl.state().stage.stage_id), static_cast<int>(StageId::FinalGrid));
+    EXPECT_EQ(static_cast<int>(ctrl.active_roster()[0]), static_cast<int>(CharacterId::Striker));
+    EXPECT_EQ(static_cast<int>(ctrl.active_roster()[1]), static_cast<int>(CharacterId::Titan));
+    EXPECT_EQ(static_cast<int>(ctrl.state().fighters[0].character_id), static_cast<int>(CharacterId::Striker));
+    EXPECT_EQ(static_cast<int>(ctrl.state().fighters[1].character_id), static_cast<int>(CharacterId::Titan));
+
+    // Custom elevated narrow stage deck: reset_dummy must spawn on floor_y and inside [floor_x_min+1, floor_x_max-1]
+    SimRules custom = ctrl.rules();
+    StageDef& fg = custom.stages[static_cast<std::size_t>(StageId::FinalGrid)];
+    fg.floor_x_min = Fixed32::from_int(-3);
+    fg.floor_x_max = Fixed32::from_int(3);
+    fg.floor_y = Fixed32::from_int(3);
+    fg.bottom_y = Fixed32::from_int(-2);
+    sanitize_stage_def(fg);
+    ctrl.set_rules(custom);
+
+    ctrl.reset_dummy(1u, Fixed32::from_int(15));
+    EXPECT_EQ(ctrl.state().fighters[1].pos.y, Fixed32::from_int(3));
+    EXPECT_TRUE(ctrl.state().fighters[1].pos.x >= Fixed32::from_int(-2));
+    EXPECT_TRUE(ctrl.state().fighters[1].pos.x <= Fixed32::from_int(2));
+    EXPECT_EQ(ctrl.state().fighters[1].damage, Fixed32::from_int(15));
+
+    // Reset to Arena for Rollback Stress + Move Preview isolation test
+    ctrl.set_stage(StageId::Arena);
+    ctrl.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x6666u);
+    RollbackSimConfig rb{};
+    rb.enabled = true;
+    rb.ping_rtt_ms = 60u;
+    rb.jitter_ms = 10u;
+    rb.input_delay = 2u;
+    ctrl.set_rollback_config(rb);
+
+    DummyConfig dummy_cfg{};
+    for (int f = 0; f < 15; ++f) {
+        FrameInputs in{};
+        in.players[0].stick_x = 127;
+        ctrl.advance_live_tick(in, dummy_cfg);
+    }
+
+    const uint64_t pre_chk = checksum(ctrl.state());
+    const std::size_t pre_hist = ctrl.history_count();
+    const uint64_t pre_rebuilds = ctrl.peer_rebuild_count();
+    EXPECT_TRUE(!ctrl.is_paused());
+
+    // Enter Move Preview -> isolated preview_state_, zero mutation to live state/history/peers!
+    ctrl.begin_move_preview(CharacterId::Blitz, MoveId::UpSmash, 10u);
+    EXPECT_TRUE(ctrl.is_move_preview_active());
+    EXPECT_EQ(static_cast<int>(ctrl.preview_state().fighters[0].character_id), static_cast<int>(CharacterId::Blitz));
+    EXPECT_EQ(ctrl.preview_state().fighters[0].state_frame, static_cast<uint16_t>(10u));
+    EXPECT_EQ(ctrl.preview_state().fighters[0].active_move_id, static_cast<uint16_t>(MoveId::UpSmash));
+    EXPECT_EQ(ctrl.preview_state().fighters[0].action_state, ActionState::Attack);
+
+    // Calling advance_live_tick during Move Preview must NOT step live match or touch history/peers
+    ctrl.advance_live_tick(FrameInputs{}, dummy_cfg);
+    EXPECT_EQ(checksum(ctrl.state()), pre_chk);
+    EXPECT_EQ(ctrl.history_count(), pre_hist);
+    EXPECT_EQ(ctrl.peer_rebuild_count(), pre_rebuilds);
+
+    // Scrub preview to Grab move
+    ctrl.update_move_preview(CharacterId::Blitz, MoveId::Grab, 7u);
+    EXPECT_EQ(ctrl.preview_state().fighters[0].action_state, ActionState::Grab);
+    EXPECT_EQ(ctrl.preview_state().fighters[0].state_frame, static_cast<uint16_t>(7u));
+    EXPECT_EQ(checksum(ctrl.state()), pre_chk);
+
+    // Exit Move Preview -> live state and unpaused flag restored intact; stepping resumes with 0 desyncs
+    ctrl.end_move_preview();
+    EXPECT_TRUE(!ctrl.is_move_preview_active());
+    EXPECT_TRUE(!ctrl.is_paused());
+    EXPECT_EQ(checksum(ctrl.state()), pre_chk);
+    EXPECT_EQ(ctrl.history_count(), pre_hist);
+    EXPECT_EQ(ctrl.peer_rebuild_count(), pre_rebuilds);
+
+    for (int f = 0; f < 25; ++f) {
+        FrameInputs in{};
+        in.players[0].stick_x = ((f % 10) < 5) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+        ctrl.advance_live_tick(in, dummy_cfg);
+    }
+    EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
+
+    // Pause preservation check across preview enter/exit
+    ctrl.set_paused(true);
+    ctrl.begin_move_preview(CharacterId::Titan, MoveId::LedgeAttack, 9u);
+    EXPECT_EQ(ctrl.preview_state().fighters[0].action_state, ActionState::LedgeAttack);
+    ctrl.end_move_preview();
+    EXPECT_TRUE(ctrl.is_paused());
+}
+
 int main() {
     return edgecase::test::run_all();
 }
