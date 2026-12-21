@@ -1,6 +1,8 @@
+#include "sim/character.hpp"
 #include "sim/fixed.hpp"
 #include "sim/input.hpp"
 #include "sim/rng.hpp"
+#include "sim/skeleton.hpp"
 #include "tests/test_harness.hpp"
 
 #include <array>
@@ -250,6 +252,91 @@ EDGECASE_TEST(test_input_packing_edges_and_stick_symmetry) {
     // Review Focus #3: INT8_MIN (-128) must clamp to -127 so stick stays symmetric in [-1, +1]
     EXPECT_EQ((PlayerInput{0, -128, -128}).stick_x_fixed(), -Fixed32::one());
     EXPECT_EQ((PlayerInput{0, -128, -128}).stick_y_fixed(), -Fixed32::one());
+}
+
+EDGECASE_TEST(test_skeleton_topology_and_bind_pose) {
+    static_assert(kBoneCount == 19);
+    EXPECT_EQ(kBoneParents[0], static_cast<int8_t>(-1));
+    for (std::size_t i = 1; i < kBoneCount; ++i) {
+        EXPECT_TRUE(kBoneParents[i] >= 0);
+        EXPECT_TRUE(static_cast<std::size_t>(kBoneParents[i]) < i);
+    }
+
+    const CharacterDef& base = get_character_def(CharacterId::Base);
+    const SkeletonLocalPose identity_pose{};
+    const SkeletonWorldPose world =
+        evaluate_skeleton(Vec3::zero(), 1, base.rest_offsets, identity_pose);
+
+    const Vec3 head = world.bones[static_cast<std::size_t>(BoneId::Head)].pos;
+    const Vec3 chest = world.bones[static_cast<std::size_t>(BoneId::Chest)].pos;
+    const Vec3 pelvis = world.bones[static_cast<std::size_t>(BoneId::Pelvis)].pos;
+    const Vec3 foot_l = world.bones[static_cast<std::size_t>(BoneId::FootL)].pos;
+    const Vec3 hand_l = world.bones[static_cast<std::size_t>(BoneId::HandL)].pos;
+    const Vec3 hand_r = world.bones[static_cast<std::size_t>(BoneId::HandR)].pos;
+
+    EXPECT_TRUE(head.y > chest.y);
+    EXPECT_TRUE(chest.y > pelvis.y);
+    EXPECT_TRUE(pelvis.y > foot_l.y);
+    EXPECT_NEAR_RAW(head.y.raw, Fixed32::from_ratio(175, 100).raw, Fixed32::from_ratio(20, 100).raw);
+    EXPECT_NEAR_RAW(foot_l.y.raw, Fixed32::zero().raw, Fixed32::from_ratio(10, 100).raw);
+    EXPECT_EQ(hand_l.z, -hand_r.z);
+    EXPECT_TRUE(hand_r.z != Fixed32::zero());
+}
+
+EDGECASE_TEST(test_skeleton_facing_and_limb_rotation) {
+    const CharacterDef& base = get_character_def(CharacterId::Base);
+    const SkeletonLocalPose rest_local{};
+    const SkeletonWorldPose rest_world =
+        evaluate_skeleton(Vec3::zero(), 1, base.rest_offsets, rest_local);
+
+    SkeletonLocalPose punch_local{};
+    punch_local.bones[static_cast<std::size_t>(BoneId::ShoulderR)].rz = kAngle90;
+
+    const SkeletonWorldPose right_pose =
+        evaluate_skeleton(Vec3::zero(), 1, base.rest_offsets, punch_local);
+    const SkeletonWorldPose left_pose =
+        evaluate_skeleton(Vec3::zero(), -1, base.rest_offsets, punch_local);
+
+    const auto& rest_hand_r = rest_world.bones[static_cast<std::size_t>(BoneId::HandR)];
+    const auto& right_hand_r = right_pose.bones[static_cast<std::size_t>(BoneId::HandR)];
+    const auto& left_hand_r = left_pose.bones[static_cast<std::size_t>(BoneId::HandR)];
+
+    // Swinging ShoulderR by +90 deg around Z raises HandR and extends it forward along +X.
+    EXPECT_TRUE(right_hand_r.pos.y > rest_hand_r.pos.y);
+    EXPECT_TRUE(right_hand_r.pos.x > Fixed32::zero());
+
+    // Facing -1 (180 deg Y-yaw) mirrors X exactly, preserves Y, and keeps det(rot) == +1.
+    EXPECT_EQ(left_hand_r.pos.x, -right_hand_r.pos.x);
+    EXPECT_EQ(left_hand_r.pos.y, right_hand_r.pos.y);
+    EXPECT_NEAR_RAW(right_hand_r.rot.determinant().raw, Fixed32::one().raw, 256);
+    EXPECT_NEAR_RAW(left_hand_r.rot.determinant().raw, Fixed32::one().raw, 256);
+
+    // bone_world_point applies bone rotation to local offset.
+    const Vec3 local_tip{Fixed32::zero(), Fixed32::from_ratio(-20, 100), Fixed32::zero()};
+    const Vec3 world_tip = bone_world_point(right_pose, BoneId::HandR, local_tip);
+    EXPECT_TRUE(world_tip.x > right_hand_r.pos.x);
+    EXPECT_NEAR_RAW(world_tip.y.raw, right_hand_r.pos.y.raw, 4);
+
+    // Review Focus #4: invalid BoneId falls back safely to Root.
+    const Vec3 fallback_pt = bone_world_point(
+        right_pose, static_cast<BoneId>(255), Vec3{Fixed32::one(), Fixed32::zero(), Fixed32::zero()});
+    const Vec3 root_pt = bone_world_point(
+        right_pose, BoneId::Root, Vec3{Fixed32::one(), Fixed32::zero(), Fixed32::zero()});
+    EXPECT_EQ(fallback_pt, root_pt);
+}
+
+EDGECASE_TEST(test_character_registry_and_bounds) {
+    const CharacterDef& base = get_character_def(CharacterId::Base);
+    EXPECT_TRUE(base.weight_factor > Fixed32::zero());
+    EXPECT_TRUE(base.gravity > Fixed32::zero());
+    EXPECT_TRUE(base.full_hop_vel > base.short_hop_vel);
+    EXPECT_TRUE(base.short_hop_vel > Fixed32::zero());
+    EXPECT_TRUE(base.double_jump_vel > Fixed32::zero());
+    EXPECT_EQ(base.max_jumps, static_cast<uint8_t>(2));
+
+    // Review Focus #4: out-of-range CharacterId safely returns Base character definition.
+    const CharacterDef& invalid = get_character_def(static_cast<CharacterId>(99));
+    EXPECT_EQ(&invalid, &base);
 }
 
 int main() {
