@@ -15,6 +15,7 @@ struct LabUiState {
     bool render_interpolation{true};
     bool audio_muted{false};
     float audio_volume{0.65f};
+    int selected_controls_player{0};
     int selected_telemetry_player{0};
     int local_player_count{2};
     int local_stocks{4};

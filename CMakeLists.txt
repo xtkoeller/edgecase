@@ -89,6 +89,9 @@ if(EDGECASE_BUILD_APP)
     set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(SDL_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
 
+    set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+    set(JSON_Install OFF CACHE BOOL "" FORCE)
+
     FetchContent_Declare(
         SDL3
         GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
@@ -101,7 +104,13 @@ if(EDGECASE_BUILD_APP)
         GIT_TAG v1.91.9b
         GIT_SHALLOW TRUE
     )
-    FetchContent_MakeAvailable(SDL3 imgui)
+    FetchContent_Declare(
+        nlohmann_json
+        GIT_REPOSITORY https://github.com/nlohmann/json.git
+        GIT_TAG v3.12.0
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(SDL3 imgui nlohmann_json)
 
     add_library(edgecase_imgui STATIC
         ${imgui_SOURCE_DIR}/imgui.cpp
@@ -122,12 +131,13 @@ if(EDGECASE_BUILD_APP)
         app/camera.cpp
         app/audio.cpp
         app/renderer.cpp
+        app/controls_config.cpp
         app/dummy_driver.cpp
         app/session_controller.cpp
     )
     target_include_directories(edgecase_app_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(edgecase_app_core
-        PUBLIC edgecase_net SDL3::SDL3-static OpenGL::GL
+        PUBLIC edgecase_net SDL3::SDL3-static OpenGL::GL nlohmann_json::nlohmann_json
         PRIVATE edgecase_warnings
     )
 

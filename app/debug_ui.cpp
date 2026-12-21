@@ -310,14 +310,17 @@ bool draw_match_hud_and_lab_ui(
                     ImGui::TextDisabled("P2: Training Dummy");
                 } else {
                     const char* src_names[] = {
-                        "None", "KB P1 (WASD)", "KB P2 (Arrows)",
+                        "None", "Keyboard",
                         "Gamepad 0", "Gamepad 1", "Gamepad 2",
                         "Gamepad 3", "Gamepad 4", "Gamepad 5",
                     };
                     int cur_idx = 0;
-                    if (slots[p].kind == InputSourceKind::KeyboardP1) cur_idx = 1;
-                    else if (slots[p].kind == InputSourceKind::KeyboardP2) cur_idx = 2;
-                    else if (slots[p].kind == InputSourceKind::Gamepad) cur_idx = 3 + std::clamp(slots[p].gamepad_slot, 0, 5);
+                    if (slots[p].kind == InputSourceKind::KeyboardP1 ||
+                        slots[p].kind == InputSourceKind::KeyboardP2) {
+                        cur_idx = 1;
+                    } else if (slots[p].kind == InputSourceKind::Gamepad) {
+                        cur_idx = 2 + std::clamp(slots[p].gamepad_slot, 0, 5);
+                    }
 
                     char combo_lbl[24]{};
                     std::snprintf(combo_lbl, sizeof(combo_lbl), "P%u Input", static_cast<unsigned>(p + 1u));
@@ -328,18 +331,26 @@ bool draw_match_hud_and_lab_ui(
                             slots[p].kind = InputSourceKind::None;
                         } else if (cur_idx == 1) {
                             slots[p].kind = InputSourceKind::KeyboardP1;
-                            slots[p].tap_jump_enabled = false;
-                        } else if (cur_idx == 2) {
-                            slots[p].kind = InputSourceKind::KeyboardP2;
-                            slots[p].tap_jump_enabled = false;
                         } else {
                             slots[p].kind = InputSourceKind::Gamepad;
-                            slots[p].gamepad_slot = cur_idx - 3;
-                            slots[p].tap_jump_enabled = true;
+                            slots[p].gamepad_slot = cur_idx - 2;
                         }
+                        input.sync_slot_tap_jump(p);
                     }
                     ImGui::SameLine();
-                    ImGui::Checkbox("TapJmp", &slots[p].tap_jump_enabled);
+                    input.sync_slot_tap_jump(p);
+                    if (ImGui::Checkbox("TapJmp", &slots[p].tap_jump_enabled)) {
+                        if (slots[p].kind == InputSourceKind::Gamepad) {
+                            input.controls_mut().profiles[p].gamepad.tap_jump =
+                                slots[p].tap_jump_enabled ? 1u : 0u;
+                            input.mark_controls_dirty();
+                        } else if (slots[p].kind == InputSourceKind::KeyboardP1 ||
+                                   slots[p].kind == InputSourceKind::KeyboardP2) {
+                            input.controls_mut().profiles[p].keyboard.tap_jump =
+                                slots[p].tap_jump_enabled ? 1u : 0u;
+                            input.mark_controls_dirty();
+                        }
+                    }
                 }
                 ImGui::PopID();
             }
@@ -359,6 +370,158 @@ bool draw_match_hud_and_lab_ui(
             ImGui::SetNextItemWidth(130.0f);
             if (ImGui::SliderFloat("Vol", &ui.audio_volume, 0.0f, 1.0f, "%.2f")) {
                 audio.set_volume(ui.audio_volume);
+            }
+        }
+
+        // ---- Section 1b: Controls & Rebinding (Per-Player P1..P6) ----
+        if (ImGui::CollapsingHeader("Controls & Rebinding")) {
+            ui.selected_controls_player =
+                std::clamp(ui.selected_controls_player, 0, static_cast<int>(sim::kMaxPlayers) - 1);
+            const char* slot_labels[] = {"P1", "P2", "P3", "P4", "P5", "P6"};
+            ImGui::SetNextItemWidth(90.0f);
+            ImGui::Combo("Edit Slot", &ui.selected_controls_player, slot_labels, IM_ARRAYSIZE(slot_labels));
+            ImGui::SameLine();
+            ImGui::TextDisabled("Auto-saves JSON");
+
+            if (input.is_rebinding()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.98f, 0.80f, 0.20f, 1.0f));
+                ImGui::TextWrapped("%s", input.rebind_status_text().c_str());
+                ImGui::PopStyleColor();
+                if (ImGui::Button("Cancel Capture (Esc)")) {
+                    input.cancel_rebind();
+                }
+            }
+
+            const std::size_t ps = static_cast<std::size_t>(ui.selected_controls_player);
+            PlayerControlProfile& prof = input.controls_mut().profiles[ps];
+
+            if (ImGui::TreeNodeEx("Keyboard Bindings", ImGuiTreeNodeFlags_DefaultOpen)) {
+                static constexpr std::array<ControlAction, 11> kKbActions = {
+                    ControlAction::MoveLeft, ControlAction::MoveRight,
+                    ControlAction::MoveUp, ControlAction::MoveDown,
+                    ControlAction::WalkMod, ControlAction::Jump,
+                    ControlAction::Attack, ControlAction::Special,
+                    ControlAction::Shield, ControlAction::Grab,
+                    ControlAction::Taunt,
+                };
+                for (ControlAction act : kKbActions) {
+                    ImGui::PushID(static_cast<int>(act));
+                    const sim::KeyCode* kc = keyboard_action_slot(prof.keyboard, act);
+                    const bool waiting = input.is_rebinding_action(ps, act, false, false);
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::Text("%-10s", control_action_name(act));
+                    ImGui::SameLine(115.0f);
+                    const char* btn_txt = waiting
+                                              ? "Press key... (Esc)"
+                                              : (kc != nullptr ? key_code_name(*kc) : "None");
+                    if (ImGui::Button(btn_txt, ImVec2(145.0f, 0.0f))) {
+                        input.begin_rebind_keyboard(ps, act);
+                    }
+                    ImGui::PopID();
+                }
+
+                int walk_mag = static_cast<int>(prof.keyboard.walk_stick_mag);
+                if (ImGui::SliderInt("Walk Stick Mag", &walk_mag, 10, 127)) {
+                    prof.keyboard.walk_stick_mag = static_cast<int8_t>(walk_mag);
+                    input.mark_controls_dirty();
+                }
+                bool kb_tj = (prof.keyboard.tap_jump != 0u);
+                if (ImGui::Checkbox("KB Tap Jump", &kb_tj)) {
+                    prof.keyboard.tap_jump = kb_tj ? 1u : 0u;
+                    input.sync_slot_tap_jump(ps);
+                    input.mark_controls_dirty();
+                }
+                if (ImGui::SmallButton("WASD Preset")) {
+                    prof.keyboard = sim::default_keyboard_p1_binding();
+                    input.sync_slot_tap_jump(ps);
+                    input.mark_controls_dirty();
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Arrows Preset")) {
+                    prof.keyboard = sim::default_keyboard_p2_binding();
+                    input.sync_slot_tap_jump(ps);
+                    input.mark_controls_dirty();
+                }
+                ImGui::TreePop();
+            }
+
+            if (ImGui::TreeNodeEx("Gamepad Bindings", ImGuiTreeNodeFlags_DefaultOpen)) {
+                if (input.connected_gamepad_count() == 0u) {
+                    ImGui::TextDisabled("Connect a gamepad for live button capture.");
+                }
+                static constexpr std::array<ControlAction, 6> kGpActions = {
+                    ControlAction::Jump, ControlAction::Attack,
+                    ControlAction::Special, ControlAction::Shield,
+                    ControlAction::Grab, ControlAction::Taunt,
+                };
+                for (ControlAction act : kGpActions) {
+                    ImGui::PushID(100 + static_cast<int>(act));
+                    uint16_t* mask_ptr = gamepad_action_mask(prof.gamepad, act);
+                    const uint16_t mask = (mask_ptr != nullptr) ? *mask_ptr : 0u;
+                    const std::string lbl = gamepad_mask_label(mask);
+                    ImGui::Text("%s: %s", control_action_name(act), lbl.c_str());
+
+                    const bool wait_set = input.is_rebinding_action(ps, act, true, false);
+                    const bool wait_alt = input.is_rebinding_action(ps, act, true, true);
+                    const bool can_cap = input.connected_gamepad_count() > 0u;
+                    if (!can_cap) {
+                        ImGui::BeginDisabled();
+                    }
+                    if (ImGui::SmallButton(wait_set ? "Press..." : "Set")) {
+                        input.begin_rebind_gamepad(ps, act, false);
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton(wait_alt ? "Press..." : "+Alt")) {
+                        input.begin_rebind_gamepad(ps, act, true);
+                    }
+                    if (!can_cap) {
+                        ImGui::EndDisabled();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Clear")) {
+                        if (mask_ptr != nullptr) {
+                            *mask_ptr = 0u;
+                            input.mark_controls_dirty();
+                        }
+                    }
+                    ImGui::PopID();
+                }
+
+                int dz = static_cast<int>(prof.gamepad.deadzone);
+                if (ImGui::SliderInt("Stick Deadzone", &dz, 0, 28000)) {
+                    prof.gamepad.deadzone = static_cast<int16_t>(dz);
+                    input.mark_controls_dirty();
+                }
+                bool inv_y = (prof.gamepad.invert_y != 0u);
+                if (ImGui::Checkbox("Invert Stick Y", &inv_y)) {
+                    prof.gamepad.invert_y = inv_y ? 1u : 0u;
+                    input.mark_controls_dirty();
+                }
+                bool dpad = (prof.gamepad.dpad_as_stick != 0u);
+                if (ImGui::Checkbox("D-Pad as Stick", &dpad)) {
+                    prof.gamepad.dpad_as_stick = dpad ? 1u : 0u;
+                    input.mark_controls_dirty();
+                }
+                bool gp_tj = (prof.gamepad.tap_jump != 0u);
+                if (ImGui::Checkbox("GP Tap Jump", &gp_tj)) {
+                    prof.gamepad.tap_jump = gp_tj ? 1u : 0u;
+                    input.sync_slot_tap_jump(ps);
+                    input.mark_controls_dirty();
+                }
+                ImGui::TreePop();
+            }
+
+            if (ImGui::Button("Reset Player")) {
+                const ControlsConfig def = ControlsConfig::defaults();
+                prof = def.profiles[ps];
+                input.cancel_rebind();
+                input.sync_slot_tap_jump(ps);
+                input.mark_controls_dirty();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Reset All Controls")) {
+                input.set_controls(ControlsConfig::defaults());
+                input.mark_controls_dirty();
             }
         }
 

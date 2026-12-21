@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/controls_config.hpp"
 #include "sim/input.hpp"
 #include "sim/input_map.hpp"
 
@@ -82,7 +83,35 @@ public:
     [[nodiscard]] bool is_gamepad_slot_connected(std::size_t idx) const noexcept { return slot_table_.is_connected(idx); }
     [[nodiscard]] const char* gamepad_name(std::size_t idx) const noexcept { return slot_table_.name(idx); }
 
+    // Per-player editable control profiles & live interactive rebind capture
+    [[nodiscard]] const ControlsConfig& controls() const noexcept { return controls_; }
+    [[nodiscard]] ControlsConfig& controls_mut() noexcept { return controls_; }
+    void set_controls(const ControlsConfig& cfg) noexcept;
+    void sync_slot_tap_jump(std::size_t slot) noexcept;
+    void sync_all_slot_tap_jumps() noexcept;
+
+    void begin_rebind_keyboard(std::size_t slot, ControlAction action) noexcept;
+    void begin_rebind_gamepad(std::size_t slot, ControlAction action, bool add_secondary) noexcept;
+    void cancel_rebind() noexcept;
+    [[nodiscard]] bool is_rebinding() const noexcept { return rebind_.active; }
+    [[nodiscard]] bool is_rebinding_action(
+        std::size_t slot, ControlAction action, bool is_gamepad, bool add_secondary) const noexcept;
+    [[nodiscard]] std::string rebind_status_text() const;
+
+    void mark_controls_dirty() noexcept { controls_dirty_ = true; }
+    [[nodiscard]] bool consume_controls_dirty() noexcept;
+
 private:
+    struct RebindState {
+        bool active{false};
+        bool is_gamepad{false};
+        bool add_secondary{false};
+        std::size_t player_slot{0u};
+        int gamepad_slot{-1};
+        ControlAction action{ControlAction::Jump};
+        uint16_t prev_gamepad_mask{0u};
+    };
+
     void open_gamepad(SDL_JoystickID id);
     void close_gamepad(SDL_JoystickID id);
     [[nodiscard]] sim::KeyboardState poll_keyboard_state() const noexcept;
@@ -92,6 +121,9 @@ private:
     std::array<SDL_Gamepad*, GamepadSlotTable::kMaxSlots> handles_{};
     std::array<PlayerInputSlot, sim::kMaxPlayers> slots_{};
     std::array<bool, sim::kMaxPlayers> slot_manual_{};
+    ControlsConfig controls_{ControlsConfig::defaults()};
+    RebindState rebind_{};
+    bool controls_dirty_{false};
     bool prev_any_start_{false};
     bool pending_start_press_{false};
 };

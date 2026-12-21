@@ -10,6 +10,66 @@ namespace {
 
 constexpr int16_t kTriggerPressThreshold = 8000;
 
+[[nodiscard]] sim::KeyCode sdl_scancode_to_keycode(SDL_Scancode sc) noexcept {
+    switch (sc) {
+        case SDL_SCANCODE_A: return sim::KeyCode::A;
+        case SDL_SCANCODE_B: return sim::KeyCode::B;
+        case SDL_SCANCODE_C: return sim::KeyCode::C;
+        case SDL_SCANCODE_D: return sim::KeyCode::D;
+        case SDL_SCANCODE_E: return sim::KeyCode::E;
+        case SDL_SCANCODE_F: return sim::KeyCode::F;
+        case SDL_SCANCODE_G: return sim::KeyCode::G;
+        case SDL_SCANCODE_H: return sim::KeyCode::H;
+        case SDL_SCANCODE_I: return sim::KeyCode::I;
+        case SDL_SCANCODE_J: return sim::KeyCode::J;
+        case SDL_SCANCODE_K: return sim::KeyCode::K;
+        case SDL_SCANCODE_L: return sim::KeyCode::L;
+        case SDL_SCANCODE_M: return sim::KeyCode::M;
+        case SDL_SCANCODE_N: return sim::KeyCode::N;
+        case SDL_SCANCODE_O: return sim::KeyCode::O;
+        case SDL_SCANCODE_P: return sim::KeyCode::P;
+        case SDL_SCANCODE_Q: return sim::KeyCode::Q;
+        case SDL_SCANCODE_R: return sim::KeyCode::R;
+        case SDL_SCANCODE_S: return sim::KeyCode::S;
+        case SDL_SCANCODE_T: return sim::KeyCode::T;
+        case SDL_SCANCODE_U: return sim::KeyCode::U;
+        case SDL_SCANCODE_V: return sim::KeyCode::V;
+        case SDL_SCANCODE_W: return sim::KeyCode::W;
+        case SDL_SCANCODE_X: return sim::KeyCode::X;
+        case SDL_SCANCODE_Y: return sim::KeyCode::Y;
+        case SDL_SCANCODE_Z: return sim::KeyCode::Z;
+        case SDL_SCANCODE_0: return sim::KeyCode::Digit0;
+        case SDL_SCANCODE_1: return sim::KeyCode::Digit1;
+        case SDL_SCANCODE_2: return sim::KeyCode::Digit2;
+        case SDL_SCANCODE_3: return sim::KeyCode::Digit3;
+        case SDL_SCANCODE_4: return sim::KeyCode::Digit4;
+        case SDL_SCANCODE_5: return sim::KeyCode::Digit5;
+        case SDL_SCANCODE_6: return sim::KeyCode::Digit6;
+        case SDL_SCANCODE_7: return sim::KeyCode::Digit7;
+        case SDL_SCANCODE_8: return sim::KeyCode::Digit8;
+        case SDL_SCANCODE_9: return sim::KeyCode::Digit9;
+        case SDL_SCANCODE_UP: return sim::KeyCode::ArrowUp;
+        case SDL_SCANCODE_DOWN: return sim::KeyCode::ArrowDown;
+        case SDL_SCANCODE_LEFT: return sim::KeyCode::ArrowLeft;
+        case SDL_SCANCODE_RIGHT: return sim::KeyCode::ArrowRight;
+        case SDL_SCANCODE_SPACE: return sim::KeyCode::Space;
+        case SDL_SCANCODE_RETURN: return sim::KeyCode::Enter;
+        case SDL_SCANCODE_LSHIFT: return sim::KeyCode::LeftShift;
+        case SDL_SCANCODE_RSHIFT: return sim::KeyCode::RightShift;
+        case SDL_SCANCODE_LCTRL: return sim::KeyCode::LeftCtrl;
+        case SDL_SCANCODE_RCTRL: return sim::KeyCode::RightCtrl;
+        case SDL_SCANCODE_TAB: return sim::KeyCode::Tab;
+        case SDL_SCANCODE_COMMA: return sim::KeyCode::Comma;
+        case SDL_SCANCODE_PERIOD: return sim::KeyCode::Period;
+        case SDL_SCANCODE_SLASH: return sim::KeyCode::Slash;
+        case SDL_SCANCODE_SEMICOLON: return sim::KeyCode::Semicolon;
+        case SDL_SCANCODE_APOSTROPHE: return sim::KeyCode::Quote;
+        case SDL_SCANCODE_LEFTBRACKET: return sim::KeyCode::BracketLeft;
+        case SDL_SCANCODE_RIGHTBRACKET: return sim::KeyCode::BracketRight;
+        default: return sim::KeyCode::None;
+    }
+}
+
 }  // namespace
 
 int GamepadSlotTable::add_device(uint32_t id, const std::string& name) {
@@ -134,10 +194,11 @@ void InputDriver::open_gamepad(SDL_JoystickID id) {
     handles_[static_cast<std::size_t>(slot)] = handle;
 
     // Auto-assign newly plugged controller to P1 if user hasn't manually overridden P1.
-    if (!slot_manual_[0] && slots_[0].kind == InputSourceKind::KeyboardP1) {
+    if (!slot_manual_[0] &&
+        (slots_[0].kind == InputSourceKind::KeyboardP1 || slots_[0].kind == InputSourceKind::KeyboardP2)) {
         slots_[0].kind = InputSourceKind::Gamepad;
         slots_[0].gamepad_slot = slot;
-        slots_[0].tap_jump_enabled = true;
+        sync_slot_tap_jump(0u);
     }
 }
 
@@ -150,6 +211,10 @@ void InputDriver::close_gamepad(SDL_JoystickID id) {
         }
     }
 
+    if (rebind_.active && rebind_.is_gamepad && rebind_.gamepad_slot == removed) {
+        cancel_rebind();
+    }
+
     // Only auto-fallback P1 to Keyboard P1 if P1 wasn't manually locked and its assigned pad left.
     if (!slot_manual_[0] &&
         slots_[0].kind == InputSourceKind::Gamepad &&
@@ -159,7 +224,7 @@ void InputDriver::close_gamepad(SDL_JoystickID id) {
             slots_[0].gamepad_slot = next_gp;
         } else if (slot_table_.connected_count() == 0u) {
             slots_[0].kind = InputSourceKind::KeyboardP1;
-            slots_[0].tap_jump_enabled = false;
+            sync_slot_tap_jump(0u);
         }
     }
 }
@@ -169,6 +234,23 @@ void InputDriver::handle_event(const SDL_Event& ev) {
         open_gamepad(ev.gdevice.which);
     } else if (ev.type == SDL_EVENT_GAMEPAD_REMOVED) {
         close_gamepad(ev.gdevice.which);
+    } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat && rebind_.active) {
+        if (ev.key.scancode == SDL_SCANCODE_ESCAPE) {
+            cancel_rebind();
+            return;
+        }
+        if (!rebind_.is_gamepad && rebind_.player_slot < sim::kMaxPlayers) {
+            const sim::KeyCode kc = sdl_scancode_to_keycode(ev.key.scancode);
+            if (kc != sim::KeyCode::None) {
+                sim::KeyCode* dst = keyboard_action_slot(
+                    controls_.profiles[rebind_.player_slot].keyboard, rebind_.action);
+                if (dst != nullptr) {
+                    *dst = kc;
+                    controls_dirty_ = true;
+                }
+                cancel_rebind();
+            }
+        }
     }
 }
 
@@ -188,6 +270,7 @@ void InputDriver::configure_defaults_for_lab(bool preserve_manual) noexcept {
     for (std::size_t i = 2; i < sim::kMaxPlayers; ++i) {
         slots_[i] = PlayerInputSlot{InputSourceKind::None, 0, false};
     }
+    sync_all_slot_tap_jumps();
 }
 
 void InputDriver::configure_defaults_for_local(uint8_t player_count) noexcept {
@@ -222,6 +305,108 @@ void InputDriver::configure_defaults_for_local(uint8_t player_count) noexcept {
             slots_[i] = PlayerInputSlot{InputSourceKind::None, 0, false};
         }
     }
+    sync_all_slot_tap_jumps();
+}
+
+void InputDriver::set_controls(const ControlsConfig& cfg) noexcept {
+    controls_ = cfg;
+    cancel_rebind();
+    sync_all_slot_tap_jumps();
+}
+
+void InputDriver::sync_slot_tap_jump(std::size_t slot) noexcept {
+    if (slot >= sim::kMaxPlayers) {
+        return;
+    }
+    if (slots_[slot].kind == InputSourceKind::Gamepad) {
+        slots_[slot].tap_jump_enabled = (controls_.profiles[slot].gamepad.tap_jump != 0u);
+    } else if (slots_[slot].kind == InputSourceKind::KeyboardP1 ||
+               slots_[slot].kind == InputSourceKind::KeyboardP2) {
+        slots_[slot].tap_jump_enabled = (controls_.profiles[slot].keyboard.tap_jump != 0u);
+    } else {
+        slots_[slot].tap_jump_enabled = false;
+    }
+}
+
+void InputDriver::sync_all_slot_tap_jumps() noexcept {
+    for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
+        sync_slot_tap_jump(i);
+    }
+}
+
+void InputDriver::begin_rebind_keyboard(std::size_t slot, ControlAction action) noexcept {
+    if (slot >= sim::kMaxPlayers ||
+        keyboard_action_slot(controls_.profiles[slot].keyboard, action) == nullptr) {
+        return;
+    }
+    rebind_ = RebindState{};
+    rebind_.active = true;
+    rebind_.is_gamepad = false;
+    rebind_.player_slot = slot;
+    rebind_.action = action;
+}
+
+void InputDriver::begin_rebind_gamepad(std::size_t slot, ControlAction action, bool add_secondary) noexcept {
+    if (slot >= sim::kMaxPlayers ||
+        gamepad_action_mask(controls_.profiles[slot].gamepad, action) == nullptr) {
+        return;
+    }
+    int gp_slot = -1;
+    if (slots_[slot].kind == InputSourceKind::Gamepad &&
+        slots_[slot].gamepad_slot >= 0 &&
+        slot_table_.is_connected(static_cast<std::size_t>(slots_[slot].gamepad_slot))) {
+        gp_slot = slots_[slot].gamepad_slot;
+    } else {
+        gp_slot = slot_table_.first_connected_slot();
+    }
+    if (gp_slot < 0 || static_cast<std::size_t>(gp_slot) >= handles_.size() ||
+        handles_[static_cast<std::size_t>(gp_slot)] == nullptr) {
+        cancel_rebind();
+        return;
+    }
+
+    rebind_ = RebindState{};
+    rebind_.active = true;
+    rebind_.is_gamepad = true;
+    rebind_.add_secondary = add_secondary;
+    rebind_.player_slot = slot;
+    rebind_.gamepad_slot = gp_slot;
+    rebind_.action = action;
+    // Snapshot currently held buttons so capture waits for a fresh press!
+    rebind_.prev_gamepad_mask = poll_gamepad_state(handles_[static_cast<std::size_t>(gp_slot)]).buttons;
+}
+
+void InputDriver::cancel_rebind() noexcept {
+    rebind_ = RebindState{};
+}
+
+bool InputDriver::is_rebinding_action(
+    std::size_t slot, ControlAction action, bool is_gamepad, bool add_secondary) const noexcept {
+    return rebind_.active &&
+           rebind_.player_slot == slot &&
+           rebind_.action == action &&
+           rebind_.is_gamepad == is_gamepad &&
+           (!is_gamepad || rebind_.add_secondary == add_secondary);
+}
+
+std::string InputDriver::rebind_status_text() const {
+    if (!rebind_.active) {
+        return {};
+    }
+    const std::string p_lbl = "P" + std::to_string(rebind_.player_slot + 1u);
+    const std::string act_lbl = control_action_name(rebind_.action);
+    if (!rebind_.is_gamepad) {
+        return p_lbl + ": Press key for " + act_lbl + " (Esc cancels)...";
+    }
+    const std::string mode = rebind_.add_secondary ? " (+Alt)" : "";
+    return p_lbl + " (GP" + std::to_string(rebind_.gamepad_slot) + "): Press button for " +
+           act_lbl + mode + " (Esc cancels)...";
+}
+
+bool InputDriver::consume_controls_dirty() noexcept {
+    const bool dirty = controls_dirty_;
+    controls_dirty_ = false;
+    return dirty;
 }
 
 sim::KeyboardState InputDriver::poll_keyboard_state() const noexcept {
@@ -265,6 +450,17 @@ sim::KeyboardState InputDriver::poll_keyboard_state() const noexcept {
     set_if(SDL_SCANCODE_X, sim::KeyCode::X);
     set_if(SDL_SCANCODE_Y, sim::KeyCode::Y);
     set_if(SDL_SCANCODE_Z, sim::KeyCode::Z);
+
+    set_if(SDL_SCANCODE_0, sim::KeyCode::Digit0);
+    set_if(SDL_SCANCODE_1, sim::KeyCode::Digit1);
+    set_if(SDL_SCANCODE_2, sim::KeyCode::Digit2);
+    set_if(SDL_SCANCODE_3, sim::KeyCode::Digit3);
+    set_if(SDL_SCANCODE_4, sim::KeyCode::Digit4);
+    set_if(SDL_SCANCODE_5, sim::KeyCode::Digit5);
+    set_if(SDL_SCANCODE_6, sim::KeyCode::Digit6);
+    set_if(SDL_SCANCODE_7, sim::KeyCode::Digit7);
+    set_if(SDL_SCANCODE_8, sim::KeyCode::Digit8);
+    set_if(SDL_SCANCODE_9, sim::KeyCode::Digit9);
 
     set_if(SDL_SCANCODE_UP, sim::KeyCode::ArrowUp);
     set_if(SDL_SCANCODE_DOWN, sim::KeyCode::ArrowDown);
@@ -330,8 +526,6 @@ sim::GamepadState InputDriver::poll_gamepad_state(SDL_Gamepad* handle) const noe
 }
 
 sim::FrameInputs InputDriver::poll_frame_inputs(bool suppress_keyboard) {
-    const sim::KeyboardState kb = suppress_keyboard ? sim::KeyboardState{} : poll_keyboard_state();
-
     bool any_start = false;
     for (SDL_Gamepad* h : handles_) {
         if (h != nullptr && SDL_GetGamepadButton(h, SDL_GAMEPAD_BUTTON_START)) {
@@ -339,36 +533,55 @@ sim::FrameInputs InputDriver::poll_frame_inputs(bool suppress_keyboard) {
             break;
         }
     }
-    if (any_start && !prev_any_start_) {
+    if (!rebind_.active && any_start && !prev_any_start_) {
         pending_start_press_ = true;
     }
     prev_any_start_ = any_start;
+
+    if (rebind_.active) {
+        if (rebind_.is_gamepad) {
+            if (rebind_.gamepad_slot < 0 ||
+                static_cast<std::size_t>(rebind_.gamepad_slot) >= GamepadSlotTable::kMaxSlots ||
+                !slot_table_.is_connected(static_cast<std::size_t>(rebind_.gamepad_slot)) ||
+                handles_[static_cast<std::size_t>(rebind_.gamepad_slot)] == nullptr) {
+                cancel_rebind();
+            } else {
+                const uint16_t curr_mask =
+                    poll_gamepad_state(handles_[static_cast<std::size_t>(rebind_.gamepad_slot)]).buttons;
+                const uint16_t fresh = find_fresh_bindable_gamepad_button(rebind_.prev_gamepad_mask, curr_mask);
+                rebind_.prev_gamepad_mask = curr_mask;
+                if (fresh != 0u && rebind_.player_slot < sim::kMaxPlayers) {
+                    uint16_t* dst = gamepad_action_mask(
+                        controls_.profiles[rebind_.player_slot].gamepad, rebind_.action);
+                    if (dst != nullptr) {
+                        *dst = rebind_.add_secondary ? static_cast<uint16_t>(*dst | fresh) : fresh;
+                        controls_dirty_ = true;
+                    }
+                    cancel_rebind();
+                }
+            }
+        }
+        return sim::FrameInputs{};
+    }
+
+    const sim::KeyboardState kb = suppress_keyboard ? sim::KeyboardState{} : poll_keyboard_state();
 
     sim::FrameInputs out{};
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         const PlayerInputSlot& slot = slots_[i];
         switch (slot.kind) {
-            case InputSourceKind::KeyboardP1: {
-                sim::KeyboardBinding bind = sim::default_keyboard_p1_binding();
-                bind.tap_jump = slot.tap_jump_enabled ? 1u : 0u;
-                out.players[i] = sim::map_keyboard_to_input(kb, bind);
-                break;
-            }
+            case InputSourceKind::KeyboardP1:
             case InputSourceKind::KeyboardP2: {
-                sim::KeyboardBinding bind = sim::default_keyboard_p2_binding();
-                bind.tap_jump = slot.tap_jump_enabled ? 1u : 0u;
-                out.players[i] = sim::map_keyboard_to_input(kb, bind);
+                out.players[i] = sim::map_keyboard_to_input(kb, controls_.profiles[i].keyboard);
                 break;
             }
             case InputSourceKind::Gamepad: {
                 if (slot.gamepad_slot >= 0 &&
                     static_cast<std::size_t>(slot.gamepad_slot) < GamepadSlotTable::kMaxSlots &&
                     slot_table_.is_connected(static_cast<std::size_t>(slot.gamepad_slot))) {
-                    sim::GamepadBinding bind = sim::default_gamepad_binding();
-                    bind.tap_jump = slot.tap_jump_enabled ? 1u : 0u;
                     const sim::GamepadState gs =
                         poll_gamepad_state(handles_[static_cast<std::size_t>(slot.gamepad_slot)]);
-                    out.players[i] = sim::map_gamepad_to_input(gs, bind);
+                    out.players[i] = sim::map_gamepad_to_input(gs, controls_.profiles[i].gamepad);
                 }
                 break;
             }

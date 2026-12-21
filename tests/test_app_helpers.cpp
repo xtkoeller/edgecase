@@ -1,5 +1,6 @@
 #include "app/audio.hpp"
 #include "app/camera.hpp"
+#include "app/controls_config.hpp"
 #include "app/input_driver.hpp"
 #include "app/renderer.hpp"
 #include "sim/fixed.hpp"
@@ -357,6 +358,150 @@ EDGECASE_TEST(test_high_refresh_render_interpolation_and_snap_guards) {
         const Vec3f p_spawn = interpolate_projectile_pos(inactive_prev, curr_p, 0.5f);
         EXPECT_TRUE(std::fabs(p_spawn.x - 1.60f) < 0.001f);
     }
+}
+
+EDGECASE_TEST(test_controls_config_json_roundtrip_and_corrupt_fallback) {
+    ControlsConfig orig = ControlsConfig::defaults();
+    orig.profiles[0].keyboard.jump = KeyCode::W;
+    orig.profiles[0].keyboard.attack = KeyCode::Z;
+    orig.profiles[0].keyboard.walk_stick_mag = 55;
+    orig.profiles[0].keyboard.tap_jump = 1u;
+
+    orig.profiles[1].gamepad.jump_mask = gamepad_bit(GamepadButton::South);
+    orig.profiles[1].gamepad.attack_mask = gamepad_bit(GamepadButton::West);
+    orig.profiles[1].gamepad.deadzone = 7000;
+    orig.profiles[1].gamepad.invert_y = 1u;
+    orig.profiles[1].gamepad.dpad_as_stick = 0u;
+    orig.profiles[1].gamepad.tap_jump = 0u;
+
+    const std::string json_text = serialize_controls_json(orig);
+    EXPECT_TRUE(!json_text.empty());
+
+    ControlsConfig roundtrip{};
+    EXPECT_TRUE(deserialize_controls_json(json_text, roundtrip));
+    for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+        const auto& ek = orig.profiles[i].keyboard;
+        const auto& ak = roundtrip.profiles[i].keyboard;
+        EXPECT_EQ(static_cast<int>(ak.move_left), static_cast<int>(ek.move_left));
+        EXPECT_EQ(static_cast<int>(ak.move_right), static_cast<int>(ek.move_right));
+        EXPECT_EQ(static_cast<int>(ak.move_up), static_cast<int>(ek.move_up));
+        EXPECT_EQ(static_cast<int>(ak.move_down), static_cast<int>(ek.move_down));
+        EXPECT_EQ(static_cast<int>(ak.walk_modifier), static_cast<int>(ek.walk_modifier));
+        EXPECT_EQ(static_cast<int>(ak.jump), static_cast<int>(ek.jump));
+        EXPECT_EQ(static_cast<int>(ak.attack), static_cast<int>(ek.attack));
+        EXPECT_EQ(static_cast<int>(ak.special), static_cast<int>(ek.special));
+        EXPECT_EQ(static_cast<int>(ak.shield), static_cast<int>(ek.shield));
+        EXPECT_EQ(static_cast<int>(ak.grab), static_cast<int>(ek.grab));
+        EXPECT_EQ(static_cast<int>(ak.taunt), static_cast<int>(ek.taunt));
+        EXPECT_EQ(static_cast<int>(ak.walk_stick_mag), static_cast<int>(ek.walk_stick_mag));
+        EXPECT_EQ(static_cast<int>(ak.tap_jump), static_cast<int>(ek.tap_jump));
+
+        const auto& eg = orig.profiles[i].gamepad;
+        const auto& ag = roundtrip.profiles[i].gamepad;
+        EXPECT_EQ(ag.jump_mask, eg.jump_mask);
+        EXPECT_EQ(ag.attack_mask, eg.attack_mask);
+        EXPECT_EQ(ag.special_mask, eg.special_mask);
+        EXPECT_EQ(ag.shield_mask, eg.shield_mask);
+        EXPECT_EQ(ag.grab_mask, eg.grab_mask);
+        EXPECT_EQ(ag.taunt_mask, eg.taunt_mask);
+        EXPECT_EQ(static_cast<int>(ag.deadzone), static_cast<int>(eg.deadzone));
+        EXPECT_EQ(static_cast<int>(ag.invert_y), static_cast<int>(eg.invert_y));
+        EXPECT_EQ(static_cast<int>(ag.dpad_as_stick), static_cast<int>(eg.dpad_as_stick));
+        EXPECT_EQ(static_cast<int>(ag.tap_jump), static_cast<int>(eg.tap_jump));
+    }
+
+    // Corrupt JSON returns false and restores valid defaults
+    ControlsConfig corrupt_out = orig;
+    EXPECT_TRUE(!deserialize_controls_json("{bad", corrupt_out));
+    EXPECT_EQ(static_cast<int>(corrupt_out.profiles[0].keyboard.jump), static_cast<int>(KeyCode::Space));
+    EXPECT_EQ(static_cast<int>(corrupt_out.profiles[1].gamepad.deadzone), 4915);
+
+    // Partial/out-of-range JSON returns true with safe clamped values and fallback valid keys
+    const std::string messy_json = R"({
+        "version": 1,
+        "players": [
+            {
+                "keyboard": {
+                    "jump": "NotAKey",
+                    "attack": "Q",
+                    "walk_stick_mag": -5
+                },
+                "gamepad": {
+                    "jump": ["NotAButton"],
+                    "deadzone": 99999
+                }
+            }
+        ]
+    })";
+    ControlsConfig messy_out{};
+    EXPECT_TRUE(deserialize_controls_json(messy_json, messy_out));
+    EXPECT_EQ(static_cast<int>(messy_out.profiles[0].keyboard.jump), static_cast<int>(KeyCode::Space));
+    EXPECT_EQ(static_cast<int>(messy_out.profiles[0].keyboard.attack), static_cast<int>(KeyCode::Q));
+    EXPECT_EQ(static_cast<int>(messy_out.profiles[0].keyboard.walk_stick_mag), 10);
+    EXPECT_EQ(static_cast<int>(messy_out.profiles[0].gamepad.deadzone), 28000);
+    EXPECT_EQ(messy_out.profiles[0].gamepad.jump_mask, ControlsConfig::defaults().profiles[0].gamepad.jump_mask);
+}
+
+EDGECASE_TEST(test_controls_labels_and_gamepad_mask_formatting) {
+    EXPECT_EQ(std::string(key_code_name(KeyCode::Space)), std::string("Space"));
+    EXPECT_EQ(std::string(key_code_name(KeyCode::None)), std::string("None"));
+    EXPECT_EQ(std::string(gamepad_button_name(GamepadButton::North)), std::string("North"));
+    EXPECT_EQ(gamepad_mask_label(0u), std::string("Unbound"));
+    const uint16_t nw = static_cast<uint16_t>(
+        gamepad_bit(GamepadButton::North) | gamepad_bit(GamepadButton::West));
+    EXPECT_EQ(gamepad_mask_label(nw), std::string("North + West"));
+
+    // Every KeyCode has a non-empty label
+    for (std::size_t k = 0; k < kKeyCodeCount; ++k) {
+        const char* nm = key_code_name(static_cast<KeyCode>(k));
+        EXPECT_TRUE(nm != nullptr && nm[0] != '\0');
+    }
+}
+
+EDGECASE_TEST(test_input_driver_rebind_capture_cancel_and_held_button_guard) {
+    InputDriver driver{};
+    EXPECT_TRUE(!driver.is_rebinding());
+
+    // Keyboard capture + Escape cancel
+    driver.begin_rebind_keyboard(0u, ControlAction::Jump);
+    EXPECT_TRUE(driver.is_rebinding());
+    EXPECT_TRUE(!driver.rebind_status_text().empty());
+
+    SDL_Event esc_ev{};
+    esc_ev.type = SDL_EVENT_KEY_DOWN;
+    esc_ev.key.scancode = SDL_SCANCODE_ESCAPE;
+    esc_ev.key.repeat = false;
+    driver.handle_event(esc_ev);
+    EXPECT_TRUE(!driver.is_rebinding());
+    EXPECT_EQ(static_cast<int>(driver.controls().profiles[0].keyboard.jump), static_cast<int>(KeyCode::Space));
+    EXPECT_TRUE(!driver.consume_controls_dirty());
+
+    // Keyboard capture ignores F1 and binds valid key Z
+    driver.begin_rebind_keyboard(0u, ControlAction::Attack);
+    SDL_Event f1_ev{};
+    f1_ev.type = SDL_EVENT_KEY_DOWN;
+    f1_ev.key.scancode = SDL_SCANCODE_F1;
+    f1_ev.key.repeat = false;
+    driver.handle_event(f1_ev);
+    EXPECT_TRUE(driver.is_rebinding());
+
+    SDL_Event z_ev{};
+    z_ev.type = SDL_EVENT_KEY_DOWN;
+    z_ev.key.scancode = SDL_SCANCODE_Z;
+    z_ev.key.repeat = false;
+    driver.handle_event(z_ev);
+    EXPECT_TRUE(!driver.is_rebinding());
+    EXPECT_EQ(static_cast<int>(driver.controls().profiles[0].keyboard.attack), static_cast<int>(KeyCode::Z));
+    EXPECT_TRUE(driver.consume_controls_dirty());
+
+    // Gamepad fresh-press capture guard: already-held South and Start are ignored; fresh West binds
+    const uint16_t held_south = gamepad_bit(GamepadButton::South);
+    const uint16_t start_only = gamepad_bit(GamepadButton::Start);
+    const uint16_t south_and_west = static_cast<uint16_t>(
+        gamepad_bit(GamepadButton::South) | gamepad_bit(GamepadButton::West));
+    EXPECT_EQ(find_fresh_bindable_gamepad_button(held_south, held_south), static_cast<uint16_t>(0u));
+    EXPECT_EQ(find_fresh_bindable_gamepad_button(0u, start_only), static_cast<uint16_t>(0u));
+    EXPECT_EQ(find_fresh_bindable_gamepad_button(held_south, south_and_west), gamepad_bit(GamepadButton::West));
 }
 
 int main() {

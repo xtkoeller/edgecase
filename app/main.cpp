@@ -1,5 +1,6 @@
 #include "app/audio.hpp"
 #include "app/camera.hpp"
+#include "app/controls_config.hpp"
 #include "app/debug_ui.hpp"
 #include "app/gl_loader.hpp"
 #include "app/input_driver.hpp"
@@ -102,8 +103,16 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    constexpr const char* kControlsConfigPath = "edgecase_controls.json";
+
     InputDriver input{};
     input.init();
+    if (smoke_test_frames == 0) {
+        ControlsConfig loaded_controls = ControlsConfig::defaults();
+        if (load_controls_file(kControlsConfigPath, loaded_controls)) {
+            input.set_controls(loaded_controls);
+        }
+    }
 
     FeelAudio audio{};
     if (smoke_test_frames == 0) {
@@ -159,6 +168,7 @@ int main(int argc, char** argv) {
 
         SDL_Event ev{};
         while (SDL_PollEvent(&ev)) {
+            const bool was_rebinding = input.is_rebinding();
             ImGui_ImplSDL3_ProcessEvent(&ev);
             input.handle_event(ev);
 
@@ -166,7 +176,7 @@ int main(int argc, char** argv) {
                 running = false;
             } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
                 const bool typing = ImGui::GetIO().WantTextInput;
-                if (!typing) {
+                if (!typing && !was_rebinding && !input.is_rebinding()) {
                     switch (ev.key.scancode) {
                         case SDL_SCANCODE_F1:
                             ui.show_lab_drawer = !ui.show_lab_drawer;
@@ -249,6 +259,10 @@ int main(int argc, char** argv) {
         if (draw_match_hud_and_lab_ui(
                 session, input, audio, ui, smooth_fps, req_step_fwd, req_step_back)) {
             SDL_GL_SetSwapInterval(ui.vsync_enabled ? 1 : 0);
+        }
+
+        if (smoke_test_frames == 0 && input.consume_controls_dirty()) {
+            (void)save_controls_file(kControlsConfigPath, input.controls());
         }
 
         if (req_step_back) {
