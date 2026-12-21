@@ -13,6 +13,8 @@ namespace {
 inline constexpr uint16_t kLedgeGraceFrames = 4u;
 inline constexpr uint16_t kLedgeClimbFrames = 16u;
 inline constexpr uint16_t kLedgeRollFrames = 28u;
+inline constexpr uint16_t kRollFrames = 24u;
+inline constexpr uint16_t kShieldBreakFrames = 180u;
 inline constexpr uint16_t kRespawnDurationFrames = 45u;
 inline constexpr uint16_t kRespawnMinWaitFrames = 10u;
 inline constexpr uint16_t kRespawnInvulnFrames = 120u;
@@ -21,7 +23,7 @@ void set_state(FighterState& f, ActionState next) noexcept {
     f.action_state = next;
     f.state_frame = 0u;
     if (next != ActionState::Attack && next != ActionState::LedgeAttack &&
-        next != ActionState::Grab) {
+        next != ActionState::Grab && next != ActionState::Landing) {
         f.active_move_id = static_cast<uint16_t>(MoveId::None);
     }
 }
@@ -67,6 +69,107 @@ bool wants_tap_jump(const FighterState& f, const PlayerInput& in, Fixed32 sy) no
            f.smash_tap_y >= 1u && f.smash_tap_y <= 3u;
 }
 
+MoveId select_ground_attack(FighterState& f, Fixed32 sx, Fixed32 sy) noexcept {
+    const Fixed32 dir_thresh = Fixed32::from_ratio(25, 100);
+    if (abs(sx) >= abs(sy) && abs(sx) >= dir_thresh) {
+        f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+        if (abs(sx) >= kSmashStickThreshold && f.smash_tap_x <= kSmashTapWindow) {
+            return MoveId::ForwardSmash;
+        }
+        return MoveId::ForwardTilt;
+    }
+    if (sy >= dir_thresh) {
+        if (sy >= kSmashStickThreshold && f.smash_tap_y <= kSmashTapWindow) {
+            return MoveId::UpSmash;
+        }
+        return MoveId::UpTilt;
+    }
+    if (sy <= -dir_thresh) {
+        if (sy <= -kSmashStickThreshold && f.smash_tap_y <= kSmashTapWindow) {
+            return MoveId::DownSmash;
+        }
+        return MoveId::DownTilt;
+    }
+    return MoveId::Jab;
+}
+
+MoveId select_air_attack(const FighterState& f, Fixed32 sx, Fixed32 sy) noexcept {
+    const Fixed32 dir_thresh = Fixed32::from_ratio(35, 100);
+    if (sy >= dir_thresh && abs(sy) >= abs(sx)) {
+        return MoveId::UpAir;
+    }
+    if (sy <= -dir_thresh && abs(sy) >= abs(sx)) {
+        return MoveId::DownAir;
+    }
+    if (abs(sx) >= dir_thresh) {
+        const bool same_dir = (sx > Fixed32::zero() && f.facing > 0) ||
+                              (sx < Fixed32::zero() && f.facing < 0);
+        return same_dir ? MoveId::ForwardAir : MoveId::BackAir;
+    }
+    return MoveId::NeutralAir;
+}
+
+MoveId select_special(FighterState& f, Fixed32 sx, Fixed32 sy) noexcept {
+    if (sy >= Fixed32::from_ratio(50, 100)) {
+        if (abs(sx) >= kStickDeadzone) {
+            f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+        }
+        return MoveId::UpSpecial;
+    }
+    if (sy <= -Fixed32::from_ratio(50, 100)) {
+        return MoveId::DownSpecial;
+    }
+    if (abs(sx) >= kStickDeadzone) {
+        f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+    }
+    return MoveId::NeutralSpecial;
+}
+
+void spawn_projectile(GameState& state, std::size_t owner_idx, const MoveDef& move) noexcept {
+    const FighterState& owner = state.fighters[owner_idx];
+    for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
+        ProjectileState& proj = state.projectiles[p];
+        if (proj.active != 0u) {
+            continue;
+        }
+        proj.pos = Vec2{
+            owner.pos.x + (Fixed32::from_ratio(75, 100) * Fixed32::from_int(owner.facing)),
+            owner.pos.y + Fixed32::from_ratio(115, 100),
+        };
+        proj.vel = Vec2{move.proj_speed * Fixed32::from_int(owner.facing), Fixed32::zero()};
+        proj.lifetime_frames = move.proj_lifetime;
+        proj.move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+        proj.owner = static_cast<int8_t>(owner_idx);
+        proj.facing = owner.facing;
+        proj.active = 1u;
+        proj._pad = 0u;
+        return;
+    }
+}
+
+void step_projectiles(GameState& state, const StageDef& stage) noexcept {
+    for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
+        ProjectileState& proj = state.projectiles[p];
+        if (proj.active == 0u) {
+            continue;
+        }
+        proj.pos += proj.vel;
+        if (proj.lifetime_frames > 0u) {
+            --proj.lifetime_frames;
+        }
+        const bool expired = proj.lifetime_frames == 0u;
+        const bool out_of_bounds =
+            proj.pos.x < stage.blast_x_min || proj.pos.x > stage.blast_x_max ||
+            proj.pos.y < stage.blast_y_min || proj.pos.y > stage.blast_y_max;
+        const bool hit_stage =
+            proj.pos.x >= stage.floor_x_min && proj.pos.x <= stage.floor_x_max &&
+            proj.pos.y <= stage.floor_y && proj.pos.y >= stage.bottom_y;
+        if (expired || out_of_bounds || hit_stage) {
+            proj = ProjectileState{};
+        }
+    }
+}
+
 void apply_linear_knockback_decay(FighterState& f) noexcept {
     if (f.knockback_vel == Vec2::zero()) {
         return;
@@ -76,7 +179,8 @@ void apply_linear_knockback_decay(FighterState& f) noexcept {
         f.knockback_vel = Vec2::zero();
         return;
     }
-    const int64_t new_mag_raw = static_cast<int64_t>(mag.raw) - static_cast<int64_t>(kLaunchDecayPerFrame.raw);
+    const int64_t new_mag_raw =
+        static_cast<int64_t>(mag.raw) - static_cast<int64_t>(kLaunchDecayPerFrame.raw);
     const int64_t mag_raw = static_cast<int64_t>(mag.raw);
     f.knockback_vel.x = Fixed32::from_raw(
         detail::clamp_to_i32((static_cast<int64_t>(f.knockback_vel.x.raw) * new_mag_raw) / mag_raw));
@@ -156,6 +260,28 @@ void try_grab_ledge(GameState& state, std::size_t idx, const CharacterDef& def,
     }
 }
 
+void on_land_surface(FighterState& f, Fixed32 surface_y, const CharacterDef& def) noexcept {
+    f.pos.y = surface_y;
+    f.vel.y = Fixed32::zero();
+    f.grounded = 1u;
+    f.fast_falling = 0u;
+    f.helpless = 0u;
+    f.jumps_remaining = def.max_jumps;
+
+    if (f.action_state == ActionState::Attack) {
+        const MoveDef& m = get_move_def(static_cast<MoveId>(f.active_move_id));
+        if (m.is_aerial != 0u) {
+            f.hit_targets_mask = 0u;
+            set_state(f, ActionState::Landing);
+            return;
+        }
+    }
+    if (f.action_state == ActionState::Jump || f.action_state == ActionState::Fall ||
+        f.action_state == ActionState::LedgeDrop) {
+        set_state(f, ActionState::Idle);
+    }
+}
+
 void resolve_stage_collision(
     FighterState& f,
     const Vec2& prev_pos,
@@ -175,16 +301,7 @@ void resolve_stage_collision(
             f.grounded = 0u;
             return;
         }
-        f.pos.y = stage.floor_y;
-        f.vel.y = Fixed32::zero();
-        f.grounded = 1u;
-        f.fast_falling = 0u;
-        f.helpless = 0u;
-        f.jumps_remaining = def.max_jumps;
-        if (f.action_state == ActionState::Jump || f.action_state == ActionState::Fall ||
-            f.action_state == ActionState::LedgeDrop) {
-            set_state(f, ActionState::Idle);
-        }
+        on_land_surface(f, stage.floor_y, def);
         return;
     }
 
@@ -201,16 +318,7 @@ void resolve_stage_collision(
                     f.grounded = 0u;
                     return;
                 }
-                f.pos.y = plat.y;
-                f.vel.y = Fixed32::zero();
-                f.grounded = 1u;
-                f.fast_falling = 0u;
-                f.helpless = 0u;
-                f.jumps_remaining = def.max_jumps;
-                if (f.action_state == ActionState::Jump || f.action_state == ActionState::Fall ||
-                    f.action_state == ActionState::LedgeDrop) {
-                    set_state(f, ActionState::Idle);
-                }
+                on_land_surface(f, plat.y, def);
                 return;
             }
         }
@@ -357,11 +465,19 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexce
             continue;
         }
 
+        // Regenerate shield HP whenever not shielding or shield-broken.
+        if (f.action_state != ActionState::Shield &&
+            f.action_state != ActionState::ShieldBreak &&
+            f.shield_hp < kShieldMaxHp) {
+            f.shield_hp = min(kShieldMaxHp, f.shield_hp + kShieldRegenPerFrame);
+        }
+
         const Vec2 prev_pos = f.pos;
         const bool jump_pressed = in.pressed(f.prev_input, InputButton::Jump);
         const bool attack_pressed = in.pressed(f.prev_input, InputButton::Attack);
         const bool special_pressed = in.pressed(f.prev_input, InputButton::Special);
         const bool shield_pressed = in.pressed(f.prev_input, InputButton::Shield);
+        const bool shield_held = in.has_button(InputButton::Shield);
         const bool grab_pressed = in.pressed(f.prev_input, InputButton::Grab);
         const bool tap_jump = wants_tap_jump(f, in, sy);
 
@@ -385,7 +501,19 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexce
             case ActionState::Walk:
             case ActionState::Run:
             case ActionState::Crouch: {
-                if (jump_pressed || tap_jump) {
+                if (grab_pressed || (shield_held && attack_pressed)) {
+                    f.vel.x = Fixed32::zero();
+                    start_move(f, ActionState::Grab, MoveId::Grab);
+                } else if (special_pressed) {
+                    const MoveId sp = select_special(f, sx, sy);
+                    start_move(f, ActionState::Attack, sp);
+                } else if (attack_pressed) {
+                    const MoveId atk = select_ground_attack(f, sx, sy);
+                    start_move(f, ActionState::Attack, atk);
+                } else if (shield_held) {
+                    apply_ground_friction(f, def);
+                    set_state(f, ActionState::Shield);
+                } else if (jump_pressed || tap_jump) {
                     set_state(f, ActionState::Jumpsquat);
                 } else if (is_on_passthrough_platform(f, stage) &&
                            sy <= -kSmashStickThreshold && f.smash_tap_y >= 1u && f.smash_tap_y <= 4u) {
@@ -461,7 +589,15 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexce
             case ActionState::Jump:
             case ActionState::Fall: {
                 inc_state_frame(f);
-                if (f.helpless == 0u && (jump_pressed || tap_jump) && f.jumps_remaining > 0u) {
+                if (f.helpless == 0u && special_pressed) {
+                    const MoveId sp = select_special(f, sx, sy);
+                    start_move(f, ActionState::Attack, sp);
+                    apply_air_drift_and_gravity(f, def, sx, true);
+                } else if (f.helpless == 0u && attack_pressed) {
+                    const MoveId air = select_air_attack(f, sx, sy);
+                    start_move(f, ActionState::Attack, air);
+                    apply_air_drift_and_gravity(f, def, sx, true);
+                } else if (f.helpless == 0u && (jump_pressed || tap_jump) && f.jumps_remaining > 0u) {
                     --f.jumps_remaining;
                     f.vel.y = def.double_jump_vel;
                     if (abs(sx) >= kStickDeadzone) {
@@ -486,9 +622,146 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexce
             case ActionState::Landing: {
                 apply_ground_friction(f, def);
                 inc_state_frame(f);
-                if (f.state_frame >= 4u) {
+                uint16_t lag = 4u;
+                if (f.active_move_id != static_cast<uint16_t>(MoveId::None)) {
+                    const MoveDef& m = get_move_def(static_cast<MoveId>(f.active_move_id));
+                    if (m.landing_lag_frames > 0u) {
+                        lag = m.landing_lag_frames;
+                    }
+                }
+                if (f.state_frame >= lag) {
                     set_state(f, ActionState::Idle);
                 }
+                break;
+            }
+
+            case ActionState::Shield: {
+                apply_ground_friction(f, def);
+                inc_state_frame(f);
+                if (f.shieldstun_frames > 0u) {
+                    --f.shieldstun_frames;
+                } else if (attack_pressed || grab_pressed) {
+                    f.vel.x = Fixed32::zero();
+                    start_move(f, ActionState::Grab, MoveId::Grab);
+                    break;
+                } else if (abs(sx) >= kSmashStickThreshold &&
+                           f.smash_tap_x >= 1u && f.smash_tap_x <= 4u) {
+                    f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+                    set_state(f, ActionState::Roll);
+                    break;
+                } else if (!shield_held) {
+                    set_state(f, ActionState::Idle);
+                    break;
+                }
+                f.shield_hp -= kShieldDrainPerFrame;
+                if (f.shield_hp <= Fixed32::zero()) {
+                    f.shield_hp = Fixed32::zero();
+                    f.vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(45, 100)};
+                    f.grounded = 0u;
+                    f.shieldstun_frames = 0u;
+                    set_state(f, ActionState::ShieldBreak);
+                }
+                break;
+            }
+
+            case ActionState::ShieldBreak: {
+                inc_state_frame(f);
+                if (f.grounded != 0u) {
+                    apply_ground_friction(f, def);
+                } else {
+                    apply_air_drift_and_gravity(f, def, sx, false);
+                }
+                if (f.state_frame >= kShieldBreakFrames) {
+                    f.shield_hp = kShieldMaxHp / Fixed32::from_int(2);
+                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                }
+                break;
+            }
+
+            case ActionState::Roll: {
+                inc_state_frame(f);
+                if (f.state_frame == 3u) {
+                    f.invuln_frames = 13u;
+                }
+                if (f.state_frame >= 3u && f.state_frame <= 19u) {
+                    f.vel.x = Fixed32::from_int(f.facing) * Fixed32::from_ratio(22, 100);
+                } else {
+                    apply_ground_friction(f, def);
+                }
+                if (f.state_frame >= kRollFrames) {
+                    f.vel.x = Fixed32::zero();
+                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                }
+                break;
+            }
+
+            case ActionState::Grab: {
+                apply_ground_friction(f, def);
+                inc_state_frame(f);
+                const MoveDef& m = get_move_def(MoveId::Grab);
+                if (f.state_frame >= m.total_frames) {
+                    set_state(f, ActionState::Idle);
+                }
+                break;
+            }
+
+            case ActionState::GrabHold: {
+                apply_ground_friction(f, def);
+                inc_state_frame(f);
+                const bool partner_valid =
+                    f.grab_partner >= 0 &&
+                    static_cast<std::size_t>(f.grab_partner) < kMaxPlayers &&
+                    state.fighters[static_cast<std::size_t>(f.grab_partner)].active != 0u &&
+                    state.fighters[static_cast<std::size_t>(f.grab_partner)].action_state == ActionState::Grabbed;
+                if (!partner_valid) {
+                    release_grab_pair(state, i);
+                    set_state(f, ActionState::Idle);
+                    break;
+                }
+                if (f.grab_timer > 0u) {
+                    --f.grab_timer;
+                }
+                const Fixed32 toward = sx * Fixed32::from_int(f.facing);
+                if (toward >= Fixed32::from_ratio(50, 100) || attack_pressed) {
+                    start_move(f, ActionState::Attack, MoveId::ForwardThrow);
+                } else if (toward <= -Fixed32::from_ratio(50, 100)) {
+                    start_move(f, ActionState::Attack, MoveId::BackThrow);
+                } else if (f.grab_timer == 0u) {
+                    release_grab_pair(state, i);
+                    set_state(f, ActionState::Idle);
+                }
+                break;
+            }
+
+            case ActionState::Grabbed: {
+                inc_state_frame(f);
+                const bool holder_valid =
+                    f.grab_partner >= 0 &&
+                    static_cast<std::size_t>(f.grab_partner) < kMaxPlayers &&
+                    state.fighters[static_cast<std::size_t>(f.grab_partner)].active != 0u;
+                if (!holder_valid) {
+                    release_grab_pair(state, i);
+                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                    break;
+                }
+                const FighterState& holder = state.fighters[static_cast<std::size_t>(f.grab_partner)];
+                const bool holding_state =
+                    holder.action_state == ActionState::GrabHold ||
+                    (holder.action_state == ActionState::Attack &&
+                     (holder.active_move_id == static_cast<uint16_t>(MoveId::ForwardThrow) ||
+                      holder.active_move_id == static_cast<uint16_t>(MoveId::BackThrow)));
+                if (!holding_state) {
+                    release_grab_pair(state, i);
+                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                    break;
+                }
+                f.pos = Vec2{
+                    holder.pos.x + (Fixed32::from_ratio(85, 100) * Fixed32::from_int(holder.facing)),
+                    holder.pos.y,
+                };
+                f.vel = Vec2::zero();
+                f.knockback_vel = Vec2::zero();
+                f.facing = static_cast<int8_t>(-holder.facing);
                 break;
             }
 
@@ -534,8 +807,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexce
 
             case ActionState::LedgeClimb: {
                 inc_state_frame(f);
-                const LedgeDef& ledge =
-                    stage.ledges[f.facing > 0 ? 0u : 1u];
+                const LedgeDef& ledge = stage.ledges[f.facing > 0 ? 0u : 1u];
                 const Fixed32 t = Fixed32::from_ratio(f.state_frame, kLedgeClimbFrames);
                 f.pos.x = lerp(ledge.grab_pos.x, ledge.stand_pos.x, t);
                 f.pos.y = lerp(ledge.grab_pos.y, ledge.stand_pos.y, t);
@@ -550,7 +822,8 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexce
 
             case ActionState::LedgeRoll: {
                 inc_state_frame(f);
-                const Fixed32 step_x = Fixed32::from_ratio(35, 10) / Fixed32::from_int(kLedgeRollFrames);
+                const Fixed32 step_x =
+                    Fixed32::from_ratio(35, 10) / Fixed32::from_int(kLedgeRollFrames);
                 f.vel = Vec2{step_x * Fixed32::from_int(f.facing), Fixed32::zero()};
                 if (f.state_frame >= kLedgeRollFrames) {
                     f.vel = Vec2::zero();
@@ -571,12 +844,29 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexce
             case ActionState::Attack: {
                 inc_state_frame(f);
                 const MoveDef& m = get_move_def(static_cast<MoveId>(f.active_move_id));
+                if (m.spawns_projectile != 0u && f.state_frame == m.projectile_spawn_frame) {
+                    spawn_projectile(state, i, m);
+                }
+                if (m.grants_up_special_boost != 0u && f.state_frame == 4u) {
+                    f.grounded = 0u;
+                    f.fast_falling = 0u;
+                    f.vel.y = m.boost_vel_y;
+                    f.vel.x = (abs(sx) >= kStickDeadzone)
+                                  ? (sx * m.boost_vel_x * Fixed32::from_int(2))
+                                  : (Fixed32::from_int(f.facing) * m.boost_vel_x);
+                }
                 if (f.grounded != 0u) {
                     apply_ground_friction(f, def);
                 } else {
                     apply_air_drift_and_gravity(f, def, sx, true);
                 }
                 if (m.total_frames == 0u || f.state_frame >= m.total_frames) {
+                    if (m.grants_up_special_boost != 0u && f.grounded == 0u) {
+                        f.helpless = 1u;
+                    }
+                    if (m.id == MoveId::ForwardThrow || m.id == MoveId::BackThrow) {
+                        release_grab_pair(state, i);
+                    }
                     set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
                 }
                 break;
@@ -620,12 +910,15 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexce
                     f.action_state == ActionState::Walk ||
                     f.action_state == ActionState::Run ||
                     f.action_state == ActionState::Crouch ||
-                    f.action_state == ActionState::Shield) {
+                    f.action_state == ActionState::Shield ||
+                    f.action_state == ActionState::Roll) {
                     set_state(f, ActionState::Fall);
                 }
             }
         }
     }
+
+    step_projectiles(state, stage);
 }
 
 void step_blast_zones(GameState& state) noexcept {

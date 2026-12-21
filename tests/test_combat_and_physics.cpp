@@ -476,6 +476,225 @@ EDGECASE_TEST(test_blast_zones_stocks_and_respawn) {
     EXPECT_EQ(inf.fighters[0].action_state, ActionState::Respawn);
 }
 
+EDGECASE_TEST(test_all_ground_tilts_smashes_and_jab) {
+    auto run_ground_attack = [](int8_t sx, int8_t sy, int hold_frames) -> MoveId {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2::zero();
+        s.fighters[0].facing = 1;
+        for (int f = 0; f < hold_frames; ++f) {
+            FrameInputs hold{};
+            hold.players[0].stick_x = sx;
+            hold.players[0].stick_y = sy;
+            step_frame(s, hold);
+        }
+        FrameInputs atk{};
+        atk.players[0].stick_x = sx;
+        atk.players[0].stick_y = sy;
+        atk.players[0].buttons = InputButton::Attack;
+        step_frame(s, atk);
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::Attack);
+        return static_cast<MoveId>(s.fighters[0].active_move_id);
+    };
+
+    EXPECT_EQ(run_ground_attack(0, 0, 0), MoveId::Jab);
+    EXPECT_EQ(run_ground_attack(127, 0, 8), MoveId::ForwardTilt);
+    EXPECT_EQ(run_ground_attack(0, 127, 8), MoveId::UpTilt);
+    EXPECT_EQ(run_ground_attack(0, -127, 8), MoveId::DownTilt);
+
+    // Fresh tap (hold_frames = 0 -> smash_tap == 1 <= 5) triggers Smashes
+    EXPECT_EQ(run_ground_attack(127, 0, 0), MoveId::ForwardSmash);
+    EXPECT_EQ(run_ground_attack(0, 127, 0), MoveId::UpSmash);
+    EXPECT_EQ(run_ground_attack(0, -127, 0), MoveId::DownSmash);
+}
+
+EDGECASE_TEST(test_all_aerials_and_landing_lag) {
+    auto run_air_attack = [](int8_t sx, int8_t sy) -> MoveId {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(6)};
+        s.fighters[0].facing = 1;
+        s.fighters[0].grounded = 0;
+        s.fighters[0].action_state = ActionState::Fall;
+        FrameInputs atk{};
+        atk.players[0].stick_x = sx;
+        atk.players[0].stick_y = sy;
+        atk.players[0].buttons = InputButton::Attack;
+        step_frame(s, atk);
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::Attack);
+        return static_cast<MoveId>(s.fighters[0].active_move_id);
+    };
+
+    EXPECT_EQ(run_air_attack(0, 0), MoveId::NeutralAir);
+    EXPECT_EQ(run_air_attack(127, 0), MoveId::ForwardAir);
+    EXPECT_EQ(run_air_attack(-127, 0), MoveId::BackAir);
+    EXPECT_EQ(run_air_attack(0, 127), MoveId::UpAir);
+    EXPECT_EQ(run_air_attack(0, -127), MoveId::DownAir);
+
+    // Landing mid-aerial cancels into Landing for landing_lag_frames (14f for DownAir) then Idle
+    GameState land = make_test_match(1);
+    land.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(30, 100)};
+    land.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-20, 100)};
+    land.fighters[0].grounded = 0;
+    land.fighters[0].action_state = ActionState::Fall;
+    FrameInputs dair{};
+    dair.players[0].stick_y = -127;
+    dair.players[0].buttons = InputButton::Attack;
+    step_frame(land, dair);
+    EXPECT_EQ(land.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::DownAir));
+
+    for (int f = 0; f < 5 && land.fighters[0].grounded == 0u; ++f) {
+        step_frame(land, FrameInputs{});
+    }
+    EXPECT_EQ(land.fighters[0].grounded, static_cast<uint8_t>(1));
+    EXPECT_EQ(land.fighters[0].action_state, ActionState::Landing);
+
+    const uint16_t lag = get_move_def(MoveId::DownAir).landing_lag_frames;
+    for (uint16_t f = 0; f < lag; ++f) {
+        step_frame(land, FrameInputs{});
+    }
+    EXPECT_EQ(land.fighters[0].action_state, ActionState::Idle);
+}
+
+EDGECASE_TEST(test_specials_projectiles_and_pool_exhaustion) {
+    // NeutralSpecial spawns projectile on frame 12 moving along facing (+1)
+    GameState s = make_test_match(1);
+    s.fighters[0].pos = Vec2::zero();
+    s.fighters[0].facing = 1;
+    FrameInputs nb{};
+    nb.players[0].buttons = InputButton::Special;
+    step_frame(s, nb);
+    EXPECT_EQ(s.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::NeutralSpecial));
+
+    bool spawned = false;
+    Fixed32 first_x = Fixed32::zero();
+    for (int f = 0; f < 20; ++f) {
+        step_frame(s, FrameInputs{});
+        if (!spawned && s.projectiles[0].active == 1u) {
+            spawned = true;
+            first_x = s.projectiles[0].pos.x;
+        }
+    }
+    EXPECT_TRUE(spawned);
+    EXPECT_TRUE(s.projectiles[0].pos.x > first_x);
+    EXPECT_EQ(s.projectiles[0].owner, static_cast<int8_t>(0));
+
+    // Advance until projectile expires / exits blast zone
+    for (int f = 0; f < 100; ++f) {
+        step_frame(s, FrameInputs{});
+    }
+    EXPECT_EQ(s.projectiles[0].active, static_cast<uint8_t>(0));
+
+    // Review Focus #3: full 16-slot pool gracefully rejects 17th spawn without corrupting slots
+    GameState full = make_test_match(1);
+    full.fighters[0].pos = Vec2::zero();
+    for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
+        full.projectiles[p].active = 1u;
+        full.projectiles[p].owner = 0;
+        full.projectiles[p].lifetime_frames = 50;
+        full.projectiles[p].move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+        full.projectiles[p].pos = Vec2{Fixed32::zero(), Fixed32::from_int(5)};
+        full.projectiles[p].vel = Vec2::zero();
+    }
+    step_frame(full, nb);
+    for (int f = 0; f < 15; ++f) {
+        step_frame(full, FrameInputs{});
+    }
+    for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
+        EXPECT_EQ(full.projectiles[p].active, static_cast<uint8_t>(1));
+    }
+
+    // UpSpecial boosts upward on frame 4 and finishes in helpless Fall
+    GameState upb = make_test_match(1);
+    upb.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(5)};
+    upb.fighters[0].grounded = 0;
+    upb.fighters[0].action_state = ActionState::Fall;
+    FrameInputs up_sp{};
+    up_sp.players[0].stick_y = 127;
+    up_sp.players[0].buttons = InputButton::Special;
+    step_frame(upb, up_sp);
+    EXPECT_EQ(upb.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::UpSpecial));
+    Fixed32 peak_y = upb.fighters[0].pos.y;
+    for (int f = 0; f < 40; ++f) {
+        step_frame(upb, FrameInputs{});
+        if (upb.fighters[0].pos.y > peak_y) {
+            peak_y = upb.fighters[0].pos.y;
+        }
+    }
+    EXPECT_TRUE(peak_y > Fixed32::from_int(9));
+    EXPECT_EQ(upb.fighters[0].helpless, static_cast<uint8_t>(1));
+    EXPECT_EQ(upb.fighters[0].action_state, ActionState::Fall);
+
+    // DownSpecial initiates and completes cleanly back to Idle
+    GameState db = make_test_match(1);
+    db.fighters[0].pos = Vec2::zero();
+    FrameInputs down_sp{};
+    down_sp.players[0].stick_y = -127;
+    down_sp.players[0].buttons = InputButton::Special;
+    step_frame(db, down_sp);
+    EXPECT_EQ(db.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::DownSpecial));
+    for (int f = 0; f < 35; ++f) {
+        step_frame(db, FrameInputs{});
+    }
+    EXPECT_EQ(db.fighters[0].action_state, ActionState::Idle);
+}
+
+EDGECASE_TEST(test_shield_drain_regen_roll_and_grab_input) {
+    // Holding Shield drains shield_hp; releasing regenerates toward kShieldMaxHp
+    GameState s = make_test_match(1);
+    s.fighters[0].pos = Vec2::zero();
+    FrameInputs hold_sh{};
+    hold_sh.players[0].buttons = InputButton::Shield;
+    for (int f = 0; f < 20; ++f) {
+        step_frame(s, hold_sh);
+    }
+    EXPECT_EQ(s.fighters[0].action_state, ActionState::Shield);
+    const Fixed32 drained_hp = s.fighters[0].shield_hp;
+    EXPECT_TRUE(drained_hp < kShieldMaxHp);
+
+    for (int f = 0; f < 40; ++f) {
+        step_frame(s, FrameInputs{});
+    }
+    EXPECT_EQ(s.fighters[0].action_state, ActionState::Idle);
+    EXPECT_TRUE(s.fighters[0].shield_hp > drained_hp);
+
+    // Shield + horizontal tap triggers Roll with invulnerability and horizontal movement
+    GameState roll = make_test_match(1);
+    roll.fighters[0].pos = Vec2::zero();
+    step_frame(roll, hold_sh);
+    FrameInputs roll_in{};
+    roll_in.players[0].buttons = InputButton::Shield;
+    roll_in.players[0].stick_x = 127;
+    step_frame(roll, roll_in);
+    EXPECT_EQ(roll.fighters[0].action_state, ActionState::Roll);
+    bool saw_invuln = false;
+    for (int f = 0; f < 26; ++f) {
+        step_frame(roll, FrameInputs{});
+        if (roll.fighters[0].invuln_frames > 0u) {
+            saw_invuln = true;
+        }
+    }
+    EXPECT_TRUE(saw_invuln);
+    EXPECT_TRUE(roll.fighters[0].pos.x > Fixed32::from_int(2));
+    EXPECT_EQ(roll.fighters[0].action_state, ActionState::Idle);
+
+    // Grab button OR (Shield + Attack) initiates Grab
+    GameState g1 = make_test_match(1);
+    g1.fighters[0].pos = Vec2::zero();
+    FrameInputs grab_btn{};
+    grab_btn.players[0].buttons = InputButton::Grab;
+    step_frame(g1, grab_btn);
+    EXPECT_EQ(g1.fighters[0].action_state, ActionState::Grab);
+    EXPECT_EQ(g1.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::Grab));
+
+    GameState g2 = make_test_match(1);
+    g2.fighters[0].pos = Vec2::zero();
+    step_frame(g2, hold_sh);
+    FrameInputs sh_atk{};
+    sh_atk.players[0].buttons = static_cast<uint16_t>(InputButton::Shield | InputButton::Attack);
+    step_frame(g2, sh_atk);
+    EXPECT_EQ(g2.fighters[0].action_state, ActionState::Grab);
+    EXPECT_EQ(g2.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::Grab));
+}
+
 int main() {
     return edgecase::test::run_all();
 }
