@@ -132,6 +132,7 @@ int main(int argc, char** argv) {
     uint64_t prev_counter = SDL_GetPerformanceCounter();
     double sim_accum = 0.0;
     constexpr double kFixedDt = 1.0 / 60.0;
+    GameState prev_render_state = session.state();
 
     float smooth_fps = 60.0f;
     uint32_t render_tick = 0u;
@@ -184,6 +185,8 @@ int main(int argc, char** argv) {
                         case SDL_SCANCODE_F5:
                             session.reset_match(
                                 session.mode(), session.player_count(), session.starting_stocks());
+                            prev_render_state = session.state();
+                            sim_accum = 0.0;
                             break;
                         default:
                             break;
@@ -213,17 +216,17 @@ int main(int argc, char** argv) {
             if (rendered_frames == 25) {
                 session.trigger_rollback_spike(6u);
             }
-            const GameState prev_st = session.state();
+            prev_render_state = session.state();
             session.advance_live_tick(live_inputs, ui.dummy_cfg, 1u);
-            audio.on_state_step(prev_st, session.state());
+            audio.on_state_step(prev_render_state, session.state());
         } else {
             if (!session.is_paused()) {
                 sim_accum += frame_dt;
                 int ticks = 0;
                 while (sim_accum >= kFixedDt && ticks < 4) {
-                    const GameState prev_st = session.state();
+                    prev_render_state = session.state();
                     session.advance_live_tick(live_inputs, ui.dummy_cfg, 1u);
-                    audio.on_state_step(prev_st, session.state());
+                    audio.on_state_step(prev_render_state, session.state());
                     sim_accum -= kFixedDt;
                     ++ticks;
                 }
@@ -231,11 +234,14 @@ int main(int argc, char** argv) {
                     sim_accum = 0.0;
                 }
             } else {
+                prev_render_state = session.state();
                 sim_accum = 0.0;
             }
         }
 
         // Start Dear ImGui frame and handle UI controls
+        const uint32_t frame_before_ui = session.state().frame;
+        const uint64_t chk_before_ui = checksum(session.state());
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
@@ -254,6 +260,15 @@ int main(int argc, char** argv) {
             (void)session.step_one_frame(live_inputs, ui.dummy_cfg, 1u);
         }
 
+        // Snap render history cleanly whenever paused, stepped, scrubbed, or reset via UI
+        const bool ui_mutated_state =
+            (session.state().frame != frame_before_ui) ||
+            (checksum(session.state()) != chk_before_ui);
+        if (session.is_paused() || ui_mutated_state) {
+            prev_render_state = session.state();
+            sim_accum = 0.0;
+        }
+
         int vp_w = 0;
         int vp_h = 0;
         SDL_GetWindowSizeInPixels(window, &vp_w, &vp_h);
@@ -265,8 +280,13 @@ int main(int argc, char** argv) {
             session.state(), stage,
             smoke_test_frames > 0 ? static_cast<float>(kFixedDt) : static_cast<float>(frame_dt));
 
+        const float interp_alpha =
+            (!session.is_paused() && ui.render_interpolation && smoke_test_frames == 0)
+                ? std::clamp(static_cast<float>(sim_accum / kFixedDt), 0.0f, 1.0f)
+                : 1.0f;
         renderer.render(
-            session.state(), session.rules(), camera, vp_w, vp_h, ui.overlays, render_tick);
+            prev_render_state, session.state(), interp_alpha,
+            session.rules(), camera, vp_w, vp_h, ui.overlays, render_tick);
 
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

@@ -46,6 +46,18 @@ constexpr float kTwoPi = 6.28318530717958647692f;
     };
 }
 
+[[nodiscard]] float dot_v(Vec3f a, Vec3f b) noexcept {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+[[nodiscard]] Vec3f lerp_v(Vec3f a, Vec3f b, float t) noexcept {
+    return Vec3f{
+        a.x + (b.x - a.x) * t,
+        a.y + (b.y - a.y) * t,
+        a.z + (b.z - a.z) * t,
+    };
+}
+
 [[nodiscard]] float len_v(Vec3f v) noexcept {
     return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
 }
@@ -116,13 +128,70 @@ constexpr float kTwoPi = 6.28318530717958647692f;
     return out;
 }
 
-[[nodiscard]] Mat4 make_bone_mat(const sim::BoneWorldTransform& bt, Vec3f jitter, Vec3f local_off, Vec3f scale) noexcept {
-    // sim::Mat3x3 stores row-major m[row * 3 + col].
-    const float r00 = to_f(bt.rot.m[0]), r01 = to_f(bt.rot.m[1]), r02 = to_f(bt.rot.m[2]);
-    const float r10 = to_f(bt.rot.m[3]), r11 = to_f(bt.rot.m[4]), r12 = to_f(bt.rot.m[5]);
-    const float r20 = to_f(bt.rot.m[6]), r21 = to_f(bt.rot.m[7]), r22 = to_f(bt.rot.m[8]);
+[[nodiscard]] std::array<float, 9> mat3_to_float(const sim::Mat3x3& m) noexcept {
+    return {
+        to_f(m.m[0]), to_f(m.m[1]), to_f(m.m[2]),
+        to_f(m.m[3]), to_f(m.m[4]), to_f(m.m[5]),
+        to_f(m.m[6]), to_f(m.m[7]), to_f(m.m[8]),
+    };
+}
 
-    const Vec3f p = add(to_v3(bt.pos), jitter);
+[[nodiscard]] std::array<float, 9> interpolate_rot3(
+    const sim::Mat3x3& a,
+    const sim::Mat3x3& b,
+    float t) noexcept {
+    const std::array<float, 9> ma = mat3_to_float(a);
+    const std::array<float, 9> mb = mat3_to_float(b);
+    // Columns of row-major 3x3 are local X, Y, Z axes in world space.
+    const Vec3f ax{ma[0], ma[3], ma[6]};
+    const Vec3f ay{ma[1], ma[4], ma[7]};
+    const Vec3f bx{mb[0], mb[3], mb[6]};
+    const Vec3f by{mb[1], mb[4], mb[7]};
+
+    Vec3f x = lerp_v(ax, bx, t);
+    const float lx = len_v(x);
+    if (lx < 1e-4f) {
+        return mb;
+    }
+    x = scale_v(x, 1.0f / lx);
+
+    Vec3f y = lerp_v(ay, by, t);
+    y = sub(y, scale_v(x, dot_v(x, y)));
+    const float ly = len_v(y);
+    if (ly < 1e-4f) {
+        return mb;
+    }
+    y = scale_v(y, 1.0f / ly);
+
+    const Vec3f z = cross_v(x, y);
+    return {
+        x.x, y.x, z.x,
+        x.y, y.y, z.y,
+        x.z, y.z, z.z,
+    };
+}
+
+[[nodiscard]] RenderSkeletonPose to_render_pose(
+    const sim::SkeletonWorldPose& sp,
+    Vec3f root_pos,
+    bool snapped) noexcept {
+    RenderSkeletonPose out{};
+    out.root_pos = root_pos;
+    out.snapped = snapped;
+    for (std::size_t b = 0; b < sim::kBoneCount; ++b) {
+        out.bones[b].pos = to_v3(sp.bones[b].pos);
+        out.bones[b].rot = mat3_to_float(sp.bones[b].rot);
+    }
+    return out;
+}
+
+[[nodiscard]] Mat4 make_bone_mat(const RenderBoneTransform& bt, Vec3f jitter, Vec3f local_off, Vec3f scale) noexcept {
+    // Row-major rot[row * 3 + col].
+    const float r00 = bt.rot[0], r01 = bt.rot[1], r02 = bt.rot[2];
+    const float r10 = bt.rot[3], r11 = bt.rot[4], r12 = bt.rot[5];
+    const float r20 = bt.rot[6], r21 = bt.rot[7], r22 = bt.rot[8];
+
+    const Vec3f p = add(bt.pos, jitter);
     const Vec3f world_off{
         r00 * local_off.x + r01 * local_off.y + r02 * local_off.z,
         r10 * local_off.x + r11 * local_off.y + r12 * local_off.z,
@@ -359,6 +428,69 @@ std::array<float, 4> player_accent_color(std::size_t slot) noexcept {
         {0.984f, 0.443f, 0.522f, 1.0f},  // P6 Coral (#FB7185)
     }};
     return kPalette[slot % kPalette.size()];
+}
+
+RenderSkeletonPose interpolate_fighter_pose(
+    const sim::FighterState& prev,
+    const sim::FighterState& curr,
+    const sim::SimRules& rules,
+    float alpha) noexcept {
+    const float a = std::isfinite(alpha) ? std::clamp(alpha, 0.0f, 1.0f) : 1.0f;
+    const Vec3f curr_root{to_f(curr.pos.x), to_f(curr.pos.y), 0.0f};
+    const Vec3f prev_root{to_f(prev.pos.x), to_f(prev.pos.y), 0.0f};
+    const Vec3f delta = sub(curr_root, prev_root);
+    const float dist_sq = delta.x * delta.x + delta.y * delta.y;
+
+    constexpr float kTeleportDist = 2.5f;
+    const bool teleport_guard =
+        (a >= 0.9999f) ||
+        (prev.active == 0u) ||
+        (curr.active == 0u) ||
+        (prev.action_state == sim::ActionState::Inactive) ||
+        (curr.action_state == sim::ActionState::Inactive) ||
+        (prev.character_id != curr.character_id) ||
+        (curr.action_state == sim::ActionState::Respawn && prev.action_state != sim::ActionState::Respawn) ||
+        (curr.action_state == sim::ActionState::LedgeHang && prev.action_state != sim::ActionState::LedgeHang) ||
+        (dist_sq > kTeleportDist * kTeleportDist);
+
+    const sim::SkeletonWorldPose curr_pose = sim::sample_fighter_pose(curr, rules);
+    if (teleport_guard) {
+        return to_render_pose(curr_pose, curr_root, true);
+    }
+
+    const sim::SkeletonWorldPose prev_pose = sim::sample_fighter_pose(prev, rules);
+    RenderSkeletonPose out{};
+    out.root_pos = lerp_v(prev_root, curr_root, a);
+    out.snapped = false;
+    const bool facing_flipped = (prev.facing != curr.facing);
+    for (std::size_t b = 0; b < sim::kBoneCount; ++b) {
+        out.bones[b].pos = lerp_v(to_v3(prev_pose.bones[b].pos), to_v3(curr_pose.bones[b].pos), a);
+        if (facing_flipped) {
+            out.bones[b].rot = mat3_to_float(curr_pose.bones[b].rot);
+        } else {
+            out.bones[b].rot = interpolate_rot3(prev_pose.bones[b].rot, curr_pose.bones[b].rot, a);
+        }
+    }
+    return out;
+}
+
+Vec3f interpolate_projectile_pos(
+    const sim::ProjectileState& prev,
+    const sim::ProjectileState& curr,
+    float alpha) noexcept {
+    const float a = std::isfinite(alpha) ? std::clamp(alpha, 0.0f, 1.0f) : 1.0f;
+    const Vec3f curr_p{to_f(curr.pos.x), to_f(curr.pos.y), 0.0f};
+    if (a >= 0.9999f || prev.active == 0u || curr.active == 0u ||
+        prev.owner != curr.owner || prev.move_id != curr.move_id) {
+        return curr_p;
+    }
+    const Vec3f prev_p{to_f(prev.pos.x), to_f(prev.pos.y), 0.0f};
+    const Vec3f d = sub(curr_p, prev_p);
+    constexpr float kTeleportDist = 2.5f;
+    if (d.x * d.x + d.y * d.y > kTeleportDist * kTeleportDist) {
+        return curr_p;
+    }
+    return lerp_v(prev_p, curr_p, a);
 }
 
 TelemetryRenderer::~TelemetryRenderer() {
@@ -599,6 +731,19 @@ void TelemetryRenderer::render(
     int viewport_h,
     const RenderOverlays& overlays,
     uint32_t render_tick) {
+    render(state, state, 1.0f, rules, camera, viewport_w, viewport_h, overlays, render_tick);
+}
+
+void TelemetryRenderer::render(
+    const sim::GameState& prev_state,
+    const sim::GameState& state,
+    float interp_alpha,
+    const sim::SimRules& rules,
+    const SmashCamera& camera,
+    int viewport_w,
+    int viewport_h,
+    const RenderOverlays& overlays,
+    uint32_t render_tick) {
     if (viewport_w <= 0 || viewport_h <= 0 || solid_prog_ == 0u) {
         return;
     }
@@ -721,7 +866,8 @@ void TelemetryRenderer::render(
         }
 
         const sim::CharacterDef& def = rules.character(f.character_id);
-        const sim::SkeletonWorldPose pose = sim::sample_fighter_pose(f, rules);
+        const RenderSkeletonPose pose =
+            interpolate_fighter_pose(prev_state.fighters[i], f, rules, interp_alpha);
         const auto acc = player_accent_color(i);
 
         Vec3f jitter{0.0f, 0.0f, 0.0f};
@@ -730,7 +876,7 @@ void TelemetryRenderer::render(
         }
 
         auto bone_pos = [&](sim::BoneId bid) -> Vec3f {
-            return add(to_v3(pose.bones[static_cast<std::size_t>(bid)].pos), jitter);
+            return add(pose.bones[static_cast<std::size_t>(bid)].pos, jitter);
         };
 
         std::array<float, 3> body_base = {
@@ -869,8 +1015,8 @@ void TelemetryRenderer::render(
 
         // Airborne vertical ground drop-line + landing ring onto nearest surface below fighter
         if (f.grounded == 0u) {
-            const float px = to_f(f.pos.x);
-            const float py = to_f(f.pos.y);
+            const float px = pose.root_pos.x;
+            const float py = pose.root_pos.y;
             bool has_surface = false;
             float surf_y = -1e9f;
             if (px >= fx0 && px <= fx1 && fy <= py) {
@@ -897,18 +1043,23 @@ void TelemetryRenderer::render(
             // Subtle grounded shadow ring
             push_circle_xz(
                 opaque_lines_,
-                to_f(f.pos.x), to_f(f.pos.y) + 0.03f, 0.0f,
+                pose.root_pos.x, pose.root_pos.y + 0.03f, 0.0f,
                 0.42f, 16, acc[0], acc[1], acc[2], 0.38f);
         }
 
-        // ---- Debug Overlays per Fighter ----
+        // ---- Debug Overlays per Fighter (anchored on exact curr_state sim pose) ----
+        sim::SkeletonWorldPose sim_pose{};
+        if (overlays.show_hurtboxes || overlays.show_hitboxes) {
+            sim_pose = sim::sample_fighter_pose(f, rules);
+        }
+
         if (overlays.show_hurtboxes) {
             const bool inv = (f.invuln_frames > 0u);
             const std::array<float, 3> hcol = inv ? std::array<float, 3>{0.20f, 0.78f, 0.98f}
                                                   : std::array<float, 3>{0.18f, 0.88f, 0.38f};
             for (std::size_t h = 0; h < sim::kMaxHurtboxes; ++h) {
                 const sim::HurtboxDef& hurt = def.hurtboxes[h];
-                const Vec3f hp = to_v3(sim::bone_world_point(pose, hurt.bone, hurt.local_offset));
+                const Vec3f hp = to_v3(sim::bone_world_point(sim_pose, hurt.bone, hurt.local_offset));
                 const float r = to_f(hurt.radius);
                 alpha_solids_.push_back(SolidDraw{
                     &unit_sphere_,
@@ -933,7 +1084,7 @@ void TelemetryRenderer::render(
                     if (f.state_frame < hb.start_frame || f.state_frame > hb.end_frame) {
                         continue;
                     }
-                    const Vec3f hp = to_v3(sim::bone_world_point(pose, hb.bone, hb.local_offset));
+                    const Vec3f hp = to_v3(sim::bone_world_point(sim_pose, hb.bone, hb.local_offset));
                     const float r = to_f(hb.radius);
                     const std::array<float, 3> col =
                         (hb.is_grab != 0u) ? std::array<float, 3>{0.78f, 0.28f, 0.96f}
@@ -1004,7 +1155,8 @@ void TelemetryRenderer::render(
         }
         const std::size_t owner = proj.owner >= 0 ? static_cast<std::size_t>(proj.owner) : 0u;
         const auto acc = player_accent_color(owner);
-        const Vec3f pp{to_f(proj.pos.x), to_f(proj.pos.y), 0.0f};
+        const Vec3f pp = interpolate_projectile_pos(prev_state.projectiles[p], proj, interp_alpha);
+        const Vec3f sim_pp{to_f(proj.pos.x), to_f(proj.pos.y), 0.0f};
         const float spin = static_cast<float>(render_tick) * 0.18f;
         opaque_solids_.push_back(SolidDraw{
             &unit_octa_,
@@ -1021,12 +1173,12 @@ void TelemetryRenderer::render(
                 const float r = to_f(pm.hitboxes[0].radius);
                 alpha_solids_.push_back(SolidDraw{
                     &unit_sphere_,
-                    make_trs(pp, Vec3f{r, r, r}),
+                    make_trs(sim_pp, Vec3f{r, r, r}),
                     {0.98f, 0.22f, 0.22f},
                     {1.0f, 0.85f, 0.85f},
                     0.32f,
                 });
-                push_circle_xy(overlay_lines_, pp.x, pp.y, 0.35f, r, 18, 0.98f, 0.25f, 0.25f, 0.98f);
+                push_circle_xy(overlay_lines_, sim_pp.x, sim_pp.y, 0.35f, r, 18, 0.98f, 0.25f, 0.25f, 0.98f);
             }
         }
     }

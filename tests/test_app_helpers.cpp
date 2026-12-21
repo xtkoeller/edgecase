@@ -260,6 +260,105 @@ EDGECASE_TEST(test_gamepad_slot_table_non_compacting_unplug_and_6_slots) {
     EXPECT_EQ(tbl.instance_id(1), static_cast<uint32_t>(200u));
 }
 
+EDGECASE_TEST(test_high_refresh_render_interpolation_and_snap_guards) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const GameState base = init_game_state(1u, 2u, roster, 4u, rules);
+
+    auto det3 = [](const std::array<float, 9>& m) -> float {
+        return m[0] * (m[4] * m[8] - m[5] * m[7])
+             - m[1] * (m[3] * m[8] - m[5] * m[6])
+             + m[2] * (m[3] * m[7] - m[4] * m[6]);
+    };
+
+    // 1. Smooth fighter motion: midpoint at alpha = 0.5f, all 19 bone rot matrices orthonormal (det ~ +1)
+    FighterState prev_f = base.fighters[0];
+    prev_f.pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+    prev_f.action_state = ActionState::Run;
+    prev_f.state_frame = 2u;
+    prev_f.facing = 1;
+
+    FighterState curr_f = prev_f;
+    curr_f.pos = Vec2{Fixed32::from_ratio(30, 100), Fixed32::zero()};
+    curr_f.state_frame = 3u;
+
+    const RenderSkeletonPose mid = interpolate_fighter_pose(prev_f, curr_f, rules, 0.5f);
+    EXPECT_TRUE(!mid.snapped);
+    EXPECT_TRUE(std::fabs(mid.root_pos.x - 0.15f) < 0.001f);
+    for (std::size_t b = 0; b < kBoneCount; ++b) {
+        const float d = det3(mid.bones[b].rot);
+        EXPECT_TRUE(std::fabs(d - 1.0f) < 0.01f);
+    }
+
+    // 2. Endpoints: alpha = 0.0f matches prev; alpha = 1.0f matches curr
+    const RenderSkeletonPose at0 = interpolate_fighter_pose(prev_f, curr_f, rules, 0.0f);
+    const RenderSkeletonPose at1 = interpolate_fighter_pose(prev_f, curr_f, rules, 1.0f);
+    EXPECT_TRUE(std::fabs(at0.root_pos.x - 0.0f) < 0.001f);
+    EXPECT_TRUE(std::fabs(at1.root_pos.x - 0.30f) < 0.001f);
+    EXPECT_TRUE(at1.snapped);
+
+    // 3. Teleport snap guards (Review Focus #1): Respawn, LedgeHang, and >2.5u jump snap to curr
+    {
+        FighterState resp_curr = prev_f;
+        resp_curr.action_state = ActionState::Respawn;
+        resp_curr.pos = Vec2{Fixed32::zero(), Fixed32::from_int(6)};
+        const RenderSkeletonPose p = interpolate_fighter_pose(prev_f, resp_curr, rules, 0.5f);
+        EXPECT_TRUE(p.snapped);
+        EXPECT_TRUE(std::fabs(p.root_pos.y - 6.0f) < 0.001f);
+    }
+    {
+        FighterState ledge_curr = prev_f;
+        ledge_curr.action_state = ActionState::LedgeHang;
+        ledge_curr.pos = Vec2{Fixed32::from_int(-8), Fixed32::from_ratio(-20, 100)};
+        const RenderSkeletonPose p = interpolate_fighter_pose(prev_f, ledge_curr, rules, 0.5f);
+        EXPECT_TRUE(p.snapped);
+        EXPECT_TRUE(std::fabs(p.root_pos.x - (-8.0f)) < 0.001f);
+    }
+    {
+        FighterState warp_curr = prev_f;
+        warp_curr.pos = Vec2{Fixed32::from_int(4), Fixed32::zero()};
+        const RenderSkeletonPose p = interpolate_fighter_pose(prev_f, warp_curr, rules, 0.5f);
+        EXPECT_TRUE(p.snapped);
+        EXPECT_TRUE(std::fabs(p.root_pos.x - 4.0f) < 0.001f);
+    }
+
+    // 4. Facing flip (1 -> -1): root_pos interpolates cleanly and Head rot stays orthonormal (never squashed to det=0)
+    {
+        FighterState flip_curr = curr_f;
+        flip_curr.facing = -1;
+        const RenderSkeletonPose p = interpolate_fighter_pose(prev_f, flip_curr, rules, 0.5f);
+        EXPECT_TRUE(!p.snapped);
+        EXPECT_TRUE(std::fabs(p.root_pos.x - 0.15f) < 0.001f);
+        const float head_det = det3(p.bones[static_cast<std::size_t>(BoneId::Head)].rot);
+        EXPECT_TRUE(std::fabs(head_det - 1.0f) < 0.01f);
+    }
+
+    // 5. Projectile interpolation: smooth travel vs newly spawned snap
+    {
+        ProjectileState prev_p{};
+        prev_p.active = 1u;
+        prev_p.owner = 0;
+        prev_p.move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+        prev_p.pos = Vec2{Fixed32::from_int(1), Fixed32::from_int(2)};
+
+        ProjectileState curr_p = prev_p;
+        curr_p.pos = Vec2{Fixed32::from_ratio(160, 100), Fixed32::from_int(2)};
+
+        const Vec3f p_mid = interpolate_projectile_pos(prev_p, curr_p, 0.5f);
+        EXPECT_TRUE(std::fabs(p_mid.x - 1.30f) < 0.001f);
+        EXPECT_TRUE(std::fabs(p_mid.y - 2.0f) < 0.001f);
+
+        ProjectileState inactive_prev{};
+        inactive_prev.active = 0u;
+        inactive_prev.pos = Vec2{Fixed32::from_int(-10), Fixed32::zero()};
+        const Vec3f p_spawn = interpolate_projectile_pos(inactive_prev, curr_p, 0.5f);
+        EXPECT_TRUE(std::fabs(p_spawn.x - 1.60f) < 0.001f);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

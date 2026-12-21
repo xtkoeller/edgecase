@@ -2,6 +2,7 @@
 
 #include "app/camera.hpp"
 #include "sim/rules.hpp"
+#include "sim/skeleton.hpp"
 #include "sim/state.hpp"
 
 #include <array>
@@ -19,6 +20,33 @@ struct RenderOverlays {
     bool show_velocity_vectors{false};
     bool show_blast_zones{false};
 };
+
+struct RenderBoneTransform {
+    Vec3f pos{};
+    // Row-major orthonormal 3x3 rotation matrix.
+    std::array<float, 9> rot{
+        1.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 1.0f,
+    };
+};
+
+struct RenderSkeletonPose {
+    Vec3f root_pos{};
+    std::array<RenderBoneTransform, sim::kBoneCount> bones{};
+    bool snapped{false};
+};
+
+[[nodiscard]] RenderSkeletonPose interpolate_fighter_pose(
+    const sim::FighterState& prev,
+    const sim::FighterState& curr,
+    const sim::SimRules& rules,
+    float alpha) noexcept;
+
+[[nodiscard]] Vec3f interpolate_projectile_pos(
+    const sim::ProjectileState& prev,
+    const sim::ProjectileState& curr,
+    float alpha) noexcept;
 
 struct MeshVertex {
     float px{0.0f};
@@ -49,6 +77,17 @@ public:
 
     void render(
         const sim::GameState& state,
+        const sim::SimRules& rules,
+        const SmashCamera& camera,
+        int viewport_w,
+        int viewport_h,
+        const RenderOverlays& overlays,
+        uint32_t render_tick);
+
+    void render(
+        const sim::GameState& prev_state,
+        const sim::GameState& curr_state,
+        float interp_alpha,
         const sim::SimRules& rules,
         const SmashCamera& camera,
         int viewport_w,

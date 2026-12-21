@@ -12,6 +12,7 @@ namespace edgecase::app {
 struct LabUiState {
     bool show_lab_drawer{true};
     bool vsync_enabled{true};
+    bool render_interpolation{true};
     bool audio_muted{false};
     float audio_volume{0.65f};
     int selected_telemetry_player{0};

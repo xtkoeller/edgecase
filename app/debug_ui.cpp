@@ -351,6 +351,7 @@ bool draw_match_hud_and_lab_ui(
             if (ImGui::Checkbox("VSync", &ui.vsync_enabled)) {
                 vsync_changed = true;
             }
+            ImGui::Checkbox("Smooth Interp (120Hz+)", &ui.render_interpolation);
             if (ImGui::Checkbox("Mute Audio", &ui.audio_muted)) {
                 audio.set_muted(ui.audio_muted);
             }
