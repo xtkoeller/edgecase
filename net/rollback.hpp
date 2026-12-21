@@ -76,7 +76,7 @@ private:
         bool valid{false};
     };
 
-    static constexpr std::size_t kPendingSyncSlots = 8;
+    static constexpr std::size_t kPendingSyncSlots = 32;
 
     void poll_remote_inputs();
     bool apply_pending_rollback();

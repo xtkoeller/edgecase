@@ -52,6 +52,12 @@ RollbackSession::RollbackSession(
 
     snapshots_[local_frame_ % kSnapshotBufferSize] = SnapshotSlot{current_state_, true};
 
+    if (local_frame_ > 0u) {
+        last_synced_input_frame_ = local_frame_ - 1u;
+        confirmed_checksums_[local_frame_ % kInputHistorySize] =
+            ChecksumSlot{local_frame_, sim::checksum(current_state_), true};
+    }
+
     // Pre-confirm neutral inputs for startup delay frames [local_frame .. local_frame + input_delay - 1].
     if (config_.input_delay > 0u) {
         for (uint8_t p = 0u; p < config_.player_count; ++p) {
@@ -65,6 +71,11 @@ RollbackSession::RollbackSession(
             }
             confirmed_frame_[p] = local_frame_ + config_.input_delay - 1u;
             remote_ack_frame_[p] = local_frame_ + config_.input_delay - 1u;
+        }
+    } else if (local_frame_ > 0u) {
+        for (uint8_t p = 0u; p < config_.player_count; ++p) {
+            confirmed_frame_[p] = local_frame_ - 1u;
+            remote_ack_frame_[p] = local_frame_ - 1u;
         }
     }
 }
@@ -113,8 +124,11 @@ void RollbackSession::record_remote_sync(
         }
         return;
     }
-    // If remote is ahead of our confirmed sync frame, cache for verification once we catch up.
-    if (sync_state_frame > last_synced_state_frame()) {
+    // If remote is ahead of our confirmed sync frame (within collision-free window),
+    // cache for verification once we catch up.
+    const uint32_t synced = last_synced_state_frame();
+    if (sync_state_frame > synced &&
+        (sync_state_frame - synced) < static_cast<uint32_t>(kPendingSyncSlots)) {
         auto& ring = pending_remote_sync_[peer];
         ring[sync_state_frame % kPendingSyncSlots] = ChecksumSlot{sync_state_frame, sync_hash, true};
     }

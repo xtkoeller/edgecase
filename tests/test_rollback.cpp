@@ -315,34 +315,62 @@ EDGECASE_TEST(test_rollback_cap_stall_and_stale_packet_guard) {
     EXPECT_TRUE(p0_stalls > 0u);
     EXPECT_TRUE(s0.stats().stall_frames >= p0_stalls);
 
-    // Review Focus #4: inject stale duplicate (frame 1 <= last_synced) and far-future (local + 40)
-    // packets -> must be ignored without corrupting live slots or causing spurious rollbacks.
-    InputPacket stale{};
-    stale.sender_player = 1;
-    stale.latest_frame = 1;
-    stale.count = 1;
-    stale.inputs[0] = sim::PlayerInput{sim::InputButton::Taunt, 127, 127};
-    net.send(1, 0, stale);  // goes into held queue? Use direct unheld injection via a second packet after release?
-    // Even cleaner: release P1, let P1 catch up to s0.local_frame(), and also inject stale & far-future directly!
+    // Release P1 and let both peers catch up and advance past frame 66 (> kInputHistorySize = 64)
+    // so we can genuinely exercise ring-buffer slot aliasing (Review Focus #4).
     net.set_hold_outbound(1, false);
-    InputPacket far_future{};
-    far_future.sender_player = 1;
-    far_future.latest_frame = s0.local_frame() + 40u;
-    far_future.count = 1;
-    far_future.inputs[0] = sim::PlayerInput{sim::InputButton::Taunt, 127, 127};
-    net.send(1, 0, stale);
-    net.send(1, 0, far_future);
-
     while (s1.local_frame() < s0.local_frame()) {
         const uint32_t lf = s1.local_frame();
         sim::PlayerInput i1{sim::InputButton::Attack, -127, 0};
-        const StepStatus st = s1.advance_frame(i1);
-        if (st == StepStatus::Advanced) {
+        if (s1.advance_frame(i1) == StepStatus::Advanced) {
             ref_in[lf + 2].players[1] = i1;
         }
         s0.poll_and_resimulate();
         s1.poll_and_resimulate();
     }
+    ref_in.resize(120);
+    while (s0.local_frame() < 66u) {
+        const uint32_t lf = s0.local_frame();
+        sim::PlayerInput i0{0, 64, 0};
+        sim::PlayerInput i1{0, -64, 0};
+        ref_in[lf + 2].players[0] = i0;
+        ref_in[lf + 2].players[1] = i1;
+        EXPECT_EQ(s0.advance_frame(i0), StepStatus::Advanced);
+        EXPECT_EQ(s1.advance_frame(i1), StepStatus::Advanced);
+        s0.poll_and_resimulate();
+        s1.poll_and_resimulate();
+    }
+
+    // Hold P1 for 4 frames so live unconfirmed slots 66..69 exist (66 % 64 == 2!).
+    net.set_hold_outbound(1, true);
+    for (int k = 0; k < 4; ++k) {
+        const uint32_t lf = s0.local_frame();
+        sim::PlayerInput i0{sim::InputButton::Jump, 127, 0};
+        sim::PlayerInput i1{sim::InputButton::Attack, -127, 0};
+        ref_in[lf + 2].players[0] = i0;
+        ref_in[lf + 2].players[1] = i1;
+        EXPECT_EQ(s0.advance_frame(i0), StepStatus::Advanced);
+        EXPECT_EQ(s1.advance_frame(i1), StepStatus::Advanced);
+    }
+
+    // Review Focus #4: inject BOTH a stale frame (f=2, aliasing live slot 66 % 64) AND a
+    // far-future frame (f=130 = 66 + 64, also aliasing live slot 66 % 64) directly to P0.
+    net.set_hold_outbound(1, false);
+    InputPacket stale_alias{};
+    stale_alias.sender_player = 1;
+    stale_alias.latest_frame = 2u;  // 2 % 64 == 66 % 64 (live slot!)
+    stale_alias.count = 1;
+    stale_alias.inputs[0] = sim::PlayerInput{sim::InputButton::Taunt, 127, 127};
+    net.send(1, 0, stale_alias);
+
+    InputPacket future_alias{};
+    future_alias.sender_player = 1;
+    future_alias.latest_frame = 66u + static_cast<uint32_t>(kInputHistorySize);  // 130 % 64 == 2!
+    future_alias.count = 1;
+    future_alias.inputs[0] = sim::PlayerInput{sim::InputButton::Taunt, -127, -127};
+    net.send(1, 0, future_alias);
+
+    s0.poll_and_resimulate();
+    s1.poll_and_resimulate();
     s0.send_keepalive();
     s1.send_keepalive();
     s0.poll_and_resimulate();
@@ -573,6 +601,24 @@ EDGECASE_TEST(test_live_desync_detection) {
         EXPECT_EQ(s1.last_synced_state_frame(), 10u);
         s1.send_keepalive();  // Emits corrupted sync_frame = 10 while s0 is still at local_frame = 9!
 
+        // Review Fix #3: Injecting a bogus/aliasing future sync_frame (10 + 8 = 18 AND 10 + 32 = 42)
+        // must NOT evict the cached pending desync for frame 10!
+        InputPacket alias8{};
+        alias8.sender_player = 1;
+        alias8.latest_frame = 10u;
+        alias8.count = 0;
+        alias8.sync_frame = 18u;
+        alias8.sync_checksum = 0x12345678ULL;
+        net.send(1, 0, alias8);
+
+        InputPacket alias32{};
+        alias32.sender_player = 1;
+        alias32.latest_frame = 10u;
+        alias32.count = 0;
+        alias32.sync_frame = 42u;
+        alias32.sync_checksum = 0x87654321ULL;
+        net.send(1, 0, alias32);
+
         s0.poll_and_resimulate();
         EXPECT_EQ(s0.last_synced_state_frame(), 9u);
         EXPECT_TRUE(!s0.desync_detected());  // Not yet at frame 10, cached in pending_remote_sync_!
@@ -582,6 +628,37 @@ EDGECASE_TEST(test_live_desync_detection) {
         EXPECT_EQ(s0.last_synced_state_frame(), 10u);
         EXPECT_TRUE(s0.desync_detected());
         EXPECT_EQ(s0.stats().first_desync_frame, 10u);
+    }
+
+    // 3. Review Fix #2: Mid-match session initialization (initial_state.frame > 0) must track
+    //    confirmed sync frames and checksums properly for both input_delay = 2 and input_delay = 0.
+    for (uint32_t delay : {2u, 0u}) {
+        sim::GameState mid = init;
+        for (int k = 0; k < 25; ++k) {
+            sim::step_frame(mid, sim::FrameInputs{});
+        }
+        EXPECT_EQ(mid.frame, 25u);
+
+        LoopbackNetwork net(2, zero_net);
+        LoopbackPeerTransport t0(net, 0);
+        LoopbackPeerTransport t1(net, 1);
+        RollbackSession m0(mid, RollbackConfig{2, 0, delay, 8}, &t0);
+        RollbackSession m1(mid, RollbackConfig{2, 1, delay, 8}, &t1);
+        EXPECT_EQ(m0.last_synced_state_frame(), 25u);
+
+        for (int k = 0; k < 10; ++k) {
+            EXPECT_EQ(m0.advance_frame(sim::PlayerInput{0, 64, 0}), StepStatus::Advanced);
+            EXPECT_EQ(m1.advance_frame(sim::PlayerInput{0, -64, 0}), StepStatus::Advanced);
+            m0.poll_and_resimulate();
+            m1.poll_and_resimulate();
+        }
+        EXPECT_EQ(m0.local_frame(), 35u);
+        EXPECT_EQ(m0.last_synced_state_frame(), 35u);
+        uint64_t h0 = 0u, h1 = 0u;
+        EXPECT_TRUE(m0.confirmed_checksum(35u, h0));
+        EXPECT_TRUE(m1.confirmed_checksum(35u, h1));
+        EXPECT_EQ(h0, h1);
+        EXPECT_TRUE(!m0.desync_detected());
     }
 }
 
