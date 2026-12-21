@@ -2,10 +2,14 @@
 
 #include "app/audio.hpp"
 #include "app/camera.hpp"
+#include "app/content_io.hpp"
 #include "app/dummy_driver.hpp"
 #include "app/input_driver.hpp"
 #include "app/renderer.hpp"
 #include "app/session_controller.hpp"
+
+#include <string>
+#include <vector>
 
 namespace edgecase::app {
 
@@ -23,9 +27,41 @@ struct LabUiState {
     CameraConfig camera_cfg{};
     DummyConfig dummy_cfg{};
     RollbackSimConfig rollback_cfg{};
+
+    // Milestone 2.2a: Content Metadata, Tabbed Content Studio & 3D Highlights
+    ContentMetadata content_meta{ContentMetadata::defaults()};
+    EditorVisualHighlights highlights{};
+
+    int studio_stage_slot{0};
+    int studio_stage_clone_src{0};
+    int studio_platform_idx{0};
+    bool studio_auto_sync_ledges{true};
+
+    int studio_char_slot{0};
+    int studio_char_clone_src{0};
+    int studio_bone_idx{9};  // ShoulderR default
+    bool studio_mirror_bones{true};
+    int studio_hurtbox_idx{0};
+
+    int studio_move_idx{1};  // MoveId::Jab
+    int studio_hitbox_idx{0};
+    bool studio_move_preview{false};
+    int studio_preview_frame{0};
+    bool pre_preview_show_hitboxes{false};
+    bool pre_preview_show_hurtboxes{false};
+
+    bool stage_files_loaded{false};
+    bool char_files_loaded{false};
+    std::vector<std::string> cached_stage_files{};
+    std::vector<std::string> cached_char_files{};
+    int selected_stage_file_idx{0};
+    int selected_char_file_idx{0};
+    std::string studio_status_msg{};
 };
 
 void apply_telemetry_imgui_style() noexcept;
+
+void exit_move_preview(SessionController& session, LabUiState& ui) noexcept;
 
 // Returns true if VSync setting changed so main loop can call SDL_GL_SetSwapInterval.
 bool draw_match_hud_and_lab_ui(

@@ -1,5 +1,6 @@
 #include "app/audio.hpp"
 #include "app/camera.hpp"
+#include "app/content_io.hpp"
 #include "app/controls_config.hpp"
 #include "app/debug_ui.hpp"
 #include "app/gl_loader.hpp"
@@ -124,6 +125,12 @@ int main(int argc, char** argv) {
     SmashCamera camera{};
     LabUiState ui{};
 
+    if (smoke_test_frames == 0) {
+        SimRules startup_rules = session.rules();
+        autoload_custom_content("data", startup_rules, ui.content_meta);
+        session.set_rules(startup_rules);
+    }
+
     if (smoke_test_frames > 0) {
         ui.overlays.show_hitboxes = true;
         ui.overlays.show_hurtboxes = true;
@@ -183,17 +190,28 @@ int main(int argc, char** argv) {
                             ui.show_lab_drawer = !ui.show_lab_drawer;
                             break;
                         case SDL_SCANCODE_F2:
-                            session.set_paused(!session.is_paused());
+                            if (session.is_move_preview_active()) {
+                                exit_move_preview(session, ui);
+                                prev_render_state = session.state();
+                                sim_accum = 0.0;
+                            } else {
+                                session.set_paused(!session.is_paused());
+                            }
                             break;
                         case SDL_SCANCODE_F3:
-                            session.set_paused(true);
-                            req_step_fwd = true;
+                            if (!session.is_move_preview_active()) {
+                                session.set_paused(true);
+                                req_step_fwd = true;
+                            }
                             break;
                         case SDL_SCANCODE_F4:
-                            session.set_paused(true);
-                            req_step_back = true;
+                            if (!session.is_move_preview_active()) {
+                                session.set_paused(true);
+                                req_step_back = true;
+                            }
                             break;
                         case SDL_SCANCODE_F5:
+                            exit_move_preview(session, ui);
                             session.reset_match(
                                 session.mode(), session.player_count(), session.starting_stocks());
                             prev_render_state = session.state();
@@ -209,7 +227,13 @@ int main(int argc, char** argv) {
         const bool suppress_kb = ImGui::GetIO().WantCaptureKeyboard;
         FrameInputs live_inputs = input.poll_frame_inputs(suppress_kb);
         if (input.consume_start_pressed()) {
-            session.set_paused(!session.is_paused());
+            if (session.is_move_preview_active()) {
+                exit_move_preview(session, ui);
+                prev_render_state = session.state();
+                sim_accum = 0.0;
+            } else {
+                session.set_paused(!session.is_paused());
+            }
         }
 
         if (smoke_test_frames > 0) {
@@ -231,7 +255,7 @@ int main(int argc, char** argv) {
             session.advance_live_tick(live_inputs, ui.dummy_cfg, 1u);
             audio.on_state_step(prev_render_state, session.state());
         } else {
-            if (!session.is_paused()) {
+            if (!session.is_paused() && !session.is_move_preview_active()) {
                 sim_accum += frame_dt;
                 int ticks = 0;
                 while (sim_accum >= kFixedDt && ticks < 4) {
@@ -271,20 +295,21 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (req_step_back) {
+        if (req_step_back && !session.is_move_preview_active()) {
             session.set_paused(true);
             (void)session.step_back_one_frame();
         }
-        if (req_step_fwd) {
+        if (req_step_fwd && !session.is_move_preview_active()) {
             session.set_paused(true);
             (void)session.step_one_frame(live_inputs, ui.dummy_cfg, 1u);
         }
 
-        // Snap render history cleanly whenever paused, stepped, scrubbed, or reset via UI
+        // Snap render history cleanly whenever paused, previewing, stepped, scrubbed, or reset via UI
+        const bool in_preview = session.is_move_preview_active();
         const bool ui_mutated_state =
             (session.state().frame != frame_before_ui) ||
             (checksum(session.state()) != chk_before_ui);
-        if (session.is_paused() || ui_mutated_state) {
+        if (in_preview || session.is_paused() || ui_mutated_state) {
             prev_render_state = session.state();
             sim_accum = 0.0;
         }
@@ -294,19 +319,21 @@ int main(int argc, char** argv) {
         SDL_GetWindowSizeInPixels(window, &vp_w, &vp_h);
 
         camera.set_config(ui.camera_cfg);
+        const GameState& render_curr = in_preview ? session.preview_state() : session.state();
+        const GameState& render_prev = in_preview ? render_curr : prev_render_state;
         const StageDef& stage = session.rules().stage(
-            static_cast<StageId>(session.state().stage.stage_id));
+            static_cast<StageId>(render_curr.stage.stage_id));
         camera.update(
-            session.state(), stage,
+            render_curr, stage,
             smoke_test_frames > 0 ? static_cast<float>(kFixedDt) : static_cast<float>(frame_dt));
 
         const float interp_alpha =
-            (!session.is_paused() && ui.render_interpolation && smoke_test_frames == 0)
+            (!in_preview && !session.is_paused() && ui.render_interpolation && smoke_test_frames == 0)
                 ? std::clamp(static_cast<float>(sim_accum / kFixedDt), 0.0f, 1.0f)
                 : 1.0f;
         renderer.render(
-            prev_render_state, session.state(), interp_alpha,
-            session.rules(), camera, vp_w, vp_h, ui.overlays, render_tick);
+            render_prev, render_curr, interp_alpha,
+            session.rules(), camera, vp_w, vp_h, ui.overlays, render_tick, ui.highlights);
 
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
