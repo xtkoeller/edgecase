@@ -2,13 +2,16 @@
 #include "sim/fixed.hpp"
 #include "sim/input.hpp"
 #include "sim/rng.hpp"
+#include "sim/sim.hpp"
 #include "sim/skeleton.hpp"
+#include "sim/state.hpp"
 #include "tests/test_harness.hpp"
 
 #include <array>
-
 #include <cstdint>
+#include <cstring>
 #include <limits>
+#include <new>
 #include <type_traits>
 
 using namespace edgecase::sim;
@@ -337,6 +340,120 @@ EDGECASE_TEST(test_character_registry_and_bounds) {
     // Review Focus #4: out-of-range CharacterId safely returns Base character definition.
     const CharacterDef& invalid = get_character_def(static_cast<CharacterId>(99));
     EXPECT_EQ(&invalid, &base);
+}
+
+EDGECASE_TEST(test_gamestate_pod_and_poisoned_memory_checksum) {
+    static_assert(std::is_trivially_copyable_v<FighterState>);
+    static_assert(std::is_standard_layout_v<FighterState>);
+    static_assert(std::has_unique_object_representations_v<FighterState>);
+
+    static_assert(std::is_trivially_copyable_v<ProjectileState>);
+    static_assert(std::is_standard_layout_v<ProjectileState>);
+    static_assert(std::has_unique_object_representations_v<ProjectileState>);
+
+    static_assert(std::is_trivially_copyable_v<StageState>);
+    static_assert(std::is_standard_layout_v<StageState>);
+    static_assert(std::has_unique_object_representations_v<StageState>);
+
+    static_assert(std::is_trivially_copyable_v<GameState>);
+    static_assert(std::is_standard_layout_v<GameState>);
+    static_assert(std::has_unique_object_representations_v<GameState>);
+
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    const GameState clean = init_game_state(0xC0FFEEu, 6, roster, 4);
+
+    // Review Focus #5: placement-new over 0xAA-poisoned memory must hash identically.
+    alignas(GameState) uint8_t poisoned_storage[sizeof(GameState)];
+    std::memset(poisoned_storage, 0xAA, sizeof(poisoned_storage));
+    GameState* poisoned = ::new (static_cast<void*>(poisoned_storage)) GameState{};
+    *poisoned = init_game_state(0xC0FFEEu, 6, roster, 4);
+    EXPECT_EQ(checksum(*poisoned), checksum(clean));
+
+    // memcpy round-trip produces identical state & checksum.
+    alignas(GameState) uint8_t snapshot_bytes[sizeof(GameState)];
+    std::memcpy(snapshot_bytes, &clean, sizeof(GameState));
+    GameState restored{};
+    std::memcpy(&restored, snapshot_bytes, sizeof(GameState));
+    EXPECT_EQ(checksum(restored), checksum(clean));
+    EXPECT_TRUE(restored == clean);
+}
+
+EDGECASE_TEST(test_gamestate_checksum_single_byte_sensitivity) {
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const GameState base = init_game_state(0x1337u, 6, roster, 4);
+    const uint64_t base_hash = checksum(base);
+
+    for (std::size_t i = 0; i < sizeof(GameState); ++i) {
+        GameState mutated = base;
+        auto* bytes = reinterpret_cast<uint8_t*>(&mutated);
+        bytes[i] ^= static_cast<uint8_t>(0x01u);
+        EXPECT_TRUE(checksum(mutated) != base_hash);
+    }
+}
+
+EDGECASE_TEST(test_init_and_step_frame_determinism) {
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // Review Focus #5: clamp player_count to [1, kMaxPlayers].
+    const GameState clamped_low = init_game_state(1u, 0, roster, 3);
+    EXPECT_EQ(clamped_low.active_player_count, static_cast<uint8_t>(1));
+    EXPECT_EQ(clamped_low.fighters[0].active, static_cast<uint8_t>(1));
+    EXPECT_EQ(clamped_low.fighters[1].active, static_cast<uint8_t>(0));
+
+    const GameState clamped_high = init_game_state(1u, 12, roster, 3);
+    EXPECT_EQ(clamped_high.active_player_count, static_cast<uint8_t>(kMaxPlayers));
+    for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+        EXPECT_EQ(clamped_high.fighters[i].active, static_cast<uint8_t>(1));
+        EXPECT_EQ(clamped_high.fighters[i].stocks, static_cast<uint8_t>(3));
+    }
+
+    GameState sim_a = init_game_state(0xDEADBEEFu, 6, roster, 4);
+    GameState sim_b = init_game_state(0xDEADBEEFu, 6, roster, 4);
+    EXPECT_EQ(checksum(sim_a), checksum(sim_b));
+
+    for (uint32_t f = 0; f < 1000u; ++f) {
+        FrameInputs in{};
+        for (std::size_t p = 0; p < kMaxPlayers; ++p) {
+            in.players[p].buttons = static_cast<uint16_t>((f + p) & 0x1Fu);
+            in.players[p].stick_x = static_cast<int8_t>(static_cast<int32_t>((f * 3u + p * 17u) % 255u) - 127);
+            in.players[p].stick_y = static_cast<int8_t>(static_cast<int32_t>((f * 5u + p * 11u) % 255u) - 127);
+        }
+        step_frame(sim_a, in);
+        step_frame(sim_b, in);
+        EXPECT_EQ(checksum(sim_a), checksum(sim_b));
+    }
+
+    EXPECT_EQ(sim_a.frame, 1000u);
+    EXPECT_EQ(sim_a.stage.stage_timer, 1000u);
+    EXPECT_EQ(sim_a.fighters[0].state_frame, static_cast<uint16_t>(1000u));
+
+    // Diverge 1 button bit on player 5 on frame 500 -> checksums immediately diverge.
+    GameState div_a = init_game_state(0x5555u, 6, roster, 4);
+    GameState div_b = init_game_state(0x5555u, 6, roster, 4);
+    for (uint32_t f = 0; f <= 500u; ++f) {
+        FrameInputs in_a{};
+        FrameInputs in_b{};
+        if (f == 500u) {
+            in_b.players[5].buttons = InputButton::Attack;
+        }
+        step_frame(div_a, in_a);
+        step_frame(div_b, in_b);
+        if (f < 500u) {
+            EXPECT_EQ(checksum(div_a), checksum(div_b));
+        } else {
+            EXPECT_TRUE(checksum(div_a) != checksum(div_b));
+        }
+    }
 }
 
 int main() {

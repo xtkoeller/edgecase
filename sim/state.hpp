@@ -1,0 +1,127 @@
+#pragma once
+
+#include "sim/character.hpp"
+#include "sim/fixed.hpp"
+#include "sim/input.hpp"
+#include "sim/rng.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <type_traits>
+
+namespace edgecase::sim {
+
+inline constexpr uint32_t kTickRateHz = 60u;
+inline constexpr std::size_t kMaxProjectiles = 16;
+inline constexpr std::size_t kMaxLedges = 2;
+
+enum class ActionState : uint8_t {
+    Inactive = 0,
+    Idle = 1,
+    Run = 2,
+    Jump = 3,
+    Fall = 4,
+    Attack = 5,
+    Hitlag = 6,
+    Hitstun = 7,
+    LedgeHang = 8,
+    Respawn = 9,
+    LedgeClimb = 10,
+    LedgeAttack = 11,
+    LedgeRoll = 12,
+    LedgeDrop = 13,
+};
+
+struct FighterState {
+    Vec2 pos{};
+    Vec2 vel{};
+    Vec2 knockback_vel{};
+    Fixed32 damage{};
+    PlayerInput prev_input{};
+    uint16_t state_frame{0};
+    uint16_t hitlag_frames{0};
+    uint16_t hitstun_frames{0};
+    uint16_t invuln_frames{0};
+    uint16_t ledge_cooldown{0};
+    uint16_t active_move_id{0};
+    CharacterId character_id{CharacterId::Base};
+    ActionState action_state{ActionState::Inactive};
+    int8_t facing{1};
+    uint8_t stocks{0};
+    uint8_t jumps_remaining{0};
+    uint8_t grounded{0};
+    uint8_t active{0};
+    int8_t grabbed_ledge{-1};
+
+    [[nodiscard]] constexpr bool operator==(const FighterState&) const noexcept = default;
+};
+
+static_assert(sizeof(FighterState) == 52);
+static_assert(std::is_trivially_copyable_v<FighterState>);
+static_assert(std::is_standard_layout_v<FighterState>);
+static_assert(std::has_unique_object_representations_v<FighterState>);
+
+struct ProjectileState {
+    Vec2 pos{};
+    Vec2 vel{};
+    uint16_t lifetime_frames{0};
+    uint16_t move_id{0};
+    int8_t owner{-1};
+    int8_t facing{1};
+    uint8_t active{0};
+    uint8_t _pad{0};
+
+    [[nodiscard]] constexpr bool operator==(const ProjectileState&) const noexcept = default;
+};
+
+static_assert(sizeof(ProjectileState) == 24);
+static_assert(std::is_trivially_copyable_v<ProjectileState>);
+static_assert(std::is_standard_layout_v<ProjectileState>);
+static_assert(std::has_unique_object_representations_v<ProjectileState>);
+
+struct StageState {
+    uint32_t stage_timer{0};
+    uint8_t stage_id{0};
+    std::array<int8_t, kMaxLedges> ledge_occupant{-1, -1};
+    uint8_t _pad{0};
+
+    [[nodiscard]] constexpr bool operator==(const StageState&) const noexcept = default;
+};
+
+static_assert(sizeof(StageState) == 8);
+static_assert(std::is_trivially_copyable_v<StageState>);
+static_assert(std::is_standard_layout_v<StageState>);
+static_assert(std::has_unique_object_representations_v<StageState>);
+
+struct GameState {
+    uint32_t frame{0};
+    Xorshift32 rng{};
+    StageState stage{};
+    std::array<FighterState, kMaxPlayers> fighters{};
+    std::array<ProjectileState, kMaxProjectiles> projectiles{};
+    uint8_t active_player_count{0};
+    std::array<uint8_t, 3> _pad{0, 0, 0};
+
+    [[nodiscard]] constexpr bool operator==(const GameState&) const noexcept = default;
+};
+
+static_assert(sizeof(GameState) == 716);
+static_assert(std::is_trivially_copyable_v<GameState>);
+static_assert(std::is_standard_layout_v<GameState>);
+static_assert(std::has_unique_object_representations_v<GameState>);
+
+[[nodiscard]] inline uint64_t checksum_state(const GameState& state) noexcept {
+    constexpr uint64_t kFnvOffsetBasis = 14695981039346656037ULL;
+    constexpr uint64_t kFnvPrime = 1099511628211ULL;
+
+    const auto* bytes = reinterpret_cast<const uint8_t*>(&state);
+    uint64_t hash = kFnvOffsetBasis;
+    for (std::size_t i = 0; i < sizeof(GameState); ++i) {
+        hash ^= static_cast<uint64_t>(bytes[i]);
+        hash *= kFnvPrime;
+    }
+    return hash;
+}
+
+}  // namespace edgecase::sim

@@ -1,0 +1,22 @@
+#pragma once
+
+#include "sim/character.hpp"
+#include "sim/input.hpp"
+#include "sim/state.hpp"
+
+#include <array>
+#include <cstdint>
+
+namespace edgecase::sim {
+
+[[nodiscard]] GameState init_game_state(
+    uint32_t seed,
+    uint8_t player_count,
+    const std::array<CharacterId, kMaxPlayers>& roster,
+    uint8_t starting_stocks = 4) noexcept;
+
+void step_frame(GameState& state, const FrameInputs& inputs) noexcept;
+
+[[nodiscard]] uint64_t checksum(const GameState& state) noexcept;
+
+}  // namespace edgecase::sim

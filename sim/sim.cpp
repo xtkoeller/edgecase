@@ -1,9 +1,80 @@
-#include "sim/fixed.hpp"
+#include "sim/sim.hpp"
+
+#include <limits>
 
 namespace edgecase::sim {
 
-int sim_link_anchor() {
-    return Fixed32::one().raw;
+GameState init_game_state(
+    uint32_t seed,
+    uint8_t player_count,
+    const std::array<CharacterId, kMaxPlayers>& roster,
+    uint8_t starting_stocks) noexcept {
+    GameState state{};
+    state.frame = 0u;
+    state.rng = Xorshift32::from_seed(seed);
+    state.stage.stage_timer = 0u;
+    state.stage.stage_id = 0u;
+    state.stage.ledge_occupant.fill(-1);
+
+    uint8_t clamped_count = player_count;
+    if (clamped_count < 1u) {
+        clamped_count = 1u;
+    } else if (clamped_count > static_cast<uint8_t>(kMaxPlayers)) {
+        clamped_count = static_cast<uint8_t>(kMaxPlayers);
+    }
+    state.active_player_count = clamped_count;
+
+    const Fixed32 half_spacing = Fixed32::from_ratio(3, 2);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(clamped_count); ++i) {
+        FighterState& f = state.fighters[i];
+        const std::size_t raw_cid = static_cast<std::size_t>(roster[i]);
+        const CharacterId cid = raw_cid < kCharacterCount ? roster[i] : CharacterId::Base;
+        const CharacterDef& def = get_character_def(cid);
+
+        const int32_t slot_offset =
+            (2 * static_cast<int32_t>(i)) - (static_cast<int32_t>(clamped_count) - 1);
+        f.pos = Vec2{Fixed32::from_int(slot_offset) * half_spacing, Fixed32::zero()};
+        f.vel = Vec2::zero();
+        f.knockback_vel = Vec2::zero();
+        f.damage = Fixed32::zero();
+        f.prev_input = PlayerInput{};
+        f.state_frame = 0u;
+        f.hitlag_frames = 0u;
+        f.hitstun_frames = 0u;
+        f.invuln_frames = 0u;
+        f.ledge_cooldown = 0u;
+        f.active_move_id = 0u;
+        f.character_id = cid;
+        f.action_state = ActionState::Idle;
+        f.facing = (f.pos.x <= Fixed32::zero()) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+        f.stocks = starting_stocks;
+        f.jumps_remaining = def.max_jumps;
+        f.grounded = 1u;
+        f.active = 1u;
+        f.grabbed_ledge = -1;
+    }
+
+    return state;
+}
+
+void step_frame(GameState& state, const FrameInputs& inputs) noexcept {
+    ++state.frame;
+    ++state.stage.stage_timer;
+
+    for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+        FighterState& f = state.fighters[i];
+        if (f.active == 0u) {
+            continue;
+        }
+        if (f.state_frame < std::numeric_limits<uint16_t>::max()) {
+            ++f.state_frame;
+        }
+        f.prev_input = inputs.players[i];
+    }
+}
+
+uint64_t checksum(const GameState& state) noexcept {
+    return checksum_state(state);
 }
 
 }  // namespace edgecase::sim
