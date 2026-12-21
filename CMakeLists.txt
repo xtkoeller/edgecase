@@ -23,12 +23,17 @@ target_include_directories(edgecase_sim PUBLIC
 )
 target_link_libraries(edgecase_sim PRIVATE edgecase_warnings)
 
-# Rollback netcode scaffold (populated in Milestone 1.3)
-add_library(edgecase_net INTERFACE)
-target_include_directories(edgecase_net INTERFACE
+# Rollback netcode static library
+add_library(edgecase_net STATIC
+    net/transport.cpp
+)
+target_include_directories(edgecase_net PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
-target_link_libraries(edgecase_net INTERFACE edgecase_sim)
+target_link_libraries(edgecase_net
+    PUBLIC edgecase_sim
+    PRIVATE edgecase_warnings
+)
 
 # Zero-dependency unit tests via CTest
 enable_testing()
@@ -49,3 +54,9 @@ add_executable(edgecase_combat_and_physics_tests
 )
 target_link_libraries(edgecase_combat_and_physics_tests PRIVATE edgecase_sim edgecase_warnings)
 add_test(NAME combat_and_physics_tests COMMAND edgecase_combat_and_physics_tests)
+
+add_executable(edgecase_rollback_tests
+    tests/test_rollback.cpp
+)
+target_link_libraries(edgecase_rollback_tests PRIVATE edgecase_net edgecase_warnings)
+add_test(NAME rollback_tests COMMAND edgecase_rollback_tests)
