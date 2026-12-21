@@ -3,6 +3,7 @@
 #include "sim/combat.hpp"
 #include "sim/fixed.hpp"
 #include "sim/input.hpp"
+#include "sim/input_map.hpp"
 #include "sim/moves.hpp"
 #include "sim/physics.hpp"
 #include "sim/sim.hpp"
@@ -12,8 +13,10 @@
 #include "tests/test_harness.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 using namespace edgecase::sim;
 
@@ -1013,6 +1016,108 @@ EDGECASE_TEST(test_hit_once_mask_and_simultaneous_trade_symmetry) {
     EXPECT_EQ(trade.fighters[0].hitlag_frames, trade.fighters[1].hitlag_frames);
     EXPECT_EQ(trade.fighters[0].knockback_vel.x, -trade.fighters[1].knockback_vel.x);
     EXPECT_EQ(trade.fighters[0].knockback_vel.y, trade.fighters[1].knockback_vel.y);
+}
+
+EDGECASE_TEST(test_six_player_combat_determinism_and_frame_budget) {
+    GameState sim_a = make_test_match(6, 4);
+    GameState sim_b = make_test_match(6, 4);
+    EXPECT_EQ(checksum(sim_a), checksum(sim_b));
+
+    const KeyboardBinding kb_bind = default_keyboard_p1_binding();
+    const GamepadBinding gp_bind = default_gamepad_binding();
+
+    constexpr int kFrames = 600;
+    bool combat_occurred = false;
+
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int f = 0; f < kFrames; ++f) {
+        FrameInputs in{};
+
+        // P0 driven by Keyboard mapper
+        KeyboardState kb{};
+        kb.set(KeyCode::D, (f % 40) < 25);
+        kb.set(KeyCode::A, (f % 40) >= 25);
+        kb.set(KeyCode::J, (f % 11) == 0);
+        kb.set(KeyCode::K, (f % 29) == 0);
+        kb.set(KeyCode::Space, (f % 37) == 0);
+        in.players[0] = map_keyboard_to_input(kb, kb_bind);
+
+        // P1 driven by Gamepad mapper
+        GamepadState gp{};
+        gp.left_stick_x = ((f % 46) < 23) ? static_cast<int16_t>(-28000) : static_cast<int16_t>(28000);
+        gp.left_stick_y = ((f % 31) == 0) ? static_cast<int16_t>(30000) : static_cast<int16_t>(0);
+        if ((f % 13) == 0) {
+            gp.buttons = static_cast<uint16_t>(gp.buttons | gamepad_bit(GamepadButton::South));
+        }
+        if ((f % 31) == 0) {
+            gp.buttons = static_cast<uint16_t>(gp.buttons | gamepad_bit(GamepadButton::East));
+        }
+        if ((f % 23) < 4) {
+            gp.buttons = static_cast<uint16_t>(gp.buttons | gamepad_bit(GamepadButton::RightShoulder));
+        }
+        in.players[1] = map_gamepad_to_input(gp, gp_bind);
+
+        // P2..P4 deterministic combat inputs (attacks, specials, grabs, jumps)
+        for (std::size_t p = 2; p <= 4; ++p) {
+            PlayerInput& pi = in.players[p];
+            const bool go_left = (sim_a.fighters[p].pos.x > Fixed32::zero());
+            pi.stick_x = go_left ? static_cast<int8_t>(-127) : static_cast<int8_t>(127);
+            if (((f + static_cast<int>(p) * 5) % 17) == 0) {
+                pi.buttons = static_cast<uint16_t>(pi.buttons | InputButton::Attack);
+            }
+            if (((f + static_cast<int>(p) * 7) % 33) == 0) {
+                pi.stick_y = 127;
+                pi.buttons = static_cast<uint16_t>(pi.buttons | InputButton::Special);
+            }
+            if (((f + static_cast<int>(p) * 3) % 41) == 0) {
+                pi.buttons = static_cast<uint16_t>(pi.buttons | InputButton::Grab);
+            }
+            if (((f + static_cast<int>(p) * 11) % 27) == 0) {
+                pi.buttons = static_cast<uint16_t>(pi.buttons | InputButton::Jump);
+            }
+        }
+
+        // P5 stays neutral (single-player training dummy pattern)
+        in.players[5] = PlayerInput{};
+
+        step_frame(sim_a, in);
+        step_frame(sim_b, in);
+        EXPECT_EQ(checksum(sim_a), checksum(sim_b));
+
+        for (std::size_t p = 0; p < kMaxPlayers; ++p) {
+            const FighterState& fa = sim_a.fighters[p];
+            if (fa.damage > Fixed32::zero() || fa.stocks < 4u) {
+                combat_occurred = true;
+            }
+            // Invariant: grab_partner is always reciprocated and in bounds.
+            if (fa.grab_partner >= 0) {
+                EXPECT_TRUE(static_cast<std::size_t>(fa.grab_partner) < kMaxPlayers);
+                EXPECT_EQ(sim_a.fighters[static_cast<std::size_t>(fa.grab_partner)].grab_partner,
+                          static_cast<int8_t>(p));
+            }
+        }
+        // Invariant: ledge_occupant always matches fighter.grabbed_ledge.
+        for (std::size_t l = 0; l < kMaxLedges; ++l) {
+            const int8_t occ = sim_a.stage.ledge_occupant[l];
+            if (occ >= 0) {
+                EXPECT_TRUE(static_cast<std::size_t>(occ) < kMaxPlayers);
+                EXPECT_EQ(sim_a.fighters[static_cast<std::size_t>(occ)].grabbed_ledge,
+                          static_cast<int8_t>(l));
+            }
+        }
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    const auto elapsed_us =
+        std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
+    const long long avg_us_per_frame = elapsed_us / (kFrames * 2);
+    std::printf("  [perf] 6-player active combat avg = %lld us/frame (budget < 1000 us)\n",
+                avg_us_per_frame);
+
+    EXPECT_TRUE(combat_occurred);
+    EXPECT_EQ(sim_a.frame, static_cast<uint32_t>(kFrames));
+#ifdef NDEBUG
+    EXPECT_TRUE(avg_us_per_frame < 1000);
+#endif
 }
 
 int main() {
