@@ -15,6 +15,13 @@ enum class CharacterId : uint8_t {
 };
 
 inline constexpr std::size_t kCharacterCount = static_cast<std::size_t>(CharacterId::Count);
+inline constexpr std::size_t kMaxHurtboxes = 7;
+
+struct HurtboxDef {
+    BoneId bone{BoneId::Pelvis};
+    Vec3 local_offset{};
+    Fixed32 radius{};
+};
 
 // Read-only fighter archetype definition (Smash 64 FTAttributes equivalent).
 // Never mutated during simulation and never copied into rollback snapshots.
@@ -50,6 +57,9 @@ struct CharacterDef {
 
     // Canonical 19-bone humanoid rest offsets (+X forward, +Y up, +Z right).
     std::array<Vec3, kBoneCount> rest_offsets{};
+
+    // Bone-attached defensive hurtboxes covering head, torso, and limbs.
+    std::array<HurtboxDef, kMaxHurtboxes> hurtboxes{};
 };
 
 namespace detail {
@@ -117,6 +127,14 @@ namespace detail {
     def.rest_offsets[static_cast<std::size_t>(BoneId::FootR)] = Vec3{F::zero(), F::from_ratio(-43, 100), F::zero()};
 
     def.rest_offsets[static_cast<std::size_t>(BoneId::Extra)] = Vec3{F::zero(), F::zero(), F::zero()};
+
+    def.hurtboxes[0] = HurtboxDef{BoneId::Head, Vec3::zero(), F::from_ratio(24, 100)};
+    def.hurtboxes[1] = HurtboxDef{BoneId::Chest, Vec3::zero(), F::from_ratio(28, 100)};
+    def.hurtboxes[2] = HurtboxDef{BoneId::Pelvis, Vec3::zero(), F::from_ratio(26, 100)};
+    def.hurtboxes[3] = HurtboxDef{BoneId::ElbowL, Vec3::zero(), F::from_ratio(16, 100)};
+    def.hurtboxes[4] = HurtboxDef{BoneId::ElbowR, Vec3::zero(), F::from_ratio(16, 100)};
+    def.hurtboxes[5] = HurtboxDef{BoneId::KneeL, Vec3::zero(), F::from_ratio(18, 100)};
+    def.hurtboxes[6] = HurtboxDef{BoneId::KneeR, Vec3::zero(), F::from_ratio(18, 100)};
 
     return def;
 }

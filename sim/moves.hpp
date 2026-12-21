@@ -1,0 +1,371 @@
+#pragma once
+
+#include "sim/fixed.hpp"
+#include "sim/skeleton.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace edgecase::sim {
+
+enum class MoveId : uint16_t {
+    None = 0,
+    Jab = 1,
+    ForwardTilt = 2,
+    UpTilt = 3,
+    DownTilt = 4,
+    ForwardSmash = 5,
+    UpSmash = 6,
+    DownSmash = 7,
+    NeutralAir = 8,
+    ForwardAir = 9,
+    BackAir = 10,
+    UpAir = 11,
+    DownAir = 12,
+    NeutralSpecial = 13,
+    UpSpecial = 14,
+    DownSpecial = 15,
+    LedgeAttack = 16,
+    Grab = 17,
+    ForwardThrow = 18,
+    BackThrow = 19,
+    NeutralSpecialProjectile = 20,
+    Count = 21,
+};
+
+inline constexpr std::size_t kMoveCount = static_cast<std::size_t>(MoveId::Count);
+inline constexpr std::size_t kMaxHitboxesPerMove = 2;
+
+struct HitboxDef {
+    BoneId bone{BoneId::HandR};
+    Vec3 local_offset{};
+    Fixed32 radius{};
+    uint16_t start_frame{0};
+    uint16_t end_frame{0};
+    Fixed32 damage{};
+    Fixed32 kb_base{};
+    Fixed32 kb_scaling{};
+    Angle16 launch_angle{0};
+    uint8_t priority{0};
+    uint8_t is_grab{0};
+    uint8_t unblockable{0};
+};
+
+struct MoveDef {
+    MoveId id{MoveId::None};
+    uint16_t total_frames{0};
+    uint16_t landing_lag_frames{0};
+    uint8_t is_aerial{0};
+    uint8_t spawns_projectile{0};
+    uint8_t projectile_spawn_frame{0};
+    uint8_t grants_up_special_boost{0};
+    Fixed32 boost_vel_x{};
+    Fixed32 boost_vel_y{};
+    Fixed32 proj_speed{};
+    uint16_t proj_lifetime{0};
+    std::array<HitboxDef, kMaxHitboxesPerMove> hitboxes{};
+    uint8_t hitbox_count{0};
+};
+
+namespace detail {
+
+[[nodiscard]] constexpr std::array<MoveDef, kMoveCount> make_move_defs() noexcept {
+    using F = Fixed32;
+    std::array<MoveDef, kMoveCount> defs{};
+
+    auto& none = defs[static_cast<std::size_t>(MoveId::None)];
+    none.id = MoveId::None;
+
+    // 1. Jab (fast HandR combo poke)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::Jab)];
+        m.id = MoveId::Jab;
+        m.total_frames = 16;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(12, 100), F::zero(), F::zero()},
+            F::from_ratio(34, 100), 3, 5,
+            F::from_int(4), F::from_int(12), F::from_ratio(35, 100),
+            degrees_to_bam(45), 0, 0, 0};
+    }
+
+    // 2. ForwardTilt
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::ForwardTilt)];
+        m.id = MoveId::ForwardTilt;
+        m.total_frames = 24;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::FootR, Vec3{F::from_ratio(15, 100), F::zero(), F::zero()},
+            F::from_ratio(38, 100), 6, 9,
+            F::from_int(9), F::from_int(20), F::from_ratio(75, 100),
+            degrees_to_bam(38), 0, 0, 0};
+    }
+
+    // 3. UpTilt (vertical launcher)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::UpTilt)];
+        m.id = MoveId::UpTilt;
+        m.total_frames = 24;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(10, 100), F::from_ratio(10, 100), F::zero()},
+            F::from_ratio(42, 100), 5, 10,
+            F::from_int(8), F::from_int(25), F::from_ratio(80, 100),
+            degrees_to_bam(84), 0, 0, 0};
+    }
+
+    // 4. DownTilt
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::DownTilt)];
+        m.id = MoveId::DownTilt;
+        m.total_frames = 22;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::FootR, Vec3{F::from_ratio(16, 100), F::zero(), F::zero()},
+            F::from_ratio(36, 100), 5, 8,
+            F::from_int(7), F::from_int(18), F::from_ratio(65, 100),
+            degrees_to_bam(72), 0, 0, 0};
+    }
+
+    // 5. ForwardSmash (primary horizontal KO)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::ForwardSmash)];
+        m.id = MoveId::ForwardSmash;
+        m.total_frames = 38;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(20, 100), F::zero(), F::zero()},
+            F::from_ratio(44, 100), 11, 15,
+            F::from_int(16), F::from_int(32), F::from_ratio(108, 100),
+            degrees_to_bam(36), 0, 0, 0};
+    }
+
+    // 6. UpSmash (primary vertical KO)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::UpSmash)];
+        m.id = MoveId::UpSmash;
+        m.total_frames = 38;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::Head, Vec3{F::from_ratio(10, 100), F::from_ratio(18, 100), F::zero()},
+            F::from_ratio(46, 100), 9, 13,
+            F::from_int(15), F::from_int(30), F::from_ratio(110, 100),
+            degrees_to_bam(86), 0, 0, 0};
+    }
+
+    // 7. DownSmash (front & back sweep)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::DownSmash)];
+        m.id = MoveId::DownSmash;
+        m.total_frames = 36;
+        m.hitbox_count = 2;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::FootR, Vec3{F::from_ratio(15, 100), F::zero(), F::zero()},
+            F::from_ratio(38, 100), 8, 13,
+            F::from_int(14), F::from_int(28), F::from_ratio(100, 100),
+            degrees_to_bam(32), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::FootL, Vec3{F::from_ratio(-15, 100), F::zero(), F::zero()},
+            F::from_ratio(38, 100), 8, 13,
+            F::from_int(14), F::from_int(28), F::from_ratio(100, 100),
+            degrees_to_bam(148), 1, 0, 0};
+    }
+
+    // 8. NeutralAir
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::NeutralAir)];
+        m.id = MoveId::NeutralAir;
+        m.total_frames = 30;
+        m.landing_lag_frames = 10;
+        m.is_aerial = 1;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::FootR, Vec3::zero(),
+            F::from_ratio(40, 100), 4, 16,
+            F::from_int(9), F::from_int(18), F::from_ratio(72, 100),
+            degrees_to_bam(45), 0, 0, 0};
+    }
+
+    // 9. ForwardAir
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::ForwardAir)];
+        m.id = MoveId::ForwardAir;
+        m.total_frames = 32;
+        m.landing_lag_frames = 12;
+        m.is_aerial = 1;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(16, 100), F::zero(), F::zero()},
+            F::from_ratio(42, 100), 8, 12,
+            F::from_int(12), F::from_int(24), F::from_ratio(95, 100),
+            degrees_to_bam(38), 0, 0, 0};
+    }
+
+    // 10. BackAir (launches behind attacker)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::BackAir)];
+        m.id = MoveId::BackAir;
+        m.total_frames = 30;
+        m.landing_lag_frames = 12;
+        m.is_aerial = 1;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::FootL, Vec3::zero(),
+            F::from_ratio(42, 100), 6, 11,
+            F::from_int(13), F::from_int(26), F::from_ratio(98, 100),
+            degrees_to_bam(142), 0, 0, 0};
+    }
+
+    // 11. UpAir
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::UpAir)];
+        m.id = MoveId::UpAir;
+        m.total_frames = 28;
+        m.landing_lag_frames = 10;
+        m.is_aerial = 1;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::FootR, Vec3{F::zero(), F::from_ratio(12, 100), F::zero()},
+            F::from_ratio(42, 100), 5, 10,
+            F::from_int(10), F::from_int(22), F::from_ratio(85, 100),
+            degrees_to_bam(82), 0, 0, 0};
+    }
+
+    // 12. DownAir (meteor spike downward)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::DownAir)];
+        m.id = MoveId::DownAir;
+        m.total_frames = 34;
+        m.landing_lag_frames = 14;
+        m.is_aerial = 1;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::FootR, Vec3{F::zero(), F::from_ratio(-10, 100), F::zero()},
+            F::from_ratio(42, 100), 9, 14,
+            F::from_int(12), F::from_int(22), F::from_ratio(92, 100),
+            degrees_to_bam(275), 0, 0, 0};
+    }
+
+    // 13. NeutralSpecial (spawns deterministic projectile on frame 12)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::NeutralSpecial)];
+        m.id = MoveId::NeutralSpecial;
+        m.total_frames = 32;
+        m.spawns_projectile = 1;
+        m.projectile_spawn_frame = 12;
+        m.proj_speed = F::from_ratio(42, 100);
+        m.proj_lifetime = 90;
+    }
+
+    // 14. UpSpecial (rising recovery burst -> helpless fall)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::UpSpecial)];
+        m.id = MoveId::UpSpecial;
+        m.total_frames = 34;
+        m.grants_up_special_boost = 1;
+        m.boost_vel_x = F::from_ratio(16, 100);
+        m.boost_vel_y = F::from_ratio(72, 100);
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3::zero(),
+            F::from_ratio(40, 100), 5, 18,
+            F::from_int(10), F::from_int(26), F::from_ratio(82, 100),
+            degrees_to_bam(78), 0, 0, 0};
+    }
+
+    // 15. DownSpecial (fast radial burst around Chest)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::DownSpecial)];
+        m.id = MoveId::DownSpecial;
+        m.total_frames = 28;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::Chest, Vec3::zero(),
+            F::from_ratio(65, 100), 4, 10,
+            F::from_int(8), F::from_int(24), F::from_ratio(68, 100),
+            degrees_to_bam(65), 0, 0, 0};
+    }
+
+    // 16. LedgeAttack
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::LedgeAttack)];
+        m.id = MoveId::LedgeAttack;
+        m.total_frames = 26;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(16, 100), F::zero(), F::zero()},
+            F::from_ratio(42, 100), 8, 12,
+            F::from_int(8), F::from_int(20), F::from_ratio(65, 100),
+            degrees_to_bam(40), 0, 0, 0};
+    }
+
+    // 17. Grab (beats shield)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::Grab)];
+        m.id = MoveId::Grab;
+        m.total_frames = 24;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(14, 100), F::zero(), F::zero()},
+            F::from_ratio(48, 100), 6, 8,
+            F::zero(), F::zero(), F::zero(),
+            0u, 0, 1, 1};
+    }
+
+    // 18. ForwardThrow (release frame 8)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::ForwardThrow)];
+        m.id = MoveId::ForwardThrow;
+        m.total_frames = 20;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3::zero(),
+            F::from_ratio(50, 100), 8, 8,
+            F::from_int(10), F::from_int(32), F::from_ratio(85, 100),
+            degrees_to_bam(42), 0, 0, 1};
+    }
+
+    // 19. BackThrow (release frame 9)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::BackThrow)];
+        m.id = MoveId::BackThrow;
+        m.total_frames = 22;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandL, Vec3::zero(),
+            F::from_ratio(50, 100), 9, 9,
+            F::from_int(11), F::from_int(34), F::from_ratio(90, 100),
+            degrees_to_bam(138), 0, 0, 1};
+    }
+
+    // 20. NeutralSpecialProjectile (hit properties for spawned ProjectileState)
+    {
+        auto& m = defs[static_cast<std::size_t>(MoveId::NeutralSpecialProjectile)];
+        m.id = MoveId::NeutralSpecialProjectile;
+        m.total_frames = 90;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::Root, Vec3::zero(),
+            F::from_ratio(28, 100), 0, 90,
+            F::from_int(6), F::from_int(14), F::from_ratio(45, 100),
+            degrees_to_bam(45), 0, 0, 0};
+    }
+
+    return defs;
+}
+
+inline constexpr std::array<MoveDef, kMoveCount> kMoveDefs = make_move_defs();
+
+}  // namespace detail
+
+[[nodiscard]] constexpr const MoveDef& get_move_def(MoveId id) noexcept {
+    const std::size_t idx = static_cast<std::size_t>(id);
+    if (idx < kMoveCount) {
+        return detail::kMoveDefs[idx];
+    }
+    return detail::kMoveDefs[static_cast<std::size_t>(MoveId::None)];
+}
+
+}  // namespace edgecase::sim
