@@ -1,0 +1,319 @@
+#include "app/audio.hpp"
+#include "app/camera.hpp"
+#include "app/debug_ui.hpp"
+#include "app/gl_loader.hpp"
+#include "app/input_driver.hpp"
+#include "app/renderer.hpp"
+#include "app/session_controller.hpp"
+#include "sim/input.hpp"
+#include "sim/sim.hpp"
+#include "sim/stage.hpp"
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <imgui.h>
+#include <imgui_impl_opengl3.h>
+#include <imgui_impl_sdl3.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+int main(int argc, char** argv) {
+    using namespace edgecase::app;
+    using namespace edgecase::sim;
+
+    int smoke_test_frames = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--smoke-test-frames") == 0 && i + 1 < argc) {
+            smoke_test_frames = std::atoi(argv[++i]);
+            if (smoke_test_frames < 1) {
+                smoke_test_frames = 1;
+            }
+        }
+    }
+
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
+        std::fprintf(stderr, "[edgecase] SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4);
+
+    SDL_WindowFlags win_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
+    if (smoke_test_frames > 0) {
+        win_flags |= SDL_WINDOW_HIDDEN;
+    }
+
+    SDL_Window* window = SDL_CreateWindow("Edgecase — Playable Lab", 1280, 720, win_flags);
+    if (window == nullptr) {
+        // Retry without MSAA if driver rejects 4x samples
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+        window = SDL_CreateWindow("Edgecase — Playable Lab", 1280, 720, win_flags);
+    }
+    if (window == nullptr) {
+        std::fprintf(stderr, "[edgecase] SDL_CreateWindow failed: %s\n", SDL_GetError());
+        SDL_Quit();
+        return 1;
+    }
+
+    SDL_GLContext gl_ctx = SDL_GL_CreateContext(window);
+    if (gl_ctx == nullptr) {
+        std::fprintf(stderr, "[edgecase] SDL_GL_CreateContext failed: %s\n", SDL_GetError());
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+
+    SDL_GL_MakeCurrent(window, gl_ctx);
+    SDL_GL_SetSwapInterval(smoke_test_frames > 0 ? 0 : 1);
+
+    if (!load_gl_functions()) {
+        std::fprintf(stderr, "[edgecase] Failed to load OpenGL 3.3 Core functions.\n");
+        SDL_GL_DestroyContext(gl_ctx);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    apply_telemetry_imgui_style();
+    ImGui_ImplSDL3_InitForOpenGL(window, gl_ctx);
+    ImGui_ImplOpenGL3_Init("#version 330");
+
+    TelemetryRenderer renderer{};
+    if (!renderer.init()) {
+        std::fprintf(stderr, "[edgecase] TelemetryRenderer init failed.\n");
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        SDL_GL_DestroyContext(gl_ctx);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+
+    InputDriver input{};
+    input.init();
+
+    FeelAudio audio{};
+    if (smoke_test_frames == 0) {
+        (void)audio.init();
+    }
+
+    SessionController session{};
+    SmashCamera camera{};
+    LabUiState ui{};
+
+    if (smoke_test_frames > 0) {
+        ui.overlays.show_hitboxes = true;
+        ui.overlays.show_hurtboxes = true;
+        ui.overlays.show_bones = true;
+        ui.overlays.show_ecb_and_ledge = true;
+        ui.overlays.show_velocity_vectors = true;
+        ui.overlays.show_blast_zones = true;
+        ui.dummy_cfg.behavior = DummyBehavior::JabSpam;
+        ui.rollback_cfg.enabled = true;
+        ui.rollback_cfg.ping_rtt_ms = 80u;
+        ui.rollback_cfg.jitter_ms = 10u;
+        session.set_rollback_config(ui.rollback_cfg);
+    }
+
+    const double perf_freq = static_cast<double>(SDL_GetPerformanceFrequency());
+    uint64_t prev_counter = SDL_GetPerformanceCounter();
+    double sim_accum = 0.0;
+    constexpr double kFixedDt = 1.0 / 60.0;
+
+    float smooth_fps = 60.0f;
+    uint32_t render_tick = 0u;
+    int rendered_frames = 0;
+    bool running = true;
+    bool had_gl_error = false;
+
+    while (running) {
+        const uint64_t now = SDL_GetPerformanceCounter();
+        double frame_dt = static_cast<double>(now - prev_counter) / perf_freq;
+        prev_counter = now;
+        if (frame_dt < 0.0) {
+            frame_dt = 0.0;
+        } else if (frame_dt > 0.1) {
+            frame_dt = 0.1;
+        }
+        if (frame_dt > 1e-5) {
+            const float inst_fps = static_cast<float>(1.0 / frame_dt);
+            smooth_fps = smooth_fps * 0.9f + inst_fps * 0.1f;
+        }
+
+        bool req_step_fwd = false;
+        bool req_step_back = false;
+
+        SDL_Event ev{};
+        while (SDL_PollEvent(&ev)) {
+            ImGui_ImplSDL3_ProcessEvent(&ev);
+            input.handle_event(ev);
+
+            if (ev.type == SDL_EVENT_QUIT) {
+                running = false;
+            } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
+                const bool typing = ImGui::GetIO().WantTextInput;
+                if (!typing) {
+                    switch (ev.key.scancode) {
+                        case SDL_SCANCODE_F1:
+                            ui.show_lab_drawer = !ui.show_lab_drawer;
+                            break;
+                        case SDL_SCANCODE_F2:
+                            session.set_paused(!session.is_paused());
+                            break;
+                        case SDL_SCANCODE_F3:
+                            session.set_paused(true);
+                            req_step_fwd = true;
+                            break;
+                        case SDL_SCANCODE_F4:
+                            session.set_paused(true);
+                            req_step_back = true;
+                            break;
+                        case SDL_SCANCODE_F5:
+                            session.reset_match(
+                                session.mode(), session.player_count(), session.starting_stocks());
+                            break;
+                        default:
+                            break;
+                    }
+                }
+            }
+        }
+
+        const bool suppress_kb = ImGui::GetIO().WantCaptureKeyboard;
+        FrameInputs live_inputs = input.poll_frame_inputs(suppress_kb);
+        if (input.consume_start_pressed()) {
+            session.set_paused(!session.is_paused());
+        }
+
+        if (smoke_test_frames > 0) {
+            // Deterministic smoke test driving combat, overlays, and rollback stress on real GPU
+            live_inputs = FrameInputs{};
+            live_inputs.players[0].stick_x = ((rendered_frames % 20) < 12) ? static_cast<int8_t>(127)
+                                                                           : static_cast<int8_t>(-127);
+            if ((rendered_frames % 10) == 0) {
+                live_inputs.players[0].buttons = InputButton::Attack;
+            }
+            if ((rendered_frames % 18) == 0) {
+                live_inputs.players[0].buttons =
+                    static_cast<uint16_t>(live_inputs.players[0].buttons | InputButton::Jump);
+            }
+            if (rendered_frames == 25) {
+                session.trigger_rollback_spike(6u);
+            }
+            const GameState prev_st = session.state();
+            session.advance_live_tick(live_inputs, ui.dummy_cfg, 1u);
+            audio.on_state_step(prev_st, session.state());
+        } else {
+            if (!session.is_paused()) {
+                sim_accum += frame_dt;
+                int ticks = 0;
+                while (sim_accum >= kFixedDt && ticks < 4) {
+                    const GameState prev_st = session.state();
+                    session.advance_live_tick(live_inputs, ui.dummy_cfg, 1u);
+                    audio.on_state_step(prev_st, session.state());
+                    sim_accum -= kFixedDt;
+                    ++ticks;
+                }
+                if (ticks == 4 && sim_accum > kFixedDt) {
+                    sim_accum = 0.0;
+                }
+            } else {
+                sim_accum = 0.0;
+            }
+        }
+
+        // Start Dear ImGui frame and handle UI controls
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+
+        if (draw_match_hud_and_lab_ui(
+                session, input, audio, ui, smooth_fps, req_step_fwd, req_step_back)) {
+            SDL_GL_SetSwapInterval(ui.vsync_enabled ? 1 : 0);
+        }
+
+        if (req_step_back) {
+            session.set_paused(true);
+            (void)session.step_back_one_frame();
+        }
+        if (req_step_fwd) {
+            session.set_paused(true);
+            (void)session.step_one_frame(live_inputs, ui.dummy_cfg, 1u);
+        }
+
+        int vp_w = 0;
+        int vp_h = 0;
+        SDL_GetWindowSizeInPixels(window, &vp_w, &vp_h);
+
+        camera.set_config(ui.camera_cfg);
+        const StageDef& stage = session.rules().stage(
+            static_cast<StageId>(session.state().stage.stage_id));
+        camera.update(
+            session.state(), stage,
+            smoke_test_frames > 0 ? static_cast<float>(kFixedDt) : static_cast<float>(frame_dt));
+
+        renderer.render(
+            session.state(), session.rules(), camera, vp_w, vp_h, ui.overlays, render_tick);
+
+        ImGui::Render();
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        SDL_GL_SwapWindow(window);
+
+        if (smoke_test_frames > 0) {
+            const GLenum err = glGetError();
+            if (err != GL_NO_ERROR) {
+                std::fprintf(stderr, "[smoke] OpenGL error 0x%X on frame %d\n",
+                             static_cast<unsigned>(err), rendered_frames);
+                had_gl_error = true;
+            }
+        }
+
+        ++render_tick;
+        ++rendered_frames;
+        if (smoke_test_frames > 0 && rendered_frames >= smoke_test_frames) {
+            running = false;
+        }
+    }
+
+    const auto final_rb_stats = session.rollback_stats();
+    const uint32_t final_sim_frame = session.state().frame;
+    const uint64_t final_chk = checksum(session.state());
+
+    audio.shutdown();
+    input.shutdown();
+    renderer.shutdown();
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+    SDL_GL_DestroyContext(gl_ctx);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+
+    if (smoke_test_frames > 0) {
+        std::printf(
+            "[smoke] rendered=%d sim_frame=%u chk=0x%016llX rollbacks=%llu desyncs=%llu gl_err=%d\n",
+            rendered_frames,
+            final_sim_frame,
+            static_cast<unsigned long long>(final_chk),
+            static_cast<unsigned long long>(final_rb_stats.rollback_count),
+            static_cast<unsigned long long>(final_rb_stats.desync_count),
+            had_gl_error ? 1 : 0);
+        if (had_gl_error || final_rb_stats.desync_count > 0u || rendered_frames < smoke_test_frames) {
+            return 2;
+        }
+    }
+    return 0;
+}

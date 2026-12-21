@@ -131,6 +131,15 @@ if(EDGECASE_BUILD_APP)
         PRIVATE edgecase_warnings
     )
 
+    add_executable(edgecase_app
+        app/main.cpp
+        app/input_driver.cpp
+        app/debug_ui.cpp
+    )
+    target_link_libraries(edgecase_app
+        PRIVATE edgecase_app_core edgecase_imgui edgecase_warnings
+    )
+
     add_executable(edgecase_app_helpers_tests
         tests/test_app_helpers.cpp
         app/camera.cpp
