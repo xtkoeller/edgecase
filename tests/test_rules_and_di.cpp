@@ -12,6 +12,7 @@
 #include "sim/state.hpp"
 #include "tests/test_harness.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -364,6 +365,59 @@ EDGECASE_TEST(test_deferred_polish_kb_overflow_priority_shieldstun_and_anim_clip
     f.action_state = ActionState::ShieldBreak;
     EXPECT_TRUE(pose_differs(sample_fighter_pose(f), hitstun_p));
     EXPECT_TRUE(pose_differs(sample_fighter_pose(f), idle_p));
+}
+
+EDGECASE_TEST(test_articulated_walk_run_knees_and_elbows) {
+    auto abs_bam = [](Angle16 a) -> int32_t {
+        const int32_t s = static_cast<int32_t>(static_cast<int16_t>(a));
+        return s < 0 ? -s : s;
+    };
+    auto signed_bam = [](Angle16 a) -> int32_t {
+        return static_cast<int32_t>(static_cast<int16_t>(a));
+    };
+
+    // 1. Walk cycle bends both knees >= 25 deg and both elbows >= 15 deg
+    int32_t walk_max_kl = 0, walk_max_kr = 0, walk_max_el = 0, walk_max_er = 0;
+    for (uint16_t f = 0; f < 32u; ++f) {
+        const SkeletonLocalPose p = sample_local_pose(CharacterId::Base, ActionState::Walk, MoveId::None, f);
+        walk_max_kl = std::max(walk_max_kl, abs_bam(p.bones[static_cast<std::size_t>(BoneId::KneeL)].rz));
+        walk_max_kr = std::max(walk_max_kr, abs_bam(p.bones[static_cast<std::size_t>(BoneId::KneeR)].rz));
+        walk_max_el = std::max(walk_max_el, abs_bam(p.bones[static_cast<std::size_t>(BoneId::ElbowL)].rz));
+        walk_max_er = std::max(walk_max_er, abs_bam(p.bones[static_cast<std::size_t>(BoneId::ElbowR)].rz));
+    }
+    EXPECT_TRUE(walk_max_kl >= static_cast<int32_t>(degrees_to_bam(25)));
+    EXPECT_TRUE(walk_max_kr >= static_cast<int32_t>(degrees_to_bam(25)));
+    EXPECT_TRUE(walk_max_el >= static_cast<int32_t>(degrees_to_bam(15)));
+    EXPECT_TRUE(walk_max_er >= static_cast<int32_t>(degrees_to_bam(15)));
+
+    // 2. Run cycle bends both knees >= 50 deg, both elbows >= 55 deg, bounces Pelvis.y, and swings arms opposite legs
+    int32_t run_max_kl = 0, run_max_kr = 0, run_max_el = 0, run_max_er = 0;
+    Fixed32 min_pelvis_y = Fixed32::max_val();
+    Fixed32 max_pelvis_y = Fixed32::min_val();
+    bool saw_opposite_arm_leg = false;
+    for (uint16_t f = 0; f < 20u; ++f) {
+        const SkeletonLocalPose p = sample_local_pose(CharacterId::Base, ActionState::Run, MoveId::None, f);
+        run_max_kl = std::max(run_max_kl, abs_bam(p.bones[static_cast<std::size_t>(BoneId::KneeL)].rz));
+        run_max_kr = std::max(run_max_kr, abs_bam(p.bones[static_cast<std::size_t>(BoneId::KneeR)].rz));
+        run_max_el = std::max(run_max_el, abs_bam(p.bones[static_cast<std::size_t>(BoneId::ElbowL)].rz));
+        run_max_er = std::max(run_max_er, abs_bam(p.bones[static_cast<std::size_t>(BoneId::ElbowR)].rz));
+        const Fixed32 py = p.bones[static_cast<std::size_t>(BoneId::Pelvis)].offset.y;
+        if (py < min_pelvis_y) min_pelvis_y = py;
+        if (py > max_pelvis_y) max_pelvis_y = py;
+
+        const int32_t hip_r = signed_bam(p.bones[static_cast<std::size_t>(BoneId::HipR)].rz);
+        const int32_t sh_l = signed_bam(p.bones[static_cast<std::size_t>(BoneId::ShoulderL)].rz);
+        const int32_t sh_r = signed_bam(p.bones[static_cast<std::size_t>(BoneId::ShoulderR)].rz);
+        if (hip_r > static_cast<int32_t>(degrees_to_bam(25)) && sh_l > 0 && sh_r < 0) {
+            saw_opposite_arm_leg = true;
+        }
+    }
+    EXPECT_TRUE(run_max_kl >= static_cast<int32_t>(degrees_to_bam(50)));
+    EXPECT_TRUE(run_max_kr >= static_cast<int32_t>(degrees_to_bam(50)));
+    EXPECT_TRUE(run_max_el >= static_cast<int32_t>(degrees_to_bam(55)));
+    EXPECT_TRUE(run_max_er >= static_cast<int32_t>(degrees_to_bam(55)));
+    EXPECT_TRUE(max_pelvis_y > min_pelvis_y);
+    EXPECT_TRUE(saw_opposite_arm_leg);
 }
 
 int main() {

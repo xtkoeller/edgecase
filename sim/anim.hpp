@@ -13,8 +13,8 @@
 
 namespace edgecase::sim {
 
-inline constexpr std::size_t kMaxKeysPerKeyframe = 8;
-inline constexpr std::size_t kMaxKeyframesPerClip = 4;
+inline constexpr std::size_t kMaxKeysPerKeyframe = 19;
+inline constexpr std::size_t kMaxKeyframesPerClip = 6;
 
 struct BoneKey {
     BoneId bone{BoneId::Root};
@@ -263,18 +263,128 @@ namespace detail {
     switch (state) {
         case ActionState::Walk:
             c.loop = 1;
-            c.keyframe_count = 3;
-            c.keyframes[0] = AnimKeyframe{0, {bk(BoneId::HipR, 0, 0, 0, 0, 0, 25), bk(BoneId::HipL, 0, 0, 0, 0, 0, -25), bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 20), bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, -20)}, 4};
-            c.keyframes[1] = AnimKeyframe{15, {bk(BoneId::HipR, 0, 0, 0, 0, 0, -25), bk(BoneId::HipL, 0, 0, 0, 0, 0, 25), bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, -20), bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 20)}, 4};
-            c.keyframes[2] = AnimKeyframe{30, {bk(BoneId::HipR, 0, 0, 0, 0, 0, 25), bk(BoneId::HipL, 0, 0, 0, 0, 0, -25), bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 20), bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, -20)}, 4};
+            c.keyframe_count = 5;
+            // Frame 0: Right stride plant / Left push-off (arms opposite legs, knees & elbows flexed)
+            c.keyframes[0] = AnimKeyframe{0, {
+                bk(BoneId::Pelvis, 0, -4, 0, 0, 0, 0),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -6),
+                bk(BoneId::Chest, 0, 0, 0, 0, -8, 0),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 28),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -14),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, -24),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -22),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 24),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 34),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, -20),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 24),
+            }, 11};
+            // Frame 8: Mid-stance (Left knee lifts forward, Right supports)
+            c.keyframes[1] = AnimKeyframe{8, {
+                bk(BoneId::Pelvis, 0, 1, 0, 0, 0, 0),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -5),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 4),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -8),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 18),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -44),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 4),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 26),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 4),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 32),
+            }, 10};
+            // Frame 16: Left stride plant / Right push-off
+            c.keyframes[2] = AnimKeyframe{16, {
+                bk(BoneId::Pelvis, 0, -4, 0, 0, 0, 0),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -6),
+                bk(BoneId::Chest, 0, 0, 0, 0, 8, 0),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, -24),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -22),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 28),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -14),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, -20),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 24),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 24),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 34),
+            }, 11};
+            // Frame 24: Mid-stance (Right knee lifts forward, Left supports)
+            c.keyframes[3] = AnimKeyframe{24, {
+                bk(BoneId::Pelvis, 0, 1, 0, 0, 0, 0),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -5),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 18),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -44),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 4),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -8),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 4),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 32),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 4),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 26),
+            }, 10};
+            c.keyframes[4] = c.keyframes[0];
+            c.keyframes[4].frame = 32;
             break;
 
         case ActionState::Run:
             c.loop = 1;
-            c.keyframe_count = 3;
-            c.keyframes[0] = AnimKeyframe{0, {bk(BoneId::Spine, 0, 0, 0, 0, 0, -18), bk(BoneId::HipR, 0, 0, 0, 0, 0, 48), bk(BoneId::HipL, 0, 0, 0, 0, 0, -42), bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 45), bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, -40)}, 5};
-            c.keyframes[1] = AnimKeyframe{10, {bk(BoneId::Spine, 0, 0, 0, 0, 0, -18), bk(BoneId::HipR, 0, 0, 0, 0, 0, -42), bk(BoneId::HipL, 0, 0, 0, 0, 0, 48), bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, -40), bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 45)}, 5};
-            c.keyframes[2] = AnimKeyframe{20, {bk(BoneId::Spine, 0, 0, 0, 0, 0, -18), bk(BoneId::HipR, 0, 0, 0, 0, 0, 48), bk(BoneId::HipL, 0, 0, 0, 0, 0, -42), bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 45), bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, -40)}, 5};
+            c.keyframe_count = 5;
+            // Frame 0: Right drive forward, Left trail tucked, athletic bent pumping elbows
+            c.keyframes[0] = AnimKeyframe{0, {
+                bk(BoneId::Pelvis, 0, -9, 0, 0, 0, 0),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -20),
+                bk(BoneId::Chest, 0, 0, 0, 0, -14, 0),
+                bk(BoneId::Head, 0, 0, 0, 0, 10, 12),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 56),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -48),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, -42),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -56),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 46),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 88),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, -44),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 72),
+            }, 12};
+            // Frame 5: Airborne flight / Left knee high tuck
+            c.keyframes[1] = AnimKeyframe{5, {
+                bk(BoneId::Pelvis, 0, 4, 0, 0, 0, 0),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -18),
+                bk(BoneId::Head, 0, 0, 0, 0, 0, 10),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 10),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -24),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 32),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -76),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 6),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 74),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 8),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 84),
+            }, 11};
+            // Frame 10: Left drive forward, Right trail tucked
+            c.keyframes[2] = AnimKeyframe{10, {
+                bk(BoneId::Pelvis, 0, -9, 0, 0, 0, 0),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -20),
+                bk(BoneId::Chest, 0, 0, 0, 0, 14, 0),
+                bk(BoneId::Head, 0, 0, 0, 0, -10, 12),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, -42),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -56),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 56),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -48),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, -44),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 72),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 46),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 88),
+            }, 12};
+            // Frame 15: Airborne flight / Right knee high tuck
+            c.keyframes[3] = AnimKeyframe{15, {
+                bk(BoneId::Pelvis, 0, 4, 0, 0, 0, 0),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -18),
+                bk(BoneId::Head, 0, 0, 0, 0, 0, 10),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 32),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -76),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 10),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -24),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 8),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 84),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 6),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 74),
+            }, 11};
+            c.keyframes[4] = c.keyframes[0];
+            c.keyframes[4].frame = 20;
             break;
 
         case ActionState::Crouch:
@@ -304,21 +414,29 @@ namespace detail {
         case ActionState::Jump:
             c.keyframe_count = 1;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::HipR, 0, 0, 0, 0, 0, 45),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -75),
-                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 120),
-                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 120),
-            }, 4};
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 48),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -78),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 12),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -35),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 115),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 42),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 115),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 42),
+            }, 8};
             break;
 
         case ActionState::Fall:
             c.keyframe_count = 1;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::HipL, 0, 0, 0, 0, 0, 20),
-                bk(BoneId::HipR, 0, 0, 0, 0, 0, -15),
-                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 140),
-                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 140),
-            }, 4};
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 24),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -42),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, -10),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -28),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 132),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 32),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 132),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 32),
+            }, 8};
             break;
 
         case ActionState::Shield:
@@ -466,9 +584,30 @@ namespace detail {
         default:
             c.loop = 1;
             c.keyframe_count = 3;
-            c.keyframes[0] = AnimKeyframe{0, {bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 15), bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 15)}, 2};
-            c.keyframes[1] = AnimKeyframe{30, {bk(BoneId::Pelvis, 0, -3, 0, 0, 0, 0), bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 22), bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 22)}, 3};
-            c.keyframes[2] = AnimKeyframe{60, {bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 15), bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 15)}, 2};
+            c.keyframes[0] = AnimKeyframe{0, {
+                bk(BoneId::Pelvis, 0, -2, 0, 0, 0, 0),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 8),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -12),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, -6),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -8),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 14),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 24),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 14),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 24),
+            }, 9};
+            c.keyframes[1] = AnimKeyframe{30, {
+                bk(BoneId::Pelvis, 0, -5, 0, 0, 0, 0),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 10),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -16),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, -6),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -12),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 20),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 30),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 20),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 30),
+            }, 9};
+            c.keyframes[2] = c.keyframes[0];
+            c.keyframes[2].frame = 60;
             break;
     }
     return c;
