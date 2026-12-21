@@ -188,6 +188,8 @@ void apply_linear_knockback_decay(FighterState& f, Fixed32 decay_per_frame) noex
         detail::clamp_to_i32((static_cast<int64_t>(f.knockback_vel.y.raw) * new_mag_raw) / mag_raw));
 }
 
+bool is_supported_on_stage(const FighterState& f, const StageDef& stage) noexcept;
+
 void apply_hitlag_sdi(
     FighterState& f,
     const CharacterDef& def,
@@ -226,8 +228,20 @@ void apply_hitlag_sdi(
     f.pos.x += Fixed32::from_raw(detail::clamp_to_i32((static_cast<int64_t>(sx.raw) * dist_raw) / len_raw));
     f.pos.y += Fixed32::from_raw(detail::clamp_to_i32((static_cast<int64_t>(sy.raw) * dist_raw) / len_raw));
 
-    if (f.grounded != 0u && f.pos.y < stage.floor_y) {
-        f.pos.y = stage.floor_y;
+    if (f.grounded != 0u) {
+        // Clamp downward SDI against both solid stage floor and supporting pass-through platforms.
+        if (prev_pos.y >= stage.floor_y && f.pos.y < stage.floor_y &&
+            f.pos.x >= stage.floor_x_min && f.pos.x <= stage.floor_x_max) {
+            f.pos.y = stage.floor_y;
+        }
+        for (uint8_t p = 0u; p < stage.platform_count && p < kMaxPlatforms; ++p) {
+            const PlatformDef& plat = stage.platforms[p];
+            if (prev_pos.y >= plat.y && f.pos.y < plat.y &&
+                f.pos.x >= plat.x_min && f.pos.x <= plat.x_max) {
+                f.pos.y = plat.y;
+                break;
+            }
+        }
     }
 
     // Clamp against solid stage interior so SDI can never clip inside walls or floor.
@@ -249,6 +263,10 @@ void apply_hitlag_sdi(
                 }
             }
         }
+    }
+
+    if (f.grounded != 0u && !is_supported_on_stage(f, stage)) {
+        f.grounded = 0u;
     }
 }
 
@@ -287,8 +305,12 @@ void apply_trajectory_di(
     if (neg_x) {
         new_kx = -new_kx;
     }
-    if (f.grounded != 0u && new_ky < Fixed32::zero()) {
-        new_ky = Fixed32::zero();
+    if (f.grounded != 0u) {
+        if (new_ky < Fixed32::zero()) {
+            new_ky = Fixed32::zero();
+        } else if (new_ky > Fixed32::zero()) {
+            f.grounded = 0u;
+        }
     }
     f.knockback_vel = Vec2{new_kx, new_ky};
 }

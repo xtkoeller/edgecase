@@ -18,11 +18,6 @@ namespace {
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 6.28318530717958647692f;
 
-struct PosNormVertex {
-    float px, py, pz;
-    float nx, ny, nz;
-};
-
 [[nodiscard]] float to_f(sim::Fixed32 f) noexcept {
     return static_cast<float>(f.raw) / 65536.0f;
 }
@@ -153,14 +148,14 @@ struct PosNormVertex {
     return out;
 }
 
-void push_tri(std::vector<PosNormVertex>& verts, Vec3f a, Vec3f b, Vec3f c) {
+void push_tri(std::vector<MeshVertex>& verts, Vec3f a, Vec3f b, Vec3f c) {
     const Vec3f n = norm_v(cross_v(sub(b, a), sub(c, a)));
-    verts.push_back(PosNormVertex{a.x, a.y, a.z, n.x, n.y, n.z});
-    verts.push_back(PosNormVertex{b.x, b.y, b.z, n.x, n.y, n.z});
-    verts.push_back(PosNormVertex{c.x, c.y, c.z, n.x, n.y, n.z});
+    verts.push_back(MeshVertex{a.x, a.y, a.z, n.x, n.y, n.z});
+    verts.push_back(MeshVertex{b.x, b.y, b.z, n.x, n.y, n.z});
+    verts.push_back(MeshVertex{c.x, c.y, c.z, n.x, n.y, n.z});
 }
 
-void push_quad(std::vector<PosNormVertex>& verts, Vec3f a, Vec3f b, Vec3f c, Vec3f d) {
+void push_quad(std::vector<MeshVertex>& verts, Vec3f a, Vec3f b, Vec3f c, Vec3f d) {
     push_tri(verts, a, b, c);
     push_tri(verts, a, c, d);
 }
@@ -272,6 +267,88 @@ void main() {
 
 }  // namespace
 
+std::vector<MeshVertex> build_unit_box_mesh() {
+    std::vector<MeshVertex> v;
+    const Vec3f p000{-0.5f, -0.5f, -0.5f}, p100{0.5f, -0.5f, -0.5f};
+    const Vec3f p110{0.5f, 0.5f, -0.5f}, p010{-0.5f, 0.5f, -0.5f};
+    const Vec3f p001{-0.5f, -0.5f, 0.5f}, p101{0.5f, -0.5f, 0.5f};
+    const Vec3f p111{0.5f, 0.5f, 0.5f}, p011{-0.5f, 0.5f, 0.5f};
+    push_quad(v, p001, p101, p111, p011);  // +Z
+    push_quad(v, p100, p000, p010, p110);  // -Z
+    push_quad(v, p101, p100, p110, p111);  // +X
+    push_quad(v, p000, p001, p011, p010);  // -X
+    push_quad(v, p011, p111, p110, p010);  // +Y
+    push_quad(v, p000, p100, p101, p001);  // -Y
+    return v;
+}
+
+std::vector<MeshVertex> build_unit_prism_mesh() {
+    std::vector<MeshVertex> v;
+    constexpr int kSides = 8;
+    const float r_bot = 0.44f;
+    const float r_top = 0.52f;
+    const Vec3f c_bot{0.0f, -0.5f, 0.0f};
+    const Vec3f c_top{0.0f, 0.5f, 0.0f};
+    for (int i = 0; i < kSides; ++i) {
+        const float a0 = (static_cast<float>(i) / static_cast<float>(kSides)) * kTwoPi;
+        const float a1 = (static_cast<float>(i + 1) / static_cast<float>(kSides)) * kTwoPi;
+        const Vec3f b0{std::cos(a0) * r_bot, -0.5f, std::sin(a0) * r_bot};
+        const Vec3f b1{std::cos(a1) * r_bot, -0.5f, std::sin(a1) * r_bot};
+        const Vec3f t0{std::cos(a0) * r_top, 0.5f, std::sin(a0) * r_top};
+        const Vec3f t1{std::cos(a1) * r_top, 0.5f, std::sin(a1) * r_top};
+        // Outward CCW winding when viewed from outside
+        push_quad(v, b0, t0, t1, b1);
+        push_tri(v, c_top, t1, t0);
+        push_tri(v, c_bot, b0, b1);
+    }
+    return v;
+}
+
+std::vector<MeshVertex> build_unit_sphere_mesh() {
+    std::vector<MeshVertex> v;
+    constexpr int kStacks = 8;
+    constexpr int kSlices = 14;
+    for (int s = 0; s < kStacks; ++s) {
+        const float phi0 = -0.5f * kPi + kPi * (static_cast<float>(s) / static_cast<float>(kStacks));
+        const float phi1 = -0.5f * kPi + kPi * (static_cast<float>(s + 1) / static_cast<float>(kStacks));
+        for (int k = 0; k < kSlices; ++k) {
+            const float th0 = kTwoPi * (static_cast<float>(k) / static_cast<float>(kSlices));
+            const float th1 = kTwoPi * (static_cast<float>(k + 1) / static_cast<float>(kSlices));
+            auto pt = [](float phi, float th) -> Vec3f {
+                return Vec3f{std::cos(phi) * std::cos(th), std::sin(phi), std::cos(phi) * std::sin(th)};
+            };
+            const Vec3f p00 = pt(phi0, th0);
+            const Vec3f p10 = pt(phi0, th1);
+            const Vec3f p11 = pt(phi1, th1);
+            const Vec3f p01 = pt(phi1, th0);
+            // Outward CCW winding
+            if (s > 0) {
+                push_tri(v, p00, p11, p10);
+            }
+            if (s + 1 < kStacks) {
+                push_tri(v, p00, p01, p11);
+            }
+        }
+    }
+    return v;
+}
+
+std::vector<MeshVertex> build_unit_octa_mesh() {
+    std::vector<MeshVertex> v;
+    const Vec3f top{0.0f, 1.0f, 0.0f}, bot{0.0f, -1.0f, 0.0f};
+    const Vec3f px{1.0f, 0.0f, 0.0f}, nx{-1.0f, 0.0f, 0.0f};
+    const Vec3f pz{0.0f, 0.0f, 1.0f}, nz{0.0f, 0.0f, -1.0f};
+    push_tri(v, top, pz, px);
+    push_tri(v, top, px, nz);
+    push_tri(v, top, nz, nx);
+    push_tri(v, top, nx, pz);
+    push_tri(v, bot, px, pz);
+    push_tri(v, bot, nz, px);
+    push_tri(v, bot, nx, nz);
+    push_tri(v, bot, pz, nx);
+    return v;
+}
+
 std::array<float, 4> player_accent_color(std::size_t slot) noexcept {
     static constexpr std::array<std::array<float, 4>, 6> kPalette = {{
         {0.133f, 0.827f, 0.933f, 1.0f},  // P1 Cyan (#22D3EE)
@@ -306,7 +383,7 @@ bool TelemetryRenderer::init() {
     u_solid_alpha_ = gl::GetUniformLocation(solid_prog_, "uAlpha");
     u_line_vp_ = gl::GetUniformLocation(line_prog_, "uViewProj");
 
-    auto upload_mesh = [](const std::vector<PosNormVertex>& verts) -> Mesh {
+    auto upload_mesh = [](const std::vector<MeshVertex>& verts) -> Mesh {
         Mesh m{};
         m.vertex_count = static_cast<int>(verts.size());
         gl::GenVertexArrays(1, &m.vao);
@@ -315,102 +392,23 @@ bool TelemetryRenderer::init() {
         gl::BindBuffer(GL_ARRAY_BUFFER, m.vbo);
         gl::BufferData(
             GL_ARRAY_BUFFER,
-            static_cast<GLsizeiptr>(verts.size() * sizeof(PosNormVertex)),
+            static_cast<GLsizeiptr>(verts.size() * sizeof(MeshVertex)),
             verts.data(),
             GL_STATIC_DRAW);
         gl::EnableVertexAttribArray(0);
-        gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(PosNormVertex), nullptr);
+        gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), nullptr);
         gl::EnableVertexAttribArray(1);
         gl::VertexAttribPointer(
-            1, 3, GL_FLOAT, GL_FALSE, sizeof(PosNormVertex),
+            1, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex),
             reinterpret_cast<const void*>(sizeof(float) * 3));
         gl::BindVertexArray(0);
         return m;
     };
 
-    // 1. Unit Box [-0.5, 0.5]^3
-    {
-        std::vector<PosNormVertex> v;
-        const Vec3f p000{-0.5f, -0.5f, -0.5f}, p100{0.5f, -0.5f, -0.5f};
-        const Vec3f p110{0.5f, 0.5f, -0.5f}, p010{-0.5f, 0.5f, -0.5f};
-        const Vec3f p001{-0.5f, -0.5f, 0.5f}, p101{0.5f, -0.5f, 0.5f};
-        const Vec3f p111{0.5f, 0.5f, 0.5f}, p011{-0.5f, 0.5f, 0.5f};
-        push_quad(v, p001, p101, p111, p011);  // +Z
-        push_quad(v, p100, p000, p010, p110);  // -Z
-        push_quad(v, p101, p100, p110, p111);  // +X
-        push_quad(v, p000, p001, p011, p010);  // -X
-        push_quad(v, p011, p111, p110, p010);  // +Y
-        push_quad(v, p000, p100, p101, p001);  // -Y
-        unit_box_ = upload_mesh(v);
-    }
-
-    // 2. Unit 8-sided faceted limb prism along Y [-0.5, +0.5], slightly tapered
-    {
-        std::vector<PosNormVertex> v;
-        constexpr int kSides = 8;
-        const float r_bot = 0.44f;
-        const float r_top = 0.52f;
-        const Vec3f c_bot{0.0f, -0.5f, 0.0f};
-        const Vec3f c_top{0.0f, 0.5f, 0.0f};
-        for (int i = 0; i < kSides; ++i) {
-            const float a0 = (static_cast<float>(i) / static_cast<float>(kSides)) * kTwoPi;
-            const float a1 = (static_cast<float>(i + 1) / static_cast<float>(kSides)) * kTwoPi;
-            const Vec3f b0{std::cos(a0) * r_bot, -0.5f, std::sin(a0) * r_bot};
-            const Vec3f b1{std::cos(a1) * r_bot, -0.5f, std::sin(a1) * r_bot};
-            const Vec3f t0{std::cos(a0) * r_top, 0.5f, std::sin(a0) * r_top};
-            const Vec3f t1{std::cos(a1) * r_top, 0.5f, std::sin(a1) * r_top};
-            push_quad(v, b0, b1, t1, t0);
-            push_tri(v, c_top, t0, t1);
-            push_tri(v, c_bot, b1, b0);
-        }
-        unit_prism_ = upload_mesh(v);
-    }
-
-    // 3. Flat-shaded low-poly sphere (radius 1.0)
-    {
-        std::vector<PosNormVertex> v;
-        constexpr int kStacks = 8;
-        constexpr int kSlices = 14;
-        for (int s = 0; s < kStacks; ++s) {
-            const float phi0 = -0.5f * kPi + kPi * (static_cast<float>(s) / static_cast<float>(kStacks));
-            const float phi1 = -0.5f * kPi + kPi * (static_cast<float>(s + 1) / static_cast<float>(kStacks));
-            for (int k = 0; k < kSlices; ++k) {
-                const float th0 = kTwoPi * (static_cast<float>(k) / static_cast<float>(kSlices));
-                const float th1 = kTwoPi * (static_cast<float>(k + 1) / static_cast<float>(kSlices));
-                auto pt = [](float phi, float th) -> Vec3f {
-                    return Vec3f{std::cos(phi) * std::cos(th), std::sin(phi), std::cos(phi) * std::sin(th)};
-                };
-                const Vec3f p00 = pt(phi0, th0);
-                const Vec3f p10 = pt(phi0, th1);
-                const Vec3f p11 = pt(phi1, th1);
-                const Vec3f p01 = pt(phi1, th0);
-                if (s > 0) {
-                    push_tri(v, p00, p10, p11);
-                }
-                if (s + 1 < kStacks) {
-                    push_tri(v, p00, p11, p01);
-                }
-            }
-        }
-        unit_sphere_ = upload_mesh(v);
-    }
-
-    // 4. Crisp 8-face octahedron diamond for projectiles
-    {
-        std::vector<PosNormVertex> v;
-        const Vec3f top{0.0f, 1.0f, 0.0f}, bot{0.0f, -1.0f, 0.0f};
-        const Vec3f px{1.0f, 0.0f, 0.0f}, nx{-1.0f, 0.0f, 0.0f};
-        const Vec3f pz{0.0f, 0.0f, 1.0f}, nz{0.0f, 0.0f, -1.0f};
-        push_tri(v, top, pz, px);
-        push_tri(v, top, px, nz);
-        push_tri(v, top, nz, nx);
-        push_tri(v, top, nx, pz);
-        push_tri(v, bot, px, pz);
-        push_tri(v, bot, nz, px);
-        push_tri(v, bot, nx, nz);
-        push_tri(v, bot, pz, nx);
-        unit_octa_ = upload_mesh(v);
-    }
+    unit_box_ = upload_mesh(build_unit_box_mesh());
+    unit_prism_ = upload_mesh(build_unit_prism_mesh());
+    unit_sphere_ = upload_mesh(build_unit_sphere_mesh());
+    unit_octa_ = upload_mesh(build_unit_octa_mesh());
 
     // 5. Dynamic line batch VAO/VBO
     gl::GenVertexArrays(1, &line_vao_);

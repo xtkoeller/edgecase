@@ -4,8 +4,6 @@
 #include <SDL3/SDL_scancode.h>
 #include <SDL3/SDL_stdinc.h>
 
-#include <algorithm>
-
 namespace edgecase::app {
 
 namespace {
@@ -13,6 +11,77 @@ namespace {
 constexpr int16_t kTriggerPressThreshold = 8000;
 
 }  // namespace
+
+int GamepadSlotTable::add_device(uint32_t id, const std::string& name) {
+    for (std::size_t i = 0; i < kMaxSlots; ++i) {
+        if (entries_[i].connected && entries_[i].instance_id == id) {
+            return static_cast<int>(i);
+        }
+    }
+    for (std::size_t i = 0; i < kMaxSlots; ++i) {
+        if (!entries_[i].connected) {
+            entries_[i].connected = true;
+            entries_[i].instance_id = id;
+            entries_[i].name = name.empty() ? std::string("Gamepad") : name;
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int GamepadSlotTable::remove_device(uint32_t id) noexcept {
+    for (std::size_t i = 0; i < kMaxSlots; ++i) {
+        if (entries_[i].connected && entries_[i].instance_id == id) {
+            entries_[i].connected = false;
+            entries_[i].instance_id = 0u;
+            entries_[i].name.clear();
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+void GamepadSlotTable::clear() noexcept {
+    for (auto& e : entries_) {
+        e.connected = false;
+        e.instance_id = 0u;
+        e.name.clear();
+    }
+}
+
+bool GamepadSlotTable::is_connected(std::size_t slot) const noexcept {
+    return slot < kMaxSlots && entries_[slot].connected;
+}
+
+uint32_t GamepadSlotTable::instance_id(std::size_t slot) const noexcept {
+    return (slot < kMaxSlots && entries_[slot].connected) ? entries_[slot].instance_id : 0u;
+}
+
+const char* GamepadSlotTable::name(std::size_t slot) const noexcept {
+    if (slot < kMaxSlots && entries_[slot].connected) {
+        return entries_[slot].name.c_str();
+    }
+    return "Disconnected";
+}
+
+std::size_t GamepadSlotTable::connected_count() const noexcept {
+    std::size_t cnt = 0u;
+    for (const auto& e : entries_) {
+        if (e.connected) {
+            ++cnt;
+        }
+    }
+    return cnt;
+}
+
+int GamepadSlotTable::first_connected_slot() const noexcept {
+    for (std::size_t i = 0; i < kMaxSlots; ++i) {
+        if (entries_[i].connected) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
 
 InputDriver::InputDriver() noexcept {
     configure_defaults_for_lab(false);
@@ -36,55 +105,62 @@ void InputDriver::init() {
 }
 
 void InputDriver::shutdown() {
-    for (auto& gp : gamepads_) {
-        if (gp.handle != nullptr) {
-            SDL_CloseGamepad(gp.handle);
-            gp.handle = nullptr;
+    for (auto& h : handles_) {
+        if (h != nullptr) {
+            SDL_CloseGamepad(h);
+            h = nullptr;
         }
     }
-    gamepads_.clear();
+    slot_table_.clear();
 }
 
 void InputDriver::open_gamepad(SDL_JoystickID id) {
-    for (const auto& existing : gamepads_) {
-        if (existing.instance_id == id) {
-            return;
-        }
-    }
     SDL_Gamepad* handle = SDL_OpenGamepad(id);
     if (handle == nullptr) {
         return;
     }
     const char* raw_name = SDL_GetGamepadName(handle);
-    GamepadEntry entry{};
-    entry.instance_id = id;
-    entry.handle = handle;
-    entry.name = (raw_name != nullptr && raw_name[0] != '\0') ? std::string(raw_name) : std::string("Gamepad");
-    gamepads_.push_back(std::move(entry));
+    const std::string name_str = (raw_name != nullptr && raw_name[0] != '\0') ? std::string(raw_name) : std::string("Gamepad");
+    const int slot = slot_table_.add_device(static_cast<uint32_t>(id), name_str);
+    if (slot < 0) {
+        SDL_CloseGamepad(handle);
+        return;
+    }
+    if (handles_[static_cast<std::size_t>(slot)] != nullptr &&
+        handles_[static_cast<std::size_t>(slot)] != handle) {
+        SDL_CloseGamepad(handle);
+        return;
+    }
+    handles_[static_cast<std::size_t>(slot)] = handle;
 
-    // Auto-assign first connected controller to P1 if user hasn't manually overridden P1.
-    if (!slot_manual_[0] && slots_[0].kind == InputSourceKind::KeyboardP1 && !gamepads_.empty()) {
+    // Auto-assign newly plugged controller to P1 if user hasn't manually overridden P1.
+    if (!slot_manual_[0] && slots_[0].kind == InputSourceKind::KeyboardP1) {
         slots_[0].kind = InputSourceKind::Gamepad;
-        slots_[0].gamepad_slot = 0;
+        slots_[0].gamepad_slot = slot;
         slots_[0].tap_jump_enabled = true;
     }
 }
 
 void InputDriver::close_gamepad(SDL_JoystickID id) {
-    auto it = std::find_if(gamepads_.begin(), gamepads_.end(), [id](const GamepadEntry& g) {
-        return g.instance_id == id;
-    });
-    if (it != gamepads_.end()) {
-        if (it->handle != nullptr) {
-            SDL_CloseGamepad(it->handle);
+    const int removed = slot_table_.remove_device(static_cast<uint32_t>(id));
+    if (removed >= 0 && static_cast<std::size_t>(removed) < handles_.size()) {
+        if (handles_[static_cast<std::size_t>(removed)] != nullptr) {
+            SDL_CloseGamepad(handles_[static_cast<std::size_t>(removed)]);
+            handles_[static_cast<std::size_t>(removed)] = nullptr;
         }
-        gamepads_.erase(it);
     }
 
-    // Fall back P1 cleanly to Keyboard P1 if no gamepads remain and slot wasn't forced.
-    if (gamepads_.empty() && slots_[0].kind == InputSourceKind::Gamepad) {
-        slots_[0].kind = InputSourceKind::KeyboardP1;
-        slots_[0].tap_jump_enabled = false;
+    // Only auto-fallback P1 to Keyboard P1 if P1 wasn't manually locked and its assigned pad left.
+    if (!slot_manual_[0] &&
+        slots_[0].kind == InputSourceKind::Gamepad &&
+        !slot_table_.is_connected(static_cast<std::size_t>(slots_[0].gamepad_slot))) {
+        const int next_gp = slot_table_.first_connected_slot();
+        if (next_gp >= 0 && slots_[1].kind == InputSourceKind::Dummy) {
+            slots_[0].gamepad_slot = next_gp;
+        } else if (slot_table_.connected_count() == 0u) {
+            slots_[0].kind = InputSourceKind::KeyboardP1;
+            slots_[0].tap_jump_enabled = false;
+        }
     }
 }
 
@@ -101,8 +177,9 @@ void InputDriver::configure_defaults_for_lab(bool preserve_manual) noexcept {
         slot_manual_.fill(false);
     }
     if (!preserve_manual || !slot_manual_[0]) {
-        if (!gamepads_.empty()) {
-            slots_[0] = PlayerInputSlot{InputSourceKind::Gamepad, 0, true};
+        const int gp0 = slot_table_.first_connected_slot();
+        if (gp0 >= 0) {
+            slots_[0] = PlayerInputSlot{InputSourceKind::Gamepad, gp0, true};
         } else {
             slots_[0] = PlayerInputSlot{InputSourceKind::KeyboardP1, 0, false};
         }
@@ -115,7 +192,7 @@ void InputDriver::configure_defaults_for_lab(bool preserve_manual) noexcept {
 
 void InputDriver::configure_defaults_for_local(uint8_t player_count) noexcept {
     slot_manual_.fill(false);
-    std::size_t assigned_gamepads = 0u;
+    std::size_t next_gp_search = 0u;
     bool assigned_kb1 = false;
     bool assigned_kb2 = false;
 
@@ -124,9 +201,17 @@ void InputDriver::configure_defaults_for_local(uint8_t player_count) noexcept {
             slots_[i] = PlayerInputSlot{InputSourceKind::None, 0, false};
             continue;
         }
-        if (assigned_gamepads < gamepads_.size()) {
-            slots_[i] = PlayerInputSlot{InputSourceKind::Gamepad, static_cast<int>(assigned_gamepads), true};
-            ++assigned_gamepads;
+        int found_gp = -1;
+        while (next_gp_search < GamepadSlotTable::kMaxSlots) {
+            if (slot_table_.is_connected(next_gp_search)) {
+                found_gp = static_cast<int>(next_gp_search);
+                ++next_gp_search;
+                break;
+            }
+            ++next_gp_search;
+        }
+        if (found_gp >= 0) {
+            slots_[i] = PlayerInputSlot{InputSourceKind::Gamepad, found_gp, true};
         } else if (!assigned_kb1) {
             slots_[i] = PlayerInputSlot{InputSourceKind::KeyboardP1, 0, false};
             assigned_kb1 = true;
@@ -205,20 +290,19 @@ sim::KeyboardState InputDriver::poll_keyboard_state() const noexcept {
     return kb;
 }
 
-sim::GamepadState InputDriver::poll_gamepad_state(const GamepadEntry& entry) const noexcept {
+sim::GamepadState InputDriver::poll_gamepad_state(SDL_Gamepad* handle) const noexcept {
     sim::GamepadState gs{};
-    if (entry.handle == nullptr) {
+    if (handle == nullptr) {
         return gs;
     }
 
-    gs.left_stick_x = SDL_GetGamepadAxis(entry.handle, SDL_GAMEPAD_AXIS_LEFTX);
-    // SDL3 LEFTY is negative-up / positive-down; sim expects +32767 up / -32767 down.
-    const int32_t raw_y = static_cast<int32_t>(SDL_GetGamepadAxis(entry.handle, SDL_GAMEPAD_AXIS_LEFTY));
+    gs.left_stick_x = SDL_GetGamepadAxis(handle, SDL_GAMEPAD_AXIS_LEFTX);
+    const int32_t raw_y = static_cast<int32_t>(SDL_GetGamepadAxis(handle, SDL_GAMEPAD_AXIS_LEFTY));
     const int32_t inv_y = (raw_y <= -32768) ? 32767 : -raw_y;
     gs.left_stick_y = static_cast<int16_t>(inv_y);
 
     auto set_btn = [&](SDL_GamepadButton sdl_btn, sim::GamepadButton sim_btn) {
-        if (SDL_GetGamepadButton(entry.handle, sdl_btn)) {
+        if (SDL_GetGamepadButton(handle, sdl_btn)) {
             gs.buttons = static_cast<uint16_t>(gs.buttons | sim::gamepad_bit(sim_btn));
         }
     };
@@ -236,10 +320,10 @@ sim::GamepadState InputDriver::poll_gamepad_state(const GamepadEntry& entry) con
     set_btn(SDL_GAMEPAD_BUTTON_BACK, sim::GamepadButton::Select);
     set_btn(SDL_GAMEPAD_BUTTON_START, sim::GamepadButton::Start);
 
-    if (SDL_GetGamepadAxis(entry.handle, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > kTriggerPressThreshold) {
+    if (SDL_GetGamepadAxis(handle, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > kTriggerPressThreshold) {
         gs.buttons = static_cast<uint16_t>(gs.buttons | sim::gamepad_bit(sim::GamepadButton::LeftTrigger));
     }
-    if (SDL_GetGamepadAxis(entry.handle, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > kTriggerPressThreshold) {
+    if (SDL_GetGamepadAxis(handle, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > kTriggerPressThreshold) {
         gs.buttons = static_cast<uint16_t>(gs.buttons | sim::gamepad_bit(sim::GamepadButton::RightTrigger));
     }
     return gs;
@@ -249,8 +333,8 @@ sim::FrameInputs InputDriver::poll_frame_inputs(bool suppress_keyboard) {
     const sim::KeyboardState kb = suppress_keyboard ? sim::KeyboardState{} : poll_keyboard_state();
 
     bool any_start = false;
-    for (const auto& gp : gamepads_) {
-        if (gp.handle != nullptr && SDL_GetGamepadButton(gp.handle, SDL_GAMEPAD_BUTTON_START)) {
+    for (SDL_Gamepad* h : handles_) {
+        if (h != nullptr && SDL_GetGamepadButton(h, SDL_GAMEPAD_BUTTON_START)) {
             any_start = true;
             break;
         }
@@ -278,11 +362,12 @@ sim::FrameInputs InputDriver::poll_frame_inputs(bool suppress_keyboard) {
             }
             case InputSourceKind::Gamepad: {
                 if (slot.gamepad_slot >= 0 &&
-                    static_cast<std::size_t>(slot.gamepad_slot) < gamepads_.size()) {
+                    static_cast<std::size_t>(slot.gamepad_slot) < GamepadSlotTable::kMaxSlots &&
+                    slot_table_.is_connected(static_cast<std::size_t>(slot.gamepad_slot))) {
                     sim::GamepadBinding bind = sim::default_gamepad_binding();
                     bind.tap_jump = slot.tap_jump_enabled ? 1u : 0u;
                     const sim::GamepadState gs =
-                        poll_gamepad_state(gamepads_[static_cast<std::size_t>(slot.gamepad_slot)]);
+                        poll_gamepad_state(handles_[static_cast<std::size_t>(slot.gamepad_slot)]);
                     out.players[i] = sim::map_gamepad_to_input(gs, bind);
                 }
                 break;
@@ -301,13 +386,6 @@ bool InputDriver::consume_start_pressed() noexcept {
     const bool hit = pending_start_press_;
     pending_start_press_ = false;
     return hit;
-}
-
-const char* InputDriver::gamepad_name(std::size_t idx) const noexcept {
-    if (idx < gamepads_.size()) {
-        return gamepads_[idx].name.c_str();
-    }
-    return "Disconnected";
 }
 
 }  // namespace edgecase::app

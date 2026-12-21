@@ -20,6 +20,20 @@ struct RenderOverlays {
     bool show_blast_zones{false};
 };
 
+struct MeshVertex {
+    float px{0.0f};
+    float py{0.0f};
+    float pz{0.0f};
+    float nx{0.0f};
+    float ny{0.0f};
+    float nz{0.0f};
+};
+
+[[nodiscard]] std::vector<MeshVertex> build_unit_box_mesh();
+[[nodiscard]] std::vector<MeshVertex> build_unit_prism_mesh();
+[[nodiscard]] std::vector<MeshVertex> build_unit_sphere_mesh();
+[[nodiscard]] std::vector<MeshVertex> build_unit_octa_mesh();
+
 [[nodiscard]] std::array<float, 4> player_accent_color(std::size_t slot) noexcept;
 
 class TelemetryRenderer {

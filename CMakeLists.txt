@@ -142,11 +142,10 @@ if(EDGECASE_BUILD_APP)
 
     add_executable(edgecase_app_helpers_tests
         tests/test_app_helpers.cpp
-        app/camera.cpp
-        app/audio.cpp
+        app/input_driver.cpp
     )
     target_link_libraries(edgecase_app_helpers_tests
-        PRIVATE edgecase_sim SDL3::SDL3-static edgecase_warnings
+        PRIVATE edgecase_app_core edgecase_warnings
     )
     add_test(NAME app_helpers_tests COMMAND edgecase_app_helpers_tests)
 endif()

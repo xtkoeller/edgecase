@@ -76,10 +76,7 @@ void SessionController::reset_dummy(std::size_t dummy_slot, sim::Fixed32 reset_d
         return;
     }
 
-    if (scrubbed_since_step_ && history_count_ > 0u) {
-        history_count_ = history_cursor_ + 1u;
-        scrubbed_since_step_ = false;
-    }
+    truncate_history_if_scrubbed();
 
     sim::release_ledge(current_state_, dummy_slot);
     sim::release_grab_pair(current_state_, dummy_slot, rules_);
@@ -129,8 +126,17 @@ void SessionController::reset_dummy(std::size_t dummy_slot, sim::Fixed32 reset_d
     }
 }
 
+void SessionController::truncate_history_if_scrubbed() noexcept {
+    if (scrubbed_since_step_ && history_count_ > 0u) {
+        history_count_ = history_cursor_ + 1u;
+        scrubbed_since_step_ = false;
+        dummy_driver_.reset();
+    }
+}
+
 void SessionController::set_rules(const sim::SimRules& rules) {
     rules_ = rules;
+    truncate_history_if_scrubbed();
     if (rollback_cfg_.enabled) {
         bank_active_peer_stats();
         rebuild_rollback_peers();
@@ -176,6 +182,7 @@ void SessionController::set_rollback_config(const RollbackSimConfig& cfg) {
     if (was_enabled) {
         bank_active_peer_stats();
     }
+    truncate_history_if_scrubbed();
     rebuild_rollback_peers();
 }
 
@@ -187,6 +194,7 @@ void SessionController::trigger_rollback_spike(uint32_t hold_ticks) {
 
 void SessionController::clear_rollback_stats() {
     accumulated_stats_ = net::RollbackStats{};
+    truncate_history_if_scrubbed();
     if (rollback_cfg_.enabled) {
         rebuild_rollback_peers();
     }
@@ -238,6 +246,7 @@ void SessionController::rebuild_rollback_peers() {
     if (!rollback_cfg_.enabled) {
         return;
     }
+    ++peer_rebuild_count_;
 
     net::NetworkSimConfig ncfg{};
     ncfg.seed = match_seed_ ^ (rollback_seed_counter_++ * 0x9E3779B9u);
@@ -263,11 +272,7 @@ void SessionController::step_forward_internal(
     const DummyConfig& dummy_cfg,
     std::size_t dummy_slot) {
     if (scrubbed_since_step_) {
-        if (history_count_ > 0u) {
-            history_count_ = history_cursor_ + 1u;
-        }
-        scrubbed_since_step_ = false;
-        dummy_driver_.reset();
+        truncate_history_if_scrubbed();
         if (rollback_cfg_.enabled) {
             bank_active_peer_stats();
             rebuild_rollback_peers();

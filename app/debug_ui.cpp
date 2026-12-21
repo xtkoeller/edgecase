@@ -295,8 +295,10 @@ bool draw_match_hud_and_lab_ui(
             }
 
             ImGui::TextDisabled("Connected Gamepads: %zu", input.connected_gamepad_count());
-            for (std::size_t g = 0; g < input.connected_gamepad_count(); ++g) {
-                ImGui::Text("  GP%zu: %s", g, input.gamepad_name(g));
+            for (std::size_t g = 0; g < GamepadSlotTable::kMaxSlots; ++g) {
+                if (input.is_gamepad_slot_connected(g)) {
+                    ImGui::Text("  GP%zu: %s", g, input.gamepad_name(g));
+                }
             }
 
             auto& slots = input.slots();
@@ -307,11 +309,15 @@ bool draw_match_hud_and_lab_ui(
                 if (locked_dummy) {
                     ImGui::TextDisabled("P2: Training Dummy");
                 } else {
-                    const char* src_names[] = {"None", "KB P1 (WASD)", "KB P2 (Arrows)", "Gamepad 0", "Gamepad 1", "Gamepad 2", "Gamepad 3"};
+                    const char* src_names[] = {
+                        "None", "KB P1 (WASD)", "KB P2 (Arrows)",
+                        "Gamepad 0", "Gamepad 1", "Gamepad 2",
+                        "Gamepad 3", "Gamepad 4", "Gamepad 5",
+                    };
                     int cur_idx = 0;
                     if (slots[p].kind == InputSourceKind::KeyboardP1) cur_idx = 1;
                     else if (slots[p].kind == InputSourceKind::KeyboardP2) cur_idx = 2;
-                    else if (slots[p].kind == InputSourceKind::Gamepad) cur_idx = 3 + std::clamp(slots[p].gamepad_slot, 0, 3);
+                    else if (slots[p].kind == InputSourceKind::Gamepad) cur_idx = 3 + std::clamp(slots[p].gamepad_slot, 0, 5);
 
                     char combo_lbl[24]{};
                     std::snprintf(combo_lbl, sizeof(combo_lbl), "P%u Input", static_cast<unsigned>(p + 1u));

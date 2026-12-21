@@ -74,9 +74,11 @@ public:
     [[nodiscard]] net::RollbackStats rollback_stats() const noexcept;
     [[nodiscard]] std::size_t history_count() const noexcept { return history_count_; }
     [[nodiscard]] std::size_t history_cursor() const noexcept { return history_cursor_; }
+    [[nodiscard]] uint64_t peer_rebuild_count() const noexcept { return peer_rebuild_count_; }
     [[nodiscard]] bool is_damage_override_suspended() const noexcept { return rollback_cfg_.enabled; }
 
 private:
+    void truncate_history_if_scrubbed() noexcept;
     void push_history(const sim::GameState& st) noexcept;
     [[nodiscard]] const sim::GameState& history_at(std::size_t offset) const noexcept;
     void bank_active_peer_stats() noexcept;
@@ -106,6 +108,7 @@ private:
 
     RollbackSimConfig rollback_cfg_{};
     uint32_t rollback_seed_counter_{1};
+    uint64_t peer_rebuild_count_{0};
     net::RollbackStats accumulated_stats_{};
     std::unique_ptr<net::LoopbackNetwork> network_{};
     std::array<std::unique_ptr<net::LoopbackPeerTransport>, sim::kMaxPlayers> transports_{};

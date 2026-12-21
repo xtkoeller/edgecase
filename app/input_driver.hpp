@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <vector>
 
 namespace edgecase::app {
 
@@ -26,6 +25,31 @@ struct PlayerInputSlot {
     InputSourceKind kind{InputSourceKind::None};
     int gamepad_slot{0};
     bool tap_jump_enabled{false};
+};
+
+// Fixed 6-slot non-compacting device table so hot-unplugging GP0 never shifts GP1..GP5.
+class GamepadSlotTable {
+public:
+    static constexpr std::size_t kMaxSlots = sim::kMaxPlayers;
+
+    int add_device(uint32_t id, const std::string& name);
+    int remove_device(uint32_t id) noexcept;
+    void clear() noexcept;
+
+    [[nodiscard]] bool is_connected(std::size_t slot) const noexcept;
+    [[nodiscard]] uint32_t instance_id(std::size_t slot) const noexcept;
+    [[nodiscard]] const char* name(std::size_t slot) const noexcept;
+    [[nodiscard]] std::size_t connected_count() const noexcept;
+    [[nodiscard]] int first_connected_slot() const noexcept;
+
+private:
+    struct SlotEntry {
+        bool connected{false};
+        uint32_t instance_id{0};
+        std::string name{};
+    };
+
+    std::array<SlotEntry, kMaxSlots> entries_{};
 };
 
 class InputDriver {
@@ -54,22 +78,18 @@ public:
         }
     }
 
-    [[nodiscard]] std::size_t connected_gamepad_count() const noexcept { return gamepads_.size(); }
-    [[nodiscard]] const char* gamepad_name(std::size_t idx) const noexcept;
+    [[nodiscard]] std::size_t connected_gamepad_count() const noexcept { return slot_table_.connected_count(); }
+    [[nodiscard]] bool is_gamepad_slot_connected(std::size_t idx) const noexcept { return slot_table_.is_connected(idx); }
+    [[nodiscard]] const char* gamepad_name(std::size_t idx) const noexcept { return slot_table_.name(idx); }
 
 private:
-    struct GamepadEntry {
-        SDL_JoystickID instance_id{0};
-        SDL_Gamepad* handle{nullptr};
-        std::string name{};
-    };
-
     void open_gamepad(SDL_JoystickID id);
     void close_gamepad(SDL_JoystickID id);
     [[nodiscard]] sim::KeyboardState poll_keyboard_state() const noexcept;
-    [[nodiscard]] sim::GamepadState poll_gamepad_state(const GamepadEntry& entry) const noexcept;
+    [[nodiscard]] sim::GamepadState poll_gamepad_state(SDL_Gamepad* handle) const noexcept;
 
-    std::vector<GamepadEntry> gamepads_{};
+    GamepadSlotTable slot_table_{};
+    std::array<SDL_Gamepad*, GamepadSlotTable::kMaxSlots> handles_{};
     std::array<PlayerInputSlot, sim::kMaxPlayers> slots_{};
     std::array<bool, sim::kMaxPlayers> slot_manual_{};
     bool prev_any_start_{false};

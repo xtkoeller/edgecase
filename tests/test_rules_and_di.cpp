@@ -215,6 +215,16 @@ EDGECASE_TEST(test_hitlag_sdi_nudge_and_solid_stage_clamp) {
     tap_inward.players[0].stick_x = -127;
     step_frame(w, tap_inward, rules);
     EXPECT_TRUE(w.fighters[0].pos.x >= right_wall);
+
+    // 4. Review Fix (Important #3): Grounded downward SDI on a pass-through platform (y=4) clamps at y=4.
+    GameState plat_sdi = make_match(1, 4, rules);
+    plat_sdi.fighters[0].pos = Vec2{Fixed32::from_int(-7), Fixed32::from_int(4)};
+    plat_sdi.fighters[0].grounded = 1;
+    plat_sdi.fighters[0].action_state = ActionState::Hitlag;
+    plat_sdi.fighters[0].hitlag_frames = 4;
+    plat_sdi.fighters[0].hitstun_frames = 10;
+    step_frame(plat_sdi, tap_down, rules);
+    EXPECT_TRUE(plat_sdi.fighters[0].pos.y >= Fixed32::from_int(4));
 }
 
 EDGECASE_TEST(test_trajectory_di_angle_floor_guard_and_symmetry) {
@@ -254,6 +264,23 @@ EDGECASE_TEST(test_trajectory_di_angle_floor_guard_and_symmetry) {
     // Grounded downward DI cannot drive knockback_vel.y < 0 into the floor.
     const Vec2 grounded_down = exit_hitlag_with_di(kb_right, 1u, 0, -127, rules);
     EXPECT_TRUE(grounded_down.y >= Fixed32::zero());
+
+    // Review Fix (Important #4): Grounded upward DI angling launch upward lifts grounded = 0 immediately.
+    {
+        GameState g_up = make_match(1, 4, rules);
+        g_up.fighters[0].pos = Vec2::zero();
+        g_up.fighters[0].grounded = 1u;
+        g_up.fighters[0].action_state = ActionState::Hitlag;
+        g_up.fighters[0].hitlag_frames = 1u;
+        g_up.fighters[0].hitstun_frames = 25u;
+        g_up.fighters[0].knockback_vel = kb_right;
+        FrameInputs in{};
+        in.players[0].stick_y = 127;
+        step_frame(g_up, in, rules);
+        EXPECT_EQ(g_up.fighters[0].action_state, ActionState::Hitstun);
+        EXPECT_TRUE(g_up.fighters[0].knockback_vel.y > Fixed32::zero());
+        EXPECT_EQ(g_up.fighters[0].grounded, static_cast<uint8_t>(0));
+    }
 
     // Mirrored left/right hits with mirrored DI sticks produce exact symmetric knockback.
     const Vec2 kb_diag_r{Fixed32::from_ratio(70, 100), Fixed32::from_ratio(70, 100)};

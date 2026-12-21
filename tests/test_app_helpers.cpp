@@ -1,5 +1,7 @@
 #include "app/audio.hpp"
 #include "app/camera.hpp"
+#include "app/input_driver.hpp"
+#include "app/renderer.hpp"
 #include "sim/fixed.hpp"
 #include "sim/rules.hpp"
 #include "sim/sim.hpp"
@@ -187,6 +189,75 @@ EDGECASE_TEST(test_feel_audio_state_diff_triggers_and_dsp_bounds) {
         audio.mix_samples(buf.data(), buf.size());
         EXPECT_TRUE(max_abs_sample(buf) == 0.0f);
     }
+}
+
+EDGECASE_TEST(test_procedural_mesh_outward_winding_and_normals) {
+    // Review Fix (Critical #1): Every procedural convex mesh (box, prism, sphere, octahedron)
+    // centered on the origin must have outward-facing triangle winding & normals:
+    // dot(centroid, cross(b-a, c-a)) > 0 and dot(centroid, vertex_normal) > 0 for every triangle.
+    auto check_mesh_outward = [](const std::vector<MeshVertex>& verts) {
+        EXPECT_TRUE(!verts.empty());
+        EXPECT_EQ(verts.size() % 3u, static_cast<std::size_t>(0));
+        for (std::size_t i = 0; i < verts.size(); i += 3u) {
+            const MeshVertex& a = verts[i];
+            const MeshVertex& b = verts[i + 1u];
+            const MeshVertex& c = verts[i + 2u];
+            const float cx = (a.px + b.px + c.px) / 3.0f;
+            const float cy = (a.py + b.py + c.py) / 3.0f;
+            const float cz = (a.pz + b.pz + c.pz) / 3.0f;
+
+            const float e1x = b.px - a.px, e1y = b.py - a.py, e1z = b.pz - a.pz;
+            const float e2x = c.px - a.px, e2y = c.py - a.py, e2z = c.pz - a.pz;
+            const float nx = e1y * e2z - e1z * e2y;
+            const float ny = e1z * e2x - e1x * e2z;
+            const float nz = e1x * e2y - e1y * e2x;
+
+            const float winding_dot = cx * nx + cy * ny + cz * nz;
+            const float normal_dot = cx * a.nx + cy * a.ny + cz * a.nz;
+            EXPECT_TRUE(winding_dot > 0.0f);
+            EXPECT_TRUE(normal_dot > 0.0f);
+        }
+    };
+
+    check_mesh_outward(build_unit_box_mesh());
+    check_mesh_outward(build_unit_prism_mesh());
+    check_mesh_outward(build_unit_sphere_mesh());
+    check_mesh_outward(build_unit_octa_mesh());
+}
+
+EDGECASE_TEST(test_gamepad_slot_table_non_compacting_unplug_and_6_slots) {
+    // Review Fix (Important #2 & #5): Unplugging GP0 must NOT shift GP1 into slot 0 (no controller stealing),
+    // and all 6 slots (0..5) must be supported for 6-player Local Versus.
+    GamepadSlotTable tbl{};
+    const int s0 = tbl.add_device(100u, "Pad A");
+    const int s1 = tbl.add_device(200u, "Pad B");
+    const int s2 = tbl.add_device(300u, "Pad C");
+    const int s3 = tbl.add_device(400u, "Pad D");
+    const int s4 = tbl.add_device(500u, "Pad E");
+    const int s5 = tbl.add_device(600u, "Pad F");
+    EXPECT_EQ(s0, 0);
+    EXPECT_EQ(s1, 1);
+    EXPECT_EQ(s2, 2);
+    EXPECT_EQ(s3, 3);
+    EXPECT_EQ(s4, 4);
+    EXPECT_EQ(s5, 5);
+    EXPECT_EQ(tbl.connected_count(), static_cast<std::size_t>(6));
+
+    // Unplug Pad A (slot 0) -> Pad B MUST stay at slot 1, Pad F MUST stay at slot 5!
+    const int removed = tbl.remove_device(100u);
+    EXPECT_EQ(removed, 0);
+    EXPECT_TRUE(!tbl.is_connected(0));
+    EXPECT_TRUE(tbl.is_connected(1));
+    EXPECT_EQ(tbl.instance_id(1), static_cast<uint32_t>(200u));
+    EXPECT_TRUE(tbl.is_connected(5));
+    EXPECT_EQ(tbl.instance_id(5), static_cast<uint32_t>(600u));
+    EXPECT_EQ(tbl.connected_count(), static_cast<std::size_t>(5));
+
+    // Plugging in a new Pad G reuses free slot 0 without disturbing slots 1..5
+    const int s_new = tbl.add_device(700u, "Pad G");
+    EXPECT_EQ(s_new, 0);
+    EXPECT_EQ(tbl.instance_id(0), static_cast<uint32_t>(700u));
+    EXPECT_EQ(tbl.instance_id(1), static_cast<uint32_t>(200u));
 }
 
 int main() {

@@ -305,15 +305,30 @@ EDGECASE_TEST(test_rollback_stress_mode_live_tuning_rules_rebuild_and_scrub_resu
             ctrl.trigger_rollback_spike(6u);
         }
         if (f == 70) {
-            // Live Ping drag: updates LoopbackNetwork without rebuilding peers
+            // Live Ping/Jitter/Drop drag: updates LoopbackNetwork WITHOUT rebuilding peers
+            const uint64_t rebuilds_before = ctrl.peer_rebuild_count();
             rb.ping_rtt_ms = 120u;
+            rb.jitter_ms = 20u;
+            rb.packet_drop_percent = 3u;
             ctrl.set_rollback_config(rb);
+            EXPECT_EQ(ctrl.peer_rebuild_count(), rebuilds_before);
         }
         feed_active_frame(f);
     }
 
     const uint64_t rb_before_rules_edit = ctrl.rollback_stats().rollback_count;
+    const uint64_t rebuilds_before_rules = ctrl.peer_rebuild_count();
     EXPECT_TRUE(rb_before_rules_edit > 0u);
+    EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
+
+    // Edit input_delay mid-match -> cleanly rebuilds peers and preserves cumulative rollback stats
+    rb.input_delay = 3u;
+    ctrl.set_rollback_config(rb);
+    EXPECT_EQ(ctrl.peer_rebuild_count(), rebuilds_before_rules + 1u);
+    EXPECT_TRUE(ctrl.rollback_stats().rollback_count >= rb_before_rules_edit);
+    for (int f = 120; f < 145; ++f) {
+        feed_active_frame(f);
+    }
     EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
 
     // Edit SimRules gravity mid-match -> cleanly rebuilds peers and preserves cumulative rollback stats
@@ -322,22 +337,35 @@ EDGECASE_TEST(test_rollback_stress_mode_live_tuning_rules_rebuild_and_scrub_resu
     ctrl.set_rules(tuned);
     EXPECT_TRUE(ctrl.rollback_stats().rollback_count >= rb_before_rules_edit);
 
-    for (int f = 120; f < 160; ++f) {
+    for (int f = 145; f < 170; ++f) {
         feed_active_frame(f);
     }
     EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
 
-    // Scrub back 15 frames while paused, then resume for 60 more frames -> zero desyncs
+    // Review Fix (Important #1): Pause, scrub back 15 frames, edit SimRules while scrubbed, then step +1f (F3)
+    // Must truncate stale future history immediately so stepping advances monotonically under new rules without jumping backward!
     ctrl.set_paused(true);
     for (int i = 0; i < 15; ++i) {
         EXPECT_TRUE(ctrl.step_back_one_frame());
     }
     const uint32_t scrubbed_frame = ctrl.state().frame;
-    ctrl.set_paused(false);
-    for (int f = 0; f < 60; ++f) {
-        feed_active_frame(f + 200);
+    SimRules tuned2 = ctrl.rules();
+    tuned2.characters[0].gravity = tuned2.characters[0].gravity * Fixed32::from_ratio(12, 10);
+    ctrl.set_rules(tuned2);
+    EXPECT_EQ(ctrl.history_cursor() + 1u, ctrl.history_count());
+    for (int s = 1; s <= 12; ++s) {
+        FrameInputs in{};
+        in.players[0].stick_x = 127;
+        EXPECT_TRUE(ctrl.step_one_frame(in, dummy_cfg));
+        EXPECT_EQ(ctrl.state().frame, scrubbed_frame + static_cast<uint32_t>(s));
     }
-    EXPECT_TRUE(ctrl.state().frame > scrubbed_frame + 40u);
+    EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
+
+    // Resume live play after scrubbed step -> zero desyncs
+    ctrl.set_paused(false);
+    for (int f = 0; f < 40; ++f) {
+        feed_active_frame(f + 220);
+    }
     EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
     EXPECT_TRUE(ctrl.rollback_stats().rollback_count >= rb_before_rules_edit);
 
