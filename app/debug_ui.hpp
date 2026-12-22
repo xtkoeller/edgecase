@@ -17,6 +17,7 @@
 #include "app/renderer.hpp"
 #include "app/session_controller.hpp"
 #include "app/ui_theme.hpp"
+#include "app/updater.hpp"
 
 #include <string>
 #include <vector>
@@ -43,6 +44,10 @@ struct LabUiState {
 
     // Milestone 3.1: Battle.net Online UI & Live UDP Client
     OnlineUiState online{};
+
+    // Milestone 3.3: Cross-Platform Verified Auto-Updater
+    AutoUpdater updater{};
+    bool request_update_restart{false};
 
     // Milestone 2.2a: Content Metadata, Tabbed Content Studio & 3D Highlights
     ContentMetadata content_meta{ContentMetadata::defaults()};

@@ -4,11 +4,14 @@
 #include "app/input_driver.hpp"
 #include "app/renderer.hpp"
 #include "app/ui_theme.hpp"
+#include "app/updater.hpp"
+#include "app/version.hpp"
 #include "net/crypto.hpp"
 #include "sim/character.hpp"
 #include "sim/rules.hpp"
 #include "sim/stage.hpp"
 
+#include <SDL3/SDL.h>
 #include <imgui.h>
 
 #include <algorithm>
@@ -811,15 +814,48 @@ void draw_online_overlay_and_results(
                 ImGui::SameLine(0.0f, 12.0f);
                 char srv_buf[100]{};
                 std::snprintf(srv_buf, sizeof(srv_buf), "%s", ui.online.config.server_address.c_str());
-                ImGui::SetNextItemWidth(205.0f);
+                ImGui::SetNextItemWidth(175.0f);
                 if (ImGui::InputText("Server##OnSrv", srv_buf, sizeof(srv_buf))) {
                     ui.online.config.server_address = srv_buf;
+                    ui.online.config.custom_server_address = true;
                     ui.online.config_dirty = true;
                 }
+                if (ui.online.config.custom_server_address &&
+                    ui.online.config.server_address != EDGECASE_DEFAULT_SERVER) {
+                    ImGui::SameLine(0.0f, 4.0f);
+                    if (ui::ghost_button("Default##SrvRst", ImVec2(0.0f, 0.0f), true)) {
+                        ui.online.config.server_address = EDGECASE_DEFAULT_SERVER;
+                        ui.online.config.custom_server_address = false;
+                        ui.online.config_dirty = true;
+                    }
+                }
 
-                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::SameLine(0.0f, 8.0f);
                 ui::badge_pill("OFFLINE", ui::kBgInput, ui::kTextMuted, &ui.fonts, true);
-                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::SameLine(0.0f, 6.0f);
+                {
+                    char vpill[32]{};
+                    std::snprintf(
+                        vpill, sizeof(vpill), "v%.*s",
+                        static_cast<int>(current_app_version().size()), current_app_version().data());
+                    ui::badge_pill(vpill, ui::kBgInput, ui::kTextSecondary, &ui.fonts, true);
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                {
+                    const UpdateStatusSnapshot upd_hdr = ui.updater.snapshot();
+                    const bool upd_busy =
+                        upd_hdr.phase == UpdaterPhase::Checking ||
+                        upd_hdr.phase == UpdaterPhase::Downloading ||
+                        upd_hdr.phase == UpdaterPhase::Verifying ||
+                        upd_hdr.phase == UpdaterPhase::Staging ||
+                        upd_hdr.phase == UpdaterPhase::ReadyToRestart;
+                    ImGui::BeginDisabled(upd_busy);
+                    if (ui::ghost_button(upd_hdr.phase == UpdaterPhase::Checking ? "Checking..." : "Check Updates", ImVec2(0.0f, 0.0f), true)) {
+                        ui.updater.start_check(true);
+                    }
+                    ImGui::EndDisabled();
+                }
+                ImGui::SameLine(0.0f, 8.0f);
                 if (ui::ghost_button("Back to Arena")) {
                     wipe_password_buf(ui.online.auth_password, sizeof(ui.online.auth_password));
                     ui.online.modal_open = false;
@@ -941,12 +977,159 @@ void draw_online_overlay_and_results(
                     ui.online.status_banner_msg.clear();
                 }
                 ImGui::SameLine(0.0f, 8.0f);
+                {
+                    char vpill[32]{};
+                    std::snprintf(
+                        vpill, sizeof(vpill), "v%.*s",
+                        static_cast<int>(current_app_version().size()), current_app_version().data());
+                    ui::badge_pill(vpill, ui::kBgInput, ui::kTextSecondary, &ui.fonts, true);
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                {
+                    const UpdateStatusSnapshot upd_hdr = ui.updater.snapshot();
+                    const bool upd_busy =
+                        upd_hdr.phase == UpdaterPhase::Checking ||
+                        upd_hdr.phase == UpdaterPhase::Downloading ||
+                        upd_hdr.phase == UpdaterPhase::Verifying ||
+                        upd_hdr.phase == UpdaterPhase::Staging ||
+                        upd_hdr.phase == UpdaterPhase::ReadyToRestart;
+                    ImGui::BeginDisabled(upd_busy);
+                    if (ui::ghost_button(upd_hdr.phase == UpdaterPhase::Checking ? "Checking..." : "Check Updates", ImVec2(0.0f, 0.0f), true)) {
+                        ui.updater.start_check(true);
+                    }
+                    ImGui::EndDisabled();
+                }
+                ImGui::SameLine(0.0f, 8.0f);
                 if (ui::ghost_button("Back to Arena")) {
                     ui.online.modal_open = false;
                 }
             }
         }
         ui::end_card();
+
+        // Update / Protocol-Mismatch Notice Banner (Milestone 3.3)
+        {
+            const UpdateStatusSnapshot upd = ui.updater.snapshot();
+            if (upd.phase == UpdaterPhase::ReadyToRestart) {
+                ui.request_update_restart = true;
+            }
+            const bool proto_mismatch =
+                (oc.last_error_code() == net::ErrorCode::ProtocolMismatch) ||
+                (upd.checked_once && upd.manifest.protocol_version > net::kProtocolVersion);
+            const bool show_update_banner =
+                proto_mismatch ||
+                upd.phase == UpdaterPhase::UpdateAvailable ||
+                upd.phase == UpdaterPhase::Downloading ||
+                upd.phase == UpdaterPhase::Verifying ||
+                upd.phase == UpdaterPhase::Staging ||
+                upd.phase == UpdaterPhase::ReadyToRestart ||
+                (upd.phase == UpdaterPhase::Error && upd.manual_check) ||
+                (upd.phase == UpdaterPhase::UpToDate && upd.manual_check);
+
+            if (show_update_banner) {
+                ImGui::PushStyleColor(
+                    ImGuiCol_ChildBg,
+                    ui::to_imvec4(proto_mismatch ? ui::rgba_hex(0x2E1818u) : ui::rgba_hex(0x241D12u)));
+                ImGui::PushStyleColor(
+                    ImGuiCol_Border,
+                    ui::to_imvec4(proto_mismatch ? ui::kStatusDanger : ui::kAccentAmber));
+                if (ImGui::BeginChild(
+                        "##EdgecaseUpdateBanner",
+                        ImVec2(0.0f, 0.0f),
+                        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
+                    if (upd.phase == UpdaterPhase::UpToDate && !proto_mismatch) {
+                        ui::badge_pill("UP TO DATE", ui::rgba_hex(0x13261Bu), ui::kStatusSuccess, &ui.fonts, true);
+                        ImGui::SameLine(0.0f, 8.0f);
+                        ImGui::TextColored(
+                            ui::to_imvec4(ui::kTextPrimary),
+                            "You are running the latest version (v%.*s).",
+                            static_cast<int>(current_app_version().size()), current_app_version().data());
+                    } else if (upd.phase == UpdaterPhase::Error) {
+                        ui::badge_pill("UPDATE ERROR", ui::kStatusDanger, ui::kBgVoid, &ui.fonts, true);
+                        ImGui::SameLine(0.0f, 8.0f);
+                        ImGui::TextColored(
+                            ui::to_imvec4(ui::kTextPrimary),
+                            "%s", upd.error_message.c_str());
+                        if (!upd.manifest.release_url.empty()) {
+                            ImGui::SameLine(0.0f, 10.0f);
+                            if (ui::ghost_button("Open Releases", ImVec2(0.0f, 0.0f), true)) {
+                                (void)SDL_OpenURL(upd.manifest.release_url.c_str());
+                            }
+                        }
+                    } else if (upd.phase == UpdaterPhase::Downloading ||
+                               upd.phase == UpdaterPhase::Verifying ||
+                               upd.phase == UpdaterPhase::Staging ||
+                               upd.phase == UpdaterPhase::ReadyToRestart) {
+                        ui::badge_pill("UPDATING", ui::kAccentOrange, ui::kBgVoid, &ui.fonts, true);
+                        ImGui::SameLine(0.0f, 8.0f);
+                        const char* phase_lbl = "Downloading update...";
+                        if (upd.phase == UpdaterPhase::Verifying) phase_lbl = "Verifying SHA-256 signature...";
+                        else if (upd.phase == UpdaterPhase::Staging) phase_lbl = "Staging update package...";
+                        else if (upd.phase == UpdaterPhase::ReadyToRestart) phase_lbl = "Restarting Edgecase...";
+                        ImGui::TextColored(ui::to_imvec4(ui::kTextPrimary), "%s", phase_lbl);
+
+                        const float frac = (upd.bytes_total > 0u)
+                                               ? std::clamp(
+                                                     static_cast<float>(upd.bytes_downloaded) /
+                                                         static_cast<float>(upd.bytes_total),
+                                                     0.0f, 1.0f)
+                                               : 0.0f;
+                        char prog_lbl[64]{};
+                        if (upd.bytes_total > 0u) {
+                            const double dl_mb = static_cast<double>(upd.bytes_downloaded) / (1024.0 * 1024.0);
+                            const double tot_mb = static_cast<double>(upd.bytes_total) / (1024.0 * 1024.0);
+                            std::snprintf(prog_lbl, sizeof(prog_lbl), "%.2f / %.2f MB", dl_mb, tot_mb);
+                        }
+                        ImGui::ProgressBar(frac, ImVec2(-1.0f, 16.0f), prog_lbl[0] ? prog_lbl : nullptr);
+                    } else {
+                        if (proto_mismatch) {
+                            ui::badge_pill("UPDATE REQUIRED", ui::kStatusDanger, ui::kBgVoid, &ui.fonts, true);
+                        } else {
+                            ui::badge_pill("UPDATE AVAILABLE", ui::kAccentAmber, ui::kBgVoid, &ui.fonts, true);
+                        }
+                        ImGui::SameLine(0.0f, 8.0f);
+                        if (upd.phase == UpdaterPhase::UpdateAvailable) {
+                            ImGui::TextColored(
+                                ui::to_imvec4(ui::kTextPrimary),
+                                "v%.*s -> v%s%s",
+                                static_cast<int>(current_app_version().size()), current_app_version().data(),
+                                upd.manifest.version_str.c_str(),
+                                proto_mismatch ? " (Required for online play)" : "");
+                            if (upd.apply_mode == UpdateApplyMode::SelfReplace && upd.manifest.has_platform_artifact) {
+                                ImGui::SameLine(0.0f, 12.0f);
+                                if (ui::primary_button("Update & Restart", ImVec2(0.0f, 0.0f), true)) {
+                                    ui.updater.start_download_and_stage();
+                                }
+                            } else if (!upd.manifest.release_url.empty()) {
+                                ImGui::SameLine(0.0f, 12.0f);
+                                if (ui::primary_button("Download Release", ImVec2(0.0f, 0.0f), true)) {
+                                    (void)SDL_OpenURL(upd.manifest.release_url.c_str());
+                                }
+                                if (!upd.apply_mode_reason.empty() && ImGui::IsItemHovered()) {
+                                    ImGui::SetTooltip("%s", upd.apply_mode_reason.c_str());
+                                }
+                            }
+                            if (!upd.manifest.notes.empty()) {
+                                ImGui::TextColored(
+                                    ui::to_imvec4(ui::kTextSecondary),
+                                    "%s", upd.manifest.notes.c_str());
+                            }
+                        } else {
+                            ImGui::TextColored(
+                                ui::to_imvec4(ui::kTextPrimary),
+                                "Client update required for online play (protocol mismatch).");
+                            ImGui::SameLine(0.0f, 10.0f);
+                            if (ui::primary_button("Check Updates##ProtoChk", ImVec2(0.0f, 0.0f), true)) {
+                                ui.updater.start_check(true);
+                            }
+                        }
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleColor(2);
+                ImGui::Spacing();
+            }
+        }
 
         // Status / Error / MOTD Banner
         if (!oc.last_error().empty()) {

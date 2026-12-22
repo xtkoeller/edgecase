@@ -7,6 +7,7 @@
 #include "app/renderer.hpp"
 #include "app/online_config.hpp"
 #include "app/ui_theme_tokens.hpp"
+#include "app/updater.hpp"
 #include "app/user_paths.hpp"
 #include "app/version.hpp"
 #include "sim/anim.hpp"
@@ -1637,6 +1638,196 @@ EDGECASE_TEST(test_semver_user_paths_and_server_migration) {
         EXPECT_TRUE(!legacy_loaded.custom_server_address);
 
         std::filesystem::remove(cfg_path, ec);
+    }
+}
+
+EDGECASE_TEST(test_updater_manifest_validation_crypto_and_policy) {
+    // 1. URL & artifact filename safety validators
+    {
+        EXPECT_TRUE(is_safe_update_url("https://github.com/xtkoeller/edgecase/releases/latest/download/manifest.json"));
+        EXPECT_TRUE(!is_safe_update_url("http://example.com/manifest.json"));
+        EXPECT_TRUE(!is_safe_update_url("file:///etc/passwd"));
+        EXPECT_TRUE(!is_safe_update_url("https://evil.com/a;rm -rf /"));
+        EXPECT_TRUE(!is_safe_update_url("https://evil.com/a\"b"));
+        EXPECT_TRUE(!is_safe_update_url("https://evil.com/a b"));
+        EXPECT_TRUE(!is_safe_update_url("https://evil.com/a\nb"));
+        EXPECT_TRUE(!is_safe_update_url(""));
+        EXPECT_TRUE(!is_safe_update_url("http://127.0.0.1:8080/m.json", false));
+        EXPECT_TRUE(is_safe_update_url("http://127.0.0.1:8080/m.json", true));
+        EXPECT_TRUE(is_safe_update_url("http://localhost:9000/m.json", true));
+
+        EXPECT_TRUE(is_safe_artifact_filename("Edgecase-0.3.1-windows-x64.zip"));
+        EXPECT_TRUE(is_safe_artifact_filename("Edgecase-0.3.1-linux-x64.AppImage"));
+        EXPECT_TRUE(!is_safe_artifact_filename(""));
+        EXPECT_TRUE(!is_safe_artifact_filename("../evil.exe"));
+        EXPECT_TRUE(!is_safe_artifact_filename("sub/file.zip"));
+        EXPECT_TRUE(!is_safe_artifact_filename("sub\\file.zip"));
+        EXPECT_TRUE(!is_safe_artifact_filename("file name.zip"));
+        EXPECT_TRUE(!is_safe_artifact_filename("a;b.zip"));
+        EXPECT_TRUE(!is_safe_artifact_filename(".."));
+    }
+
+    // 2. Manifest parsing & strict rejection of malformed / unsafe inputs
+    {
+        const std::string good_hash_upper =
+            "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855";
+        const std::string good_hash_lower =
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        const std::string good_json =
+            "{"
+            "\"schema_version\":1,"
+            "\"version\":\"0.3.1\","
+            "\"protocol_version\":2,"
+            "\"release_url\":\"https://github.com/xtkoeller/edgecase/releases/tag/v0.3.1\","
+            "\"notes\":\"Balance pass\\t& fix\\nline2\","
+            "\"artifacts\":{"
+            "  \"windows-x64\":{"
+            "    \"filename\":\"Edgecase-0.3.1-windows-x64.zip\","
+            "    \"url\":\"https://github.com/xtkoeller/edgecase/releases/download/v0.3.1/Edgecase-0.3.1-windows-x64.zip\","
+            "    \"sha256\":\"" + good_hash_upper + "\","
+            "    \"size_bytes\":4200000"
+            "  },"
+            "  \"linux-x64\":{"
+            "    \"filename\":\"Edgecase-0.3.1-linux-x64.AppImage\","
+            "    \"url\":\"https://github.com/xtkoeller/edgecase/releases/download/v0.3.1/Edgecase-0.3.1-linux-x64.AppImage\","
+            "    \"sha256\":\"" + good_hash_lower + "\","
+            "    \"size_bytes\":4800000"
+            "  }"
+            "}}";
+
+        UpdateManifestInfo m_win{};
+        std::string err{};
+        EXPECT_TRUE(parse_update_manifest(good_json, "windows-x64", m_win, err));
+        EXPECT_EQ(m_win.version_str, std::string("0.3.1"));
+        EXPECT_EQ(m_win.protocol_version, 2u);
+        EXPECT_EQ(m_win.notes, std::string("Balance pass & fix line2"));
+        EXPECT_TRUE(m_win.has_platform_artifact);
+        EXPECT_EQ(m_win.artifact.filename, std::string("Edgecase-0.3.1-windows-x64.zip"));
+        EXPECT_EQ(m_win.artifact.sha256_hex, good_hash_lower);
+        EXPECT_EQ(m_win.artifact.size_bytes, 4200000ull);
+        EXPECT_TRUE(is_update_available("0.3.0", m_win));
+        EXPECT_TRUE(!is_update_available("0.3.1", m_win));
+        EXPECT_TRUE(!is_update_available("0.4.0", m_win));
+
+        UpdateManifestInfo m_lin{};
+        EXPECT_TRUE(parse_update_manifest(good_json, "linux-x64", m_lin, err));
+        EXPECT_TRUE(m_lin.has_platform_artifact);
+        EXPECT_EQ(m_lin.artifact.filename, std::string("Edgecase-0.3.1-linux-x64.AppImage"));
+
+        // Missing platform artifact still succeeds with has_platform_artifact == false (manual download fallback)
+        UpdateManifestInfo m_other{};
+        EXPECT_TRUE(parse_update_manifest(good_json, "macos-arm64", m_other, err));
+        EXPECT_TRUE(!m_other.has_platform_artifact);
+
+        // Reject bad schema_version
+        UpdateManifestInfo bad{};
+        EXPECT_TRUE(!parse_update_manifest(
+            "{\"schema_version\":2,\"version\":\"0.3.1\",\"release_url\":\"https://github.com/xtkoeller/edgecase\"}",
+            "windows-x64", bad, err));
+        // Reject non-HTTPS artifact URL
+        EXPECT_TRUE(!parse_update_manifest(
+            "{\"schema_version\":1,\"version\":\"0.3.1\",\"release_url\":\"https://github.com/xtkoeller/edgecase\","
+            "\"artifacts\":{\"windows-x64\":{\"filename\":\"a.zip\",\"url\":\"http://evil.com/a.zip\",\"sha256\":\""
+            + good_hash_lower + "\",\"size_bytes\":100}}}",
+            "windows-x64", bad, err));
+        // Reject path traversal filename
+        EXPECT_TRUE(!parse_update_manifest(
+            "{\"schema_version\":1,\"version\":\"0.3.1\",\"release_url\":\"https://github.com/xtkoeller/edgecase\","
+            "\"artifacts\":{\"windows-x64\":{\"filename\":\"../a.zip\",\"url\":\"https://github.com/a.zip\",\"sha256\":\""
+            + good_hash_lower + "\",\"size_bytes\":100}}}",
+            "windows-x64", bad, err));
+        // Reject oversize artifact (> 256 MiB)
+        EXPECT_TRUE(!parse_update_manifest(
+            "{\"schema_version\":1,\"version\":\"0.3.1\",\"release_url\":\"https://github.com/xtkoeller/edgecase\","
+            "\"artifacts\":{\"windows-x64\":{\"filename\":\"a.zip\",\"url\":\"https://github.com/a.zip\",\"sha256\":\""
+            + good_hash_lower + "\",\"size_bytes\":300000000}}}",
+            "windows-x64", bad, err));
+        // Reject bad SHA-256 hex length
+        EXPECT_TRUE(!parse_update_manifest(
+            "{\"schema_version\":1,\"version\":\"0.3.1\",\"release_url\":\"https://github.com/xtkoeller/edgecase\","
+            "\"artifacts\":{\"windows-x64\":{\"filename\":\"a.zip\",\"url\":\"https://github.com/a.zip\","
+            "\"sha256\":\"deadbeef\",\"size_bytes\":100}}}",
+            "windows-x64", bad, err));
+    }
+
+    // 3. File SHA-256 verification & PE/ELF executable magic checks
+    {
+        const std::filesystem::path tmp =
+            std::filesystem::temp_directory_path() / "edgecase_test_updater_crypto_3_3";
+        std::error_code ec{};
+        std::filesystem::remove_all(tmp, ec);
+        std::filesystem::create_directories(tmp, ec);
+
+        const std::filesystem::path pe_file = tmp / "fake_win.exe";
+        const std::filesystem::path elf_file = tmp / "fake_lin.AppImage";
+        const std::filesystem::path txt_file = tmp / "garbage.bin";
+
+        {
+            std::ofstream ofs(pe_file, std::ios::binary | std::ios::trunc);
+            const char bytes[] = {'M', 'Z', 0x00, 0x01, 'E', 'D', 'G', 'E'};
+            ofs.write(bytes, sizeof(bytes));
+        }
+        {
+            std::ofstream ofs(elf_file, std::ios::binary | std::ios::trunc);
+            const char bytes[] = {0x7F, 'E', 'L', 'F', 0x02, 0x01, 0x01, 0x00};
+            ofs.write(bytes, sizeof(bytes));
+        }
+        {
+            std::ofstream ofs(txt_file, std::ios::binary | std::ios::trunc);
+            ofs << "not an executable";
+        }
+
+        edgecase::net::Bytes32 pe_digest{};
+        EXPECT_TRUE(sha256_file(pe_file.string(), pe_digest));
+        const std::string pe_hex = edgecase::net::to_hex(pe_digest.data(), pe_digest.size());
+        EXPECT_TRUE(verify_file_sha256(pe_file.string(), pe_hex));
+
+        // 1-char tamper in expected hash fails
+        std::string tampered = pe_hex;
+        tampered[0] = (tampered[0] == 'a') ? 'b' : 'a';
+        EXPECT_TRUE(!verify_file_sha256(pe_file.string(), tampered));
+
+        EXPECT_TRUE(verify_executable_magic(pe_file.string(), "windows-x64"));
+        EXPECT_TRUE(!verify_executable_magic(pe_file.string(), "linux-x64"));
+        EXPECT_TRUE(verify_executable_magic(elf_file.string(), "linux-x64"));
+        EXPECT_TRUE(!verify_executable_magic(elf_file.string(), "windows-x64"));
+        EXPECT_TRUE(!verify_executable_magic(txt_file.string(), "windows-x64"));
+        EXPECT_TRUE(!verify_executable_magic(txt_file.string(), "linux-x64"));
+
+        std::filesystem::remove_all(tmp, ec);
+    }
+
+    // 4. Update apply-mode policy matrix (Studio guard, Windows, Linux AppImage vs loose binary/no curl)
+    {
+        std::string reason{};
+        EXPECT_EQ(
+            detect_update_apply_mode(true, "windows-x64", "C:/Edgecase/edgecase_app.exe", "", false, &reason),
+            UpdateApplyMode::ManualDownloadOnly);
+        EXPECT_TRUE(!reason.empty());
+
+        EXPECT_EQ(
+            detect_update_apply_mode(true, "linux-x64", "/tmp/edgecase_app", "/home/u/Edgecase.AppImage", true, &reason),
+            UpdateApplyMode::ManualDownloadOnly);
+
+        EXPECT_EQ(
+            detect_update_apply_mode(false, "windows-x64", "C:/Edgecase/edgecase_app.exe", "", false, &reason),
+            UpdateApplyMode::SelfReplace);
+
+        EXPECT_EQ(
+            detect_update_apply_mode(false, "windows-x64", "", "", false, &reason),
+            UpdateApplyMode::ManualDownloadOnly);
+
+        EXPECT_EQ(
+            detect_update_apply_mode(false, "linux-x64", "/tmp/mount/usr/bin/edgecase_app", "/home/u/Edgecase.AppImage", true, &reason),
+            UpdateApplyMode::SelfReplace);
+
+        EXPECT_EQ(
+            detect_update_apply_mode(false, "linux-x64", "/usr/local/bin/edgecase_app", "", true, &reason),
+            UpdateApplyMode::ManualDownloadOnly);
+
+        EXPECT_EQ(
+            detect_update_apply_mode(false, "linux-x64", "/tmp/mount/usr/bin/edgecase_app", "/home/u/Edgecase.AppImage", false, &reason),
+            UpdateApplyMode::ManualDownloadOnly);
     }
 }
 

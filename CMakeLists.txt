@@ -169,6 +169,7 @@ if(EDGECASE_BUILD_APP)
         app/content_io.cpp
         app/online_config.cpp
         app/user_paths.cpp
+        app/updater.cpp
         app/anim_gizmo.cpp
         app/dummy_driver.cpp
         app/session_controller.cpp
@@ -183,6 +184,9 @@ if(EDGECASE_BUILD_APP)
         PUBLIC edgecase_net SDL3::SDL3-static OpenGL::GL nlohmann_json::nlohmann_json
         PRIVATE edgecase_warnings
     )
+    if(WIN32)
+        target_link_libraries(edgecase_app_core PRIVATE winhttp)
+    endif()
 
     # Build-time font compressor using Dear ImGui's bundled utility (zero external dependencies)
     add_executable(edgecase_bin2c

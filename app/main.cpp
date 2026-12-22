@@ -10,6 +10,9 @@
 #include "app/renderer.hpp"
 #include "app/session_controller.hpp"
 #include "app/ui_theme.hpp"
+#include "app/updater.hpp"
+#include "app/user_paths.hpp"
+#include "app/version.hpp"
 #include "net/udp_socket.hpp"
 #include "sim/input.hpp"
 #include "sim/sim.hpp"
@@ -26,6 +29,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <string>
+
+#if defined(__linux__)
+#include <unistd.h>
+#endif
 
 int main(int argc, char** argv) {
     using namespace edgecase::app;
@@ -34,8 +42,16 @@ int main(int argc, char** argv) {
     int smoke_test_frames = 0;
     std::string cli_server_override{};
     std::string cli_name_override{};
+    std::string cli_manifest_url_override{};
+    bool no_update_check = false;
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--smoke-test-frames") == 0 && i + 1 < argc) {
+        if (std::strcmp(argv[i], "--version") == 0) {
+            std::printf(
+                "edgecase %.*s (%.*s)\n",
+                static_cast<int>(current_app_version().size()), current_app_version().data(),
+                static_cast<int>(current_platform_key().size()), current_platform_key().data());
+            return 0;
+        } else if (std::strcmp(argv[i], "--smoke-test-frames") == 0 && i + 1 < argc) {
             smoke_test_frames = std::atoi(argv[++i]);
             if (smoke_test_frames < 1) {
                 smoke_test_frames = 1;
@@ -44,6 +60,10 @@ int main(int argc, char** argv) {
             cli_server_override = argv[++i];
         } else if (std::strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
             cli_name_override = argv[++i];
+        } else if (std::strcmp(argv[i], "--update-manifest-url") == 0 && i + 1 < argc) {
+            cli_manifest_url_override = argv[++i];
+        } else if (std::strcmp(argv[i], "--no-update-check") == 0) {
+            no_update_check = true;
         }
     }
 
@@ -103,8 +123,23 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    UserConfigPaths user_paths{};
+    std::string imgui_ini_storage{};
+    const std::string self_exe_path = (smoke_test_frames == 0) ? current_executable_path() : std::string{};
+    if (smoke_test_frames == 0) {
+        cleanup_stale_backup_binary(self_exe_path);
+        user_paths = resolve_runtime_user_config_paths();
+        (void)migrate_legacy_file_if_missing("edgecase_controls.json", user_paths.controls_json);
+        (void)migrate_legacy_file_if_missing("edgecase_online.json", user_paths.online_json);
+        (void)migrate_legacy_file_if_missing("imgui.ini", user_paths.imgui_ini);
+        imgui_ini_storage = user_paths.imgui_ini;
+    }
+
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = (smoke_test_frames > 0 || imgui_ini_storage.empty())
+                                     ? nullptr
+                                     : imgui_ini_storage.c_str();
     LabUiState ui{};
     const float pixel_density = (smoke_test_frames > 0)
                                     ? 1.0f
@@ -125,19 +160,17 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    constexpr const char* kControlsConfigPath = "edgecase_controls.json";
-    constexpr const char* kOnlineConfigPath = "edgecase_online.json";
     ControlsSaveDebouncer controls_save_debouncer{0.25f};
 
     InputDriver input{};
     input.init();
     if (smoke_test_frames == 0) {
         ControlsConfig loaded_controls = ControlsConfig::defaults();
-        if (load_controls_file(kControlsConfigPath, loaded_controls)) {
+        if (load_controls_file(user_paths.controls_json, loaded_controls)) {
             input.set_controls(loaded_controls);
         }
         OnlineConfig loaded_online = OnlineConfig::defaults();
-        if (load_online_config_file(kOnlineConfigPath, loaded_online)) {
+        if (load_online_config_file(user_paths.online_json, loaded_online)) {
             ui.online.config = loaded_online;
         }
         if (!cli_server_override.empty()) {
@@ -147,6 +180,19 @@ int main(int argc, char** argv) {
             ui.online.config.player_name = cli_name_override;
         }
         sanitize_online_config(ui.online.config);
+
+        const std::string manifest_url =
+            !cli_manifest_url_override.empty()
+                ? cli_manifest_url_override
+                : std::string(default_update_manifest_url());
+        ui.updater.configure(
+            manifest_url,
+            user_paths.updates_dir,
+            EDGECASE_ENABLE_STUDIO != 0,
+            self_exe_path);
+        if (!no_update_check && !manifest_url.empty()) {
+            ui.updater.start_check(false);
+        }
     }
 
     FeelAudio audio{};
@@ -383,11 +429,14 @@ int main(int argc, char** argv) {
                 controls_save_debouncer.mark_dirty();
             }
             if (controls_save_debouncer.tick(static_cast<float>(frame_dt))) {
-                (void)save_controls_file(kControlsConfigPath, input.controls());
+                (void)save_controls_file(user_paths.controls_json, input.controls());
             }
             if (ui.online.config_dirty) {
                 ui.online.config_dirty = false;
-                (void)save_online_config_file(kOnlineConfigPath, ui.online.config);
+                (void)save_online_config_file(user_paths.online_json, ui.online.config);
+            }
+            if (ui.request_update_restart && session.mode() != SessionMode::OnlineMatch) {
+                running = false;
             }
         }
 
@@ -467,12 +516,23 @@ int main(int argc, char** argv) {
 
     if (smoke_test_frames == 0) {
         if (input.consume_controls_dirty() || controls_save_debouncer.is_dirty()) {
-            (void)save_controls_file(kControlsConfigPath, input.controls());
+            (void)save_controls_file(user_paths.controls_json, input.controls());
         }
         if (ui.online.config_dirty) {
-            (void)save_online_config_file(kOnlineConfigPath, ui.online.config);
+            (void)save_online_config_file(user_paths.online_json, ui.online.config);
         }
         ui.online.client.disconnect();
+        ui.updater.cancel_and_join();
+    }
+
+    std::string linux_relaunch_path{};
+    if (smoke_test_frames == 0 && ui.request_update_restart) {
+        std::string upd_err{};
+        if (ui.updater.launch_staged_update_and_prepare_restart(upd_err)) {
+            linux_relaunch_path = ui.updater.pending_linux_exec_path();
+        } else if (!upd_err.empty()) {
+            std::fprintf(stderr, "[edgecase] Failed to apply staged update: %s\n", upd_err.c_str());
+        }
     }
 
     audio.shutdown();
@@ -484,6 +544,16 @@ int main(int argc, char** argv) {
     SDL_GL_DestroyContext(gl_ctx);
     SDL_DestroyWindow(window);
     SDL_Quit();
+
+#if defined(__linux__)
+    if (!linux_relaunch_path.empty()) {
+        std::string arg0 = linux_relaunch_path;
+        char* exec_argv[] = {arg0.data(), nullptr};
+        ::execv(linux_relaunch_path.c_str(), exec_argv);
+    }
+#else
+    (void)linux_relaunch_path;
+#endif
 
     if (smoke_test_frames > 0) {
         std::printf(
