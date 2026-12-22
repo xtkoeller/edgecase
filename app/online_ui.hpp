@@ -59,6 +59,8 @@ struct OnlineUiState {
     const SessionController& session,
     const OnlineUiState& online) noexcept;
 
+void wipe_online_password_buffer(OnlineUiState& online) noexcept;
+
 void sync_online_client_and_session(
     SessionController& session,
     InputDriver& input,

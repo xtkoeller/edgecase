@@ -1,5 +1,6 @@
 #include "app/debug_ui.hpp"
 
+#include "app/game_ui.hpp"
 #include "app/version.hpp"
 #include "net/udp_socket.hpp"
 #include "sim/moves.hpp"
@@ -543,6 +544,18 @@ bool draw_match_hud_and_lab_ui(
     ui.highlights.selected_hurtbox = -1;
     ui.highlights.selected_hitbox = -1;
 
+    const uint64_t now_ms = net::steady_now_ms();
+    if (ui.frontend.screen != FrontEndScreen::InMatch) {
+#if EDGECASE_ENABLE_STUDIO
+        ui.music_editor.active = false;
+#endif
+        vsync_changed |= draw_frontend_and_pause_overlays(session, input, audio, ui, now_ms);
+        if (ui.frontend.screen == FrontEndScreen::Online) {
+            draw_online_overlay_and_results(session, ui, now_ms);
+        }
+        return vsync_changed;
+    }
+
     const sim::GameState& st = session.state();
     const uint64_t chk = sim::checksum(st);
     const ImGuiIO& io = ImGui::GetIO();
@@ -550,23 +563,36 @@ bool draw_match_hud_and_lab_ui(
     const float disp_h = io.DisplaySize.y;
     constexpr float kDrawerW = 376.0f;
 
-    // 1. Top-Left Minimal Obsidian Telemetry Pill (always visible; constrained left of open drawer)
+    // 1. Top-Left Minimal Cyber-Chamfer Match Header (hides raw dev hex checksum unless Perf Telemetry is on)
     {
         const float max_strip_w = ui.show_lab_drawer
                                       ? std::max(320.0f, disp_w - kDrawerW - 24.0f)
                                       : std::max(320.0f, disp_w - 24.0f);
         ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Always);
         ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(max_strip_w, disp_h));
-        ImGui::SetNextWindowBgAlpha(0.90f);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 8.0f));
         const ImGuiWindowFlags flags =
             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
             ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
         if (ImGui::Begin("##EdgecaseTopStrip", nullptr, flags)) {
+            const ImVec2 wpos = ImGui::GetWindowPos();
+            const ImVec2 wsz = ImGui::GetWindowSize();
+            ui::draw_chamfer_panel(
+                ImGui::GetWindowDrawList(),
+                wpos, ImVec2(wpos.x + wsz.x, wpos.y + wsz.y),
+                ui::kBgPanel.with_alpha(0.88f),
+                ui::kBorderStrong.with_alpha(0.75f),
+                0.0f, 0.0f, 11.0f, 0.0f,
+                ui::kAccentOrange, 3.0f);
+
+            const bool is_online_match = (session.mode() == SessionMode::OnlineMatch);
             const char* mode_lbl = "LOCAL VERSUS";
             if (session.mode() == SessionMode::TrainingLab) {
                 mode_lbl = "TRAINING LAB";
-            } else if (session.mode() == SessionMode::OnlineMatch) {
+            } else if (is_online_match) {
                 mode_lbl = "ONLINE MATCH";
             }
             const std::size_t st_idx =
@@ -581,8 +607,8 @@ bool draw_match_hud_and_lab_ui(
                 mode_lbl,
                 ui.content_meta.stage_names[st_idx].c_str());
 
-            ImGui::SameLine(0.0f, 10.0f);
-            {
+            if (ui.frontend.show_perf_telemetry) {
+                ImGui::SameLine(0.0f, 10.0f);
                 ui::ScopedFont mono_f(ui.fonts.mono);
                 ImGui::TextColored(
                     ui::to_imvec4(ui::kTextSecondary),
@@ -592,12 +618,40 @@ bool draw_match_hud_and_lab_ui(
                     static_cast<unsigned long long>(chk));
             }
 
-            // Optional Row 2 for status & netplay badges so they never clip behind the 376px drawer at 1280x720
-            const bool is_online_match = (session.mode() == SessionMode::OnlineMatch);
+            // Quick clickable Menu & Lab/Studio pills
+            ImGui::SameLine(0.0f, 12.0f);
+            if (ui::ghost_button("MENU [ESC]##TopMenuBtn", ImVec2(0.0f, 0.0f), true)) {
+                if (is_online_match) {
+                    ui.show_lab_drawer = !ui.show_lab_drawer;
+                } else {
+                    if (session.is_move_preview_active()) {
+                        exit_move_preview(session, ui);
+                    }
+                    ui.frontend.pause_menu_open = !ui.frontend.pause_menu_open;
+                    session.set_paused(ui.frontend.pause_menu_open);
+                }
+            }
+            if (!is_online_match) {
+#if EDGECASE_ENABLE_STUDIO
+                ImGui::SameLine(0.0f, 6.0f);
+                if (ui::toggle_pill("STUDIO [F1]##TopLabBtn", ui.show_lab_drawer, true)) {
+                    ui.show_lab_drawer = !ui.show_lab_drawer;
+                }
+#else
+                if (session.mode() == SessionMode::TrainingLab) {
+                    ImGui::SameLine(0.0f, 6.0f);
+                    if (ui::toggle_pill("LAB [F1]##TopLabBtn", ui.show_lab_drawer, true)) {
+                        ui.show_lab_drawer = !ui.show_lab_drawer;
+                    }
+                }
+#endif
+            }
+
+            // Optional Row 2 for status & netplay badges
             const bool has_mode_badge =
                 is_online_match ? ui.online.waiting_for_peers
                                 : (session.is_move_preview_active() || session.is_paused());
-            const bool has_net_badge = is_online_match || session.rollback_config().enabled;
+            const bool has_net_badge = is_online_match || (ui.frontend.show_perf_telemetry && session.rollback_config().enabled);
             if (has_mode_badge || has_net_badge) {
                 if (is_online_match) {
                     if (ui.online.waiting_for_peers) {
@@ -620,7 +674,9 @@ bool draw_match_hud_and_lab_ui(
                     }
                     const auto rstats = session.rollback_stats();
                     char net_txt[64]{};
-                    if (is_online_match) {
+                    if (is_online_match && !ui.frontend.show_perf_telemetry) {
+                        std::snprintf(net_txt, sizeof(net_txt), "PING %ums", ui.online.client.ping_ms());
+                    } else if (is_online_match) {
                         std::snprintf(
                             net_txt, sizeof(net_txt),
                             "ONLINE %ums RB:%llu DSYNC:%llu",
@@ -641,26 +697,30 @@ bool draw_match_hud_and_lab_ui(
                 }
             }
 
-            if (is_online_match) {
-                ImGui::TextColored(
-                    ui::to_imvec4(ui::kTextMuted),
-                    "F1/Esc Online Menu  |  Controls: WASD + Space/J/K/L/I or Gamepad");
-            } else {
+            if (ui.frontend.show_perf_telemetry) {
+                if (is_online_match) {
+                    ImGui::TextColored(
+                        ui::to_imvec4(ui::kTextMuted),
+                        "F1/Esc Online Menu  |  Controls: WASD + Space/J/K/L/I or Gamepad");
+                } else {
 #if EDGECASE_ENABLE_STUDIO
-                ImGui::TextColored(
-                    ui::to_imvec4(ui::kTextMuted),
-                    "F1 Studio Drawer  |  F2/Start Pause  |  F3/F4 Step  |  F5 Reset  |  P1: WASD + Space/J/K/L/I");
+                    ImGui::TextColored(
+                        ui::to_imvec4(ui::kTextMuted),
+                        "F1 Studio Drawer  |  F2 Pause  |  F3/F4 Step  |  F5 Reset  |  Esc Menu");
 #else
-                ImGui::TextColored(
-                    ui::to_imvec4(ui::kTextMuted),
-                    "F1/Esc Menu  |  F2/Start Pause  |  F3/F4 Step  |  F5 Reset  |  P1: WASD + Space/J/K/L/I");
+                    ImGui::TextColored(
+                        ui::to_imvec4(ui::kTextMuted),
+                        "Esc Pause Menu  |  F1 Lab Tools  |  F2 Pause  |  F5 Reset");
 #endif
+                }
             }
         }
         ImGui::End();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
     }
 
-    // 2. Bottom-Center Responsive Fighter HUD Cards (hidden while a Studio bottom timeline is active)
+    // 2. Bottom-Center Kinetic Cyber-Chamfer Fighter HUD Cards (hidden while a Studio bottom timeline is active)
 #if EDGECASE_ENABLE_STUDIO
     if (!ui.anim_editor.active && !ui.music_editor.active)
 #endif
@@ -671,17 +731,22 @@ bool draw_match_hud_and_lab_ui(
 
         for (uint8_t i = 0u; i < count && i < sim::kMaxPlayers; ++i) {
             const sim::FighterState& f = st.fighters[i];
-            const auto acc = player_accent_color(ui.online.presentation.color_slots[i]);
+            const uint8_t col_slot = static_cast<uint8_t>(ui.highlights.player_color_slots[i] % sim::kMaxPlayers);
+            const auto acc = player_accent_color(col_slot);
             const ui::UiColor acc_col{acc[0], acc[1], acc[2], 1.0f};
             const std::size_t cid_idx =
                 std::min<std::size_t>(static_cast<std::size_t>(f.character_id), sim::kCharacterCount - 1u);
             const std::string& ch_name = ui.content_meta.character_names[cid_idx];
+            const HudFighterVisual vis = ui.hud_impact.visual(i);
 
-            const ImVec2 win_pos(hud.start_x + static_cast<float>(i) * (hud.card_w + hud.gap), hud.y_pos);
+            const float base_x = hud.start_x + static_cast<float>(i) * (hud.card_w + hud.gap);
+            const ImVec2 win_pos(
+                std::clamp(base_x + vis.shake_x, 2.0f, std::max(2.0f, disp_w - hud.card_w - 2.0f)),
+                std::clamp(hud.y_pos + vis.shake_y, 2.0f, std::max(2.0f, disp_h - hud.card_h - 2.0f)));
             ImGui::SetNextWindowPos(win_pos, ImGuiCond_Always);
             ImGui::SetNextWindowSize(ImVec2(hud.card_w, hud.card_h), ImGuiCond_Always);
-            ImGui::SetNextWindowBgAlpha(0.92f);
-            ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(ui::kBorderSubtle));
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(hud.compact ? 8.0f : 10.0f, 8.0f));
             char win_id[32]{};
             std::snprintf(win_id, sizeof(win_id), "##HudCard%u", static_cast<unsigned>(i));
@@ -691,18 +756,52 @@ bool draw_match_hud_and_lab_ui(
                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs;
             if (ImGui::Begin(win_id, nullptr, cflags)) {
                 ImDrawList* dl = ImGui::GetWindowDrawList();
-                // 3.5px solid player-accent top strip
-                dl->AddRectFilled(
-                    win_pos,
-                    ImVec2(win_pos.x + hud.card_w, win_pos.y + 3.5f),
-                    ui::to_col32(acc_col), 6.0f, ImDrawFlags_RoundCornersTop);
+                const ImVec2 p_max(win_pos.x + hud.card_w, win_pos.y + hud.card_h);
+
+                // Chamfered obsidian HUD plate with glowing player-accent top strip & reactive hit/KO flash
+                ui::UiColor card_fill = ui::kBgPanel.with_alpha(0.92f);
+                ui::UiColor card_border = ui::kBorderStrong.with_alpha(0.75f);
+                if (vis.hit_flash > 0.01f) {
+                    const float t = std::clamp(vis.hit_flash * 0.42f, 0.0f, 0.45f);
+                    card_fill = ui::UiColor{
+                        card_fill.r + (1.0f - card_fill.r) * t,
+                        card_fill.g + (0.92f - card_fill.g) * t,
+                        card_fill.b + (0.85f - card_fill.b) * t,
+                        0.96f};
+                    card_border = ui::kAccentAmber;
+                }
+                if (vis.ko_flash > 0.01f) {
+                    const float t = std::clamp(vis.ko_flash * 0.55f, 0.0f, 0.55f);
+                    card_fill = ui::UiColor{
+                        card_fill.r + (ui::kStatusDanger.r - card_fill.r) * t,
+                        card_fill.g + (ui::kStatusDanger.g - card_fill.g) * t,
+                        card_fill.b + (ui::kStatusDanger.b - card_fill.b) * t,
+                        0.97f};
+                    card_border = ui::kStatusDanger;
+                }
+                ui::draw_chamfer_panel(
+                    dl,
+                    win_pos, p_max,
+                    card_fill, card_border,
+                    10.0f, 0.0f, 10.0f, 0.0f,
+                    ui::UiColor{0.0f, 0.0f, 0.0f, 0.0f}, 0.0f,
+                    acc_col, 3.5f);
+
+                // Subtle accent wash right under top accent rail
+                dl->AddRectFilledMultiColor(
+                    ImVec2(win_pos.x + 10.0f, win_pos.y + 3.5f),
+                    ImVec2(p_max.x - 1.0f, win_pos.y + 26.0f),
+                    ui::to_col32(acc_col.with_alpha(0.15f)),
+                    ui::to_col32(acc_col.with_alpha(0.08f)),
+                    ui::to_col32(acc_col.with_alpha(0.0f)),
+                    ui::to_col32(acc_col.with_alpha(0.0f)));
 
                 const bool is_dummy = (session.mode() == SessionMode::TrainingLab && i == 1u);
                 const float dmg = fx_to_f(f.damage);
                 char dmg_buf[16]{};
                 std::snprintf(dmg_buf, sizeof(dmg_buf), "%.0f%%", static_cast<double>(dmg));
 
-                // Top row: Player + Character label (left) & oversized Display 28px Damage % (right)
+                // Top row: Player + Character label (left)
                 ImGui::SetCursorPosY(7.0f);
                 {
                     const bool show_online_name =
@@ -727,13 +826,17 @@ bool draw_match_hud_and_lab_ui(
                     }
                 }
 
-                // Draw bold Display 28px damage % anchored cleanly top-right below name row
+                // Draw pop-scaled Display 28px damage % anchored cleanly right with dark shadow
                 {
-                    ui::ScopedFont disp_f(ui.fonts.display);
-                    const ImVec2 dsz = ImGui::CalcTextSize(dmg_buf);
+                    ImFont* df = (ui.fonts.display != nullptr) ? ui.fonts.display : ImGui::GetFont();
+                    const float base_px = df->FontSize * io.FontGlobalScale;
+                    const float pop_px = base_px * (1.0f + 0.32f * vis.pop_amount);
+                    const ImVec2 dsz = df->CalcTextSizeA(pop_px, FLT_MAX, 0.0f, dmg_buf, nullptr);
                     const float rx = win_pos.x + hud.card_w - dsz.x - (hud.compact ? 8.0f : 10.0f);
-                    const float ry = win_pos.y + 26.0f;
-                    dl->AddText(ImVec2(rx, ry), ImGui::ColorConvertFloat4ToU32(damage_color(dmg)), dmg_buf);
+                    const float ry = win_pos.y + 26.0f - (pop_px - base_px) * 0.45f;
+                    dl->AddText(df, pop_px, ImVec2(rx + 1.5f, ry + 2.0f), ui::to_col32(ui::kBgVoid.with_alpha(0.85f)), dmg_buf);
+                    const ImVec4 dcol = (vis.hit_flash > 0.35f) ? ui::to_imvec4(ui::kTextPrimary) : damage_color(dmg);
+                    dl->AddText(df, pop_px, ImVec2(rx, ry), ImGui::ColorConvertFloat4ToU32(dcol), dmg_buf);
                 }
 
                 // Bottom-left: Vector circle stock pips OR Training Lab state readout
@@ -788,7 +891,7 @@ bool draw_match_hud_and_lab_ui(
             }
             ImGui::End();
             ImGui::PopStyleVar();
-            ImGui::PopStyleColor();
+            ImGui::PopStyleColor(2);
         }
     }
 
@@ -804,8 +907,10 @@ bool draw_match_hud_and_lab_ui(
             draw_music_editor_bottom_timeline(audio, ui, disp_w, disp_h, 0.0f);
         }
 #endif
-        draw_online_overlay_and_results(session, ui, net::steady_now_ms());
-        return false;
+        draw_online_overlay_and_results(session, ui, now_ms);
+        vsync_changed |= draw_frontend_and_pause_overlays(session, input, audio, ui, now_ms);
+        draw_callout_splash_overlay(ui);
+        return vsync_changed;
     }
 
     // 3b. Locked-Down Online Match Menu (disables pause/scrub/Studio/physics during live online play)
@@ -839,10 +944,9 @@ bool draw_match_hud_and_lab_ui(
                 ImGui::Spacing();
                 if (ui::danger_button("Leave Online Match", ImVec2(-1.0f, 30.0f))) {
                     session.end_online_match();
-                    ui.online.presentation = MatchPresentationMeta{};
-                    ui.highlights.player_color_slots = {0u, 1u, 2u, 3u, 4u, 5u};
-                    ui.online.client.leave_room(net::steady_now_ms());
-                    ui.online.modal_open = true;
+                    sync_local_presentation_colors(session, ui);
+                    ui.online.client.leave_room(now_ms);
+                    enter_online_screen(ui.frontend, ui.online.modal_open);
                     ui.show_lab_drawer = false;
                 }
             }
@@ -871,7 +975,8 @@ bool draw_match_hud_and_lab_ui(
             ui::end_card();
         }
         ImGui::End();
-        draw_online_overlay_and_results(session, ui, net::steady_now_ms());
+        draw_online_overlay_and_results(session, ui, now_ms);
+        draw_callout_splash_overlay(ui);
         return vsync_changed;
     }
 
@@ -2194,7 +2299,9 @@ bool draw_match_hud_and_lab_ui(
     }
 #endif
 
-    draw_online_overlay_and_results(session, ui, net::steady_now_ms());
+    draw_online_overlay_and_results(session, ui, now_ms);
+    vsync_changed |= draw_frontend_and_pause_overlays(session, input, audio, ui, now_ms);
+    draw_callout_splash_overlay(ui);
 
     return vsync_changed;
 }

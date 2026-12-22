@@ -227,9 +227,21 @@ int main(int argc, char** argv) {
         session.set_anim_bank(*startup_bank);
         session.set_rules(startup_rules);
         session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
+
+        // Interactive boot lands cleanly on the live-arena Cyber-Arcade Title Screen
+        ui.frontend.screen = FrontEndScreen::Title;
+        ui.frontend.pause_menu_open = false;
+        ui.frontend.show_perf_telemetry = false;
+        ui.frontend.show_server_editor = !cli_server_override.empty();
+        ui.show_lab_drawer = false;
+        sync_local_presentation_colors(session, ui);
     }
 
     if (smoke_test_frames > 0) {
+        ui.frontend.screen = FrontEndScreen::InMatch;
+        ui.frontend.pause_menu_open = false;
+        ui.frontend.show_perf_telemetry = true;
+        ui.show_lab_drawer = true;
         ui.overlays.show_hitboxes = true;
         ui.overlays.show_hurtboxes = true;
         ui.overlays.show_bones = true;
@@ -291,26 +303,47 @@ int main(int argc, char** argv) {
                 const bool typing = ImGui::GetIO().WantTextInput;
                 if (!typing && !was_rebinding && !input.is_rebinding()) {
                     const bool in_online_match = (session.mode() == SessionMode::OnlineMatch);
+                    const bool in_match_screen = (ui.frontend.screen == FrontEndScreen::InMatch);
                     switch (ev.key.scancode) {
                         case SDL_SCANCODE_F1:
-                            if (!ui.online.modal_open) {
+                            if (in_match_screen && !ui.frontend.pause_menu_open && !ui.online.modal_open) {
                                 ui.show_lab_drawer = !ui.show_lab_drawer;
                             }
                             break;
                         case SDL_SCANCODE_ESCAPE:
-                            if (ui.online.modal_open) {
-                                ui.online.modal_open = false;
-                            } else if (in_online_match) {
-                                ui.show_lab_drawer = !ui.show_lab_drawer;
+                            if (ui.frontend.screen == FrontEndScreen::Settings) {
+                                close_settings(ui.frontend);
+                            } else if (ui.frontend.screen == FrontEndScreen::LocalSetup) {
+                                ui.frontend.screen = FrontEndScreen::Title;
+                            } else if (ui.frontend.screen == FrontEndScreen::Online || ui.online.modal_open) {
+                                const OnlineEscapeAction act = evaluate_online_escape(ui.online.client.state());
+                                if (act == OnlineEscapeAction::CloseToTitleWipePassword) {
+                                    wipe_online_password_buffer(ui.online);
+                                    leave_online_screen(ui.frontend, ui.online.modal_open);
+                                } else if (act == OnlineEscapeAction::DisconnectAndCloseToTitle) {
+                                    wipe_online_password_buffer(ui.online);
+                                    ui.online.client.disconnect();
+                                    leave_online_screen(ui.frontend, ui.online.modal_open);
+                                } else if (act == OnlineEscapeAction::CloseToTitleKeepConnection) {
+                                    leave_online_screen(ui.frontend, ui.online.modal_open);
+                                }
+                            } else if (in_match_screen) {
+                                if (in_online_match) {
+                                    ui.show_lab_drawer = !ui.show_lab_drawer;
+                                } else if (session.is_move_preview_active()) {
+                                    exit_move_preview(session, ui);
+                                    prev_render_state = session.state();
+                                    sim_accum = 0.0;
+                                } else if (ui.show_lab_drawer) {
+                                    ui.show_lab_drawer = false;
+                                } else {
+                                    ui.frontend.pause_menu_open = !ui.frontend.pause_menu_open;
+                                    session.set_paused(ui.frontend.pause_menu_open);
+                                }
                             }
-#if !EDGECASE_ENABLE_STUDIO
-                            else {
-                                ui.show_lab_drawer = !ui.show_lab_drawer;
-                            }
-#endif
                             break;
                         case SDL_SCANCODE_F2:
-                            if (!in_online_match && !ui.online.modal_open) {
+                            if (in_match_screen && !in_online_match && !ui.online.modal_open && !ui.frontend.pause_menu_open) {
                                 if (session.is_move_preview_active()) {
                                     exit_move_preview(session, ui);
                                     prev_render_state = session.state();
@@ -321,25 +354,30 @@ int main(int argc, char** argv) {
                             }
                             break;
                         case SDL_SCANCODE_F3:
-                            if (!in_online_match && !ui.online.modal_open && !session.is_move_preview_active()) {
+                            if (in_match_screen && !in_online_match && !ui.online.modal_open &&
+                                !ui.frontend.pause_menu_open && !session.is_move_preview_active()) {
                                 session.set_paused(true);
                                 req_step_fwd = true;
                             }
                             break;
                         case SDL_SCANCODE_F4:
-                            if (!in_online_match && !ui.online.modal_open && !session.is_move_preview_active()) {
+                            if (in_match_screen && !in_online_match && !ui.online.modal_open &&
+                                !ui.frontend.pause_menu_open && !session.is_move_preview_active()) {
                                 session.set_paused(true);
                                 req_step_back = true;
                             }
                             break;
                         case SDL_SCANCODE_F5:
-                            if (!in_online_match && !ui.online.modal_open) {
+                            if (in_match_screen && !in_online_match && !ui.online.modal_open &&
+                                !ui.frontend.pause_menu_open) {
                                 exit_move_preview(session, ui);
                                 session.reset_match(
                                     session.mode(), session.player_count(), session.starting_stocks());
                                 prev_render_state = session.state();
                                 sim_accum = 0.0;
                                 vfx.clear();
+                                ui.hud_impact.reset();
+                                ui.callout_splash.clear();
                             }
                             break;
                         default:
@@ -349,17 +387,25 @@ int main(int argc, char** argv) {
             }
         }
 
-        const bool suppress_kb = ImGui::GetIO().WantCaptureKeyboard || ui.online.modal_open;
+        const bool frontend_blocked = is_frontend_blocking_gameplay(ui.frontend, ui.online.modal_open);
+        const bool suppress_kb = ImGui::GetIO().WantCaptureKeyboard || frontend_blocked;
         FrameInputs live_inputs = input.poll_frame_inputs(suppress_kb);
+        if (frontend_blocked) {
+            live_inputs = FrameInputs{};
+        }
         if (input.consume_start_pressed() &&
             session.mode() != SessionMode::OnlineMatch &&
+            ui.frontend.screen == FrontEndScreen::InMatch &&
             !ui.online.modal_open) {
             if (session.is_move_preview_active()) {
                 exit_move_preview(session, ui);
                 prev_render_state = session.state();
                 sim_accum = 0.0;
-            } else {
+            } else if (ui.show_lab_drawer) {
                 session.set_paused(!session.is_paused());
+            } else {
+                ui.frontend.pause_menu_open = !ui.frontend.pause_menu_open;
+                session.set_paused(ui.frontend.pause_menu_open);
             }
         }
 
@@ -416,14 +462,21 @@ int main(int argc, char** argv) {
             }
         } else {
             if (!session.is_paused() && !session.is_move_preview_active()) {
+                const bool attract_backdrop = (ui.frontend.screen != FrontEndScreen::InMatch);
+                DummyConfig calm_dummy{};
+                calm_dummy.behavior = DummyBehavior::Stand;
+                const DummyConfig& active_dummy_cfg = attract_backdrop ? calm_dummy : ui.dummy_cfg;
+
                 sim_accum += frame_dt;
                 int ticks = 0;
                 while (sim_accum >= kFixedDt && ticks < 4) {
                     prev_render_state = session.state();
-                    session.advance_live_tick(live_inputs, ui.dummy_cfg, 1u);
-                    audio.on_state_step(prev_render_state, session.state());
-                    vfx.on_state_step(
-                        prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
+                    session.advance_live_tick(live_inputs, active_dummy_cfg, 1u);
+                    if (!attract_backdrop) {
+                        audio.on_state_step(prev_render_state, session.state());
+                        vfx.on_state_step(
+                            prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
+                    }
                     sim_accum -= kFixedDt;
                     ++ticks;
                 }
@@ -478,11 +531,11 @@ int main(int argc, char** argv) {
                 dctx.mode = session.mode();
                 dctx.paused = session.is_paused();
                 dctx.in_preview = session.is_move_preview_active();
-                dctx.modal_open = ui.online.modal_open;
+                dctx.modal_open = is_frontend_blocking_gameplay(ui.frontend, ui.online.modal_open);
                 dctx.match_over = session.match_result().match_over;
                 dctx.starting_stocks = session.starting_stocks();
 #if EDGECASE_ENABLE_STUDIO
-                if (ui.music_editor.active) {
+                if (ui.music_editor.active && ui.frontend.screen == FrontEndScreen::InMatch) {
                     dctx.studio_music_override = true;
                     dctx.studio_track = ui.music_editor.selected_track;
                     dctx.studio_override_intensity = ui.music_editor.override_intensity;
@@ -490,6 +543,15 @@ int main(int argc, char** argv) {
                 }
 #endif
                 audio_director.update(session.latest_confirmed_state(), dctx, audio);
+                if (audio_director.fired_announcer_this_update() &&
+                    ui.frontend.screen == FrontEndScreen::InMatch &&
+                    !ui.frontend.pause_menu_open) {
+                    ui.callout_splash.trigger(audio_director.last_announcer_fired());
+                }
+            }
+            if (ui.frontend.request_quit) {
+                user_requested_quit = true;
+                running = false;
             }
             if (should_apply_update_restart(
                     ui.request_update_restart,
@@ -522,6 +584,8 @@ int main(int argc, char** argv) {
         if (should_clear_vfx_on_transition(
                 in_preview, prev_in_preview, req_step_back, stage_changed, mode_changed, frame_rewound)) {
             vfx.clear();
+            ui.hud_impact.reset();
+            ui.callout_splash.clear();
         }
         prev_in_preview = in_preview;
         prev_stage_id = session.state().stage.stage_id;
@@ -531,7 +595,19 @@ int main(int argc, char** argv) {
         if (smoke_test_frames == 0 && !session.is_paused() && !in_preview) {
             vfx.tick(static_cast<float>(frame_dt));
         }
-        anim_time_accum += (smoke_test_frames > 0) ? kFixedDt : frame_dt;
+        const float ui_dt = (smoke_test_frames > 0) ? static_cast<float>(kFixedDt) : static_cast<float>(frame_dt);
+        anim_time_accum += static_cast<double>(ui_dt);
+        ui.ui_anim_time = static_cast<float>(anim_time_accum);
+        if (ui.frontend.screen == FrontEndScreen::InMatch && !in_preview) {
+            ui.hud_impact.observe(session.state(), session.player_count());
+            ui.hud_impact.tick(ui_dt);
+            if (!ui.frontend.pause_menu_open) {
+                ui.callout_splash.tick(ui_dt);
+            }
+        } else {
+            ui.hud_impact.reset();
+            ui.callout_splash.clear();
+        }
 
         const bool ui_mutated_state =
             (session.state().frame != frame_before_ui) ||

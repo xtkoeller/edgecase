@@ -603,6 +603,10 @@ uint64_t effective_online_rules_checksum(
     return sim::checksum_rules(session.rules());
 }
 
+void wipe_online_password_buffer(OnlineUiState& online) noexcept {
+    wipe_password_buf(online.auth_password, sizeof(online.auth_password));
+}
+
 void sync_online_client_and_session(
     SessionController& session,
     InputDriver& /*input*/,
