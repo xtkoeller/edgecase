@@ -249,6 +249,32 @@ void write_single_bone_key(
 
 }  // namespace
 
+GizmoEulerAxes compute_gizmo_euler_axes(
+    const sim::Mat3x3& parent_rot,
+    sim::Angle16 local_ry,
+    sim::Angle16 local_rz) noexcept {
+    // Mat3x3::from_euler_xyz composes Rz * Ry * Rx:
+    //   RotZ rotates in parent frame
+    //   RotY rotates in parent * Rz(rz) frame
+    //   RotX rotates in parent * Rz(rz) * Ry(ry) frame
+    const sim::Mat3x3 m_y = sim::Mat3x3::mul(parent_rot, sim::Mat3x3::from_euler_xyz(0u, 0u, local_rz));
+    const sim::Mat3x3 m_x = sim::Mat3x3::mul(m_y, sim::Mat3x3::from_euler_xyz(0u, local_ry, 0u));
+
+    GizmoEulerAxes out{};
+    out.z_axis = mat3_col(parent_rot, 2u);
+    out.z_u = mat3_col(parent_rot, 0u);
+    out.z_v = mat3_col(parent_rot, 1u);
+
+    out.y_axis = mat3_col(m_y, 1u);
+    out.y_u = mat3_col(m_y, 2u);
+    out.y_v = mat3_col(m_y, 0u);
+
+    out.x_axis = mat3_col(m_x, 0u);
+    out.x_u = mat3_col(m_x, 1u);
+    out.x_v = mat3_col(m_x, 2u);
+    return out;
+}
+
 sim::Mat3x3 gizmo_parent_world_rot(
     const sim::SkeletonWorldPose& pose,
     sim::BoneId bone) noexcept {
@@ -374,7 +400,9 @@ GizmoAxis pick_gizmo_axis(
     Vec3f ray_dir,
     const sim::SkeletonWorldPose& pose,
     sim::BoneId selected_bone,
-    float ring_radius) noexcept {
+    float ring_radius,
+    sim::Angle16 local_ry,
+    sim::Angle16 local_rz) noexcept {
     const std::size_t idx = static_cast<std::size_t>(selected_bone);
     if (idx >= sim::kBoneCount) {
         return GizmoAxis::None;
@@ -386,9 +414,7 @@ GizmoAxis pick_gizmo_axis(
 
     const Vec3f pivot = fixed_vec_to_f3(pose.bones[idx].pos);
     const sim::Mat3x3 parent_rot = gizmo_parent_world_rot(pose, selected_bone);
-    const Vec3f ax = mat3_col(parent_rot, 0u);
-    const Vec3f ay = mat3_col(parent_rot, 1u);
-    const Vec3f az = mat3_col(parent_rot, 2u);
+    const GizmoEulerAxes axes = compute_gizmo_euler_axes(parent_rot, local_ry, local_rz);
 
     GizmoAxis best_axis = GizmoAxis::None;
     float best_t = std::numeric_limits<float>::infinity();
@@ -424,18 +450,18 @@ GizmoAxis pick_gizmo_axis(
         }
     }
 
-    // 2. Three parent-frame rotation rings (RotX around ax, RotY around ay, RotZ around az).
+    // 2. Three intrinsic Euler rotation rings matching Rz * Ry * Rx.
     const float ring_tol = 0.075f;
     float t_hit = 0.0f;
-    if (hit_test_ring(ray_origin, rd, pivot, ax, ay, az, ring_radius, ring_tol, t_hit) && t_hit < best_t) {
+    if (hit_test_ring(ray_origin, rd, pivot, axes.x_axis, axes.x_u, axes.x_v, ring_radius, ring_tol, t_hit) && t_hit < best_t) {
         best_t = t_hit;
         best_axis = GizmoAxis::RotX;
     }
-    if (hit_test_ring(ray_origin, rd, pivot, ay, az, ax, ring_radius, ring_tol, t_hit) && t_hit < best_t) {
+    if (hit_test_ring(ray_origin, rd, pivot, axes.y_axis, axes.y_u, axes.y_v, ring_radius, ring_tol, t_hit) && t_hit < best_t) {
         best_t = t_hit;
         best_axis = GizmoAxis::RotY;
     }
-    if (hit_test_ring(ray_origin, rd, pivot, az, ax, ay, ring_radius, ring_tol, t_hit) && t_hit < best_t) {
+    if (hit_test_ring(ray_origin, rd, pivot, axes.z_axis, axes.z_u, axes.z_v, ring_radius, ring_tol, t_hit) && t_hit < best_t) {
         best_t = t_hit;
         best_axis = GizmoAxis::RotZ;
     }
@@ -452,12 +478,15 @@ float compute_gizmo_rotation_delta_deg(
     Vec3f curr_ray_o,
     Vec3f curr_ray_d,
     float mouse_dx,
-    float mouse_dy) noexcept {
+    float mouse_dy,
+    sim::Angle16 local_ry,
+    sim::Angle16 local_rz) noexcept {
+    const GizmoEulerAxes axes = compute_gizmo_euler_axes(parent_rot, local_ry, local_rz);
     Vec3f axis_vec{};
     switch (axis) {
-        case GizmoAxis::RotX: axis_vec = mat3_col(parent_rot, 0u); break;
-        case GizmoAxis::RotY: axis_vec = mat3_col(parent_rot, 1u); break;
-        case GizmoAxis::RotZ: axis_vec = mat3_col(parent_rot, 2u); break;
+        case GizmoAxis::RotX: axis_vec = axes.x_axis; break;
+        case GizmoAxis::RotY: axis_vec = axes.y_axis; break;
+        case GizmoAxis::RotZ: axis_vec = axes.z_axis; break;
         default: return 0.0f;
     }
     if (len3(axis_vec) < 0.5f) {
@@ -467,8 +496,8 @@ float compute_gizmo_rotation_delta_deg(
     const Vec3f sd = norm3(start_ray_d);
     const Vec3f cd = norm3(curr_ray_d);
 
-    // Edge-on grazing fallback: avoid exploding plane intersection when view ray is nearly coplanar.
-    if (std::fabs(dot3(sd, axis_vec)) < 0.22f || std::fabs(dot3(cd, axis_vec)) < 0.22f) {
+    // Latch grazing-angle screen fallback at drag start (start_ray_d) so drag mode never snaps mid-stroke.
+    if (std::fabs(dot3(sd, axis_vec)) < 0.22f) {
         const float screen_delta = (mouse_dx - mouse_dy) * 0.6f;
         if (!std::isfinite(screen_delta)) {
             return 0.0f;
@@ -513,7 +542,21 @@ sim::Vec3 compute_gizmo_move_delta(
     }
     const Vec3f sd = norm3(start_ray_d);
     const Vec3f cd = norm3(curr_ray_d);
-    const Vec3f plane_n{0.0f, 0.0f, 1.0f};
+
+    // Choose the camera-facing plane containing the active translation axis so MoveY works in Front view too!
+    Vec3f plane_n{0.0f, 0.0f, 1.0f};
+    if (axis == GizmoAxis::MoveY) {
+        const Vec3f horiz = norm3(Vec3f{sd.x, 0.0f, sd.z});
+        if (len3(horiz) > 0.5f) {
+            plane_n = horiz;
+        }
+    } else {
+        const Vec3f yz = norm3(Vec3f{0.0f, sd.y, sd.z});
+        if (len3(yz) > 0.5f) {
+            plane_n = yz;
+        }
+    }
+
     if (std::fabs(dot3(sd, plane_n)) < 0.12f || std::fabs(dot3(cd, plane_n)) < 0.12f) {
         return sim::Vec3::zero();
     }

@@ -29,6 +29,8 @@ struct EditorVisualHighlights {
 
     // Animation Studio highlights: 3D pivot gizmo & keyframe onion skinning.
     int selected_bone{-1};
+    sim::Angle16 selected_bone_ry{0};
+    sim::Angle16 selected_bone_rz{0};
     int hovered_gizmo_axis{0};
     int active_gizmo_axis{0};
     bool show_bone_gizmo{false};
@@ -37,6 +39,10 @@ struct EditorVisualHighlights {
     sim::SkeletonWorldPose onion_prev_pose{};
     bool has_onion_next{false};
     sim::SkeletonWorldPose onion_next_pose{};
+
+    // Non-wrapping preview pose override used while paused/scrubbing looping clips in Animation Studio.
+    bool override_p0_pose{false};
+    sim::SkeletonWorldPose p0_override_pose{};
 };
 
 struct RenderBoneTransform {

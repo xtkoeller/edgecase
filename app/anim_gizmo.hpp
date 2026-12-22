@@ -22,6 +22,24 @@ enum class GizmoAxis : uint8_t {
     MoveY = 5,
 };
 
+struct GizmoEulerAxes {
+    Vec3f x_axis{1.0f, 0.0f, 0.0f};  // parent * Rz(rz) * Ry(ry) * X
+    Vec3f y_axis{0.0f, 1.0f, 0.0f};  // parent * Rz(rz) * Y
+    Vec3f z_axis{0.0f, 0.0f, 1.0f};  // parent * Z
+    Vec3f x_u{0.0f, 1.0f, 0.0f};     // ring basis for RotX
+    Vec3f x_v{0.0f, 0.0f, 1.0f};
+    Vec3f y_u{0.0f, 0.0f, 1.0f};     // ring basis for RotY
+    Vec3f y_v{1.0f, 0.0f, 0.0f};
+    Vec3f z_u{1.0f, 0.0f, 0.0f};     // ring basis for RotZ
+    Vec3f z_v{0.0f, 1.0f, 0.0f};
+};
+
+// Computes exact intrinsic Euler gimbal axes matching Mat3x3::from_euler_xyz (Rz * Ry * Rx).
+[[nodiscard]] GizmoEulerAxes compute_gizmo_euler_axes(
+    const sim::Mat3x3& parent_rot,
+    sim::Angle16 local_ry,
+    sim::Angle16 local_rz) noexcept;
+
 // Returns the world rotation frame of the bone's parent (identity for Root).
 [[nodiscard]] sim::Mat3x3 gizmo_parent_world_rot(
     const sim::SkeletonWorldPose& pose,
@@ -36,16 +54,18 @@ enum class GizmoAxis : uint8_t {
     Vec3f ray_dir,
     const sim::SkeletonWorldPose& pose) noexcept;
 
-// Picks the closest 3D gizmo handle (XYZ rotation rings, plus XY translation arrows on Pelvis/Root).
+// Picks the closest 3D gizmo handle (intrinsic XYZ Euler rings, plus XY arrows on Pelvis/Root).
 [[nodiscard]] GizmoAxis pick_gizmo_axis(
     Vec3f ray_origin,
     Vec3f ray_dir,
     const sim::SkeletonWorldPose& pose,
     sim::BoneId selected_bone,
-    float ring_radius = 0.42f) noexcept;
+    float ring_radius = 0.42f,
+    sim::Angle16 local_ry = 0u,
+    sim::Angle16 local_rz = 0u) noexcept;
 
-// Computes signed rotation delta in degrees around the selected parent-frame axis.
-// Falls back cleanly to bounded screen-space drag when the view ray is edge-on to the ring plane.
+// Computes signed rotation delta in degrees around the selected intrinsic Euler gimbal axis.
+// Latches screen-space fallback at drag start when viewing edge-on to avoid mid-drag jumps.
 [[nodiscard]] float compute_gizmo_rotation_delta_deg(
     GizmoAxis axis,
     Vec3f pivot,
@@ -55,7 +75,9 @@ enum class GizmoAxis : uint8_t {
     Vec3f curr_ray_o,
     Vec3f curr_ray_d,
     float mouse_dx,
-    float mouse_dy) noexcept;
+    float mouse_dy,
+    sim::Angle16 local_ry = 0u,
+    sim::Angle16 local_rz = 0u) noexcept;
 
 // Computes Pelvis/Root translation delta along MoveX or MoveY projected onto the Z=pivot.z plane.
 [[nodiscard]] sim::Vec3 compute_gizmo_move_delta(

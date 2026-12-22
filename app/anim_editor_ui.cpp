@@ -86,6 +86,38 @@ namespace {
     return std::clamp(std::max(last_kf, 16), 1, 240);
 }
 
+void cancel_active_drags(AnimEditorState& ae) noexcept {
+    ae.active_axis = GizmoAxis::None;
+    ae.dragging_timeline_kf = -1;
+    ae.scrubbing_timeline = false;
+    ae.dragging_bezier_handle = 0;
+}
+
+[[nodiscard]] sim::SkeletonLocalPose evaluate_studio_local_pose(const AnimEditorState& ae) noexcept {
+    // Disable loop wrapping while paused/scrubbing so the final keyframe of looping clips
+    // (Idle/Walk/Run) displays and edits its own pose instead of wrapping to frame 0.
+    return sim::eval_anim_clip(ae.working_clip, ae.playhead_frame, ae.playing);
+}
+
+[[nodiscard]] sim::SkeletonWorldPose evaluate_studio_world_pose(
+    const SessionController& session,
+    const LabUiState& ui,
+    sim::SkeletonLocalPose* out_local = nullptr) noexcept {
+    const AnimEditorState& ae = ui.anim_editor;
+    const sim::GameState& pst = session.preview_state();
+    const sim::FighterState& pf = pst.fighters[0];
+    const sim::CharacterDef& def = session.rules().character(pf.character_id);
+    const sim::SkeletonLocalPose local = evaluate_studio_local_pose(ae);
+    if (out_local != nullptr) {
+        *out_local = local;
+    }
+    return sim::evaluate_skeleton(
+        sim::Vec3{pf.pos.x, pf.pos.y, sim::Fixed32::zero()},
+        pf.facing,
+        def.rest_offsets,
+        local);
+}
+
 void sync_preview_and_highlights(SessionController& session, LabUiState& ui) noexcept {
     AnimEditorState& ae = ui.anim_editor;
     if (!ae.active) {
@@ -98,11 +130,24 @@ void sync_preview_and_highlights(SessionController& session, LabUiState& ui) noe
 
     session.update_anim_preview(cid, st_kind, mid, ae.playhead_frame, ae.show_reach_dummy);
 
+    const int sel_idx = std::clamp(ae.selected_bone, 0, static_cast<int>(sim::kBoneCount) - 1);
+    sim::SkeletonLocalPose local_pose{};
+    const sim::SkeletonWorldPose studio_world = evaluate_studio_world_pose(session, ui, &local_pose);
+
     ui.highlights.show_bone_gizmo = true;
-    ui.highlights.selected_bone = std::clamp(ae.selected_bone, 0, static_cast<int>(sim::kBoneCount) - 1);
+    ui.highlights.selected_bone = sel_idx;
+    ui.highlights.selected_bone_ry = local_pose.bones[static_cast<std::size_t>(sel_idx)].ry;
+    ui.highlights.selected_bone_rz = local_pose.bones[static_cast<std::size_t>(sel_idx)].rz;
     ui.highlights.hovered_gizmo_axis = static_cast<int>(ae.hovered_axis);
     ui.highlights.active_gizmo_axis = static_cast<int>(ae.active_axis);
     ui.highlights.show_onion_skin = ae.show_onion_skin;
+
+    if (!ae.playing) {
+        ui.highlights.override_p0_pose = true;
+        ui.highlights.p0_override_pose = studio_world;
+    } else {
+        ui.highlights.override_p0_pose = false;
+    }
 
     if (ae.show_onion_skin) {
         const sim::GameState& pst = session.preview_state();
@@ -150,9 +195,7 @@ void ensure_working_clip_loaded(const SessionController& session, LabUiState& ui
     ae.playhead_frame = (ae.working_clip.keyframe_count > 0u) ? ae.working_clip.keyframes[0].frame : 0u;
     ae.playing = false;
     ae.play_accum = 0.0f;
-    ae.active_axis = GizmoAxis::None;
-    ae.dragging_timeline_kf = -1;
-    ae.dragging_bezier_handle = 0;
+    cancel_active_drags(ae);
     ae.undo.clear();
 }
 
@@ -200,6 +243,7 @@ void clone_fighter_to_custom_slot(SessionController& session, LabUiState& ui, in
 
 void perform_undo(SessionController& session, LabUiState& ui) {
     AnimEditorState& ae = ui.anim_editor;
+    cancel_active_drags(ae);
     if (ae.undo.undo(ae.working_clip, ae.selected_kf)) {
         sim::sanitize_anim_clip(ae.working_clip);
         ae.selected_kf = std::clamp(
@@ -213,6 +257,7 @@ void perform_undo(SessionController& session, LabUiState& ui) {
 
 void perform_redo(SessionController& session, LabUiState& ui) {
     AnimEditorState& ae = ui.anim_editor;
+    cancel_active_drags(ae);
     if (ae.undo.redo(ae.working_clip, ae.selected_kf)) {
         sim::sanitize_anim_clip(ae.working_clip);
         ae.selected_kf = std::clamp(
@@ -226,6 +271,7 @@ void perform_redo(SessionController& session, LabUiState& ui) {
 
 void perform_delete_selected_keyframe(SessionController& session, LabUiState& ui) {
     AnimEditorState& ae = ui.anim_editor;
+    cancel_active_drags(ae);
     if (ae.working_clip.keyframe_count <= 1u) {
         return;
     }
@@ -423,13 +469,18 @@ void draw_bezier_curve_graph(SessionController& session, LabUiState& ui) {
             const auto ix = static_cast<int16_t>(std::lround(nx * 1000.0f));
             const auto iy = static_cast<int16_t>(std::lround(ny * 1000.0f));
             if (ae.dragging_bezier_handle == 1) {
-                curve.p1x = ix;
-                curve.p1y = iy;
+                if (curve.p1x != ix || curve.p1y != iy) {
+                    curve.p1x = ix;
+                    curve.p1y = iy;
+                    curve_changed = true;
+                }
             } else {
-                curve.p2x = ix;
-                curve.p2y = iy;
+                if (curve.p2x != ix || curve.p2y != iy) {
+                    curve.p2x = ix;
+                    curve.p2y = iy;
+                    curve_changed = true;
+                }
             }
-            curve_changed = true;
         }
     }
 
@@ -534,20 +585,22 @@ void enter_anim_studio(SessionController& session, LabUiState& ui) noexcept {
     ae.active = true;
     ae.playing = false;
     ae.play_accum = 0.0f;
-    ae.active_axis = GizmoAxis::None;
+    cancel_active_drags(ae);
     ae.hovered_axis = GizmoAxis::None;
-    ae.dragging_timeline_kf = -1;
-    ae.scrubbing_timeline = false;
-    ae.dragging_bezier_handle = 0;
     ae.orbit_dragging = false;
     ae.pan_dragging = false;
 
-    ensure_working_clip_loaded(session, ui, true);
-
+    // Preserve undo history when re-entering the same clip; reload if switched or first entry.
+    ensure_working_clip_loaded(session, ui, false);
     const auto cid = static_cast<sim::CharacterId>(
         std::clamp(ui.studio_char_slot, 0, static_cast<int>(sim::kCharacterCount) - 1));
     const sim::ActionState st_kind = preview_action_state_for(ae, ui.studio_move_idx);
     const sim::MoveId mid = preview_move_id_for(ae, ui.studio_move_idx);
+    ae.working_clip = sim::resolve_fighter_clip(cid, st_kind, mid, session.rules());
+    sim::sanitize_anim_clip(ae.working_clip);
+    ae.selected_kf = std::clamp(
+        ae.selected_kf, 0, std::max(0, static_cast<int>(ae.working_clip.keyframe_count) - 1));
+
     session.begin_anim_preview(cid, st_kind, mid, ae.playhead_frame, ae.show_reach_dummy);
     sync_preview_and_highlights(session, ui);
 }
@@ -566,11 +619,8 @@ void exit_anim_studio(SessionController& session, LabUiState& ui) noexcept {
     ae.active = false;
     ae.playing = false;
     ae.play_accum = 0.0f;
-    ae.active_axis = GizmoAxis::None;
+    cancel_active_drags(ae);
     ae.hovered_axis = GizmoAxis::None;
-    ae.dragging_timeline_kf = -1;
-    ae.scrubbing_timeline = false;
-    ae.dragging_bezier_handle = 0;
     ae.orbit_dragging = false;
     ae.pan_dragging = false;
 
@@ -578,7 +628,10 @@ void exit_anim_studio(SessionController& session, LabUiState& ui) noexcept {
     ui.highlights.show_onion_skin = false;
     ui.highlights.has_onion_prev = false;
     ui.highlights.has_onion_next = false;
+    ui.highlights.override_p0_pose = false;
     ui.highlights.selected_bone = -1;
+    ui.highlights.selected_bone_ry = 0u;
+    ui.highlights.selected_bone_rz = 0u;
     ui.highlights.hovered_gizmo_axis = 0;
     ui.highlights.active_gizmo_axis = 0;
 
@@ -588,7 +641,11 @@ void exit_anim_studio(SessionController& session, LabUiState& ui) noexcept {
 void draw_anim_editor_inspector_tab(SessionController& session, LabUiState& ui) {
     AnimEditorState& ae = ui.anim_editor;
     if (!ae.active) {
-        enter_anim_studio(session, ui);
+        ImGui::TextWrapped("Animation Studio is closed (live match active).");
+        if (ImGui::Button("Enter Animation Studio")) {
+            enter_anim_studio(session, ui);
+        }
+        return;
     }
 
     // 1. Character & Clip Selector
@@ -688,6 +745,7 @@ void draw_anim_editor_inspector_tab(SessionController& session, LabUiState& ui) 
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("Reset Clip##Anim")) {
+        cancel_active_drags(ae);
         ae.undo.push(ae.working_clip, ae.selected_kf);
         if (ae.clip_is_state) {
             session.clear_character_state_anim(cid, static_cast<sim::EditableAnimState>(ae.selected_state_idx));
@@ -803,7 +861,7 @@ void draw_anim_editor_inspector_tab(SessionController& session, LabUiState& ui) 
     ImGui::Columns(1);
 
     // Precision Bone Rotation (deg) & Local Offset (m)
-    const sim::SkeletonLocalPose sampled_now = sim::eval_anim_clip(ae.working_clip, ae.playhead_frame);
+    const sim::SkeletonLocalPose sampled_now = evaluate_studio_local_pose(ae);
     const sim::BoneLocalPose& cur_b = sampled_now.bones[static_cast<std::size_t>(sel_bone)];
 
     float rx_deg = bam_to_signed_deg(cur_b.rx);
@@ -872,7 +930,7 @@ void draw_anim_editor_bottom_timeline(
     ensure_working_clip_loaded(session, ui);
 
     const float avail_w = std::max(540.0f, disp_w - drawer_w - 20.0f);
-    const float bar_h = 228.0f;
+    const float bar_h = 250.0f;
     ImGui::SetNextWindowPos(ImVec2(10.0f, std::max(60.0f, disp_h - bar_h - 10.0f)), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(avail_w, bar_h), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.92f);
@@ -891,7 +949,7 @@ void draw_anim_editor_bottom_timeline(
     ae.selected_kf = std::clamp(
         ae.selected_kf, 0, std::max(0, static_cast<int>(ae.working_clip.keyframe_count) - 1));
 
-    // ---- Top Transport & Pose Operations Bar ----
+    // ---- Row 1: Transport, Playback Speed, Loop & Exit (fits comfortably at 1280x720) ----
     if (ImGui::SmallButton("|<<")) {
         ae.playing = false;
         ae.playhead_frame = 0u;
@@ -957,7 +1015,7 @@ void draw_anim_editor_bottom_timeline(
     ImGui::SameLine(0.0f, 2.0f);
     speed_pill("1x", 1.0f);
 
-    ImGui::SameLine(0.0f, 6.0f);
+    ImGui::SameLine(0.0f, 8.0f);
     ImGui::Checkbox("Loop", &ae.loop_playback);
     ImGui::SameLine(0.0f, 6.0f);
     bool clip_loop_b = (ae.working_clip.loop != 0u);
@@ -970,18 +1028,24 @@ void draw_anim_editor_bottom_timeline(
     ImGui::SameLine(0.0f, 10.0f);
     ImGui::TextColored(ImVec4(0.22f, 0.88f, 0.98f, 1.0f), "F %u / %d", ae.playhead_frame, max_frame);
 
-    // Pose & Keyframe tools
-    ImGui::SameLine(0.0f, 12.0f);
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, avail_w - 86.0f));
+    if (ImGui::SmallButton("Exit (F2)")) {
+        exit_anim_studio(session, ui);
+        ImGui::End();
+        return;
+    }
+
+    // ---- Row 2: Keyframe, Pose Clipboard & Undo/Redo Controls ----
     if (ImGui::SmallButton("+Key")) {
         ae.undo.push(ae.working_clip, ae.selected_kf);
         ae.selected_kf = find_or_insert_keyframe_at(ae.working_clip, ae.playhead_frame);
         commit_working_clip(session, ui);
     }
-    ImGui::SameLine(0.0f, 3.0f);
+    ImGui::SameLine(0.0f, 4.0f);
     if (ImGui::SmallButton("-Key")) {
         perform_delete_selected_keyframe(session, ui);
     }
-    ImGui::SameLine(0.0f, 3.0f);
+    ImGui::SameLine(0.0f, 4.0f);
     if (ImGui::SmallButton("Dup") && ae.working_clip.keyframe_count < sim::kMaxKeyframesPerClip) {
         ae.undo.push(ae.working_clip, ae.selected_kf);
         sim::AnimKeyframe dup = ae.working_clip.keyframes[static_cast<std::size_t>(ae.selected_kf)];
@@ -997,12 +1061,12 @@ void draw_anim_editor_bottom_timeline(
         }
         commit_working_clip(session, ui);
     }
-    ImGui::SameLine(0.0f, 3.0f);
+    ImGui::SameLine(0.0f, 10.0f);
     if (ImGui::SmallButton("Copy")) {
         ae.copied_pose = ae.working_clip.keyframes[static_cast<std::size_t>(ae.selected_kf)];
         ae.has_copied_pose = true;
     }
-    ImGui::SameLine(0.0f, 3.0f);
+    ImGui::SameLine(0.0f, 4.0f);
     if (ImGui::SmallButton("Paste") && ae.has_copied_pose) {
         ae.undo.push(ae.working_clip, ae.selected_kf);
         ae.selected_kf = find_or_insert_keyframe_at(ae.working_clip, ae.playhead_frame);
@@ -1014,7 +1078,7 @@ void draw_anim_editor_bottom_timeline(
         dst.ease_out = keep_e;
         commit_working_clip(session, ui);
     }
-    ImGui::SameLine(0.0f, 3.0f);
+    ImGui::SameLine(0.0f, 4.0f);
     if (ImGui::SmallButton("Paste Mir") && ae.has_copied_pose) {
         ae.undo.push(ae.working_clip, ae.selected_kf);
         ae.selected_kf = find_or_insert_keyframe_at(ae.working_clip, ae.playhead_frame);
@@ -1027,7 +1091,7 @@ void draw_anim_editor_bottom_timeline(
         dst.ease_out = keep_e;
         commit_working_clip(session, ui);
     }
-    ImGui::SameLine(0.0f, 6.0f);
+    ImGui::SameLine(0.0f, 10.0f);
     if (!ae.undo.can_undo()) {
         ImGui::BeginDisabled();
     }
@@ -1037,7 +1101,7 @@ void draw_anim_editor_bottom_timeline(
     if (!ae.undo.can_undo()) {
         ImGui::EndDisabled();
     }
-    ImGui::SameLine(0.0f, 3.0f);
+    ImGui::SameLine(0.0f, 4.0f);
     if (!ae.undo.can_redo()) {
         ImGui::BeginDisabled();
     }
@@ -1046,12 +1110,6 @@ void draw_anim_editor_bottom_timeline(
     }
     if (!ae.undo.can_redo()) {
         ImGui::EndDisabled();
-    }
-    ImGui::SameLine(0.0f, 10.0f);
-    if (ImGui::SmallButton("Exit (F2)")) {
-        exit_anim_studio(session, ui);
-        ImGui::End();
-        return;
     }
 
     ImGui::Separator();
@@ -1131,7 +1189,8 @@ void draw_anim_editor_bottom_timeline(
         }
 
         if (ae.dragging_timeline_kf >= 0) {
-            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) ||
+                ae.dragging_timeline_kf >= static_cast<int>(ae.working_clip.keyframe_count)) {
                 ae.dragging_timeline_kf = -1;
             } else {
                 const uint16_t nf = x_to_frame(mp.x);
@@ -1320,10 +1379,11 @@ void handle_anim_viewport_input(
     const float mx = io.MousePos.x * io.DisplayFramebufferScale.x;
     const float my = io.MousePos.y * io.DisplayFramebufferScale.y;
 
-    const sim::GameState& pst = session.preview_state();
-    const sim::SkeletonWorldPose pose = sim::sample_fighter_pose(pst.fighters[0], session.rules());
+    sim::SkeletonLocalPose local_pose{};
+    const sim::SkeletonWorldPose pose = evaluate_studio_world_pose(session, ui, &local_pose);
     const auto sel_bone = static_cast<sim::BoneId>(
         std::clamp(ae.selected_bone, 0, static_cast<int>(sim::kBoneCount) - 1));
+    const sim::BoneLocalPose& sel_local = local_pose.bones[static_cast<std::size_t>(sel_bone)];
 
     Vec3f ray_o{};
     Vec3f ray_d{};
@@ -1386,7 +1446,8 @@ void handle_anim_viewport_input(
     // 3. Hover feedback when idle over viewport
     if (!any_viewport_drag) {
         if (!io.WantCaptureMouse) {
-            ae.hovered_axis = pick_gizmo_axis(ray_o, ray_d, pose, sel_bone, 0.42f);
+            ae.hovered_axis = pick_gizmo_axis(
+                ray_o, ray_d, pose, sel_bone, 0.42f, sel_local.ry, sel_local.rz);
         } else {
             ae.hovered_axis = GizmoAxis::None;
         }
@@ -1395,7 +1456,8 @@ void handle_anim_viewport_input(
     // 4. LMB Click: gizmo axis drag OR bone ray picking
     if (!io.WantCaptureMouse && !ae.orbit_dragging && !ae.pan_dragging &&
         ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        const GizmoAxis hit_axis = pick_gizmo_axis(ray_o, ray_d, pose, sel_bone, 0.42f);
+        const GizmoAxis hit_axis = pick_gizmo_axis(
+            ray_o, ray_d, pose, sel_bone, 0.42f, sel_local.ry, sel_local.rz);
         if (hit_axis != GizmoAxis::None) {
             ae.playing = false;
             ae.undo.push(ae.working_clip, ae.selected_kf);
@@ -1420,7 +1482,7 @@ void handle_anim_viewport_input(
         }
     }
 
-    // 5. Active Gizmo Drag Update
+    // 5. Active Gizmo Drag Update (dirty-gated so static hold never spams commit_working_clip)
     if (ae.active_axis != GizmoAxis::None) {
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             ae.active_axis = GizmoAxis::None;
@@ -1442,7 +1504,9 @@ void handle_anim_viewport_input(
                     ray_o,
                     ray_d,
                     mx - ae.drag_start_mouse_x,
-                    my - ae.drag_start_mouse_y);
+                    my - ae.drag_start_mouse_y,
+                    ae.drag_start_key.ry,
+                    ae.drag_start_key.rz);
                 const sim::Angle16 bam_delta = deg_f_to_bam(deg_delta);
                 if (ae.active_axis == GizmoAxis::RotX) {
                     rx = static_cast<sim::Angle16>(rx + bam_delta);
@@ -1463,10 +1527,19 @@ void handle_anim_viewport_input(
             }
 
             if (ae.drag_kf_idx >= 0 && ae.drag_kf_idx < static_cast<int>(ae.working_clip.keyframe_count)) {
-                set_bone_in_keyframe(
-                    ae.working_clip.keyframes[static_cast<std::size_t>(ae.drag_kf_idx)],
-                    sel_bone, off, rx, ry, rz, ae.mirror_edit);
-                commit_working_clip(session, ui);
+                const sim::BoneKey cur_key = get_bone_in_keyframe(
+                    ae.working_clip.keyframes[static_cast<std::size_t>(ae.drag_kf_idx)], sel_bone);
+                const bool value_changed =
+                    (cur_key.offset.x.raw != off.x.raw) ||
+                    (cur_key.offset.y.raw != off.y.raw) ||
+                    (cur_key.offset.z.raw != off.z.raw) ||
+                    (cur_key.rx != rx) || (cur_key.ry != ry) || (cur_key.rz != rz);
+                if (value_changed) {
+                    set_bone_in_keyframe(
+                        ae.working_clip.keyframes[static_cast<std::size_t>(ae.drag_kf_idx)],
+                        sel_bone, off, rx, ry, rz, ae.mirror_edit);
+                    commit_working_clip(session, ui);
+                }
             }
         }
     }

@@ -239,14 +239,13 @@ void read_vec3_array(const nlohmann::json& arr, sim::Vec3& dst) noexcept {
     sim::AnimClip clip{};
     read_bool_u8_field(cobj, "loop", clip.loop);
 
-    const std::size_t kfc = std::min<std::size_t>(kfit->size(), sim::kMaxKeyframesPerClip);
-    clip.keyframe_count = static_cast<uint8_t>(kfc);
-    for (std::size_t i = 0; i < kfc; ++i) {
+    uint8_t out_kfc = 0u;
+    for (std::size_t i = 0; i < kfit->size() && out_kfc < sim::kMaxKeyframesPerClip; ++i) {
         const auto& kf_json = (*kfit)[i];
         if (!kf_json.is_object()) {
             continue;
         }
-        sim::AnimKeyframe& kf = clip.keyframes[i];
+        sim::AnimKeyframe& kf = clip.keyframes[out_kfc++];
         read_u16_field(kf_json, "frame", kf.frame);
 
         if (const auto eit = kf_json.find("ease"); eit != kf_json.end() && eit->is_array() && eit->size() >= 4u) {
@@ -291,6 +290,10 @@ void read_vec3_array(const nlohmann::json& arr, sim::Vec3& dst) noexcept {
         }
     }
 
+    if (out_kfc == 0u) {
+        return false;
+    }
+    clip.keyframe_count = out_kfc;
     sim::sanitize_anim_clip(clip);
     out_clip = clip;
     return true;

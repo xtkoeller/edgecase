@@ -878,6 +878,37 @@ EDGECASE_TEST(test_content_io_character_animations_bezier_roundtrip_and_cpp_expo
         EXPECT_EQ(jab_slot.clip.keyframe_count, static_cast<uint8_t>(kMaxKeyframesPerClip));
         EXPECT_EQ(jab_slot.clip.keyframes[0].frame, static_cast<uint16_t>(0));
         EXPECT_TRUE(jab_slot.clip.keyframes[7].frame >= jab_slot.clip.keyframes[0].frame);
+        // Verify clamped ease/offset and dropped BadBone on frame 20 (sorted last -> index 7)
+        const AnimKeyframe& kf20 = jab_slot.clip.keyframes[7];
+        EXPECT_EQ(kf20.frame, static_cast<uint16_t>(20));
+        EXPECT_EQ(kf20.ease_out.p1x, static_cast<int16_t>(1000));
+        EXPECT_EQ(kf20.ease_out.p1y, static_cast<int16_t>(-750));
+        EXPECT_EQ(kf20.ease_out.p2x, static_cast<int16_t>(0));
+        EXPECT_EQ(kf20.ease_out.p2y, static_cast<int16_t>(1750));
+        EXPECT_EQ(kf20.key_count, static_cast<uint8_t>(1));
+        EXPECT_EQ(kf20.keys[0].bone, BoneId::HandR);
+        EXPECT_EQ(kf20.keys[0].offset.x, Fixed32::from_int(2));
+        EXPECT_EQ(kf20.keys[0].offset.y, Fixed32::from_int(-2));
+
+        // All-malformed non-object keyframes must be rejected (no T-pose override!) and mixed arrays compacted
+        const std::string bad_kfs = R"({
+            "version": 1,
+            "kind": "character",
+            "name": "BadKfs",
+            "attributes": {"gravity": 0.03},
+            "animations": {
+                "moves": {
+                    "Jab": {"loop": false, "keyframes": [null, "bad", 123]},
+                    "ForwardTilt": {"loop": false, "keyframes": [null, {"frame": 4, "bones": {"HandR": {"rot": [0,0,45]}}}]}
+                }
+            }
+        })";
+        auto banims = std::make_unique<CharacterAnimOverrides>();
+        EXPECT_TRUE(deserialize_character_json(bad_kfs, out_name, hch, hslot, banims.get()));
+        EXPECT_EQ(banims->moves[static_cast<std::size_t>(MoveId::Jab)].has_override, static_cast<uint8_t>(0));
+        EXPECT_EQ(banims->moves[static_cast<std::size_t>(MoveId::ForwardTilt)].has_override, static_cast<uint8_t>(1));
+        EXPECT_EQ(banims->moves[static_cast<std::size_t>(MoveId::ForwardTilt)].clip.keyframe_count, static_cast<uint8_t>(1));
+        EXPECT_EQ(banims->moves[static_cast<std::size_t>(MoveId::ForwardTilt)].clip.keyframes[0].frame, static_cast<uint16_t>(4));
     }
 
     // 4. Autoload populates AnimBank for both built-in slot 0 and custom slot 5
@@ -1046,6 +1077,20 @@ EDGECASE_TEST(test_anim_gizmo_picking_drag_stability_mirror_and_undo_redo) {
     EXPECT_TRUE(std::isfinite(grazing));
     EXPECT_TRUE(std::fabs(grazing) <= 180.0f);
 
+    // Intrinsic Euler axes (Rz * Ry * Rx): when rz = +90 deg, RotY axis rotates from +Y to -X!
+    const GizmoEulerAxes eax = compute_gizmo_euler_axes(Mat3x3::identity(), 0u, degrees_to_bam(90));
+    EXPECT_TRUE(std::fabs(eax.y_axis.x - (-1.0f)) < 0.02f);
+    EXPECT_TRUE(std::fabs(eax.y_axis.y) < 0.02f);
+    EXPECT_TRUE(std::fabs(eax.y_axis.z) < 0.02f);
+
+    // Front camera view (ray_d = (-1, 0, 0), dot(ray, +Z) == 0): MoveY arrow MUST still translate vertically!
+    const Vec3 front_move = compute_gizmo_move_delta(
+        GizmoAxis::MoveY,
+        Vec3f{0.0f, 1.0f, 0.0f},
+        Vec3f{5.0f, 1.0f, 0.0f}, Vec3f{-1.0f, 0.0f, 0.0f},
+        Vec3f{5.0f, 1.45f, 0.0f}, Vec3f{-1.0f, 0.0f, 0.0f});
+    EXPECT_TRUE(std::fabs(static_cast<float>(front_move.y.raw) / 65536.0f - 0.45f) < 0.02f);
+
     // 4. Keyframe insertion (seeded with interpolated pose), Mirror L<->R, Retime, Delete & 32-step Undo/Redo
     AnimClip clip{};
     clip.keyframe_count = 2u;
@@ -1063,13 +1108,15 @@ EDGECASE_TEST(test_anim_gizmo_picking_drag_stability_mirror_and_undo_redo) {
     const BoneKey mid_sr = get_bone_in_keyframe(clip.keyframes[1], BoneId::ShoulderR);
     EXPECT_TRUE(std::abs(static_cast<int>(static_cast<int16_t>(mid_sr.rz)) - static_cast<int>(static_cast<int16_t>(degrees_to_bam(40)))) < 120);
 
-    // Mirror L<->R swaps ShoulderR -> ShoulderL, flips rx/ry, preserves rz!
+    // Mirror L<->R swaps ShoulderR -> ShoulderL, flips rx/ry and offset.z, preserves rz!
     AnimKeyframe mir = clip.keyframes[1];
+    mir.keys[0].offset = Vec3{Fixed32::from_ratio(1, 4), Fixed32::from_ratio(1, 2), Fixed32::from_ratio(3, 10)};
     mirror_pose_lr(mir);
     const BoneKey mir_sl = get_bone_in_keyframe(mir, BoneId::ShoulderL);
     EXPECT_EQ(mir_sl.rx, degrees_to_bam(-10));
     EXPECT_EQ(mir_sl.ry, degrees_to_bam(-20));
     EXPECT_EQ(mir_sl.rz, mid_sr.rz);
+    EXPECT_EQ(mir_sl.offset.z, Fixed32::from_ratio(-3, 10));
 
     // Retime keyframe 1 from frame 5 -> frame 16 re-sorts to index 2
     const int new_idx = retime_keyframe(clip, 1, 16u);
@@ -1098,6 +1145,13 @@ EDGECASE_TEST(test_anim_gizmo_picking_drag_stability_mirror_and_undo_redo) {
     EXPECT_TRUE(undo.can_redo());
     EXPECT_TRUE(undo.redo(cur, cur_kf));
     EXPECT_EQ(cur.keyframes[0].frame, static_cast<uint16_t>(99u));
+    // Verify 32-step depth cap explicitly by popping all entries
+    int popped = 0;
+    while (undo.undo(cur, cur_kf)) {
+        ++popped;
+    }
+    EXPECT_EQ(popped, static_cast<int>(AnimUndoStack::kMaxDepth));
+    EXPECT_EQ(cur.keyframes[0].frame, static_cast<uint16_t>(3u));
 }
 
 int main() {

@@ -528,13 +528,21 @@ EDGECASE_TEST(test_anim_bank_preview_isolation_cloning_and_rollback_sync) {
     EXPECT_TRUE(!ctrl.is_move_preview_active());
     EXPECT_EQ(checksum(ctrl.state()), pre_chk);
 
-    // Editing an AnimBank override during Rollback Stress rebuilds peers cleanly with 0 desyncs
+    // 6-player Rollback Stress with active AnimBank overrides -> 0 desyncs
+    ctrl.reset_match(SessionMode::LocalVersus, 6u, 3u, 0x22B6u);
     ctrl.set_character_state_anim(
         CharacterId::Base, EditableAnimState::Run,
         get_builtin_clip(AnimStyle::Balanced, ActionState::Run, MoveId::None));
-    for (int f = 0; f < 25; ++f) {
+    for (int f = 0; f < 30; ++f) {
         FrameInputs in{};
-        in.players[0].stick_x = ((f % 12) < 6) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+        for (std::size_t p = 0; p < 6u; ++p) {
+            in.players[p].stick_x = (((f + static_cast<int>(p) * 3) % 12) < 6)
+                                        ? static_cast<int8_t>(127)
+                                        : static_cast<int8_t>(-127);
+            if ((f + static_cast<int>(p)) % 9 == 0) {
+                in.players[p].buttons = InputButton::Attack;
+            }
+        }
         ctrl.advance_live_tick(in, dummy_cfg);
     }
     EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);

@@ -64,7 +64,10 @@ namespace detail {
     return out;
 }
 
-[[nodiscard]] constexpr SkeletonLocalPose eval_clip(const AnimClip& clip, uint16_t state_frame) noexcept {
+[[nodiscard]] constexpr SkeletonLocalPose eval_clip(
+    const AnimClip& clip,
+    uint16_t state_frame,
+    bool allow_loop = true) noexcept {
     if (clip.keyframe_count == 0u) {
         return SkeletonLocalPose{};
     }
@@ -74,7 +77,7 @@ namespace detail {
 
     const uint16_t last_frame = clip.keyframes[clip.keyframe_count - 1u].frame;
     uint16_t f = state_frame;
-    if (clip.loop != 0u && last_frame > 0u) {
+    if (allow_loop && clip.loop != 0u && last_frame > 0u) {
         f = static_cast<uint16_t>(state_frame % last_frame);
     }
 
@@ -1616,8 +1619,9 @@ namespace detail {
 
 [[nodiscard]] constexpr SkeletonLocalPose eval_anim_clip(
     const AnimClip& clip,
-    uint16_t state_frame) noexcept {
-    return detail::eval_clip(clip, state_frame);
+    uint16_t state_frame,
+    bool allow_loop = true) noexcept {
+    return detail::eval_clip(clip, state_frame, allow_loop);
 }
 
 [[nodiscard]] constexpr SkeletonLocalPose sample_local_pose(

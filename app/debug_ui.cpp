@@ -333,7 +333,11 @@ bool draw_match_hud_and_lab_ui(
                     static_cast<unsigned long long>(rstats.rollback_count),
                     static_cast<unsigned long long>(rstats.desync_count));
             }
-            ImGui::TextDisabled("F1: Lab Drawer | F2/Start: Pause | F3: +1f | F4: -1f | F5: Reset | P1 KB: WASD + Space/J/K/L/I");
+#if EDGECASE_ENABLE_STUDIO
+            ImGui::TextDisabled("F1: Studio Drawer | F2/Start: Pause | F3: +1f | F4: -1f | F5: Reset | P1 KB: WASD + Space/J/K/L/I");
+#else
+            ImGui::TextDisabled("F1/Esc: Menu | F2/Start: Pause | F3: +1f | F4: -1f | F5: Reset | P1 KB: WASD + Space/J/K/L/I");
+#endif
         }
         ImGui::End();
     }
@@ -1242,6 +1246,9 @@ bool draw_match_hud_and_lab_ui(
                 // ======== ANIMATION TAB (3D Keyframe & Bezier Motion Studio) ========
                 if (ImGui::BeginTabItem("Animation")) {
                     anim_tab_open = true;
+                    if (!ui.anim_tab_was_open && !ui.anim_editor.active) {
+                        enter_anim_studio(session, ui);
+                    }
                     draw_anim_editor_inspector_tab(session, ui);
                     ImGui::EndTabItem();
                 }
@@ -1257,6 +1264,7 @@ bool draw_match_hud_and_lab_ui(
         if (ui.anim_editor.active && !anim_tab_open) {
             exit_anim_studio(session, ui);
         }
+        ui.anim_tab_was_open = anim_tab_open;
 #endif
 
         // ---- Section 1b: Controls & Rebinding (Per-Player P1..P6) ----

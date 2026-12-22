@@ -68,6 +68,7 @@ struct LabUiState {
     std::string studio_status_msg{};
 
     // Milestone 2.2b: 3D Animation Studio State
+    bool anim_tab_was_open{false};
     AnimEditorState anim_editor{};
 #endif
 };

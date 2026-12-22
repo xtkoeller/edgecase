@@ -138,6 +138,7 @@ int main(int argc, char** argv) {
         autoload_custom_content("data", startup_rules, ui.content_meta, startup_bank.get());
         session.set_anim_bank(*startup_bank);
         session.set_rules(startup_rules);
+        session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
     }
 
     if (smoke_test_frames > 0) {
@@ -198,6 +199,11 @@ int main(int argc, char** argv) {
                         case SDL_SCANCODE_F1:
                             ui.show_lab_drawer = !ui.show_lab_drawer;
                             break;
+#if !EDGECASE_ENABLE_STUDIO
+                        case SDL_SCANCODE_ESCAPE:
+                            ui.show_lab_drawer = !ui.show_lab_drawer;
+                            break;
+#endif
                         case SDL_SCANCODE_F2:
                             if (session.is_move_preview_active()) {
                                 exit_move_preview(session, ui);

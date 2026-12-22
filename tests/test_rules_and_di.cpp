@@ -731,6 +731,30 @@ EDGECASE_TEST(test_anim_bank_bezier_easing_sanitization_and_hitbox_sync) {
         EXPECT_TRUE(eval_ease_curve(Fixed32::from_ratio(3, 10), ei) < Fixed32::from_ratio(15, 100));
         EXPECT_TRUE(eval_ease_curve(Fixed32::from_ratio(25, 100), ant) < Fixed32::zero());
         EXPECT_TRUE(eval_ease_curve(Fixed32::from_ratio(75, 100), ovr) > Fixed32::one());
+        // Out-of-range clamping & monotonic progression on EaseInOut
+        EXPECT_EQ(eval_ease_curve(Fixed32::from_ratio(-1, 2), eo), Fixed32::zero());
+        EXPECT_EQ(eval_ease_curve(Fixed32::from_ratio(3, 2), ei), Fixed32::one());
+        const Fixed32 e20 = eval_ease_curve(Fixed32::from_ratio(20, 100), eio);
+        const Fixed32 e50 = eval_ease_curve(Fixed32::from_ratio(50, 100), eio);
+        const Fixed32 e80 = eval_ease_curve(Fixed32::from_ratio(80, 100), eio);
+        EXPECT_TRUE(e20 < e50 && e50 < e80);
+
+        // Non-wrapping eval_anim_clip(clip, last_frame, false) preserves final keyframe for Studio editing
+        AnimClip loop_clip{};
+        loop_clip.loop = 1u;
+        loop_clip.keyframe_count = 2u;
+        loop_clip.keyframes[0].frame = 0u;
+        loop_clip.keyframes[0].key_count = 1u;
+        loop_clip.keyframes[0].keys[0] = BoneKey{BoneId::ShoulderR, Vec3::zero(), 0u, 0u, degrees_to_bam(10)};
+        loop_clip.keyframes[1].frame = 12u;
+        loop_clip.keyframes[1].key_count = 1u;
+        loop_clip.keyframes[1].keys[0] = BoneKey{BoneId::ShoulderR, Vec3::zero(), 0u, 0u, degrees_to_bam(95)};
+        sanitize_anim_clip(loop_clip);
+
+        const SkeletonLocalPose wrapped = eval_anim_clip(loop_clip, 12u, true);
+        const SkeletonLocalPose unwrapped = eval_anim_clip(loop_clip, 12u, false);
+        EXPECT_EQ(wrapped.bones[static_cast<std::size_t>(BoneId::ShoulderR)].rz, degrees_to_bam(10));
+        EXPECT_EQ(unwrapped.bones[static_cast<std::size_t>(BoneId::ShoulderR)].rz, degrees_to_bam(95));
     }
 
     // 2. Stack-safe POD layout invariants

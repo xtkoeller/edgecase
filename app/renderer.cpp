@@ -961,7 +961,9 @@ void TelemetryRenderer::render(
 
         const sim::CharacterDef& def = rules.character(f.character_id);
         const RenderSkeletonPose pose =
-            interpolate_fighter_pose(prev_state.fighters[i], f, rules, interp_alpha);
+            (i == 0u && highlights.override_p0_pose)
+                ? to_render_pose(highlights.p0_override_pose, Vec3f{to_f(f.pos.x), to_f(f.pos.y), 0.0f}, true)
+                : interpolate_fighter_pose(prev_state.fighters[i], f, rules, interp_alpha);
         const auto acc = player_accent_color(i);
 
         Vec3f jitter{0.0f, 0.0f, 0.0f};
@@ -1151,7 +1153,9 @@ void TelemetryRenderer::render(
         sim::SkeletonWorldPose sim_pose{};
         if (overlays.show_hurtboxes || overlays.show_hitboxes ||
             (i == 0u && highlights.show_bone_gizmo)) {
-            sim_pose = sim::sample_fighter_pose(f, rules);
+            sim_pose = (i == 0u && highlights.override_p0_pose)
+                           ? highlights.p0_override_pose
+                           : sim::sample_fighter_pose(f, rules);
         }
 
         // Animation Studio: Onion-skin prev (cyan) & next (magenta) keyframe ghosts on P0.
@@ -1190,10 +1194,8 @@ void TelemetryRenderer::render(
             }
 
             const sim::Mat3x3 parent_rot = gizmo_parent_world_rot(sim_pose, sel_bone);
-            const std::array<float, 9> pm = mat3_to_float(parent_rot);
-            const Vec3f ax = norm_v(Vec3f{pm[0], pm[3], pm[6]});
-            const Vec3f ay = norm_v(Vec3f{pm[1], pm[4], pm[7]});
-            const Vec3f az = norm_v(Vec3f{pm[2], pm[5], pm[8]});
+            const GizmoEulerAxes axes = compute_gizmo_euler_axes(
+                parent_rot, highlights.selected_bone_ry, highlights.selected_bone_rz);
 
             const auto is_axis_hi = [&](GizmoAxis a) -> bool {
                 const int code = static_cast<int>(a);
@@ -1213,9 +1215,9 @@ void TelemetryRenderer::render(
                 }
             };
 
-            draw_rot_ring(GizmoAxis::RotX, ay, az, 0.98f, 0.28f, 0.30f);  // Red = X
-            draw_rot_ring(GizmoAxis::RotY, az, ax, 0.24f, 0.94f, 0.44f);  // Green = Y
-            draw_rot_ring(GizmoAxis::RotZ, ax, ay, 0.30f, 0.64f, 1.00f);  // Blue = Z
+            draw_rot_ring(GizmoAxis::RotX, axes.x_u, axes.x_v, 0.98f, 0.28f, 0.30f);  // Red = X
+            draw_rot_ring(GizmoAxis::RotY, axes.y_u, axes.y_v, 0.24f, 0.94f, 0.44f);  // Green = Y
+            draw_rot_ring(GizmoAxis::RotZ, axes.z_u, axes.z_v, 0.30f, 0.64f, 1.00f);  // Blue = Z
 
             if (sel_bone == sim::BoneId::Pelvis || sel_bone == sim::BoneId::Root) {
                 const bool hi_x = is_axis_hi(GizmoAxis::MoveX);
