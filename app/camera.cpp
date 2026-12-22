@@ -92,7 +92,133 @@ Mat4 Mat4::look_at(Vec3f eye, Vec3f target, Vec3f up) noexcept {
     return out;
 }
 
+CameraShakeImpulse compute_combat_camera_shake(
+    const sim::GameState& prev,
+    const sim::GameState& curr,
+    const sim::SimRules& rules) noexcept {
+    if (curr.stage.stage_id != prev.stage.stage_id || curr.frame == 0u || curr.frame < prev.frame) {
+        return {};
+    }
+
+    const sim::StageDef& stage = rules.stage(static_cast<sim::StageId>(curr.stage.stage_id));
+    const float bx0 = fixed_to_float(stage.blast_x_min);
+    const float bx1 = fixed_to_float(stage.blast_x_max);
+    const float by0 = fixed_to_float(stage.blast_y_min);
+    const float by1 = fixed_to_float(stage.blast_y_max);
+
+    CameraShakeImpulse best{};
+    for (std::size_t i = 0u; i < sim::kMaxPlayers; ++i) {
+        const sim::FighterState& pf = prev.fighters[i];
+        const sim::FighterState& cf = curr.fighters[i];
+
+        const bool ko_triggered =
+            (pf.active != 0u && cf.active == 0u) ||
+            (pf.active != 0u && cf.stocks < pf.stocks) ||
+            (cf.action_state == sim::ActionState::Respawn && pf.action_state != sim::ActionState::Respawn);
+        if (ko_triggered) {
+            const sim::Vec2 ko_ref =
+                (cf.active == 0u)
+                    ? cf.pos
+                    : sim::Vec2{
+                          pf.pos.x + pf.vel.x + pf.knockback_vel.x,
+                          pf.pos.y + pf.vel.y + pf.knockback_vel.y};
+            const float rx = fixed_to_float(ko_ref.x);
+            const float ry = fixed_to_float(ko_ref.y);
+            const float d_left = rx - bx0;
+            const float d_right = bx1 - rx;
+            const float d_bot = ry - by0;
+            const float d_top = by1 - ry;
+
+            float dx = 0.0f;
+            float dy = 0.0f;
+            if (d_left <= d_right && d_left <= d_bot && d_left <= d_top) {
+                dx = 1.0f;
+            } else if (d_right <= d_bot && d_right <= d_top) {
+                dx = -1.0f;
+            } else if (d_bot <= d_top) {
+                dy = 1.0f;
+            } else {
+                dy = -1.0f;
+            }
+            if (0.92f > best.trauma) {
+                best = CameraShakeImpulse{0.92f, dx, dy};
+            }
+            continue;
+        }
+
+        if (cf.active == 0u || cf.action_state == sim::ActionState::Inactive) {
+            continue;
+        }
+
+        if (cf.action_state == sim::ActionState::ShieldBreak && pf.action_state != sim::ActionState::ShieldBreak) {
+            if (0.66f > best.trauma) {
+                best = CameraShakeImpulse{0.66f, 0.0f, -0.5f};
+            }
+        }
+
+        if (pf.active != 0u && cf.damage > pf.damage) {
+            const float dmg_delta = fixed_to_float(cf.damage - pf.damage);
+            const float kbx = fixed_to_float(cf.knockback_vel.x);
+            const float kby = fixed_to_float(cf.knockback_vel.y);
+            const float kb_mag = std::hypot(kbx, kby);
+            if (dmg_delta >= 9.0f || kb_mag >= 0.70f) {
+                const float trauma = std::clamp(0.26f + dmg_delta * 0.020f + kb_mag * 0.22f, 0.26f, 0.76f);
+                const float dx = (kb_mag > 1e-4f) ? (kbx / kb_mag) : 0.0f;
+                const float dy = (kb_mag > 1e-4f) ? (kby / kb_mag) : 0.0f;
+                if (trauma > best.trauma) {
+                    best = CameraShakeImpulse{trauma, dx, dy};
+                }
+            }
+        }
+    }
+    return best;
+}
+
+void ArenaCamera::add_shake(float trauma, float dir_x, float dir_y) noexcept {
+    if (!std::isfinite(trauma) || trauma <= 0.0f) {
+        return;
+    }
+    const float t = std::clamp(trauma, 0.0f, 1.0f);
+    shake_trauma_ = std::clamp(shake_trauma_ + t * 0.75f, t, 1.0f);
+    if (std::isfinite(dir_x) && std::isfinite(dir_y)) {
+        const float dlen = std::hypot(dir_x, dir_y);
+        if (dlen > 1e-4f) {
+            shake_dir_x_ = dir_x / dlen;
+            shake_dir_y_ = dir_y / dlen;
+        }
+    }
+}
+
+void ArenaCamera::clear_shake() noexcept {
+    shake_trauma_ = 0.0f;
+    shake_phase_ = 0.0f;
+    shake_dir_x_ = 0.0f;
+    shake_dir_y_ = 0.0f;
+    shake_offset_ = Vec3f{0.0f, 0.0f, 0.0f};
+}
+
 void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage, float dt_sec) noexcept {
+    const float clamped_dt = (std::isfinite(dt_sec) && dt_sec > 0.0f) ? std::min(dt_sec, 0.1f) : 0.0f;
+    auto tick_shake = [&](bool suppress) {
+        if (clamped_dt > 0.0f && shake_trauma_ > 0.0f) {
+            shake_trauma_ = std::max(0.0f, shake_trauma_ - clamped_dt * 2.85f);
+            shake_phase_ = std::fmod(shake_phase_ + clamped_dt * 64.0f, kPi * 200.0f);
+        }
+        if (suppress || shake_trauma_ <= 1e-5f) {
+            if (shake_trauma_ <= 1e-5f) {
+                shake_trauma_ = 0.0f;
+            }
+            shake_offset_ = Vec3f{0.0f, 0.0f, 0.0f};
+            return;
+        }
+        const float amp = shake_trauma_ * shake_trauma_ * 0.62f;
+        shake_offset_ = Vec3f{
+            shake_dir_x_ * amp * 0.55f + std::sin(shake_phase_) * amp * 0.65f,
+            shake_dir_y_ * amp * 0.55f + std::cos(shake_phase_ * 1.43f) * amp * 0.55f,
+            0.0f,
+        };
+    };
+
     if (cfg_.orbit_mode) {
         const float pitch = std::clamp(cfg_.orbit_pitch_rad, -1.25f, 1.25f);
         const float dist = std::clamp(cfg_.orbit_distance, 2.2f, 20.0f);
@@ -105,6 +231,7 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
             target_.z + dist * cp * std::cos(yaw),
         };
         initialized_ = true;
+        tick_shake(true);
         return;
     }
 
@@ -113,6 +240,7 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
         eye_ = Vec3f{cfg_.manual_x, cfg_.manual_y, z};
         target_ = Vec3f{cfg_.manual_x, cfg_.manual_y + cfg_.pitch_offset_y, 0.0f};
         initialized_ = true;
+        tick_shake(true);
         return;
     }
 
@@ -159,11 +287,11 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
         desired_eye = Vec3f{cx, cy + 1.4f + (desired_z - 14.0f) * 0.06f, desired_z};
     }
 
-    const float clamped_dt = std::clamp(dt_sec, 0.0f, 0.1f);
     if (!initialized_ || clamped_dt <= 0.0f) {
         eye_ = desired_eye;
         target_ = desired_target;
         initialized_ = true;
+        tick_shake(false);
         return;
     }
 
@@ -174,9 +302,16 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
     target_.x += (desired_target.x - target_.x) * alpha;
     target_.y += (desired_target.y - target_.y) * alpha;
     target_.z = 0.0f;
+    tick_shake(false);
 }
 
 Mat4 ArenaCamera::view_matrix() const noexcept {
+    if (!cfg_.orbit_mode && !cfg_.manual_lock &&
+        (shake_offset_.x != 0.0f || shake_offset_.y != 0.0f || shake_offset_.z != 0.0f)) {
+        const Vec3f sh_eye{eye_.x + shake_offset_.x, eye_.y + shake_offset_.y, eye_.z + shake_offset_.z};
+        const Vec3f sh_tgt{target_.x + shake_offset_.x, target_.y + shake_offset_.y, target_.z + shake_offset_.z};
+        return Mat4::look_at(sh_eye, sh_tgt, Vec3f{0.0f, 1.0f, 0.0f});
+    }
     return Mat4::look_at(eye_, target_, Vec3f{0.0f, 1.0f, 0.0f});
 }
 

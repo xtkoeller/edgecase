@@ -3854,6 +3854,222 @@ EDGECASE_TEST(test_archetype_projectile_visual_styles) {
     }
 }
 
+EDGECASE_TEST(test_camera_shake_trauma_decay_suppression_and_combat_triggers) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const GameState base = init_game_state(1u, 2u, roster, 4u, rules);
+    const StageDef& stage = rules.stage(StageId::Arena);
+
+    // 1. Active trauma shifts shake_offset() and view_matrix() relative to unshaken camera
+    ArenaCamera base_cam{};
+    ArenaCamera shake_cam{};
+    base_cam.update(base, stage, 0.016f);
+    shake_cam.update(base, stage, 0.016f);
+
+    shake_cam.add_shake(0.8f, 1.0f, 0.0f);
+    base_cam.update(base, stage, 0.016f);
+    shake_cam.update(base, stage, 0.016f);
+
+    const Vec3f off1 = shake_cam.shake_offset();
+    EXPECT_TRUE(std::isfinite(off1.x) && std::isfinite(off1.y) && std::isfinite(off1.z));
+    EXPECT_TRUE(std::hypot(off1.x, off1.y) > 0.02f);
+
+    const Mat4 m_base = base_cam.view_matrix();
+    const Mat4 m_shake = shake_cam.view_matrix();
+    EXPECT_TRUE(is_mat4_finite(m_shake));
+    float max_diff = 0.0f;
+    for (std::size_t k = 0u; k < 16u; ++k) {
+        max_diff = std::max(max_diff, std::fabs(m_shake.m[k] - m_base.m[k]));
+    }
+    EXPECT_TRUE(max_diff > 0.01f);
+
+    // 2. orbit_mode and manual_lock suppress camera shake completely (bit-identical view_matrix)
+    {
+        CameraConfig orb{};
+        orb.orbit_mode = true;
+        ArenaCamera orb_base{};
+        ArenaCamera orb_shake{};
+        orb_base.set_config(orb);
+        orb_shake.set_config(orb);
+        orb_shake.add_shake(0.95f, 1.0f, 0.5f);
+        orb_base.update(base, stage, 0.016f);
+        orb_shake.update(base, stage, 0.016f);
+        const Mat4 a = orb_base.view_matrix();
+        const Mat4 b = orb_shake.view_matrix();
+        for (std::size_t k = 0u; k < 16u; ++k) {
+            EXPECT_EQ(a.m[k], b.m[k]);
+        }
+    }
+    {
+        CameraConfig man{};
+        man.manual_lock = true;
+        ArenaCamera man_base{};
+        ArenaCamera man_shake{};
+        man_base.set_config(man);
+        man_shake.set_config(man);
+        man_shake.add_shake(0.95f, -1.0f, 0.2f);
+        man_base.update(base, stage, 0.016f);
+        man_shake.update(base, stage, 0.016f);
+        const Mat4 a = man_base.view_matrix();
+        const Mat4 b = man_shake.view_matrix();
+        for (std::size_t k = 0u; k < 16u; ++k) {
+            EXPECT_EQ(a.m[k], b.m[k]);
+        }
+    }
+
+    // 3. Hostile inputs stay finite, clear_shake zeroes immediately, and 0.6s decay settles to zero
+    const float nan_v = std::numeric_limits<float>::quiet_NaN();
+    shake_cam.add_shake(nan_v, nan_v, -nan_v);
+    shake_cam.add_shake(-2.0f, 0.0f, 0.0f);
+    shake_cam.update(base, stage, nan_v);
+    shake_cam.update(base, stage, -0.5f);
+    EXPECT_TRUE(std::isfinite(shake_cam.shake_offset().x) && std::isfinite(shake_cam.shake_offset().y));
+
+    shake_cam.clear_shake();
+    EXPECT_EQ(shake_cam.shake_offset().x, 0.0f);
+    EXPECT_EQ(shake_cam.shake_offset().y, 0.0f);
+    EXPECT_EQ(shake_cam.shake_offset().z, 0.0f);
+
+    shake_cam.add_shake(0.85f, 0.6f, 0.8f);
+    for (int i = 0; i < 38; ++i) {  // ~0.608s
+        shake_cam.update(base, stage, 0.016f);
+    }
+    EXPECT_EQ(shake_cam.shake_offset().x, 0.0f);
+    EXPECT_EQ(shake_cam.shake_offset().y, 0.0f);
+    EXPECT_EQ(shake_cam.shake_offset().z, 0.0f);
+
+    // 4. Pure combat impulse detector thresholds & rewind/stage guards
+    {
+        GameState prev = base;
+        prev.frame = 30u;
+        GameState curr = prev;
+        curr.frame = 31u;
+
+        // Light hit (5% dmg, 0.3 kb) -> no shake
+        curr.fighters[1].damage = prev.fighters[1].damage + Fixed32::from_int(5);
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(3, 10), Fixed32::zero()};
+        const CameraShakeImpulse light = compute_combat_camera_shake(prev, curr, rules);
+        EXPECT_EQ(light.trauma, 0.0f);
+
+        // Heavy hit (16% dmg, 1.1 kb along +X/+Y) -> strong directional impulse
+        curr.fighters[1].damage = prev.fighters[1].damage + Fixed32::from_int(16);
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(9, 10), Fixed32::from_ratio(6, 10)};
+        const CameraShakeImpulse heavy = compute_combat_camera_shake(prev, curr, rules);
+        EXPECT_TRUE(heavy.trauma >= 0.55f);
+        EXPECT_TRUE(heavy.dir_x > 0.5f && heavy.dir_y > 0.3f);
+
+        // ShieldBreak entry -> trauma >= 0.60f
+        curr = prev;
+        curr.frame = 31u;
+        curr.fighters[1].action_state = ActionState::ShieldBreak;
+        const CameraShakeImpulse sb = compute_combat_camera_shake(prev, curr, rules);
+        EXPECT_TRUE(sb.trauma >= 0.60f);
+
+        // KO -> trauma >= 0.85f with inward blast direction
+        curr = prev;
+        curr.frame = 31u;
+        prev.fighters[1].pos = Vec2{Fixed32::from_int(-30), Fixed32::from_int(2)};
+        curr.fighters[1].stocks = static_cast<uint8_t>(prev.fighters[1].stocks - 1u);
+        curr.fighters[1].action_state = ActionState::Respawn;
+        const CameraShakeImpulse ko = compute_combat_camera_shake(prev, curr, rules);
+        EXPECT_TRUE(ko.trauma >= 0.85f);
+        EXPECT_TRUE(ko.dir_x > 0.5f);
+
+        // Frame rewind or stage mismatch -> zero trauma
+        curr.frame = 20u;
+        EXPECT_EQ(compute_combat_camera_shake(prev, curr, rules).trauma, 0.0f);
+        curr.frame = 31u;
+        curr.stage.stage_id = static_cast<uint8_t>(StageId::Dreamscape);
+        EXPECT_EQ(compute_combat_camera_shake(prev, curr, rules).trauma, 0.0f);
+    }
+}
+
+EDGECASE_TEST(test_vfx_multi_beam_ko_heavy_starburst_and_projectile_trails) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const std::array<uint8_t, kMaxPlayers> colors = {4u, 2u, 0u, 1u, 3u, 5u};
+    const GameState base = init_game_state(1u, 2u, roster, 4u, rules);
+
+    // 1. Projectile spawn -> muzzle flash ring + player-colored energy trail; continuing flight emits streaks
+    {
+        VfxSystem vfx{};
+        GameState prev = base;
+        GameState curr = base;
+        curr.projectiles[0].active = 1u;
+        curr.projectiles[0].owner = 0;  // color_slots[0] == 4 (Violet)
+        curr.projectiles[0].pos = Vec2{Fixed32::from_int(2), Fixed32::from_int(1)};
+        curr.projectiles[0].vel = Vec2{Fixed32::from_ratio(5, 10), Fixed32::zero()};
+        curr.projectiles[0].facing = 1;
+
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_TRUE(vfx.active_ring_count() >= 1u);
+        EXPECT_TRUE(vfx.active_particle_count() >= 1u);
+
+        const auto expected_acc = player_accent_color(colors[0]);
+        bool matched_color = false;
+        for (const VfxParticle& p : vfx.particles()) {
+            if (p.active && p.additive && p.streak) {
+                const float d = std::fabs(p.color[0] - expected_acc[0]) +
+                                std::fabs(p.color[1] - expected_acc[1]) +
+                                std::fabs(p.color[2] - expected_acc[2]);
+                if (d < 0.45f) {
+                    matched_color = true;
+                }
+            }
+        }
+        EXPECT_TRUE(matched_color);
+
+        const std::size_t after_spawn = vfx.active_particle_count();
+        prev = curr;
+        curr.projectiles[0].pos.x = curr.projectiles[0].pos.x + curr.projectiles[0].vel.x;
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_TRUE(vfx.active_particle_count() > after_spawn);
+    }
+
+    // 2. Heavy hit (15% dmg) -> >= 14 particles (sparks + 6 starburst spikes) & >= 2 rings
+    {
+        VfxSystem vfx{};
+        GameState prev = base;
+        GameState curr = base;
+        curr.fighters[1].damage = prev.fighters[1].damage + Fixed32::from_int(15);
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(9, 10), Fixed32::from_ratio(4, 10)};
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_TRUE(vfx.active_particle_count() >= 14u);
+        EXPECT_TRUE(vfx.active_ring_count() >= 2u);
+    }
+
+    // 3. KO -> upgraded flare (length >= 18.0, lifetime >= 0.50), >= 2 staggered rings, >= 20 directional embers
+    {
+        VfxSystem vfx{};
+        GameState prev = base;
+        prev.fighters[1].stocks = 3u;
+        prev.fighters[1].pos = Vec2{Fixed32::from_int(31), Fixed32::from_int(4)};
+        GameState curr = prev;
+        curr.fighters[1].stocks = 2u;
+        curr.fighters[1].action_state = ActionState::Respawn;
+        vfx.on_state_step(prev, curr, rules, colors);
+
+        EXPECT_EQ(vfx.active_ko_flare_count(), static_cast<std::size_t>(1));
+        EXPECT_TRUE(vfx.active_ring_count() >= 2u);
+        EXPECT_TRUE(vfx.active_particle_count() >= 20u);
+        bool checked_flare = false;
+        for (const VfxKoFlare& kf : vfx.ko_flares()) {
+            if (kf.active) {
+                EXPECT_TRUE(kf.length >= 18.0f);
+                EXPECT_TRUE(kf.lifetime >= 0.50f);
+                checked_flare = true;
+            }
+        }
+        EXPECT_TRUE(checked_flare);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

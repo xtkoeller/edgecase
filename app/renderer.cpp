@@ -3191,7 +3191,7 @@ void TelemetryRenderer::render(
             }
         }
 
-        // 6c. Dramatic KO Blast-Zone Energy Flares
+        // 6c. Dramatic Multi-Beam KO Blast-Zone Explosions (Primary Spear + +-24deg Cross-Rays + Origin Starburst)
         for (const VfxKoFlare& kf : vfx->ko_flares()) {
             if (!kf.active || kf.lifetime <= 0.0001f) {
                 continue;
@@ -3203,13 +3203,20 @@ void TelemetryRenderer::render(
             const float cur_w = kf.width * (1.15f - 0.65f * u);
             const Vec3f d = norm_v(kf.dir);
             const Vec3f tan_v{-d.y, d.x, 0.0f};
-            const Vec3f tip = add(kf.origin, scale_v(d, cur_len));
+            const std::array<float, 3> bright_col{
+                std::min(1.0f, kf.color[0] * 0.65f + 0.35f),
+                std::min(1.0f, kf.color[1] * 0.65f + 0.35f),
+                std::min(1.0f, kf.color[2] * 0.65f + 0.35f),
+            };
 
-            auto emit_beam = [&](float half_w, float tip_w, float cr, float cg, float cb, float alpha_base) {
-                const Vec3f b0 = add(kf.origin, scale_v(tan_v, -half_w));
-                const Vec3f b1 = add(kf.origin, scale_v(tan_v, half_w));
-                const Vec3f t0 = add(tip, scale_v(tan_v, -tip_w));
-                const Vec3f t1 = add(tip, scale_v(tan_v, tip_w));
+            auto emit_dir_beam = [&](Vec3f ray_dir, float ray_len, float half_w, float tip_w,
+                                     float cr, float cg, float cb, float alpha_base) {
+                const Vec3f rt{-ray_dir.y, ray_dir.x, 0.0f};
+                const Vec3f ray_tip = add(kf.origin, scale_v(ray_dir, ray_len));
+                const Vec3f b0 = add(kf.origin, scale_v(rt, -half_w));
+                const Vec3f b1 = add(kf.origin, scale_v(rt, half_w));
+                const Vec3f t0 = add(ray_tip, scale_v(rt, -tip_w));
+                const Vec3f t1 = add(ray_tip, scale_v(rt, tip_w));
                 const LineVertex vb0{b0.x, b0.y, b0.z, cr, cg, cb, alpha_base};
                 const LineVertex vb1{b1.x, b1.y, b1.z, cr, cg, cb, alpha_base};
                 const LineVertex vt0{t0.x, t0.y, t0.z, cr, cg, cb, 0.0f};
@@ -3222,9 +3229,48 @@ void TelemetryRenderer::render(
                 additive_tris_.push_back(vt0);
             };
 
-            emit_beam(cur_w * 0.55f, cur_w * 0.14f, kf.color[0], kf.color[1], kf.color[2], fade * 0.72f);
-            emit_beam(cur_w * 0.22f, cur_w * 0.04f, 1.0f, 0.98f, 0.94f, fade * 0.90f);
-            push_line(additive_lines_, kf.origin, tip, 1.0f, 0.98f, 0.94f, fade * 0.95f);
+            // Primary beam + white-gold inner core spear
+            emit_dir_beam(d, cur_len, cur_w * 0.55f, cur_w * 0.14f, kf.color[0], kf.color[1], kf.color[2], fade * 0.74f);
+            emit_dir_beam(d, cur_len, cur_w * 0.22f, cur_w * 0.04f, 1.0f, 0.98f, 0.92f, fade * 0.92f);
+            push_line(additive_lines_, kf.origin, add(kf.origin, scale_v(d, cur_len)), 1.0f, 0.98f, 0.94f, fade * 0.95f);
+
+            // Flanking angled cross-rays (+-24 degrees, 0.68x length, 0.44x width)
+            constexpr float kCrossAngle = 0.41887902f;  // 24 degrees
+            const float ca = std::cos(kCrossAngle);
+            const float sa = std::sin(kCrossAngle);
+            for (float sgn : {-1.0f, 1.0f}) {
+                const Vec3f ray_d = norm_v(Vec3f{
+                    d.x * ca - d.y * (sa * sgn),
+                    d.x * (sa * sgn) + d.y * ca,
+                    0.0f,
+                });
+                const float rlen = cur_len * 0.68f;
+                const float rw = cur_w * 0.44f;
+                emit_dir_beam(ray_d, rlen, rw * 0.55f, rw * 0.12f, bright_col[0], bright_col[1], bright_col[2], fade * 0.58f);
+                emit_dir_beam(ray_d, rlen, rw * 0.20f, rw * 0.03f, 1.0f, 0.94f, 0.74f, fade * 0.80f);
+                push_line(additive_lines_, kf.origin, add(kf.origin, scale_v(ray_d, rlen)), 1.0f, 0.95f, 0.78f, fade * 0.82f);
+            }
+
+            // Expanding 4-point radial diamond origin blast starburst corona
+            auto emit_diamond = [&](float major_r, float minor_r, float cr, float cg, float cb, float al) {
+                const LineVertex vc{kf.origin.x, kf.origin.y, kf.origin.z, cr, cg, cb, al};
+                const Vec3f pts[4] = {
+                    add(kf.origin, scale_v(d, major_r)),
+                    add(kf.origin, scale_v(tan_v, minor_r)),
+                    sub(kf.origin, scale_v(d, major_r * 0.55f)),
+                    sub(kf.origin, scale_v(tan_v, minor_r)),
+                };
+                for (int q = 0; q < 4; ++q) {
+                    const Vec3f& p0 = pts[q];
+                    const Vec3f& p1 = pts[(q + 1) % 4];
+                    additive_tris_.push_back(vc);
+                    additive_tris_.push_back(LineVertex{p0.x, p0.y, p0.z, cr, cg, cb, 0.0f});
+                    additive_tris_.push_back(LineVertex{p1.x, p1.y, p1.z, cr, cg, cb, 0.0f});
+                }
+            };
+            const float corona_r = cur_w * (0.95f + 0.55f * u);
+            emit_diamond(corona_r * 1.45f, corona_r * 1.15f, bright_col[0], bright_col[1], bright_col[2], fade * 0.68f);
+            emit_diamond(corona_r * 0.85f, corona_r * 0.65f, 1.0f, 0.97f, 0.88f, fade * 0.92f);
         }
 
         // 6d. Sleek Tapered Active-Attack Limb Trails

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sim/rules.hpp"
 #include "sim/stage.hpp"
 #include "sim/state.hpp"
 
@@ -42,6 +43,17 @@ struct CameraConfig {
     float orbit_distance{5.6f};
 };
 
+struct CameraShakeImpulse {
+    float trauma{0.0f};
+    float dir_x{0.0f};
+    float dir_y{0.0f};
+};
+
+[[nodiscard]] CameraShakeImpulse compute_combat_camera_shake(
+    const sim::GameState& prev,
+    const sim::GameState& curr,
+    const sim::SimRules& rules) noexcept;
+
 class ArenaCamera {
 public:
     void set_config(const CameraConfig& cfg) noexcept { cfg_ = cfg; }
@@ -49,6 +61,10 @@ public:
     [[nodiscard]] CameraConfig& config() noexcept { return cfg_; }
 
     void update(const sim::GameState& state, const sim::StageDef& stage, float dt_sec) noexcept;
+
+    void add_shake(float trauma, float dir_x = 0.0f, float dir_y = 0.0f) noexcept;
+    void clear_shake() noexcept;
+    [[nodiscard]] Vec3f shake_offset() const noexcept { return shake_offset_; }
 
     [[nodiscard]] Mat4 view_matrix() const noexcept;
     [[nodiscard]] Mat4 proj_matrix(int viewport_w, int viewport_h) const noexcept;
@@ -72,6 +88,11 @@ private:
     Vec3f eye_{0.0f, 4.5f, 24.0f};
     Vec3f target_{0.0f, 3.0f, 0.0f};
     bool initialized_{false};
+    float shake_trauma_{0.0f};
+    float shake_phase_{0.0f};
+    float shake_dir_x_{0.0f};
+    float shake_dir_y_{0.0f};
+    Vec3f shake_offset_{0.0f, 0.0f, 0.0f};
 };
 
 }  // namespace edgecase::app

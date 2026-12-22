@@ -1,5 +1,6 @@
 #include "app/vfx.hpp"
 
+#include "app/game_ui_state.hpp"
 #include "app/renderer.hpp"
 #include "sim/anim.hpp"
 #include "sim/moves.hpp"
@@ -257,20 +258,24 @@ void VfxSystem::on_state_step(
                 dir = Vec3f{0.0f, -1.0f, 0.0f};
             }
 
-            spawn_ko_flare(VfxKoFlare{origin, dir, acc, 15.5f, 2.5f, 0.0f, 0.45f, true});
-            spawn_ring(VfxRing{origin, Vec3f{0.0f, 0.0f, 1.0f}, bright_acc, 0.7f, 5.2f, 0.0f, 0.42f, true, true});
-            for (int s = 0; s < 14; ++s) {
-                const float spread = next_signed() * 0.65f;
-                const float spd = 12.0f + next_unit() * 14.0f;
+            spawn_ko_flare(VfxKoFlare{origin, dir, acc, 18.5f, 3.1f, 0.0f, 0.56f, true});
+            spawn_ring(VfxRing{origin, Vec3f{0.0f, 0.0f, 1.0f}, bright_acc, 0.7f, 6.2f, 0.0f, 0.48f, true, true});
+            spawn_ring(VfxRing{origin, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.96f, 0.84f}, 0.3f, 3.6f, 0.0f, 0.30f, true, true});
+            for (int s = 0; s < 20; ++s) {
+                const float spread = next_signed() * 0.72f;
+                const float spd = 13.0f + next_unit() * 16.0f;
                 const Vec3f tan_v{-dir.y, dir.x, 0.0f};
                 const Vec3f vel{
                     (dir.x + tan_v.x * spread) * spd,
                     (dir.y + tan_v.y * spread) * spd,
-                    next_signed() * 3.5f,
+                    next_signed() * 3.8f,
                 };
+                const std::array<float, 3> ember_col =
+                    (s % 3 == 0) ? std::array<float, 3>{1.0f, 0.96f, 0.86f}
+                                 : ((s % 3 == 1) ? bright_acc : std::array<float, 3>{1.0f, 0.72f, 0.24f});
                 spawn_particle(VfxParticle{
-                    origin, vel, (s % 3 == 0) ? std::array<float, 3>{1.0f, 0.96f, 0.88f} : bright_acc,
-                    0.16f + next_unit() * 0.12f, 0.0f, 0.34f + next_unit() * 0.14f, 0.0f, true, true, true});
+                    origin, vel, ember_col,
+                    0.16f + next_unit() * 0.13f, 0.0f, 0.36f + next_unit() * 0.16f, 0.0f, true, true, true});
             }
         }
 
@@ -414,13 +419,13 @@ void VfxSystem::on_state_step(
             }
         }
 
-        // 4. Hit impact sparks & damage/knockback-scaled shockwave rings
+        // 4. Hit impact sparks, heavy kinetic starbursts & damage/knockback-scaled shockwave rings
         if (cf.damage > pf.damage) {
             const float dmg_delta = to_f(cf.damage - pf.damage);
             const float kbx = to_f(cf.knockback_vel.x);
             const float kby = to_f(cf.knockback_vel.y);
             const float kb_mag = std::hypot(kbx, kby);
-            const bool heavy = (dmg_delta >= 12.0f) || (kb_mag >= 0.85f);
+            const bool heavy = (dmg_delta >= 11.0f) || (kb_mag >= 0.80f);
             const int spark_count = std::clamp(static_cast<int>(6.0f + dmg_delta * 0.45f), 6, 12);
 
             const float base_ang = (kb_mag > 0.05f) ? std::atan2(kby, kbx) : 0.0f;
@@ -452,6 +457,25 @@ void VfxSystem::on_state_step(
                 spawn_ring(VfxRing{
                     c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.97f, 0.90f},
                     0.12f, 1.25f, 0.0f, 0.22f, true, true});
+                for (int b = 0; b < 6; ++b) {
+                    const float ang = (static_cast<float>(b) / 6.0f) * kTwoPi + base_ang * 0.25f;
+                    const float spd = 11.0f + next_unit() * 4.0f;
+                    const std::array<float, 3> star_col =
+                        (b % 2 == 0) ? std::array<float, 3>{1.0f, 0.98f, 0.90f}
+                                     : std::array<float, 3>{1.0f, 0.62f, 0.18f};
+                    spawn_particle(VfxParticle{
+                        c_chest,
+                        Vec3f{std::cos(ang) * spd, std::sin(ang) * spd, next_signed() * 1.2f},
+                        star_col,
+                        0.13f,
+                        0.0f,
+                        0.20f,
+                        0.0f,
+                        true,
+                        true,
+                        true,
+                    });
+                }
             }
         }
 
@@ -478,6 +502,53 @@ void VfxSystem::on_state_step(
                 }
             }
         }
+    }
+
+    // 6. Active projectile muzzle flash rings & player-colored flight energy trails
+    for (std::size_t p = 0u; p < sim::kMaxProjectiles; ++p) {
+        const sim::ProjectileState& pp = prev.projectiles[p];
+        const sim::ProjectileState& cp = curr.projectiles[p];
+        if (cp.active == 0u) {
+            continue;
+        }
+        const std::size_t col_slot = resolve_projectile_color_slot(cp.owner, color_slots);
+        const auto acc4 = player_accent_color(col_slot);
+        const std::array<float, 3> p_acc = {acc4[0], acc4[1], acc4[2]};
+        const std::array<float, 3> p_bright = {
+            std::min(1.0f, acc4[0] * 0.55f + 0.45f),
+            std::min(1.0f, acc4[1] * 0.55f + 0.45f),
+            std::min(1.0f, acc4[2] * 0.55f + 0.45f),
+        };
+        const Vec3f pos{to_f(cp.pos.x), to_f(cp.pos.y), 0.0f};
+        const float vx = to_f(cp.vel.x);
+        const float vy = to_f(cp.vel.y);
+        const float spd = std::hypot(vx, vy);
+        const float dir_x = (spd > 1e-4f) ? (vx / spd) : static_cast<float>(cp.facing >= 0 ? 1 : -1);
+        const float dir_y = (spd > 1e-4f) ? (vy / spd) : 0.0f;
+        const float perp_x = -dir_y;
+        const float perp_y = dir_x;
+
+        if (pp.active == 0u) {
+            spawn_ring(VfxRing{pos, Vec3f{0.0f, 0.0f, 1.0f}, p_bright, 0.14f, 0.65f, 0.0f, 0.15f, true, true});
+        }
+        const float trail_spd = std::max(1.8f, spd * 6.0f);
+        const float jitter = next_signed() * 0.35f;
+        spawn_particle(VfxParticle{
+            Vec3f{pos.x - dir_x * 0.16f + perp_x * jitter * 0.12f,
+                  pos.y - dir_y * 0.16f + perp_y * jitter * 0.12f,
+                  next_signed() * 0.06f},
+            Vec3f{-dir_x * trail_spd * 0.18f + perp_x * jitter,
+                  -dir_y * trail_spd * 0.18f + perp_y * jitter,
+                  next_signed() * 0.35f},
+            p_acc,
+            0.075f + next_unit() * 0.03f,
+            0.0f,
+            0.14f,
+            0.0f,
+            true,
+            true,
+            true,
+        });
     }
 }
 

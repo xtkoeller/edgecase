@@ -80,7 +80,7 @@ struct VfxFighterTrail {
 
 class VfxSystem {
 public:
-    static constexpr std::size_t kMaxParticles = 192;
+    static constexpr std::size_t kMaxParticles = 256;
     static constexpr std::size_t kMaxRings = 32;
     static constexpr std::size_t kMaxKoFlares = 6;
     static constexpr std::size_t kMaxTrailPoints = VfxFighterTrail::kCapacity;
