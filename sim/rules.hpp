@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sim/anim_bank.hpp"
 #include "sim/character.hpp"
 #include "sim/fixed.hpp"
 #include "sim/moves.hpp"
@@ -57,6 +58,7 @@ struct SimRules {
     PhysicsTuning physics{};
     std::array<CharacterDef, kCharacterCount> characters{};
     std::array<StageDef, kStageCount> stages{};
+    const AnimBank* anim_bank{nullptr};
 
     [[nodiscard]] static constexpr SimRules defaults() noexcept {
         SimRules r{};
@@ -429,6 +431,53 @@ constexpr void fnv1a_mix_vec3(uint64_t& hash, Vec3 v) noexcept {
         detail::fnv1a_mix_fixed(h, s.blast_y_min);
         detail::fnv1a_mix_fixed(h, s.blast_y_max);
         detail::fnv1a_mix_vec2(h, s.respawn_pos);
+    }
+
+    if (rules.anim_bank != nullptr) {
+        auto mix_clip = [&](uint64_t domain_tag, std::size_t c_idx, std::size_t slot_idx, const AnimClip& clip) {
+            detail::fnv1a_mix_u64(h, domain_tag);
+            detail::fnv1a_mix_u64(h, static_cast<uint64_t>(c_idx));
+            detail::fnv1a_mix_u64(h, static_cast<uint64_t>(slot_idx));
+            detail::fnv1a_mix_u64(h, clip.loop);
+            const std::size_t kfc = (clip.keyframe_count > static_cast<uint8_t>(kMaxKeyframesPerClip))
+                ? kMaxKeyframesPerClip
+                : static_cast<std::size_t>(clip.keyframe_count);
+            detail::fnv1a_mix_u64(h, static_cast<uint64_t>(kfc));
+            for (std::size_t k = 0; k < kfc; ++k) {
+                const AnimKeyframe& kf = clip.keyframes[k];
+                detail::fnv1a_mix_u64(h, kf.frame);
+                detail::fnv1a_mix_i32(h, kf.ease_out.p1x);
+                detail::fnv1a_mix_i32(h, kf.ease_out.p1y);
+                detail::fnv1a_mix_i32(h, kf.ease_out.p2x);
+                detail::fnv1a_mix_i32(h, kf.ease_out.p2y);
+                const std::size_t bc = (kf.key_count > static_cast<uint8_t>(kMaxKeysPerKeyframe))
+                    ? kMaxKeysPerKeyframe
+                    : static_cast<std::size_t>(kf.key_count);
+                detail::fnv1a_mix_u64(h, static_cast<uint64_t>(bc));
+                for (std::size_t b = 0; b < bc; ++b) {
+                    const BoneKey& bk = kf.keys[b];
+                    detail::fnv1a_mix_u64(h, static_cast<uint8_t>(bk.bone));
+                    detail::fnv1a_mix_vec3(h, bk.offset);
+                    detail::fnv1a_mix_u64(h, bk.rx);
+                    detail::fnv1a_mix_u64(h, bk.ry);
+                    detail::fnv1a_mix_u64(h, bk.rz);
+                }
+            }
+        };
+
+        for (std::size_t c = 0; c < kCharacterCount; ++c) {
+            const CharacterAnimOverrides& co = rules.anim_bank->characters[c];
+            for (std::size_t m = 0; m < kMoveCount; ++m) {
+                if (co.moves[m].has_override != 0u) {
+                    mix_clip(0xA11B0001ULL, c, m, co.moves[m].clip);
+                }
+            }
+            for (std::size_t s_i = 0; s_i < kEditableAnimStateCount; ++s_i) {
+                if (co.states[s_i].has_override != 0u) {
+                    mix_clip(0xA11B0002ULL, c, s_i, co.states[s_i].clip);
+                }
+            }
+        }
     }
 
     return h;

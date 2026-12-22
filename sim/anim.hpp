@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sim/anim_bank.hpp"
 #include "sim/character.hpp"
 #include "sim/fixed.hpp"
 #include "sim/moves.hpp"
@@ -12,29 +13,6 @@
 #include <cstdint>
 
 namespace edgecase::sim {
-
-inline constexpr std::size_t kMaxKeysPerKeyframe = 19;
-inline constexpr std::size_t kMaxKeyframesPerClip = 6;
-
-struct BoneKey {
-    BoneId bone{BoneId::Root};
-    Vec3 offset{};
-    Angle16 rx{0};
-    Angle16 ry{0};
-    Angle16 rz{0};
-};
-
-struct AnimKeyframe {
-    uint16_t frame{0};
-    std::array<BoneKey, kMaxKeysPerKeyframe> keys{};
-    uint8_t key_count{0};
-};
-
-struct AnimClip {
-    std::array<AnimKeyframe, kMaxKeyframesPerClip> keyframes{};
-    uint8_t keyframe_count{0};
-    uint8_t loop{0};
-};
 
 [[nodiscard]] constexpr Angle16 lerp_angle(Angle16 a, Angle16 b, Fixed32 t) noexcept {
     const int32_t diff = static_cast<int32_t>(static_cast<int16_t>(b - a));
@@ -116,7 +94,8 @@ namespace detail {
                 return keyframe_to_pose(k1);
             }
             const Fixed32 t = Fixed32::from_ratio(f - k0.frame, span);
-            return lerp_pose(keyframe_to_pose(k0), keyframe_to_pose(k1), t);
+            const Fixed32 eased_t = eval_ease_curve(t, k0.ease_out);
+            return lerp_pose(keyframe_to_pose(k0), keyframe_to_pose(k1), eased_t);
         }
     }
     return keyframe_to_pose(clip.keyframes[clip.keyframe_count - 1u]);
@@ -1602,6 +1581,45 @@ namespace detail {
 
 }  // namespace detail
 
+[[nodiscard]] constexpr AnimClip get_builtin_clip(
+    AnimStyle style,
+    ActionState state,
+    MoveId move) noexcept {
+    return detail::clip_for_state(style, state, move);
+}
+
+[[nodiscard]] constexpr AnimClip resolve_fighter_clip(
+    CharacterId cid,
+    ActionState state,
+    MoveId move,
+    const SimRules& rules) noexcept {
+    const std::size_t cidx = static_cast<std::size_t>(cid) < kCharacterCount
+        ? static_cast<std::size_t>(cid)
+        : 0u;
+    if (rules.anim_bank != nullptr) {
+        const CharacterAnimOverrides& co = rules.anim_bank->characters[cidx];
+        if (state == ActionState::Attack || state == ActionState::Grab || state == ActionState::LedgeAttack) {
+            const std::size_t midx = static_cast<std::size_t>(move);
+            if (midx < kMoveCount && co.moves[midx].has_override != 0u) {
+                return co.moves[midx].clip;
+            }
+        } else {
+            const int es = action_state_to_editable(state);
+            if (es >= 0 && static_cast<std::size_t>(es) < kEditableAnimStateCount &&
+                co.states[static_cast<std::size_t>(es)].has_override != 0u) {
+                return co.states[static_cast<std::size_t>(es)].clip;
+            }
+        }
+    }
+    return detail::clip_for_state(rules.character(cid).anim_style, state, move);
+}
+
+[[nodiscard]] constexpr SkeletonLocalPose eval_anim_clip(
+    const AnimClip& clip,
+    uint16_t state_frame) noexcept {
+    return detail::eval_clip(clip, state_frame);
+}
+
 [[nodiscard]] constexpr SkeletonLocalPose sample_local_pose(
     AnimStyle style,
     ActionState state,
@@ -1624,8 +1642,8 @@ namespace detail {
     const SimRules& rules) noexcept {
     const CharacterDef& def = rules.character(fighter.character_id);
     const MoveId move = static_cast<MoveId>(fighter.active_move_id);
-    const SkeletonLocalPose local =
-        sample_local_pose(def.anim_style, fighter.action_state, move, fighter.state_frame);
+    const AnimClip clip = resolve_fighter_clip(fighter.character_id, fighter.action_state, move, rules);
+    const SkeletonLocalPose local = detail::eval_clip(clip, fighter.state_frame);
     return evaluate_skeleton(
         Vec3{fighter.pos.x, fighter.pos.y, Fixed32::zero()},
         fighter.facing,

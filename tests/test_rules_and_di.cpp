@@ -1,4 +1,5 @@
 #include "sim/anim.hpp"
+#include "sim/anim_bank.hpp"
 #include "sim/character.hpp"
 #include "sim/combat.hpp"
 #include "sim/fixed.hpp"
@@ -16,6 +17,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 using namespace edgecase::sim;
 
@@ -708,6 +710,164 @@ EDGECASE_TEST(test_review_fix_canonical_checksum_rules_inactive_slots) {
     sanitize_character_def(ca);
     sanitize_character_def(cb);
     EXPECT_EQ(checksum_rules(a), checksum_rules(b));
+}
+
+EDGECASE_TEST(test_anim_bank_bezier_easing_sanitization_and_hitbox_sync) {
+    // 1. Fixed-point Cubic Bezier easing curves (Review Focus #1)
+    {
+        const EaseCurve lin = EaseCurve::linear();
+        const EaseCurve eo = EaseCurve::ease_out();
+        const EaseCurve ei = EaseCurve::ease_in();
+        const EaseCurve eio = EaseCurve::ease_in_out();
+        const EaseCurve ant = EaseCurve::anticipate();
+        const EaseCurve ovr = EaseCurve::overshoot();
+
+        for (EaseCurve c : {lin, eo, ei, eio, ant, ovr}) {
+            EXPECT_EQ(eval_ease_curve(Fixed32::zero(), c), Fixed32::zero());
+            EXPECT_EQ(eval_ease_curve(Fixed32::one(), c), Fixed32::one());
+        }
+        EXPECT_EQ(eval_ease_curve(Fixed32::from_ratio(1, 2), lin), Fixed32::from_ratio(1, 2));
+        EXPECT_TRUE(eval_ease_curve(Fixed32::from_ratio(3, 10), eo) > Fixed32::from_ratio(55, 100));
+        EXPECT_TRUE(eval_ease_curve(Fixed32::from_ratio(3, 10), ei) < Fixed32::from_ratio(15, 100));
+        EXPECT_TRUE(eval_ease_curve(Fixed32::from_ratio(25, 100), ant) < Fixed32::zero());
+        EXPECT_TRUE(eval_ease_curve(Fixed32::from_ratio(75, 100), ovr) > Fixed32::one());
+    }
+
+    // 2. Stack-safe POD layout invariants
+    EXPECT_TRUE(sizeof(SimRules) <= 48u * 1024u);
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(812));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(68));
+
+    // 3. Canonical checksum_rules parity: anim_bank == nullptr matches empty AnimBank
+    auto bank_a = std::make_unique<AnimBank>();
+    SimRules r_null = SimRules::defaults();
+    SimRules r_empty = SimRules::defaults();
+    r_empty.anim_bank = bank_a.get();
+    EXPECT_EQ(checksum_rules(r_null), checksum_rules(r_empty));
+
+    // 4. sanitize_anim_clip canonicalizes unsorted keyframes, duplicate bones, extreme ease & trailing slots
+    {
+        auto bank_dirty = std::make_unique<AnimBank>();
+        auto bank_clean = std::make_unique<AnimBank>();
+
+        AnimClip dirty{};
+        dirty.loop = 5u;
+        dirty.keyframe_count = 2u;
+        dirty.keyframes[0].frame = 12u;
+        dirty.keyframes[0].ease_out = EaseCurve{9999, -9999, -50, 5000};
+        dirty.keyframes[0].key_count = 3u;
+        dirty.keyframes[0].keys[0] = BoneKey{BoneId::HandR, Vec3{Fixed32::from_int(10), Fixed32::zero(), Fixed32::zero()}, 0u, 0u, degrees_to_bam(15)};
+        dirty.keyframes[0].keys[1] = BoneKey{BoneId::Pelvis, Vec3{Fixed32::zero(), Fixed32::from_int(-10), Fixed32::zero()}, 0u, 0u, 0u};
+        dirty.keyframes[0].keys[2] = BoneKey{BoneId::HandR, Vec3{Fixed32::from_int(1), Fixed32::zero(), Fixed32::zero()}, 0u, 0u, degrees_to_bam(45)};
+        dirty.keyframes[1].frame = 0u;
+        dirty.keyframes[1].key_count = 1u;
+        dirty.keyframes[1].keys[0] = BoneKey{BoneId::ShoulderR, Vec3::zero(), 0u, 0u, degrees_to_bam(90)};
+        // Dirty trailing garbage beyond keyframe_count
+        dirty.keyframes[5].frame = 99u;
+        dirty.keyframes[5].key_count = 1u;
+        sanitize_anim_clip(dirty);
+
+        EXPECT_EQ(dirty.loop, static_cast<uint8_t>(1));
+        EXPECT_EQ(dirty.keyframe_count, static_cast<uint8_t>(2));
+        EXPECT_EQ(dirty.keyframes[0].frame, static_cast<uint16_t>(0));
+        EXPECT_EQ(dirty.keyframes[1].frame, static_cast<uint16_t>(12));
+        EXPECT_EQ(dirty.keyframes[1].key_count, static_cast<uint8_t>(2));
+        EXPECT_EQ(dirty.keyframes[1].ease_out.p1x, static_cast<int16_t>(1000));
+        EXPECT_EQ(dirty.keyframes[1].ease_out.p1y, static_cast<int16_t>(-750));
+        EXPECT_EQ(dirty.keyframes[1].ease_out.p2x, static_cast<int16_t>(0));
+        EXPECT_EQ(dirty.keyframes[1].ease_out.p2y, static_cast<int16_t>(1750));
+        EXPECT_EQ(dirty.keyframes[1].keys[0].bone, BoneId::Pelvis);
+        EXPECT_EQ(dirty.keyframes[1].keys[0].offset.y, Fixed32::from_int(-2));
+        EXPECT_EQ(dirty.keyframes[1].keys[1].bone, BoneId::HandR);
+        EXPECT_EQ(dirty.keyframes[1].keys[1].rz, degrees_to_bam(45));
+
+        AnimClip clean = dirty;
+        clean.keyframes[5] = AnimKeyframe{};
+        sanitize_anim_clip(clean);
+
+        bank_dirty->characters[0].moves[static_cast<std::size_t>(MoveId::Jab)].has_override = 1u;
+        bank_dirty->characters[0].moves[static_cast<std::size_t>(MoveId::Jab)].clip = dirty;
+        bank_clean->characters[0].moves[static_cast<std::size_t>(MoveId::Jab)].has_override = 1u;
+        bank_clean->characters[0].moves[static_cast<std::size_t>(MoveId::Jab)].clip = clean;
+
+        SimRules rd = SimRules::defaults();
+        rd.anim_bank = bank_dirty.get();
+        SimRules rc = SimRules::defaults();
+        rc.anim_bank = bank_clean.get();
+        EXPECT_EQ(checksum_rules(rd), checksum_rules(rc));
+        EXPECT_TRUE(checksum_rules(rd) != checksum_rules(r_null));
+    }
+
+    // 5. Real combat hitbox sync (Review Focus #2): editing Jab pose in AnimBank changes step_combat hit!
+    {
+        auto run_jab_with_shoulder_rz = [](int32_t deg) -> Fixed32 {
+            auto bank = std::make_unique<AnimBank>();
+            AnimClip clip{};
+            clip.keyframe_count = 2u;
+            clip.keyframes[0].frame = 0u;
+            clip.keyframes[0].key_count = 1u;
+            clip.keyframes[0].keys[0] = BoneKey{BoneId::ShoulderR, Vec3::zero(), 0u, 0u, degrees_to_bam(deg)};
+            clip.keyframes[1].frame = 15u;
+            clip.keyframes[1].key_count = 1u;
+            clip.keyframes[1].keys[0] = BoneKey{BoneId::ShoulderR, Vec3::zero(), 0u, 0u, degrees_to_bam(deg)};
+            sanitize_anim_clip(clip);
+
+            bank->characters[0].moves[static_cast<std::size_t>(MoveId::Jab)].has_override = 1u;
+            bank->characters[0].moves[static_cast<std::size_t>(MoveId::Jab)].clip = clip;
+
+            SimRules r = SimRules::defaults();
+            r.anim_bank = bank.get();
+            GameState s = make_match(2u, 4u, r);
+            s.fighters[0].pos = Vec2::zero();
+            s.fighters[0].facing = 1;
+            s.fighters[1].pos = Vec2{Fixed32::from_ratio(85, 100), Fixed32::zero()};
+            s.fighters[1].facing = -1;
+
+            FrameInputs jab{};
+            jab.players[0].buttons = InputButton::Attack;
+            step_frame(s, jab, r);
+            for (int f = 0; f < 9; ++f) {
+                step_frame(s, FrameInputs{}, r);
+            }
+            return s.fighters[1].damage;
+        };
+
+        EXPECT_EQ(run_jab_with_shoulder_rz(160), Fixed32::zero());
+        EXPECT_TRUE(run_jab_with_shoulder_rz(90) > Fixed32::zero());
+    }
+
+    // 6. Deterministic twin-simulation parity with Move + Run state AnimBank overrides
+    {
+        auto bank = std::make_unique<AnimBank>();
+        AnimClip run_clip = get_builtin_clip(AnimStyle::Balanced, ActionState::Run, MoveId::None);
+        run_clip.keyframes[0].ease_out = EaseCurve::ease_out();
+        run_clip.keyframes[1].ease_out = EaseCurve::anticipate();
+        sanitize_anim_clip(run_clip);
+        bank->characters[0].states[static_cast<std::size_t>(EditableAnimState::Run)].has_override = 1u;
+        bank->characters[0].states[static_cast<std::size_t>(EditableAnimState::Run)].clip = run_clip;
+
+        AnimClip fsmash = get_builtin_clip(AnimStyle::Balanced, ActionState::Attack, MoveId::ForwardSmash);
+        fsmash.keyframes[0].ease_out = EaseCurve::overshoot();
+        sanitize_anim_clip(fsmash);
+        bank->characters[0].moves[static_cast<std::size_t>(MoveId::ForwardSmash)].has_override = 1u;
+        bank->characters[0].moves[static_cast<std::size_t>(MoveId::ForwardSmash)].clip = fsmash;
+
+        SimRules r = SimRules::defaults();
+        r.anim_bank = bank.get();
+        GameState s1 = make_match(2u, 4u, r);
+        GameState s2 = make_match(2u, 4u, r);
+        for (int f = 0; f < 60; ++f) {
+            FrameInputs in{};
+            in.players[0].stick_x = (f < 25) ? static_cast<int8_t>(127) : static_cast<int8_t>(0);
+            if (f == 26) {
+                in.players[0].stick_x = 127;
+                in.players[0].buttons = InputButton::Attack;
+            }
+            step_frame(s1, in, r);
+            step_frame(s2, in, r);
+        }
+        EXPECT_EQ(checksum(s1), checksum(s2));
+    }
 }
 
 int main() {
