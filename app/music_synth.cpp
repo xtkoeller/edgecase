@@ -121,12 +121,16 @@ void set_name(char (&dst)[32], const char* src) noexcept {
 MusicTrackId music_track_for_stage(sim::StageId stage) noexcept {
     switch (stage) {
         case sim::StageId::Arena:
+        case sim::StageId::CalderaForge:
             return MusicTrackId::ForgePulse;
         case sim::StageId::Dreamscape:
+        case sim::StageId::NeonOverpass:
             return MusicTrackId::NeonDrift;
         case sim::StageId::FinalGrid:
+        case sim::StageId::StarshipCruiser:
             return MusicTrackId::HexgridOverdrive;
         case sim::StageId::Spire:
+        case sim::StageId::CascadeGorge:
             return MusicTrackId::CitadelSurge;
         case sim::StageId::Custom1:
         case sim::StageId::Custom2:

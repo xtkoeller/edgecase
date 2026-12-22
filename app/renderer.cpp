@@ -215,10 +215,125 @@ void build_orthonormal_basis(Vec3f normal, Vec3f& out_u, Vec3f& out_v) noexcept 
     }
 }
 
+[[nodiscard]] Vec3f rotate_z_around(Vec3f p, Vec3f pivot, float c, float s) noexcept {
+    const float dx = p.x - pivot.x;
+    const float dy = p.y - pivot.y;
+    return Vec3f{
+        pivot.x + dx * c - dy * s,
+        pivot.y + dx * s + dy * c,
+        p.z,
+    };
+}
+
+[[nodiscard]] std::array<float, 9> mul_rot_z_left(const std::array<float, 9>& r, float c, float s) noexcept {
+    return {
+        c * r[0] - s * r[3], c * r[1] - s * r[4], c * r[2] - s * r[5],
+        s * r[0] + c * r[3], s * r[1] + c * r[4], s * r[2] + c * r[5],
+        r[6],                r[7],                r[8],
+    };
+}
+
+void sample_grounded_surface_at(
+    const sim::StageDef& stage,
+    float root_x,
+    float query_x,
+    float ref_y,
+    float& out_y,
+    float& out_slope) noexcept {
+    out_y = ref_y;
+    out_slope = 0.0f;
+
+    // Standing on a flat pass-through platform -> flat level surface (0 slope).
+    for (uint8_t p = 0u; p < stage.platform_count && p < sim::kMaxPlatforms; ++p) {
+        const sim::PlatformDef& pl = stage.platforms[p];
+        const float px0 = to_f(pl.x_min);
+        const float px1 = to_f(pl.x_max);
+        const float py = to_f(pl.y);
+        if (root_x >= px0 - 0.15f && root_x <= px1 + 0.15f && std::fabs(ref_y - py) <= 0.14f) {
+            out_y = ref_y;
+            out_slope = 0.0f;
+            return;
+        }
+    }
+
+    const uint8_t sc = sim::effective_solid_count(stage);
+    auto sample_blk_f = [](const sim::SolidBlockDef& blk, float x, float& sy, float& sl) noexcept {
+        const float x0 = to_f(blk.x_min);
+        const float x1 = to_f(blk.x_max);
+        const float tl = to_f(blk.top_y_left);
+        const float tr = to_f(blk.top_y_right);
+        const float span = x1 - x0;
+        if (span <= 1e-4f) {
+            sy = tl;
+            sl = 0.0f;
+            return;
+        }
+        const float cx = std::clamp(x, x0, x1);
+        const float t = (cx - x0) / span;
+        sy = tl + (tr - tl) * t;
+        sl = (tr - tl) / span;
+    };
+
+    // 1. Identify the solid block supporting the fighter's root.
+    int root_blk = -1;
+    float best_root_diff = 0.60f;
+    for (uint8_t s = 0u; s < sc; ++s) {
+        const sim::SolidBlockDef blk = sim::effective_solid(stage, s);
+        const float x0 = to_f(blk.x_min);
+        const float x1 = to_f(blk.x_max);
+        if (root_x < x0 - 0.25f || root_x > x1 + 0.25f) {
+            continue;
+        }
+        float sy = 0.0f;
+        float sl = 0.0f;
+        sample_blk_f(blk, root_x, sy, sl);
+        const float diff = std::fabs(sy - ref_y);
+        if (diff <= best_root_diff) {
+            best_root_diff = diff;
+            root_blk = static_cast<int>(s);
+        }
+    }
+    if (root_blk < 0) {
+        return;
+    }
+
+    // 2. Sample query_x on the continuous solid block containing query_x (or clamp to root_blk at cliff edges).
+    int best_q_blk = -1;
+    float best_q_diff = 1.25f;
+    float best_q_y = ref_y;
+    float best_q_sl = 0.0f;
+    for (uint8_t s = 0u; s < sc; ++s) {
+        const sim::SolidBlockDef blk = sim::effective_solid(stage, s);
+        const float x0 = to_f(blk.x_min);
+        const float x1 = to_f(blk.x_max);
+        if (query_x < x0 || query_x > x1) {
+            continue;
+        }
+        float sy = 0.0f;
+        float sl = 0.0f;
+        sample_blk_f(blk, query_x, sy, sl);
+        const float diff = std::fabs(sy - ref_y);
+        if (diff < best_q_diff) {
+            best_q_diff = diff;
+            best_q_blk = static_cast<int>(s);
+            best_q_y = sy;
+            best_q_sl = sl;
+        }
+    }
+    if (best_q_blk >= 0) {
+        out_y = best_q_y;
+        out_slope = best_q_sl;
+    } else {
+        const sim::SolidBlockDef blk = sim::effective_solid(stage, static_cast<uint8_t>(root_blk));
+        sample_blk_f(blk, query_x, out_y, out_slope);
+    }
+}
+
 void apply_grounded_foot_ik(
     RenderSkeletonPose& pose,
     const sim::FighterState& curr,
-    const sim::SimRules& rules) noexcept {
+    const sim::SimRules& rules,
+    const sim::StageDef& stage) noexcept {
     if (curr.active == 0u || curr.grounded == 0u ||
         curr.action_state == sim::ActionState::Inactive ||
         curr.action_state == sim::ActionState::LedgeHang ||
@@ -231,6 +346,9 @@ void apply_grounded_foot_ik(
     const float floor_y = pose.root_pos.y;
 
     constexpr std::size_t kPelvis = static_cast<std::size_t>(sim::BoneId::Pelvis);
+    constexpr std::size_t kSpine = static_cast<std::size_t>(sim::BoneId::Spine);
+    constexpr std::size_t kChest = static_cast<std::size_t>(sim::BoneId::Chest);
+    constexpr std::size_t kHandR = static_cast<std::size_t>(sim::BoneId::HandR);
     constexpr std::size_t kHipL = static_cast<std::size_t>(sim::BoneId::HipL);
     constexpr std::size_t kKneeL = static_cast<std::size_t>(sim::BoneId::KneeL);
     constexpr std::size_t kFootL = static_cast<std::size_t>(sim::BoneId::FootL);
@@ -245,6 +363,8 @@ void apply_grounded_foot_ik(
     if (l1_l < 0.05f || l2_l < 0.05f || l1_r < 0.05f || l2_r < 0.05f) {
         return;
     }
+    const float max_leg = std::min(l1_l + l2_l, l1_r + l2_r);
+    const float max_foot_delta = 0.32f * max_leg;
 
     const float face_x = (curr.facing < 0) ? -1.0f : 1.0f;
     const auto& pelv_rot = pose.bones[kPelvis].rot;
@@ -263,7 +383,7 @@ void apply_grounded_foot_ik(
     float upper_y_drop = 0.0f;
 
     if (is_idle) {
-        // Pivot Idle breathing from fixed frame-0 planted foot anchors on floor_y (zero foot slide/lift/sink)
+        // Pivot Idle breathing from fixed frame-0 planted foot anchors on the ground (zero foot slide/lift/sink)
         sim::FighterState anchor_f = curr;
         anchor_f.state_frame = 0u;
         const sim::SkeletonWorldPose anchor_pose = sim::sample_fighter_pose(anchor_f, rules, 0u);
@@ -306,27 +426,113 @@ void apply_grounded_foot_ik(
                 upper_y_drop = std::max(upper_y_drop, hry - max_hry);
             }
         }
-    } else if (two_foot) {
-        const float max_hly = (l1_l + l2_l) * 0.985f;
-        const float max_hry = (l1_r + l2_r) * 0.985f;
-        const float hly = pose.bones[kHipL].pos.y - floor_y;
-        const float hry = pose.bones[kHipR].pos.y - floor_y;
+    }
+
+    // Sample terrain height & slope independently under each foot
+    float foot_y_l = floor_y;
+    float slope_l = 0.0f;
+    float foot_y_r = floor_y;
+    float slope_r = 0.0f;
+    sample_grounded_surface_at(stage, pose.root_pos.x, target_l.x, floor_y, foot_y_l, slope_l);
+    sample_grounded_surface_at(stage, pose.root_pos.x, target_r.x, floor_y, foot_y_r, slope_r);
+
+    // For two-foot planted stances on steep slopes, narrow stance slightly if needed so neither foot
+    // exceeds max_foot_delta while still resting cleanly on the actual sloped surface.
+    if (two_foot) {
+        if (std::fabs(foot_y_l - floor_y) > max_foot_delta && std::fabs(target_l.x - pose.root_pos.x) > 1e-4f) {
+            const float sc = max_foot_delta / std::fabs(foot_y_l - floor_y);
+            target_l.x = pose.root_pos.x + (target_l.x - pose.root_pos.x) * sc;
+            sample_grounded_surface_at(stage, pose.root_pos.x, target_l.x, floor_y, foot_y_l, slope_l);
+        }
+        if (std::fabs(foot_y_r - floor_y) > max_foot_delta && std::fabs(target_r.x - pose.root_pos.x) > 1e-4f) {
+            const float sc = max_foot_delta / std::fabs(foot_y_r - floor_y);
+            target_r.x = pose.root_pos.x + (target_r.x - pose.root_pos.x) * sc;
+            sample_grounded_surface_at(stage, pose.root_pos.x, target_r.x, floor_y, foot_y_r, slope_r);
+        }
+    }
+    target_l.y = foot_y_l;
+    target_r.y = foot_y_r;
+
+    const float avg_slope = 0.5f * (slope_l + slope_r);
+    if (std::fabs(avg_slope) > 1e-4f) {
+        // Pivoted Pelvis/Hip roll matching terrain slope, with slight upper-body counter-tilt toward gravity.
+        const float tilt_rad = std::clamp(std::atan(avg_slope) * 0.38f, -0.24f, 0.24f);
+        const float ct = std::cos(tilt_rad);
+        const float st = std::sin(tilt_rad);
+        const Vec3f pelv_pivot = pose.bones[kPelvis].pos;
+        pose.bones[kPelvis].rot = mul_rot_z_left(pose.bones[kPelvis].rot, ct, st);
+        for (std::size_t b = kPelvis + 1u; b < sim::kBoneCount; ++b) {
+            pose.bones[b].pos = rotate_z_around(pose.bones[b].pos, pelv_pivot, ct, st);
+            pose.bones[b].rot = mul_rot_z_left(pose.bones[b].rot, ct, st);
+        }
+
+        const float counter_rad = -0.25f * tilt_rad;
+        const float cc = std::cos(counter_rad);
+        const float sc_r = std::sin(counter_rad);
+        const Vec3f spine_pivot = pose.bones[kSpine].pos;
+        pose.bones[kSpine].rot = mul_rot_z_left(pose.bones[kSpine].rot, cc, sc_r);
+        for (std::size_t b = kChest; b <= kHandR; ++b) {
+            pose.bones[b].pos = rotate_z_around(pose.bones[b].pos, spine_pivot, cc, sc_r);
+            pose.bones[b].rot = mul_rot_z_left(pose.bones[b].rot, cc, sc_r);
+        }
+
+        if (!two_foot) {
+            // Re-sample slopes under post-tilt foot X for non-planted strides
+            target_l = Vec3f{pose.bones[kFootL].pos.x, floor_y, pose.bones[kFootL].pos.z};
+            target_r = Vec3f{pose.bones[kFootR].pos.x, floor_y, pose.bones[kFootR].pos.z};
+            sample_grounded_surface_at(stage, pose.root_pos.x, target_l.x, floor_y, foot_y_l, slope_l);
+            sample_grounded_surface_at(stage, pose.root_pos.x, target_r.x, floor_y, foot_y_r, slope_r);
+            target_l.y = foot_y_l;
+            target_r.y = foot_y_r;
+        }
+    }
+
+    if (two_foot) {
+        const float reach_l = (l1_l + l2_l) * 0.985f;
+        const float reach_r = (l1_r + l2_r) * 0.985f;
+        const float hdx_l = target_l.x - pose.bones[kHipL].pos.x;
+        const float hdz_l = target_l.z - pose.bones[kHipL].pos.z;
+        const float max_hly = std::sqrt(std::max(0.01f, reach_l * reach_l - (hdx_l * hdx_l + hdz_l * hdz_l)));
+        const float hly = pose.bones[kHipL].pos.y - target_l.y;
         if (hly > max_hly) {
             upper_y_drop = std::max(upper_y_drop, hly - max_hly);
         }
+        const float hdx_r = target_r.x - pose.bones[kHipR].pos.x;
+        const float hdz_r = target_r.z - pose.bones[kHipR].pos.z;
+        const float max_hry = std::sqrt(std::max(0.01f, reach_r * reach_r - (hdx_r * hdx_r + hdz_r * hdz_r)));
+        const float hry = pose.bones[kHipR].pos.y - target_r.y;
         if (hry > max_hry) {
             upper_y_drop = std::max(upper_y_drop, hry - max_hry);
         }
+
+        // Guard short-legged fighters (e.g. Zephyr): never sink hips below uphill foot + safe margin
+        const float highest_foot = std::max(target_l.y, target_r.y);
+        const float lowest_hip = std::min(pose.bones[kHipL].pos.y, pose.bones[kHipR].pos.y);
+        const float max_safe_drop = std::max(0.0f, lowest_hip - (highest_foot + 0.16f * max_leg));
+        upper_y_drop = std::min(upper_y_drop, max_safe_drop);
     }
 
     if (upper_y_drop > 0.0f) {
         for (std::size_t b = 1; b < sim::kBoneCount; ++b) {
             pose.bones[b].pos.y -= upper_y_drop;
         }
+    } else if (!two_foot) {
+        // Uphill stride protection: lift hips gently if uphill terrain rises close to either hip
+        const float need_l = (pose.bones[kFootL].pos.y < foot_y_l) ? (foot_y_l + 0.16f * max_leg - pose.bones[kHipL].pos.y) : 0.0f;
+        const float need_r = (pose.bones[kFootR].pos.y < foot_y_r) ? (foot_y_r + 0.16f * max_leg - pose.bones[kHipR].pos.y) : 0.0f;
+        const float lift = std::max(0.0f, std::max(need_l, need_r));
+        if (lift > 0.0f) {
+            for (std::size_t b = 1; b < sim::kBoneCount; ++b) {
+                pose.bones[b].pos.y += lift;
+            }
+        }
     }
 
+    const Vec3f normal_l = norm_v(Vec3f{-slope_l, 1.0f, 0.0f});
+    const Vec3f normal_r = norm_v(Vec3f{-slope_r, 1.0f, 0.0f});
+
     auto solve_leg = [&](std::size_t hip_i, std::size_t knee_i, std::size_t foot_i,
-                         float l1, float l2, Vec3f target) {
+                         float l1, float l2, Vec3f target, Vec3f surf_normal) {
         const Vec3f hip_p = pose.bones[hip_i].pos;
         Vec3f diff = sub(target, hip_p);
         const float max_reach = (l1 + l2) * 0.996f;
@@ -371,24 +577,24 @@ void apply_grounded_foot_ik(
 
         const Vec3f shin_up = norm_v(sub(new_knee, new_foot));
         pose.bones[knee_i].rot = make_orthonormal_rot(bend, shin_up);
-        pose.bones[foot_i].rot = make_orthonormal_rot(pole_fwd, Vec3f{0.0f, 1.0f, 0.0f});
+        pose.bones[foot_i].rot = make_orthonormal_rot(pole_fwd, surf_normal);
     };
 
     if (two_foot) {
-        solve_leg(kHipL, kKneeL, kFootL, l1_l, l2_l, target_l);
-        solve_leg(kHipR, kKneeR, kFootR, l1_r, l2_r, target_r);
+        solve_leg(kHipL, kKneeL, kFootL, l1_l, l2_l, target_l, normal_l);
+        solve_leg(kHipR, kKneeR, kFootR, l1_r, l2_r, target_r, normal_r);
     } else {
-        // Non-planted grounded actions (Walk, Run, Attacks): never let a foot sink below floor_y,
-        // and level soles that are resting on the ground without touching raised kicking/striding feet.
-        if (pose.bones[kFootL].pos.y < floor_y) {
-            solve_leg(kHipL, kKneeL, kFootL, l1_l, l2_l, target_l);
-        } else if (pose.bones[kFootL].pos.y <= floor_y + 0.025f) {
-            pose.bones[kFootL].rot = make_orthonormal_rot(pole_fwd, Vec3f{0.0f, 1.0f, 0.0f});
+        // Non-planted grounded actions (Walk, Run, Attacks): test each foot against its own sloped surface
+        // and align resting soles to the local surface normal without touching raised kicking/striding feet.
+        if (pose.bones[kFootL].pos.y < foot_y_l) {
+            solve_leg(kHipL, kKneeL, kFootL, l1_l, l2_l, target_l, normal_l);
+        } else if (pose.bones[kFootL].pos.y <= foot_y_l + 0.025f) {
+            pose.bones[kFootL].rot = make_orthonormal_rot(pole_fwd, normal_l);
         }
-        if (pose.bones[kFootR].pos.y < floor_y) {
-            solve_leg(kHipR, kKneeR, kFootR, l1_r, l2_r, target_r);
-        } else if (pose.bones[kFootR].pos.y <= floor_y + 0.025f) {
-            pose.bones[kFootR].rot = make_orthonormal_rot(pole_fwd, Vec3f{0.0f, 1.0f, 0.0f});
+        if (pose.bones[kFootR].pos.y < foot_y_r) {
+            solve_leg(kHipR, kKneeR, kFootR, l1_r, l2_r, target_r, normal_r);
+        } else if (pose.bones[kFootR].pos.y <= foot_y_r + 0.025f) {
+            pose.bones[kFootR].rot = make_orthonormal_rot(pole_fwd, normal_r);
         }
     }
 }
@@ -885,6 +1091,24 @@ std::vector<MeshVertex> build_hex_shield_mesh() {
     return v;
 }
 
+std::vector<MeshVertex> build_unit_wedge_mesh() {
+    std::vector<MeshVertex> v;
+    v.reserve(24u);
+    const Vec3f blf{-0.5f, -0.5f,  0.5f};
+    const Vec3f blb{-0.5f, -0.5f, -0.5f};
+    const Vec3f brf{ 0.5f, -0.5f,  0.5f};
+    const Vec3f brb{ 0.5f, -0.5f, -0.5f};
+    const Vec3f trf{ 0.5f,  0.5f,  0.5f};
+    const Vec3f trb{ 0.5f,  0.5f, -0.5f};
+
+    push_tri(v, blf, brf, trf);       // +Z front face
+    push_tri(v, brb, blb, trb);       // -Z back face
+    push_quad(v, blb, brb, brf, blf); // -Y bottom face
+    push_quad(v, brf, brb, trb, trf); // +X vertical right face
+    push_quad(v, blf, trf, trb, blb); // (-1,+1,0)/sqrt(2) sloped top face
+    return v;
+}
+
 StageVisualTheme stage_visual_theme_for(sim::StageId id) noexcept {
     StageVisualTheme t{};
     switch (id) {
@@ -950,6 +1174,70 @@ StageVisualTheme stage_visual_theme_for(sim::StageId id) noexcept {
             t.plat_rail = {0.94f, 0.82f, 0.46f};
             t.ledge_default = {0.88f, 0.68f, 0.20f};
             t.backdrop_style = StageBackdropStyle::CitadelPillars;
+            return t;
+
+        case sim::StageId::StarshipCruiser:
+            // Orbital Interceptor: Deep Space Navy, Gunmetal-Blue Hull, Dark Titanium Underframe, Electric Sky-Blue Rim, Nav-Strobe Orange
+            t.clear_color = {0.016f, 0.024f, 0.058f};
+            t.grid_color = {0.10f, 0.17f, 0.28f};
+            t.deck_base = {0.132f, 0.158f, 0.215f};
+            t.under_base = {0.072f, 0.088f, 0.128f};
+            t.deck_rim = {0.20f, 0.66f, 0.96f};
+            t.deck_trim = {0.70f, 0.88f, 0.98f};
+            t.accent_micro = {0.96f, 0.46f, 0.12f};
+            t.plat_base = {0.105f, 0.175f, 0.255f};
+            t.plat_rim = {0.28f, 0.76f, 0.98f};
+            t.plat_rail = {0.64f, 0.90f, 1.00f};
+            t.ledge_default = {0.26f, 0.78f, 0.96f};
+            t.backdrop_style = StageBackdropStyle::StarshipFleet;
+            return t;
+
+        case sim::StageId::NeonOverpass:
+            // Cyber Express: Nocturnal Magenta-Dusk, Dark Asphalt-Plum Deck, Deep Teal Steel Girders, Hot Neon-Pink Rim, Acid-Lime Signals
+            t.clear_color = {0.046f, 0.016f, 0.048f};
+            t.grid_color = {0.24f, 0.10f, 0.24f};
+            t.deck_base = {0.145f, 0.095f, 0.150f};
+            t.under_base = {0.068f, 0.112f, 0.132f};
+            t.deck_rim = {0.94f, 0.22f, 0.62f};
+            t.deck_trim = {0.98f, 0.64f, 0.84f};
+            t.accent_micro = {0.42f, 0.92f, 0.22f};
+            t.plat_base = {0.200f, 0.088f, 0.172f};
+            t.plat_rim = {0.96f, 0.30f, 0.68f};
+            t.plat_rail = {0.98f, 0.66f, 0.86f};
+            t.ledge_default = {0.96f, 0.28f, 0.66f};
+            t.backdrop_style = StageBackdropStyle::NeonHighway;
+            return t;
+
+        case sim::StageId::CalderaForge:
+            // Volcanic Crucible: Smoldering Ash-Crimson Sky, Charred Basalt-Red Deck, Obsidian Charcoal Underrock, Magma-Red Rim, Sulfur-Gold Vents
+            t.clear_color = {0.068f, 0.018f, 0.014f};
+            t.grid_color = {0.26f, 0.11f, 0.09f};
+            t.deck_base = {0.165f, 0.078f, 0.065f};
+            t.under_base = {0.075f, 0.072f, 0.085f};
+            t.deck_rim = {0.96f, 0.26f, 0.10f};
+            t.deck_trim = {0.98f, 0.66f, 0.24f};
+            t.accent_micro = {0.98f, 0.82f, 0.18f};
+            t.plat_base = {0.225f, 0.092f, 0.068f};
+            t.plat_rim = {0.98f, 0.36f, 0.14f};
+            t.plat_rail = {1.00f, 0.72f, 0.28f};
+            t.ledge_default = {0.98f, 0.38f, 0.12f};
+            t.backdrop_style = StageBackdropStyle::CalderaVolcano;
+            return t;
+
+        case sim::StageId::CascadeGorge:
+            // Misty Canyon: Deep Pine-Slate Dusk, Mossy Olive Rock Deck, Wet Slate-Indigo Undercliff, Hydro-Aqua Rim, Warm Lantern Amber
+            t.clear_color = {0.016f, 0.052f, 0.040f};
+            t.grid_color = {0.10f, 0.22f, 0.16f};
+            t.deck_base = {0.098f, 0.155f, 0.092f};
+            t.under_base = {0.070f, 0.086f, 0.124f};
+            t.deck_rim = {0.16f, 0.86f, 0.88f};
+            t.deck_trim = {0.64f, 0.96f, 0.94f};
+            t.accent_micro = {0.94f, 0.62f, 0.16f};
+            t.plat_base = {0.108f, 0.195f, 0.112f};
+            t.plat_rim = {0.26f, 0.90f, 0.90f};
+            t.plat_rail = {0.68f, 0.96f, 0.96f};
+            t.ledge_default = {0.20f, 0.88f, 0.88f};
+            t.backdrop_style = StageBackdropStyle::CascadeCanyon;
             return t;
 
         default:
@@ -1124,6 +1412,116 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
                     Vec3f{4.2f, 0.55f, 4.2f},
                     0.0f, t * 0.25f + static_cast<float>(k), 0.0f,
                     theme.accent_micro, theme.deck_trim, 1.0f, 0.32f, 0.72f});
+            }
+            break;
+        }
+        case StageBackdropStyle::StarshipFleet: {
+            // Gliding distant escort cruisers + orbital station ring + drifting starfield beacons
+            out.push_back(BackdropElement{
+                BackdropShape::Ring, Vec3f{0.0f, 6.0f, -24.5f}, Vec3f{14.0f, 14.0f, 1.0f},
+                0.15f * std::sin(t * 0.20f), 0.18f * std::cos(t * 0.16f), t * 0.09f,
+                deep_base, theme.deck_rim, 0.28f, 0.22f, 0.80f});
+            for (int k = 0; k < 4; ++k) {
+                const float kf = static_cast<float>(k);
+                const float speed = (k % 2 == 0) ? 2.6f : -2.1f;
+                const float raw_x = std::fmod(std::fabs(t * std::fabs(speed) + kf * 17.5f), 76.0f) - 38.0f;
+                const float sx = (speed > 0.0f) ? raw_x : -raw_x;
+                const float sy = 5.5f + static_cast<float>((k % 3) - 1) * 5.2f + std::sin(t * 0.6f + kf) * 0.55f;
+                const float sz = -17.5f - kf * 2.2f;
+                out.push_back(BackdropElement{
+                    BackdropShape::Taper, Vec3f{sx, sy, sz}, Vec3f{4.8f, 1.25f, 1.9f},
+                    0.0f, 0.0f, (speed > 0.0f) ? -1.57f : 1.57f,
+                    deep_base, (k % 2 == 0) ? theme.deck_rim : theme.accent_micro, 1.0f, 0.20f, 0.76f});
+            }
+            for (int m = 0; m < 5; ++m) {
+                const float mf = static_cast<float>(m);
+                const float mx = std::fmod(std::fabs(t * 6.5f + mf * 14.0f), 72.0f) - 36.0f;
+                out.push_back(BackdropElement{
+                    BackdropShape::Octa, Vec3f{mx, -4.0f + mf * 4.5f, -15.5f - static_cast<float>(m % 2) * 3.0f},
+                    Vec3f{0.28f, 0.28f, 0.28f}, t * 0.3f, t * 0.5f, 0.0f,
+                    theme.deck_trim, theme.deck_rim, 1.0f, 0.46f, 0.74f});
+            }
+            break;
+        }
+        case StageBackdropStyle::NeonHighway: {
+            // Distant nocturnal skyline towers + pulsing neon sign bands + receding traffic streaks
+            const std::array<float, 5> txs = {-28.0f, -14.5f, 0.0f, 14.5f, 28.0f};
+            for (int k = 0; k < 5; ++k) {
+                const float kf = static_cast<float>(k);
+                const float h = 22.0f + static_cast<float>(k % 3) * 5.0f;
+                const float z = -21.5f - static_cast<float>(k % 2) * 3.5f;
+                out.push_back(BackdropElement{
+                    BackdropShape::ChamferBox, Vec3f{txs[static_cast<std::size_t>(k)], 2.0f, z},
+                    Vec3f{3.4f, h, 3.0f}, 0.0f, 0.0f, 0.0f,
+                    deep_base, (k % 2 == 0) ? theme.deck_rim : theme.accent_micro, 1.0f, 0.14f, 0.78f});
+                const float band_y = -4.0f + std::fmod(std::fabs(t * 0.9f + kf * 4.1f), 18.0f);
+                out.push_back(BackdropElement{
+                    BackdropShape::ChamferBox, Vec3f{txs[static_cast<std::size_t>(k)], band_y, z + 1.6f},
+                    Vec3f{3.8f, 0.42f, 0.35f}, 0.0f, 0.0f, 0.0f,
+                    (k % 2 == 0) ? theme.deck_rim : theme.accent_micro, theme.deck_trim, 1.0f, 0.30f, 0.74f});
+            }
+            for (int c = 0; c < 4; ++c) {
+                const float cf = static_cast<float>(c);
+                const float dir = (c % 2 == 0) ? 1.0f : -1.0f;
+                const float cx = (std::fmod(std::fabs(t * 11.0f + cf * 18.0f), 74.0f) - 37.0f) * dir;
+                const float cy = (c % 2 == 0) ? 1.5f : 5.5f;
+                out.push_back(BackdropElement{
+                    BackdropShape::ChamferBox, Vec3f{cx, cy, -16.5f - static_cast<float>(c % 2) * 1.8f},
+                    Vec3f{3.2f, 0.34f, 0.34f}, 0.0f, 0.0f, 0.0f,
+                    (c % 2 == 0) ? theme.deck_rim : theme.accent_micro, theme.deck_trim, 1.0f, 0.30f, 0.73f});
+            }
+            break;
+        }
+        case StageBackdropStyle::CalderaVolcano: {
+            // Jagged volcanic caldera peaks + slow rising glowing cinder motes + distant magma ring halo
+            const std::array<float, 4> pxs = {-25.0f, -8.5f, 8.5f, 25.0f};
+            for (int k = 0; k < 4; ++k) {
+                const float z = -22.5f - static_cast<float>(k % 2) * 3.5f;
+                const float pulse = 0.12f + 0.10f * (0.5f + 0.5f * std::sin(t * 0.85f + static_cast<float>(k) * 1.5f));
+                out.push_back(BackdropElement{
+                    BackdropShape::Taper, Vec3f{pxs[static_cast<std::size_t>(k)], 1.0f, z},
+                    Vec3f{7.2f, 21.0f + static_cast<float>(k % 2) * 4.0f, 4.2f},
+                    0.0f, 0.18f * (k % 2 == 0 ? 1.0f : -1.0f), 0.0f,
+                    deep_base, theme.deck_rim, 1.0f, pulse, 0.78f});
+            }
+            for (int m = 0; m < 6; ++m) {
+                const float mf = static_cast<float>(m);
+                const float my = -10.0f + std::fmod(std::fabs(t * 2.0f + mf * 4.5f), 26.0f);
+                const float mx = -20.0f + mf * 8.0f + std::sin(t * 0.7f + mf) * 1.8f;
+                out.push_back(BackdropElement{
+                    BackdropShape::Octa, Vec3f{mx, my, -15.5f - static_cast<float>(m % 3) * 2.0f},
+                    Vec3f{0.34f, 0.46f, 0.34f}, t * 0.5f, t * 0.9f + mf, 0.0f,
+                    (m % 2 == 0) ? theme.accent_micro : theme.deck_rim, theme.deck_trim, 1.0f, 0.46f, 0.72f});
+            }
+            break;
+        }
+        case StageBackdropStyle::CascadeCanyon: {
+            // Terraced canyon stone spires + falling distant mist ribbons + floating lantern orbs
+            const std::array<float, 4> cxs = {-24.0f, -10.5f, 10.5f, 24.0f};
+            for (int k = 0; k < 4; ++k) {
+                const float z = -20.5f - static_cast<float>(k % 2) * 3.5f;
+                out.push_back(BackdropElement{
+                    BackdropShape::FacetedArmor, Vec3f{cxs[static_cast<std::size_t>(k)], 0.5f, z},
+                    Vec3f{4.2f, 25.0f, 3.4f}, 0.0f, 0.22f * static_cast<float>(k), 0.0f,
+                    deep_base, theme.deck_rim, 1.0f, 0.10f, 0.78f});
+            }
+            for (int w = 0; w < 4; ++w) {
+                const float wf = static_cast<float>(w);
+                const float wy = 16.0f - std::fmod(std::fabs(t * 3.8f + wf * 6.5f), 28.0f);
+                const float wx = -3.8f + wf * 2.5f;
+                out.push_back(BackdropElement{
+                    BackdropShape::ChamferBox, Vec3f{wx, wy, -17.5f - static_cast<float>(w % 2) * 1.5f},
+                    Vec3f{1.15f, 5.8f, 0.45f}, 0.0f, 0.0f, 0.0f,
+                    theme.deck_rim, theme.deck_trim, 0.55f, 0.26f, 0.74f});
+            }
+            for (int l = 0; l < 3; ++l) {
+                const float lf = static_cast<float>(l);
+                const float lx = -16.0f + lf * 16.0f;
+                const float ly = 5.0f + std::sin(t * 0.75f + lf * 2.0f) * 1.4f;
+                out.push_back(BackdropElement{
+                    BackdropShape::Octa, Vec3f{lx, ly, -16.0f},
+                    Vec3f{0.42f, 0.58f, 0.42f}, 0.0f, t * 0.4f, 0.0f,
+                    theme.accent_micro, theme.deck_trim, 1.0f, 0.46f, 0.72f});
             }
             break;
         }
@@ -1359,7 +1757,8 @@ RenderSkeletonPose interpolate_fighter_pose(
     const sim::FighterState& curr,
     const sim::SimRules& rules,
     float alpha,
-    uint16_t idle_phase_offset) noexcept {
+    uint16_t idle_phase_offset,
+    sim::StageId stage_id) noexcept {
     const float a = std::isfinite(alpha) ? std::clamp(alpha, 0.0f, 1.0f) : 1.0f;
     const Vec3f curr_root{to_f(curr.pos.x), to_f(curr.pos.y), 0.0f};
     const Vec3f prev_root{to_f(prev.pos.x), to_f(prev.pos.y), 0.0f};
@@ -1378,10 +1777,11 @@ RenderSkeletonPose interpolate_fighter_pose(
         (curr.action_state == sim::ActionState::LedgeHang && prev.action_state != sim::ActionState::LedgeHang) ||
         (dist_sq > kTeleportDist * kTeleportDist);
 
+    const sim::StageDef& stage = rules.stage(stage_id);
     const sim::SkeletonWorldPose curr_pose = sim::sample_fighter_pose(curr, rules, idle_phase_offset);
     if (teleport_guard) {
         RenderSkeletonPose out = to_render_pose(curr_pose, curr_root, true);
-        apply_grounded_foot_ik(out, curr, rules);
+        apply_grounded_foot_ik(out, curr, rules, stage);
         return out;
     }
 
@@ -1398,7 +1798,7 @@ RenderSkeletonPose interpolate_fighter_pose(
             out.bones[b].rot = interpolate_rot3(prev_pose.bones[b].rot, curr_pose.bones[b].rot, a);
         }
     }
-    apply_grounded_foot_ik(out, curr, rules);
+    apply_grounded_foot_ik(out, curr, rules, stage);
     return out;
 }
 
@@ -1478,6 +1878,7 @@ bool TelemetryRenderer::init() {
     bevel_slab_ = upload_mesh(build_bevel_slab_mesh());
     faceted_armor_ = upload_mesh(build_faceted_armor_mesh());
     hex_shield_ = upload_mesh(build_hex_shield_mesh());
+    unit_wedge_ = upload_mesh(build_unit_wedge_mesh());
 
     // 5. Dynamic line batch VAO/VBO
     gl::GenVertexArrays(1, &line_vao_);
@@ -1522,6 +1923,7 @@ void TelemetryRenderer::shutdown() {
     free_mesh(bevel_slab_);
     free_mesh(faceted_armor_);
     free_mesh(hex_shield_);
+    free_mesh(unit_wedge_);
 
     if (line_vbo_ != 0u) {
         gl::DeleteBuffers(1, &line_vbo_);
@@ -1911,10 +2313,9 @@ void TelemetryRenderer::render(
         push_rect_xy(overlay_lines_, bx0, by0, bx1, by1, 0.0f, 0.96f, 0.25f, 0.35f, 0.85f);
     }
 
-    // 2. Main solid Arena deck + multi-hue underside architecture + glowing ledge caps
+    // 2. Main solid Arena deck(s) (flat & multi-solid sloped geometry) + underside architecture + ledge caps
     {
         const float deck_w = fx1 - fx0;
-        const float deck_h = fy - by;
         const float deck_cx = 0.5f * (fx0 + fx1);
         const float deck_cy = 0.5f * (fy + by);
         const std::array<float, 3> sub_base = theme.under_base;
@@ -1924,31 +2325,134 @@ void TelemetryRenderer::render(
             std::min(1.0f, theme.deck_base[1] * 1.12f + 0.015f),
             std::min(1.0f, theme.deck_base[2] * 1.12f + 0.015f),
         };
-        const float cap_h = std::min(0.36f, deck_h * 0.14f);
-        const float body_h = std::max(0.25f, deck_h - cap_h);
 
-        // Flush full-width armored top deck cap at y = fy (zero floating edge gap)
-        opaque_solids_.push_back(SolidDraw{
-            &unit_box_,
-            make_trs(Vec3f{deck_cx, fy - cap_h * 0.5f, 0.0f}, Vec3f{deck_w, cap_h, 3.04f}),
-            cap_base,
-            theme.deck_trim,
-            1.0f,
-            0.72f,
-            0.04f,
-            0.0f,
-        });
-        // Sleek flat-top beveled main deck chassis tapering inward underneath
-        opaque_solids_.push_back(SolidDraw{
-            &bevel_slab_,
-            make_trs(Vec3f{deck_cx, by + body_h * 0.5f, 0.0f}, Vec3f{deck_w, body_h, 3.0f}),
-            theme.deck_base,
-            theme.deck_rim,
-            1.0f,
-            0.58f,
-            0.0f,
-            0.0f,
-        });
+        const uint8_t sc = sim::effective_solid_count(stage);
+        const bool is_multi_solid = (stage.solid_count > 0u);
+        for (uint8_t si = 0u; si < sc; ++si) {
+            const sim::SolidBlockDef blk = sim::effective_solid(stage, si);
+            const float bx0_s = to_f(blk.x_min);
+            const float bx1_s = to_f(blk.x_max);
+            const float bw = bx1_s - bx0_s;
+            if (bw <= 1e-4f) {
+                continue;
+            }
+            const float bcx = 0.5f * (bx0_s + bx1_s);
+            const float tl = to_f(blk.top_y_left);
+            const float tr = to_f(blk.top_y_right);
+            const float bot = to_f(blk.bottom_y);
+            const float min_top = std::min(tl, tr);
+            const float max_top = std::max(tl, tr);
+            const float rise = max_top - min_top;
+            const float cap_h = std::min(0.34f, std::max(0.0f, (min_top - bot) * 0.5f));
+            const float body_h = (min_top - cap_h) - bot;
+
+            std::array<float, 3> blk_body_col = theme.deck_base;
+            std::array<float, 3> blk_cap_col = cap_base;
+            std::array<float, 3> blk_rim_col = theme.deck_rim;
+            if (blk.style_hint == 1u || blk.style_hint == 2u) {
+                blk_body_col = {
+                    0.5f * (theme.deck_base[0] + theme.under_base[0]),
+                    0.5f * (theme.deck_base[1] + theme.under_base[1]),
+                    0.5f * (theme.deck_base[2] + theme.under_base[2]),
+                };
+            }
+
+            // Flush Y-sheared top armored cap (kSolidVS uses transpose(inverse(uModel)) for exact normals)
+            if (cap_h > 1e-4f) {
+                Mat4 cap_m = Mat4::identity();
+                cap_m.m[0] = bw;
+                cap_m.m[1] = tr - tl;
+                cap_m.m[5] = cap_h;
+                cap_m.m[10] = 3.04f;
+                cap_m.m[12] = bcx;
+                cap_m.m[13] = 0.5f * (tl + tr) - cap_h * 0.5f;
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_box_,
+                    cap_m,
+                    blk_cap_col,
+                    theme.deck_trim,
+                    1.0f,
+                    0.72f,
+                    0.04f,
+                    0.0f,
+                });
+            }
+
+            // Sloped wedge fill between (min_top - cap_h) and (max_top - cap_h)
+            if (rise > 1e-4f) {
+                const float wy_mid = (min_top - cap_h) + rise * 0.5f;
+                Mat4 wm = Mat4::identity();
+                if (tr >= tl) {
+                    wm = make_trs(Vec3f{bcx, wy_mid, 0.0f}, Vec3f{bw, rise, 3.00f});
+                } else {
+                    // Rotate unit_wedge_ 180 deg around Y (negating X and Z keeps det > 0 & CCW winding!)
+                    wm.m[0] = -bw;
+                    wm.m[5] = rise;
+                    wm.m[10] = -3.00f;
+                    wm.m[12] = bcx;
+                    wm.m[13] = wy_mid;
+                }
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_wedge_,
+                    wm,
+                    blk_body_col,
+                    blk_rim_col,
+                    1.0f,
+                    0.58f,
+                    0.0f,
+                    0.0f,
+                });
+            }
+
+            // Flat base slab below min_top - cap_h
+            if (body_h > 1e-4f) {
+                opaque_solids_.push_back(SolidDraw{
+                    is_multi_solid ? &unit_box_ : &bevel_slab_,
+                    make_trs(Vec3f{bcx, bot + body_h * 0.5f, 0.0f}, Vec3f{bw, body_h, 3.00f}),
+                    blk_body_col,
+                    blk_rim_col,
+                    1.0f,
+                    0.58f,
+                    0.0f,
+                    0.0f,
+                });
+            }
+
+            // Crisp luminous sloped top rails, cap seam, bottom edge, and exposed side walls only
+            push_line(opaque_lines_, Vec3f{bx0_s, tl + 0.02f, 1.54f}, Vec3f{bx1_s, tr + 0.02f, 1.54f},
+                      theme.deck_trim[0], theme.deck_trim[1], theme.deck_trim[2], 0.98f);
+            push_line(opaque_lines_, Vec3f{bx0_s, tl + 0.02f, -1.54f}, Vec3f{bx1_s, tr + 0.02f, -1.54f},
+                      theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.72f);
+            if (cap_h > 1e-4f) {
+                push_line(opaque_lines_, Vec3f{bx0_s, tl - cap_h, 1.54f}, Vec3f{bx1_s, tr - cap_h, 1.54f},
+                          theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.74f);
+            }
+            push_line(opaque_lines_, Vec3f{bx0_s, bot, 1.52f}, Vec3f{bx1_s, bot, 1.52f},
+                      theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.68f);
+            if (sim::is_solid_wall_exposed(stage, si, false, blk.bottom_y, blk.top_y_left)) {
+                push_line(opaque_lines_, Vec3f{bx0_s, bot, 1.52f}, Vec3f{bx0_s, tl, 1.52f},
+                          theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.76f);
+            }
+            if (sim::is_solid_wall_exposed(stage, si, true, blk.bottom_y, blk.top_y_right)) {
+                push_line(opaque_lines_, Vec3f{bx1_s, bot, 1.52f}, Vec3f{bx1_s, tr, 1.52f},
+                          theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.76f);
+            }
+
+            // Highway dashed centerline decoration on Neon Overpass
+            if (blk.style_hint == 4u && bw > 2.5f) {
+                const int dashes = std::max(2, static_cast<int>(bw * 0.45f));
+                for (int d = 0; d < dashes; ++d) {
+                    const float u0 = (static_cast<float>(d) + 0.15f) / static_cast<float>(dashes);
+                    const float u1 = (static_cast<float>(d) + 0.62f) / static_cast<float>(dashes);
+                    const float lx0 = bx0_s + bw * u0;
+                    const float lx1 = bx0_s + bw * u1;
+                    const float ly0 = tl + (tr - tl) * u0 - 0.16f;
+                    const float ly1 = tl + (tr - tl) * u1 - 0.16f;
+                    push_line(opaque_lines_, Vec3f{lx0, ly0, 1.55f}, Vec3f{lx1, ly1, 1.55f},
+                              theme.accent_micro[0], theme.accent_micro[1], theme.accent_micro[2], 0.80f);
+                }
+            }
+        }
 
         // Stage-specific multi-hue architectural silhouettes & sparing decorative micro-accents
         switch (theme.backdrop_style) {
@@ -2068,7 +2572,7 @@ void TelemetryRenderer::render(
                 break;
             }
             case StageBackdropStyle::CitadelPillars: {
-                // Weathered gunmetal-slate temple plinth + 3 monumental columns + crimson-ember brazier micro-ticks
+                // Weathered gunmetal-slate temple foundation below the cavern + monumental columns + crimson braziers
                 opaque_solids_.push_back(SolidDraw{
                     &bevel_slab_,
                     make_trs(Vec3f{deck_cx, by - 0.65f, 0.0f}, Vec3f{deck_w * 0.86f, 1.3f, 2.6f}),
@@ -2081,20 +2585,11 @@ void TelemetryRenderer::render(
                     const float px = deck_cx + deck_w * frac;
                     opaque_solids_.push_back(SolidDraw{
                         &faceted_armor_,
-                        make_trs(Vec3f{px, by - 6.0f, -0.4f}, Vec3f{2.4f, 10.5f, 2.4f}),
+                        make_trs(Vec3f{px, by - 5.2f, -0.4f}, Vec3f{2.4f, 8.8f, 2.4f}),
                         sub_base,
                         theme.deck_rim,
                         1.0f,
                         0.46f,
-                    });
-                    opaque_solids_.push_back(SolidDraw{
-                        &chamfer_box_,
-                        make_trs(Vec3f{px, by - 1.2f, -0.4f}, Vec3f{3.1f, 0.55f, 2.9f}),
-                        theme.plat_base,
-                        theme.deck_trim,
-                        1.0f,
-                        0.68f,
-                        0.14f,
                     });
                     opaque_solids_.push_back(SolidDraw{
                         &chamfer_box_,
@@ -2104,6 +2599,91 @@ void TelemetryRenderer::render(
                         1.0f,
                         0.82f,
                         0.48f,
+                    });
+                }
+                break;
+            }
+            case StageBackdropStyle::StarshipFleet: {
+                // Underside cruiser ventral keel, aft engine cowling, and orange navigation strobes
+                opaque_solids_.push_back(SolidDraw{
+                    &bevel_slab_,
+                    make_trs(Vec3f{deck_cx, by - 1.1f, 0.0f}, Vec3f{deck_w * 0.70f, 2.0f, 2.4f}),
+                    sub_base,
+                    theme.deck_rim,
+                    1.0f,
+                    0.66f,
+                });
+                opaque_solids_.push_back(SolidDraw{
+                    &chamfer_box_,
+                    make_trs(Vec3f{fx0 + 0.6f, -2.4f, 0.0f}, Vec3f{1.6f, 2.8f, 2.8f}),
+                    sub_base,
+                    theme.deck_trim,
+                    1.0f,
+                    0.78f,
+                    0.12f,
+                });
+                for (float sx : {-11.0f, 0.0f, 11.0f}) {
+                    opaque_solids_.push_back(SolidDraw{
+                        &chamfer_box_,
+                        make_trs(Vec3f{sx, by - 0.5f, 1.32f}, Vec3f{0.48f, 0.22f, 0.16f}),
+                        theme.accent_micro,
+                        {1.0f, 1.0f, 1.0f},
+                        1.0f,
+                        0.85f,
+                        0.55f,
+                    });
+                }
+                break;
+            }
+            case StageBackdropStyle::NeonHighway: {
+                // Steel highway overpass support piers + underside girder beam
+                opaque_solids_.push_back(SolidDraw{
+                    &bevel_slab_,
+                    make_trs(Vec3f{deck_cx, by - 0.55f, 0.0f}, Vec3f{deck_w * 0.88f, 1.1f, 2.2f}),
+                    sub_base,
+                    theme.deck_rim,
+                    1.0f,
+                    0.56f,
+                });
+                for (float px : {-10.5f, 0.0f, 10.5f}) {
+                    opaque_solids_.push_back(SolidDraw{
+                        &chamfer_box_,
+                        make_trs(Vec3f{px, by - 5.2f, -0.3f}, Vec3f{2.1f, 9.2f, 2.1f}),
+                        sub_base,
+                        theme.deck_rim,
+                        1.0f,
+                        0.52f,
+                    });
+                }
+                break;
+            }
+            case StageBackdropStyle::CalderaVolcano: {
+                // Jagged volcanic basalt underside roots flanking the central magma pit
+                for (float side : {-1.0f, 1.0f}) {
+                    opaque_solids_.push_back(SolidDraw{
+                        &unit_taper_,
+                        make_segment_mat(
+                            Vec3f{side * 10.5f, by, 0.0f},
+                            Vec3f{side * 9.5f, by - 6.2f, 0.0f},
+                            8.5f, 2.6f),
+                        sub_base,
+                        theme.deck_rim,
+                        1.0f,
+                        0.45f,
+                    });
+                }
+                break;
+            }
+            case StageBackdropStyle::CascadeCanyon: {
+                // Twin cliff canyon rock roots descending into the mist
+                for (float side : {-1.0f, 1.0f}) {
+                    opaque_solids_.push_back(SolidDraw{
+                        &faceted_armor_,
+                        make_trs(Vec3f{side * 10.5f, by - 4.2f, -0.2f}, Vec3f{9.5f, 8.2f, 2.8f}),
+                        sub_base,
+                        theme.deck_rim,
+                        1.0f,
+                        0.44f,
                     });
                 }
                 break;
@@ -2123,18 +2703,9 @@ void TelemetryRenderer::render(
             }
         }
 
-        // Crisp stage-themed top deck rail + glowing front seam
-        push_line(opaque_lines_, Vec3f{fx0, fy + 0.02f, 1.54f}, Vec3f{fx1, fy + 0.02f, 1.54f},
-                  theme.deck_trim[0], theme.deck_trim[1], theme.deck_trim[2], 0.98f);
-        push_line(opaque_lines_, Vec3f{fx0, fy + 0.02f, -1.54f}, Vec3f{fx1, fy + 0.02f, -1.54f},
-                  theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.72f);
-        push_line(opaque_lines_, Vec3f{fx0, fy - cap_h, 1.54f}, Vec3f{fx1, fy - cap_h, 1.54f},
-                  theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.76f);
-        push_rect_xy(opaque_lines_, fx0, by, fx1, fy, 1.52f,
-                     theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.72f);
-
-        // Glowing beveled ledge grab caps (highlight with occupant player accent when held)
-        for (std::size_t l = 0; l < sim::kMaxLedges; ++l) {
+        // Glowing beveled ledge grab caps (loop strictly over stage.ledge_count — zero phantom ledges!)
+        const std::size_t ledge_n = std::min<std::size_t>(stage.ledge_count, sim::kMaxLedges);
+        for (std::size_t l = 0; l < ledge_n; ++l) {
             const sim::LedgeDef& ledge = stage.ledges[l];
             const float lx = to_f(ledge.grab_pos.x) + (ledge.facing > 0 ? 0.28f : -0.28f);
             const float ly = to_f(ledge.grab_pos.y) - 0.14f;
@@ -2155,6 +2726,179 @@ void TelemetryRenderer::render(
                 0.88f,
                 cap_emissive,
             });
+        }
+    }
+
+    // 2b. 3D Stage Hazards & Warning Telegraphs (active when hazards_enabled != 0u; calm dormant props when OFF)
+    {
+        const uint8_t hc = std::min<uint8_t>(stage.hazard_count, static_cast<uint8_t>(sim::kMaxStageHazards));
+        const bool hz_on = (state.stage.hazards_enabled != 0u);
+        for (uint8_t hi = 0u; hi < hc; ++hi) {
+            const sim::StageHazardDef& h = stage.hazards[hi];
+            if (h.kind == sim::HazardKind::None) {
+                continue;
+            }
+            const sim::HazardRuntimeState hrs = sim::evaluate_stage_hazard(h, state.stage.stage_timer);
+            const float hx0 = to_f(hrs.cur_x_min);
+            const float hx1 = to_f(hrs.cur_x_max);
+            const float hy0 = to_f(hrs.cur_y_min);
+            const float hy1 = to_f(hrs.cur_y_max);
+            const float hw = std::max(0.1f, hx1 - hx0);
+            const float hh = std::max(0.1f, hy1 - hy0);
+            const float hcx = 0.5f * (hx0 + hx1);
+            const float hcy = 0.5f * (hy0 + hy1);
+            const float pulse = 0.5f + 0.5f * std::sin(anim_time_sec * 16.0f + static_cast<float>(hi) * 1.7f);
+
+            switch (h.kind) {
+                case sim::HazardKind::PassingVehicle: {
+                    const float edge_x = (h.dir_x >= 0) ? to_f(h.x_min) : to_f(h.x_max);
+                    if (!hz_on) {
+                        // Dormant dimmed warning pylon
+                        opaque_solids_.push_back(SolidDraw{
+                            &chamfer_box_,
+                            make_trs(Vec3f{edge_x * 0.62f, hy0 + 0.35f, -1.6f}, Vec3f{0.45f, 0.70f, 0.45f}),
+                            theme.under_base, theme.deck_rim, 1.0f, 0.45f, 0.08f});
+                        break;
+                    }
+                    if (hrs.phase == sim::HazardPhase::Warning) {
+                        const float warn_a = 0.40f + 0.52f * pulse;
+                        push_line(additive_lines_, Vec3f{to_f(h.x_min), hy0 + 0.08f, 1.56f},
+                                  Vec3f{to_f(h.x_max), hy0 + 0.08f, 1.56f}, 1.0f, 0.22f, 0.38f, warn_a);
+                        push_arrow_xy(additive_lines_,
+                                      Vec3f{edge_x * 0.62f, hcy, 1.58f},
+                                      (h.dir_x >= 0 ? 3.2f : -3.2f), 0.0f,
+                                      1.0f, 0.72f, 0.18f, warn_a);
+                        opaque_solids_.push_back(SolidDraw{
+                            &unit_octa_,
+                            make_trs(Vec3f{edge_x * 0.62f, hy1 + 0.5f, 0.0f}, Vec3f{0.65f, 0.65f, 0.65f}),
+                            {1.0f, 0.25f, 0.35f}, {1.0f, 0.92f, 0.55f}, 1.0f, 0.90f, 0.65f + 0.25f * pulse});
+                    } else if (hrs.phase == sim::HazardPhase::Active) {
+                        // Sleek hover-train / speeder chassis + glowing canopy + front headlight + additive energy wake
+                        opaque_solids_.push_back(SolidDraw{
+                            &chamfer_box_,
+                            make_trs(Vec3f{hcx, hcy - hh * 0.12f, 0.0f}, Vec3f{hw, hh * 0.76f, 2.55f}),
+                            {0.18f, 0.08f, 0.24f}, {1.0f, 0.28f, 0.68f}, 1.0f, 0.85f, 0.32f});
+                        opaque_solids_.push_back(SolidDraw{
+                            &bevel_slab_,
+                            make_trs(Vec3f{hcx, hy1 - hh * 0.22f, 0.0f}, Vec3f{hw * 0.72f, hh * 0.36f, 2.05f}),
+                            {0.10f, 0.72f, 0.95f}, {0.88f, 0.98f, 1.0f}, 1.0f, 0.92f, 0.65f});
+                        const float nose_x = (h.dir_x >= 0) ? (hx1 - 0.25f) : (hx0 + 0.25f);
+                        additive_solids_.push_back(SolidDraw{
+                            &unit_box_,
+                            make_trs(Vec3f{nose_x, hcy, 0.0f}, Vec3f{0.55f, hh * 0.45f, 2.3f}),
+                            {1.0f, 0.90f, 0.42f}, {1.0f, 1.0f, 1.0f}, 0.88f, 0.95f, 0.95f});
+                        push_line(additive_lines_, Vec3f{hx0, hy0 + 0.12f, 1.45f}, Vec3f{hx1, hy0 + 0.12f, 1.45f},
+                                  1.0f, 0.35f, 0.75f, 0.95f);
+                    }
+                    break;
+                }
+                case sim::HazardKind::LavaZone: {
+                    if (!hz_on) {
+                        // Cooled dark basalt crust when hazards are OFF
+                        opaque_solids_.push_back(SolidDraw{
+                            &unit_box_,
+                            make_trs(Vec3f{hcx, hcy - 0.15f, 0.0f}, Vec3f{hw, hh * 0.80f, 2.90f}),
+                            theme.under_base, theme.deck_base, 1.0f, 0.30f, 0.02f});
+                        break;
+                    }
+                    const float surf_y = hy1 - 0.08f + 0.06f * std::sin(anim_time_sec * 4.2f);
+                    opaque_solids_.push_back(SolidDraw{
+                        &unit_box_,
+                        make_trs(Vec3f{hcx, hcy, 0.0f}, Vec3f{hw, hh, 2.94f}),
+                        {0.92f, 0.24f, 0.04f}, {1.0f, 0.82f, 0.20f}, 1.0f, 0.65f, 0.72f + 0.18f * pulse});
+                    push_line(additive_lines_, Vec3f{hx0, surf_y, 1.50f}, Vec3f{hx1, surf_y, 1.50f},
+                              1.0f, 0.86f, 0.28f, 0.92f);
+                    break;
+                }
+                case sim::HazardKind::MagmaGeyser: {
+                    if (!hz_on) {
+                        break;
+                    }
+                    if (hrs.phase == sim::HazardPhase::Warning) {
+                        const float warn_a = 0.28f + 0.45f * pulse;
+                        alpha_solids_.push_back(SolidDraw{
+                            &unit_box_,
+                            make_trs(Vec3f{hcx, hcy, 0.0f}, Vec3f{hw * 0.45f, hh, 0.9f}),
+                            {1.0f, 0.48f, 0.10f}, {1.0f, 0.90f, 0.35f}, warn_a * 0.55f, 0.7f, 0.75f});
+                        push_line(additive_lines_, Vec3f{hcx, hy0, 0.9f}, Vec3f{hcx, hy1, 0.9f},
+                                  1.0f, 0.78f, 0.22f, warn_a);
+                    } else if (hrs.phase == sim::HazardPhase::Active) {
+                        opaque_solids_.push_back(SolidDraw{
+                            &unit_taper_,
+                            make_segment_mat(Vec3f{hcx, hy0, 0.0f}, Vec3f{hcx, hy1, 0.0f}, hw * 0.36f, hw * 0.36f),
+                            {1.0f, 0.42f, 0.08f}, {1.0f, 0.94f, 0.45f}, 1.0f, 0.80f, 0.88f});
+                        additive_solids_.push_back(SolidDraw{
+                            &unit_box_,
+                            make_trs(Vec3f{hcx, hcy, 0.0f}, Vec3f{hw * 0.85f, hh, 1.75f}),
+                            {1.0f, 0.52f, 0.12f}, {1.0f, 0.88f, 0.35f}, 0.44f, 0.85f, 0.90f});
+                    }
+                    break;
+                }
+                case sim::HazardKind::WaterfallCurrent: {
+                    if (!hz_on) {
+                        // Faint calm canyon mist when hazards are OFF
+                        alpha_solids_.push_back(SolidDraw{
+                            &unit_box_,
+                            make_trs(Vec3f{hcx, hcy, -1.65f}, Vec3f{hw * 0.70f, hh, 0.25f}),
+                            {0.18f, 0.48f, 0.52f}, {0.42f, 0.78f, 0.82f}, 0.14f, 0.35f, 0.08f});
+                        break;
+                    }
+                    const bool surging = (hrs.phase == sim::HazardPhase::Active);
+                    const bool warning = (hrs.phase == sim::HazardPhase::Warning);
+                    const float wf_alpha = surging ? 0.36f : (warning ? (0.24f + 0.08f * pulse) : 0.20f);
+                    const float wf_em = surging ? 0.55f : (warning ? 0.38f : 0.22f);
+                    alpha_solids_.push_back(SolidDraw{
+                        &unit_box_,
+                        make_trs(Vec3f{hcx, hcy, -0.45f}, Vec3f{hw, hh, 1.35f}),
+                        surging ? std::array<float, 3>{0.24f, 0.92f, 0.98f} : std::array<float, 3>{0.14f, 0.74f, 0.84f},
+                        {0.78f, 0.98f, 1.0f}, wf_alpha, 0.65f, wf_em});
+                    const float fall_speed = surging ? 22.0f : 11.5f;
+                    for (int st = 0; st < 7; ++st) {
+                        const float u = (static_cast<float>(st) + 0.5f) / 7.0f;
+                        const float sx = hx0 + hw * u;
+                        const float drop = std::fmod(std::fabs(anim_time_sec * fall_speed + static_cast<float>(st) * 5.7f), hh);
+                        const float sy1 = hy1 - drop;
+                        const float sy0 = std::max(hy0, sy1 - (surging ? 4.5f : 2.8f));
+                        push_line(additive_lines_, Vec3f{sx, sy1, 0.40f}, Vec3f{sx, sy0, 0.40f},
+                                  0.65f, 0.96f, 1.0f, surging ? 0.85f : 0.46f);
+                    }
+                    break;
+                }
+                case sim::HazardKind::ThrusterBlast: {
+                    const float noz_x = (h.dir_x < 0) ? hx1 : hx0;
+                    if (!hz_on) {
+                        opaque_solids_.push_back(SolidDraw{
+                            &chamfer_box_,
+                            make_trs(Vec3f{noz_x, hcy, 0.0f}, Vec3f{0.55f, hh * 0.72f, 2.2f}),
+                            theme.under_base, theme.deck_rim, 1.0f, 0.50f, 0.10f});
+                        break;
+                    }
+                    if (hrs.phase == sim::HazardPhase::Warning) {
+                        const float wa = 0.42f + 0.50f * pulse;
+                        opaque_solids_.push_back(SolidDraw{
+                            &unit_box_,
+                            make_trs(Vec3f{noz_x, hcy, 0.0f}, Vec3f{0.45f, hh * 0.65f, 2.1f}),
+                            {1.0f, 0.55f, 0.14f}, {1.0f, 0.92f, 0.55f}, 1.0f, 0.90f, 0.72f + 0.25f * pulse});
+                        push_rect_xy(additive_lines_, hx0, hy0, hx1, hy1, 0.9f, 1.0f, 0.58f, 0.18f, wa);
+                    } else if (hrs.phase == sim::HazardPhase::Active) {
+                        const float tip_x = (h.dir_x < 0) ? hx0 : hx1;
+                        opaque_solids_.push_back(SolidDraw{
+                            &unit_taper_,
+                            make_segment_mat(Vec3f{noz_x, hcy, 0.0f}, Vec3f{tip_x, hcy, 0.0f}, hh * 0.34f, hh * 0.34f),
+                            {0.42f, 0.86f, 1.0f}, {0.95f, 0.98f, 1.0f}, 1.0f, 0.92f, 0.95f});
+                        additive_solids_.push_back(SolidDraw{
+                            &unit_box_,
+                            make_trs(Vec3f{hcx, hcy, 0.0f}, Vec3f{hw, hh * 0.92f, 1.95f}),
+                            {0.20f, 0.68f, 1.0f}, {0.82f, 0.96f, 1.0f}, 0.48f, 0.90f, 0.92f});
+                        push_line(additive_lines_, Vec3f{noz_x, hcy, 1.1f}, Vec3f{tip_x, hcy, 1.1f},
+                                  0.85f, 0.98f, 1.0f, 0.95f);
+                    }
+                    break;
+                }
+                case sim::HazardKind::None:
+                default:
+                    break;
+            }
         }
     }
 
@@ -2204,7 +2948,9 @@ void TelemetryRenderer::render(
         const RenderSkeletonPose pose =
             (i == 0u && highlights.override_p0_pose)
                 ? to_render_pose(highlights.p0_override_pose, Vec3f{to_f(f.pos.x), to_f(f.pos.y), 0.0f}, true)
-                : interpolate_fighter_pose(prev_state.fighters[i], f, rules, interp_alpha, slot_idle_phase);
+                : interpolate_fighter_pose(
+                      prev_state.fighters[i], f, rules, interp_alpha, slot_idle_phase,
+                      static_cast<sim::StageId>(state.stage.stage_id));
         const auto acc = player_accent_color(highlights.player_color_slots[i]);
 
         Vec3f jitter{0.0f, 0.0f, 0.0f};
@@ -2662,15 +3408,27 @@ void TelemetryRenderer::render(
             }
         }
 
-        // Airborne vertical ground drop-line + landing ring onto nearest surface below fighter
+        // Airborne vertical ground drop-line + landing ring onto nearest sloped solid or platform below fighter
         if (f.grounded == 0u) {
             const float px = pose.root_pos.x;
             const float py = pose.root_pos.y;
             bool has_surface = false;
             float surf_y = -1e9f;
-            if (px >= fx0 && px <= fx1 && fy <= py) {
-                has_surface = true;
-                surf_y = fy;
+            const uint8_t sc = sim::effective_solid_count(stage);
+            for (uint8_t si = 0u; si < sc; ++si) {
+                const sim::SolidBlockDef blk = sim::effective_solid(stage, si);
+                const float bx0_s = to_f(blk.x_min);
+                const float bx1_s = to_f(blk.x_max);
+                if (px >= bx0_s && px <= bx1_s) {
+                    const float span = bx1_s - bx0_s;
+                    const float tl = to_f(blk.top_y_left);
+                    const float tr = to_f(blk.top_y_right);
+                    const float sy = (span > 1e-4f) ? (tl + (tr - tl) * ((px - bx0_s) / span)) : tl;
+                    if (sy <= py && sy > surf_y) {
+                        has_surface = true;
+                        surf_y = sy;
+                    }
+                }
             }
             for (uint8_t p = 0u; p < stage.platform_count && p < sim::kMaxPlatforms; ++p) {
                 const sim::PlatformDef& pl = stage.platforms[p];

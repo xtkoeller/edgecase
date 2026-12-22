@@ -392,7 +392,11 @@ ContentMetadata ContentMetadata::defaults() {
         "Arena",
         "Dreamscape",
         "Final Grid",
-        "Spire",
+        "Obsidian Citadel",
+        "Starship Cruiser",
+        "Neon Overpass",
+        "Caldera Forge",
+        "Cascade Gorge",
         "Custom Stage 1",
         "Custom Stage 2",
         "Custom Stage 3",
@@ -554,7 +558,8 @@ std::string serialize_stage_json(
     root["platforms"] = std::move(plats);
 
     nlohmann::json ledges = nlohmann::json::array();
-    for (std::size_t i = 0; i < sim::kMaxLedges; ++i) {
+    const std::size_t lcount = std::min<std::size_t>(stage.ledge_count, sim::kMaxLedges);
+    for (std::size_t i = 0; i < lcount; ++i) {
         const sim::LedgeDef& ld = stage.ledges[i];
         ledges.push_back(nlohmann::json{
             {"grab_x", fixed_to_json(ld.grab_pos.x)},
@@ -564,7 +569,54 @@ std::string serialize_stage_json(
             {"facing", static_cast<int>(ld.facing)},
         });
     }
+    root["ledge_count"] = static_cast<int>(lcount);
     root["ledges"] = std::move(ledges);
+
+    if (stage.solid_count > 0u) {
+        nlohmann::json solids = nlohmann::json::array();
+        const std::size_t scount = std::min<std::size_t>(stage.solid_count, sim::kMaxSolidBlocks);
+        for (std::size_t i = 0; i < scount; ++i) {
+            const sim::SolidBlockDef& sb = stage.solids[i];
+            solids.push_back(nlohmann::json{
+                {"x_min", fixed_to_json(sb.x_min)},
+                {"x_max", fixed_to_json(sb.x_max)},
+                {"top_y_left", fixed_to_json(sb.top_y_left)},
+                {"top_y_right", fixed_to_json(sb.top_y_right)},
+                {"bottom_y", fixed_to_json(sb.bottom_y)},
+                {"style_hint", static_cast<int>(sb.style_hint)},
+            });
+        }
+        root["solids"] = std::move(solids);
+    }
+
+    if (stage.hazard_count > 0u) {
+        nlohmann::json hazards = nlohmann::json::array();
+        const std::size_t hcount = std::min<std::size_t>(stage.hazard_count, sim::kMaxStageHazards);
+        for (std::size_t i = 0; i < hcount; ++i) {
+            const sim::StageHazardDef& hz = stage.hazards[i];
+            const double ang_deg = static_cast<double>(hz.launch_angle) * (360.0 / 65536.0);
+            hazards.push_back(nlohmann::json{
+                {"kind", static_cast<int>(hz.kind)},
+                {"dir_x", static_cast<int>(hz.dir_x)},
+                {"unblockable", hz.unblockable != 0u},
+                {"x_min", fixed_to_json(hz.x_min)},
+                {"x_max", fixed_to_json(hz.x_max)},
+                {"y_min", fixed_to_json(hz.y_min)},
+                {"y_max", fixed_to_json(hz.y_max)},
+                {"period_frames", static_cast<int>(hz.period_frames)},
+                {"warning_frames", static_cast<int>(hz.warning_frames)},
+                {"active_frames", static_cast<int>(hz.active_frames)},
+                {"phase_offset", static_cast<int>(hz.phase_offset)},
+                {"damage", fixed_to_json(hz.damage)},
+                {"kb_base", fixed_to_json(hz.kb_base)},
+                {"kb_scaling", fixed_to_json(hz.kb_scaling)},
+                {"launch_angle_deg", std::round(ang_deg * 1000.0) / 1000.0},
+                {"push_x", fixed_to_json(hz.push_x)},
+                {"push_y", fixed_to_json(hz.push_y)},
+            });
+        }
+        root["hazards"] = std::move(hazards);
+    }
 
     root["blast_zones"] = {
         {"x_min", fixed_to_json(stage.blast_x_min)},
@@ -640,8 +692,28 @@ bool deserialize_stage_json(
             }
         }
 
+        if (const auto it = root.find("solids"); it != root.end() && it->is_array()) {
+            const std::size_t n = std::min<std::size_t>(it->size(), sim::kMaxSolidBlocks);
+            result.solid_count = static_cast<uint8_t>(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                const auto& sb = (*it)[i];
+                if (!sb.is_object()) {
+                    continue;
+                }
+                read_fixed_field(sb, "x_min", result.solids[i].x_min);
+                read_fixed_field(sb, "x_max", result.solids[i].x_max);
+                read_fixed_field(sb, "top_y_left", result.solids[i].top_y_left);
+                read_fixed_field(sb, "top_y_right", result.solids[i].top_y_right);
+                read_fixed_field(sb, "bottom_y", result.solids[i].bottom_y);
+                read_u8_field(sb, "style_hint", result.solids[i].style_hint);
+            }
+        } else {
+            result.solid_count = 0u;
+        }
+
         if (const auto it = root.find("ledges"); it != root.end() && it->is_array()) {
             const std::size_t n = std::min<std::size_t>(it->size(), sim::kMaxLedges);
+            result.ledge_count = static_cast<uint8_t>(n);
             for (std::size_t i = 0; i < n; ++i) {
                 const auto& ld = (*it)[i];
                 if (!ld.is_object()) {
@@ -657,6 +729,50 @@ bool deserialize_stage_json(
                         : static_cast<int8_t>(1);
                 }
             }
+        }
+        if (const auto it = root.find("ledge_count"); it != root.end() && it->is_number_integer()) {
+            const int64_t lc = std::clamp<int64_t>(it->get<int64_t>(), 0, static_cast<int64_t>(sim::kMaxLedges));
+            result.ledge_count = static_cast<uint8_t>(lc);
+        }
+
+        if (const auto it = root.find("hazards"); it != root.end() && it->is_array()) {
+            const std::size_t n = std::min<std::size_t>(it->size(), sim::kMaxStageHazards);
+            result.hazard_count = static_cast<uint8_t>(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                const auto& hz = (*it)[i];
+                if (!hz.is_object()) {
+                    continue;
+                }
+                sim::StageHazardDef& dst = result.hazards[i];
+                dst = sim::StageHazardDef{};
+                uint8_t kind_u8 = 0u;
+                read_u8_field(hz, "kind", kind_u8);
+                if (kind_u8 <= static_cast<uint8_t>(sim::HazardKind::ThrusterBlast)) {
+                    dst.kind = static_cast<sim::HazardKind>(kind_u8);
+                }
+                if (const auto dit = hz.find("dir_x"); dit != hz.end() && dit->is_number_integer()) {
+                    dst.dir_x = (dit->get<int64_t>() < 0) ? static_cast<int8_t>(-1) : static_cast<int8_t>(1);
+                }
+                read_bool_u8_field(hz, "unblockable", dst.unblockable);
+                read_fixed_field(hz, "x_min", dst.x_min);
+                read_fixed_field(hz, "x_max", dst.x_max);
+                read_fixed_field(hz, "y_min", dst.y_min);
+                read_fixed_field(hz, "y_max", dst.y_max);
+                read_u16_field(hz, "period_frames", dst.period_frames);
+                read_u16_field(hz, "warning_frames", dst.warning_frames);
+                read_u16_field(hz, "active_frames", dst.active_frames);
+                read_u16_field(hz, "phase_offset", dst.phase_offset);
+                read_fixed_field(hz, "damage", dst.damage);
+                read_fixed_field(hz, "kb_base", dst.kb_base);
+                read_fixed_field(hz, "kb_scaling", dst.kb_scaling);
+                if (const auto ait = hz.find("launch_angle_deg"); ait != hz.end() && ait->is_number()) {
+                    dst.launch_angle = degrees_to_bam_double(ait->get<double>(), dst.launch_angle);
+                }
+                read_fixed_field(hz, "push_x", dst.push_x);
+                read_fixed_field(hz, "push_y", dst.push_y);
+            }
+        } else {
+            result.hazard_count = 0u;
         }
 
         if (const auto it = root.find("blast_zones"); it != root.end() && it->is_object()) {

@@ -507,7 +507,7 @@ namespace detail {
     // Elevated upper aft bridge solid deck (second main fighting level with real ceiling)
     s.solids[3] = SolidBlockDef{F::from_int(-14), F::from_ratio(-45, 10), F::from_ratio(54, 10), F::from_ratio(62, 10), F::from_ratio(42, 10), 1u};
     // Forward wing spoiler / cannon deck
-    s.solids[4] = SolidBlockDef{F::from_ratio(75, 10), F::from_ratio(145, 10), F::from_ratio(42, 10), F::from_ratio(34, 10), F::from_ratio(30, 10), 1u};
+    s.solids[4] = SolidBlockDef{F::from_ratio(75, 10), F::from_ratio(145, 10), F::from_ratio(42, 10), F::from_ratio(34, 10), F::from_ratio(28, 10), 1u};
 
     s.platform_count = 2u;
     s.platforms[0] = PlatformDef{F::from_ratio(18, 10), F::from_ratio(68, 10), F::from_ratio(32, 10)};

@@ -71,7 +71,8 @@ struct RenderSkeletonPose {
     const sim::FighterState& curr,
     const sim::SimRules& rules,
     float alpha,
-    uint16_t idle_phase_offset = 0u) noexcept;
+    uint16_t idle_phase_offset = 0u,
+    sim::StageId stage_id = sim::StageId::Arena) noexcept;
 
 [[nodiscard]] Vec3f interpolate_projectile_pos(
     const sim::ProjectileState& prev,
@@ -96,6 +97,7 @@ struct MeshVertex {
 [[nodiscard]] std::vector<MeshVertex> build_bevel_slab_mesh();
 [[nodiscard]] std::vector<MeshVertex> build_faceted_armor_mesh();
 [[nodiscard]] std::vector<MeshVertex> build_hex_shield_mesh();
+[[nodiscard]] std::vector<MeshVertex> build_unit_wedge_mesh();
 
 enum class StageBackdropStyle : uint8_t {
     ForgeStruts = 0,
@@ -103,6 +105,10 @@ enum class StageBackdropStyle : uint8_t {
     SynthFins = 2,
     CitadelPillars = 3,
     BlueprintGrid = 4,
+    StarshipFleet = 5,
+    NeonHighway = 6,
+    CalderaVolcano = 7,
+    CascadeCanyon = 8,
 };
 
 struct StageVisualTheme {
@@ -342,6 +348,7 @@ private:
     Mesh bevel_slab_{};
     Mesh faceted_armor_{};
     Mesh hex_shield_{};
+    Mesh unit_wedge_{};
 
     uint32_t line_vao_{0};
     uint32_t line_vbo_{0};

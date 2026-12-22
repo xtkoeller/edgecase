@@ -764,7 +764,7 @@ EDGECASE_TEST(test_content_io_stage_and_character_json_roundtrip_sanitization_an
 
         // Preferred custom slots & unslotted spillover loaded cleanly into custom range
         EXPECT_EQ(meta.stage_names[6], std::string("PreferredSix"));
-        EXPECT_EQ(meta.stage_names[4], std::string("UnslottedStage"));
+        EXPECT_EQ(meta.stage_names[8], std::string("UnslottedStage"));
         EXPECT_EQ(meta.character_names[7], std::string("PreferredSeven"));
         EXPECT_EQ(meta.character_names[5], std::string("UnslottedChar"));
         EXPECT_EQ(loaded_rules.character(CharacterId::Custom3).max_jumps, static_cast<uint8_t>(6));
@@ -1487,11 +1487,15 @@ EDGECASE_TEST(test_fighter_silhouettes_and_stage_visual_themes) {
     const FighterSilhouetteSpec s_oor = fighter_silhouette_for(static_cast<AnimStyle>(99));
     EXPECT_EQ(s_oor.accessory, HeadAccessory::Crest);
 
-    // 2. Stage visual themes: 4 built-in stages have distinct backdrop styles & palettes; Custom1..4 -> BlueprintGrid
+    // 2. Stage visual themes: 8 built-in stages have distinct backdrop styles & palettes; Custom1..4 -> BlueprintGrid
     const StageVisualTheme t_arena = stage_visual_theme_for(StageId::Arena);
     const StageVisualTheme t_dream = stage_visual_theme_for(StageId::Dreamscape);
     const StageVisualTheme t_final = stage_visual_theme_for(StageId::FinalGrid);
     const StageVisualTheme t_spire = stage_visual_theme_for(StageId::Spire);
+    const StageVisualTheme t_ship = stage_visual_theme_for(StageId::StarshipCruiser);
+    const StageVisualTheme t_neon = stage_visual_theme_for(StageId::NeonOverpass);
+    const StageVisualTheme t_cald = stage_visual_theme_for(StageId::CalderaForge);
+    const StageVisualTheme t_casc = stage_visual_theme_for(StageId::CascadeGorge);
     const StageVisualTheme t_cust1 = stage_visual_theme_for(StageId::Custom1);
     const StageVisualTheme t_cust2 = stage_visual_theme_for(StageId::Custom2);
     const StageVisualTheme t_cust3 = stage_visual_theme_for(StageId::Custom3);
@@ -1502,6 +1506,10 @@ EDGECASE_TEST(test_fighter_silhouettes_and_stage_visual_themes) {
     EXPECT_EQ(t_dream.backdrop_style, StageBackdropStyle::FloatingIsle);
     EXPECT_EQ(t_final.backdrop_style, StageBackdropStyle::SynthFins);
     EXPECT_EQ(t_spire.backdrop_style, StageBackdropStyle::CitadelPillars);
+    EXPECT_EQ(t_ship.backdrop_style, StageBackdropStyle::StarshipFleet);
+    EXPECT_EQ(t_neon.backdrop_style, StageBackdropStyle::NeonHighway);
+    EXPECT_EQ(t_cald.backdrop_style, StageBackdropStyle::CalderaVolcano);
+    EXPECT_EQ(t_casc.backdrop_style, StageBackdropStyle::CascadeCanyon);
     EXPECT_EQ(t_cust1.backdrop_style, StageBackdropStyle::BlueprintGrid);
     EXPECT_EQ(t_cust2.backdrop_style, StageBackdropStyle::BlueprintGrid);
     EXPECT_EQ(t_cust3.backdrop_style, StageBackdropStyle::BlueprintGrid);
@@ -1511,7 +1519,9 @@ EDGECASE_TEST(test_fighter_silhouettes_and_stage_visual_themes) {
     auto color_dist = [](const std::array<float, 3>& a, const std::array<float, 3>& b) -> float {
         return std::fabs(a[0] - b[0]) + std::fabs(a[1] - b[1]) + std::fabs(a[2] - b[2]);
     };
-    const std::array<StageVisualTheme, 4> builtins = {t_arena, t_dream, t_final, t_spire};
+    const std::array<StageVisualTheme, 8> builtins = {
+        t_arena, t_dream, t_final, t_spire, t_ship, t_neon, t_cald, t_casc,
+    };
     for (std::size_t i = 0; i < builtins.size(); ++i) {
         for (std::size_t j = i + 1u; j < builtins.size(); ++j) {
             EXPECT_TRUE(builtins[i].backdrop_style != builtins[j].backdrop_style);
@@ -2264,12 +2274,16 @@ EDGECASE_TEST(test_backdrop_depth_separation_and_vfx_ui_default) {
     EXPECT_TRUE(should_clear_vfx_on_transition(false, false, false, false, true, false));
     EXPECT_TRUE(should_clear_vfx_on_transition(false, false, false, false, false, true));
 
-    // 2. All 5 StageBackdropStyle stages produce non-empty, finite, deep (z <= -12), fog-blended moving backdrops
-    const std::array<StageId, 5> stages = {
+    // 2. All 9 StageBackdropStyle stages produce non-empty, finite, deep (z <= -12), fog-blended moving backdrops
+    const std::array<StageId, 9> stages = {
         StageId::Arena,
         StageId::Dreamscape,
         StageId::FinalGrid,
         StageId::Spire,
+        StageId::StarshipCruiser,
+        StageId::NeonOverpass,
+        StageId::CalderaForge,
+        StageId::CascadeGorge,
         StageId::Custom1,
     };
     for (StageId sid : stages) {
@@ -2316,11 +2330,15 @@ EDGECASE_TEST(test_backdrop_depth_separation_and_vfx_ui_default) {
 
 EDGECASE_TEST(test_pass_4_2_review_fixes_backdrop_z_extent_neutral_tech_and_frame1_shield) {
     // 1. Important #1: Every rotated backdrop ring & solid MUST stay strictly behind the z = -8.5 grid (max_z <= -9.5)
-    const std::array<StageId, 5> stages = {
+    const std::array<StageId, 9> stages = {
         StageId::Arena,
         StageId::Dreamscape,
         StageId::FinalGrid,
         StageId::Spire,
+        StageId::StarshipCruiser,
+        StageId::NeonOverpass,
+        StageId::CalderaForge,
+        StageId::CascadeGorge,
         StageId::Custom1,
     };
     const std::array<float, 8> sample_times = {0.0f, 1.5f, 4.0f, 7.85f, 11.2f, 15.7f, 23.5f, 31.4f};
@@ -2824,6 +2842,10 @@ EDGECASE_TEST(test_adaptive_music_synth_stereo_modes_beat_drop_and_music_io) {
     EXPECT_EQ(music_track_for_stage(StageId::Dreamscape), MusicTrackId::NeonDrift);
     EXPECT_EQ(music_track_for_stage(StageId::FinalGrid), MusicTrackId::HexgridOverdrive);
     EXPECT_EQ(music_track_for_stage(StageId::Spire), MusicTrackId::CitadelSurge);
+    EXPECT_EQ(music_track_for_stage(StageId::StarshipCruiser), MusicTrackId::HexgridOverdrive);
+    EXPECT_EQ(music_track_for_stage(StageId::NeonOverpass), MusicTrackId::NeonDrift);
+    EXPECT_EQ(music_track_for_stage(StageId::CalderaForge), MusicTrackId::ForgePulse);
+    EXPECT_EQ(music_track_for_stage(StageId::CascadeGorge), MusicTrackId::CitadelSurge);
     EXPECT_EQ(music_track_for_stage(StageId::Custom1), MusicTrackId::CircuitBit);
 
     for (std::size_t t = 0u; t < static_cast<std::size_t>(MusicTrackId::Count); ++t) {
@@ -3785,11 +3807,15 @@ EDGECASE_TEST(test_stage_themes_multi_hue_dark_value_contrast_against_players) {
         min_player_lum = std::min(min_player_lum, plum);
     }
 
-    const std::array<StageId, 8> all_stages = {
+    const std::array<StageId, 12> all_stages = {
         StageId::Arena,
         StageId::Dreamscape,
         StageId::FinalGrid,
         StageId::Spire,
+        StageId::StarshipCruiser,
+        StageId::NeonOverpass,
+        StageId::CalderaForge,
+        StageId::CascadeGorge,
         StageId::Custom1,
         StageId::Custom2,
         StageId::Custom3,
@@ -3810,11 +3836,15 @@ EDGECASE_TEST(test_stage_themes_multi_hue_dark_value_contrast_against_players) {
     }
 
     // Distant backdrop elements stay atmospherically fogged and restrain large-solid emissives
-    const std::array<StageId, 5> backdrop_stages = {
+    const std::array<StageId, 9> backdrop_stages = {
         StageId::Arena,
         StageId::Dreamscape,
         StageId::FinalGrid,
         StageId::Spire,
+        StageId::StarshipCruiser,
+        StageId::NeonOverpass,
+        StageId::CalderaForge,
+        StageId::CascadeGorge,
         StageId::Custom1,
     };
     for (StageId sid : backdrop_stages) {
@@ -4384,6 +4414,220 @@ EDGECASE_TEST(test_pass_5_2_review_fixes_rumble_shield_inset_studio_guard_and_in
         const Vec3f off = cam.shake_offset();
         EXPECT_TRUE(std::isfinite(off.x) && std::isfinite(off.y) && std::isfinite(off.z));
         EXPECT_TRUE(is_mat4_finite(cam.view_matrix()));
+    }
+}
+
+EDGECASE_TEST(test_terrain_aware_slope_foot_ik_boot_angles_hip_tilt_and_zephyr_safety) {
+    const SimRules rules = SimRules::defaults();
+    const StageDef& ship = rules.stage(StageId::StarshipCruiser);
+    // solids[1] is the rising central dorsal fin ramp: x in [-4.5, 1.2], y from -0.2 to +2.9 (slope ~ +0.544)
+    const SolidBlockDef& ramp = ship.solids[1];
+    const float slope = static_cast<float>(sample_solid_slope(ramp).raw) / static_cast<float>(kOneRaw);
+    const float inv_n = 1.0f / std::sqrt(slope * slope + 1.0f);
+    const float exp_nx = -slope * inv_n;
+    const float exp_ny = inv_n;
+
+    auto dist3 = [](Vec3f a, Vec3f b) -> float {
+        const float dx = a.x - b.x;
+        const float dy = a.y - b.y;
+        const float dz = a.z - b.z;
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    };
+
+    const std::array<CharacterId, 3> chars = {CharacterId::Base, CharacterId::Titan, CharacterId::Zephyr};
+    const std::array<ActionState, 3> states = {ActionState::Idle, ActionState::Walk, ActionState::Run};
+
+    constexpr std::size_t kPelvis = static_cast<std::size_t>(BoneId::Pelvis);
+    constexpr std::size_t kSpine = static_cast<std::size_t>(BoneId::Spine);
+    constexpr std::size_t kHipL = static_cast<std::size_t>(BoneId::HipL);
+    constexpr std::size_t kKneeL = static_cast<std::size_t>(BoneId::KneeL);
+    constexpr std::size_t kFootL = static_cast<std::size_t>(BoneId::FootL);
+    constexpr std::size_t kHipR = static_cast<std::size_t>(BoneId::HipR);
+    constexpr std::size_t kKneeR = static_cast<std::size_t>(BoneId::KneeR);
+    constexpr std::size_t kFootR = static_cast<std::size_t>(BoneId::FootR);
+
+    for (CharacterId cid : chars) {
+        const CharacterDef& cdef = rules.character(cid);
+        const float rest_pelv_spine = std::sqrt(
+            std::pow(static_cast<float>(cdef.rest_offsets[kSpine].x.raw) / kOneRaw, 2.0f) +
+            std::pow(static_cast<float>(cdef.rest_offsets[kSpine].y.raw) / kOneRaw, 2.0f) +
+            std::pow(static_cast<float>(cdef.rest_offsets[kSpine].z.raw) / kOneRaw, 2.0f));
+        const float rest_l1 = std::sqrt(
+            std::pow(static_cast<float>(cdef.rest_offsets[kKneeL].x.raw) / kOneRaw, 2.0f) +
+            std::pow(static_cast<float>(cdef.rest_offsets[kKneeL].y.raw) / kOneRaw, 2.0f) +
+            std::pow(static_cast<float>(cdef.rest_offsets[kKneeL].z.raw) / kOneRaw, 2.0f));
+        const float rest_l2 = std::sqrt(
+            std::pow(static_cast<float>(cdef.rest_offsets[kFootL].x.raw) / kOneRaw, 2.0f) +
+            std::pow(static_cast<float>(cdef.rest_offsets[kFootL].y.raw) / kOneRaw, 2.0f) +
+            std::pow(static_cast<float>(cdef.rest_offsets[kFootL].z.raw) / kOneRaw, 2.0f));
+
+        for (ActionState st_kind : states) {
+            FighterState f{};
+            f.active = 1u;
+            f.grounded = 1u;
+            f.character_id = cid;
+            f.facing = 1;
+            f.action_state = st_kind;
+            f.state_frame = (st_kind == ActionState::Idle) ? 0u : 4u;
+            const Fixed32 px = Fixed32::from_ratio(-12, 10);
+            f.pos = Vec2{px, sample_solid_top_y(ramp, px)};
+
+            const RenderSkeletonPose pose =
+                interpolate_fighter_pose(f, f, rules, 1.0f, 0u, StageId::StarshipCruiser);
+
+            // Rigid Pelvis->Spine & exact 2-bone leg lengths preserved!
+            EXPECT_TRUE(std::fabs(dist3(pose.bones[kPelvis].pos, pose.bones[kSpine].pos) - rest_pelv_spine) < 0.03f);
+            EXPECT_TRUE(std::fabs(dist3(pose.bones[kHipL].pos, pose.bones[kKneeL].pos) - rest_l1) < 0.03f);
+            EXPECT_TRUE(std::fabs(dist3(pose.bones[kKneeL].pos, pose.bones[kFootL].pos) - rest_l2) < 0.03f);
+            EXPECT_TRUE(std::fabs(dist3(pose.bones[kHipR].pos, pose.bones[kKneeR].pos) - rest_l1) < 0.03f);
+            EXPECT_TRUE(std::fabs(dist3(pose.bones[kKneeR].pos, pose.bones[kFootR].pos) - rest_l2) < 0.03f);
+
+            // Hips stay strictly above both boots even for short-legged Zephyr!
+            EXPECT_TRUE(pose.bones[kHipL].pos.y > pose.bones[kFootL].pos.y + 0.05f);
+            EXPECT_TRUE(pose.bones[kHipR].pos.y > pose.bones[kFootR].pos.y + 0.05f);
+
+            // Neither foot clips below the sloped surface at its own world X!
+            const float surf_l = static_cast<float>(
+                sample_solid_top_y(ramp, Fixed32::from_raw(static_cast<int32_t>(pose.bones[kFootL].pos.x * kOneRaw))).raw) / kOneRaw;
+            const float surf_r = static_cast<float>(
+                sample_solid_top_y(ramp, Fixed32::from_raw(static_cast<int32_t>(pose.bones[kFootR].pos.x * kOneRaw))).raw) / kOneRaw;
+            EXPECT_TRUE(pose.bones[kFootL].pos.y >= surf_l - 0.03f);
+            EXPECT_TRUE(pose.bones[kFootR].pos.y >= surf_r - 0.03f);
+
+            if (st_kind == ActionState::Idle) {
+                // Both feet conform to the exact sloped plane; wide stances separate > 0.08u, compact Zephyr > 0.03u
+                const float dx_feet = pose.bones[kFootR].pos.x - pose.bones[kFootL].pos.x;
+                const float dy_feet = pose.bones[kFootR].pos.y - pose.bones[kFootL].pos.y;
+                EXPECT_TRUE(std::fabs(dy_feet - dx_feet * slope) < 0.02f);
+                const float hi_y = std::max(pose.bones[kFootL].pos.y, pose.bones[kFootR].pos.y);
+                const float lo_y = std::min(pose.bones[kFootL].pos.y, pose.bones[kFootR].pos.y);
+                const float min_sep = (cid == CharacterId::Zephyr) ? 0.03f : 0.08f;
+                EXPECT_TRUE((hi_y - lo_y) > min_sep);
+
+                const auto& rL = pose.bones[kFootL].rot;
+                const auto& rR = pose.bones[kFootR].rot;
+                const float dot_l = rL[1] * exp_nx + rL[4] * exp_ny;
+                const float dot_r = rR[1] * exp_nx + rR[4] * exp_ny;
+                EXPECT_TRUE(dot_l > 0.98f);
+                EXPECT_TRUE(dot_r > 0.98f);
+
+                // Pelvis tilts subtly with the slope (non-zero Z-roll)
+                EXPECT_TRUE(std::fabs(pose.bones[kPelvis].rot[1]) > 0.04f);
+            }
+        }
+    }
+
+    // Flat Arena parity: boots remain completely level (+Y = (0, 1, 0))
+    {
+        FighterState flat_f{};
+        flat_f.active = 1u;
+        flat_f.grounded = 1u;
+        flat_f.character_id = CharacterId::Base;
+        flat_f.facing = 1;
+        flat_f.action_state = ActionState::Idle;
+        flat_f.pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        const RenderSkeletonPose flat_pose =
+            interpolate_fighter_pose(flat_f, flat_f, rules, 1.0f, 0u, StageId::Arena);
+        EXPECT_TRUE(flat_pose.bones[kFootL].rot[4] >= 0.999f);
+        EXPECT_TRUE(flat_pose.bones[kFootR].rot[4] >= 0.999f);
+    }
+}
+
+EDGECASE_TEST(test_unit_wedge_mesh_and_multi_solid_stage_json_roundtrip_plus_legacy) {
+    // 1. build_unit_wedge_mesh() invariants: non-empty, multiple of 3, finite, unit normals, positive outward volume
+    {
+        const std::vector<MeshVertex> wedge = build_unit_wedge_mesh();
+        EXPECT_TRUE(!wedge.empty());
+        EXPECT_EQ(wedge.size() % 3u, static_cast<std::size_t>(0u));
+        float signed_vol6 = 0.0f;
+        for (std::size_t i = 0; i < wedge.size(); i += 3u) {
+            const MeshVertex& a = wedge[i];
+            const MeshVertex& b = wedge[i + 1u];
+            const MeshVertex& c = wedge[i + 2u];
+            for (const MeshVertex* v : {&a, &b, &c}) {
+                EXPECT_TRUE(std::isfinite(v->px) && std::isfinite(v->py) && std::isfinite(v->pz));
+                EXPECT_TRUE(std::isfinite(v->nx) && std::isfinite(v->ny) && std::isfinite(v->nz));
+                const float nlen = std::sqrt(v->nx * v->nx + v->ny * v->ny + v->nz * v->nz);
+                EXPECT_TRUE(std::fabs(nlen - 1.0f) < 1e-3f);
+            }
+            const float cx = b.py * c.pz - b.pz * c.py;
+            const float cy = b.pz * c.px - b.px * c.pz;
+            const float cz = b.px * c.py - b.py * c.px;
+            signed_vol6 += a.px * cx + a.py * cy + a.pz * cz;
+        }
+        // Unit right-triangle wedge volume is 0.5 -> 6*V == 3.0 (positive confirms outward CCW winding!)
+        EXPECT_TRUE(signed_vol6 > 2.8f && signed_vol6 < 3.2f);
+    }
+
+    // 2. Multi-solid + 4-ledge + hazard Stage JSON round-trip (StarshipCruiser)
+    {
+        const SimRules rules = SimRules::defaults();
+        const StageDef& orig = rules.stage(StageId::StarshipCruiser);
+        const std::string json_txt = serialize_stage_json("Starship Cruiser", orig, 4);
+        std::string name_out;
+        StageDef rt{};
+        int slot_out = -1;
+        EXPECT_TRUE(deserialize_stage_json(json_txt, name_out, rt, slot_out));
+        EXPECT_EQ(name_out, std::string("Starship Cruiser"));
+        EXPECT_EQ(slot_out, 4);
+        EXPECT_EQ(rt.solid_count, orig.solid_count);
+        EXPECT_EQ(rt.ledge_count, static_cast<uint8_t>(4u));
+        EXPECT_EQ(rt.hazard_count, orig.hazard_count);
+        for (uint8_t s = 0u; s < orig.solid_count; ++s) {
+            EXPECT_NEAR_RAW(rt.solids[s].x_min.raw, orig.solids[s].x_min.raw, 4);
+            EXPECT_NEAR_RAW(rt.solids[s].x_max.raw, orig.solids[s].x_max.raw, 4);
+            EXPECT_NEAR_RAW(rt.solids[s].top_y_left.raw, orig.solids[s].top_y_left.raw, 4);
+            EXPECT_NEAR_RAW(rt.solids[s].top_y_right.raw, orig.solids[s].top_y_right.raw, 4);
+            EXPECT_NEAR_RAW(rt.solids[s].bottom_y.raw, orig.solids[s].bottom_y.raw, 4);
+            EXPECT_EQ(rt.solids[s].style_hint, orig.solids[s].style_hint);
+        }
+        for (uint8_t l = 0u; l < orig.ledge_count; ++l) {
+            EXPECT_NEAR_RAW(rt.ledges[l].grab_pos.x.raw, orig.ledges[l].grab_pos.x.raw, 4);
+            EXPECT_NEAR_RAW(rt.ledges[l].grab_pos.y.raw, orig.ledges[l].grab_pos.y.raw, 4);
+            EXPECT_EQ(rt.ledges[l].facing, orig.ledges[l].facing);
+        }
+        EXPECT_EQ(rt.hazards[0].kind, orig.hazards[0].kind);
+        EXPECT_EQ(rt.hazards[0].period_frames, orig.hazards[0].period_frames);
+        EXPECT_EQ(rt.hazards[0].warning_frames, orig.hazards[0].warning_frames);
+        EXPECT_EQ(rt.hazards[0].active_frames, orig.hazards[0].active_frames);
+        EXPECT_NEAR_RAW(rt.hazards[0].damage.raw, orig.hazards[0].damage.raw, 4);
+    }
+
+    // 3. Legacy 2-ledge Stage JSON (without solids / ledge_count / hazards) loads cleanly
+    {
+        const std::string legacy_json = R"({
+            "version": 1,
+            "kind": "stage",
+            "name": "Legacy Flat",
+            "floor": {"x_min": -14.0, "x_max": 14.0, "y": 0.0, "bottom_y": -5.0},
+            "platforms": [{"x_min": -5.0, "x_max": 5.0, "y": 4.0}],
+            "ledges": [
+                {"grab_x": -14.0, "grab_y": 0.0, "stand_x": -13.0, "stand_y": 0.0, "facing": 1},
+                {"grab_x": 14.0, "grab_y": 0.0, "stand_x": 13.0, "stand_y": 0.0, "facing": -1}
+            ],
+            "blast_zones": {"x_min": -32.0, "x_max": 32.0, "y_min": -18.0, "y_max": 26.0},
+            "respawn_pos": {"x": 0.0, "y": 8.0}
+        })";
+        std::string lname;
+        StageDef lst{};
+        int lslot = -1;
+        EXPECT_TRUE(deserialize_stage_json(legacy_json, lname, lst, lslot));
+        EXPECT_EQ(lname, std::string("Legacy Flat"));
+        EXPECT_EQ(lst.solid_count, static_cast<uint8_t>(0u));
+        EXPECT_EQ(lst.ledge_count, static_cast<uint8_t>(2u));
+        EXPECT_EQ(lst.hazard_count, static_cast<uint8_t>(0u));
+        EXPECT_EQ(lst.platform_count, static_cast<uint8_t>(1u));
+    }
+
+    // 4. ContentMetadata::defaults() has all 12 curated stage names ("Obsidian Citadel" at Spire)
+    {
+        const ContentMetadata meta = ContentMetadata::defaults();
+        EXPECT_EQ(meta.stage_names[static_cast<std::size_t>(StageId::Spire)], std::string("Obsidian Citadel"));
+        EXPECT_EQ(meta.stage_names[static_cast<std::size_t>(StageId::StarshipCruiser)], std::string("Starship Cruiser"));
+        EXPECT_EQ(meta.stage_names[static_cast<std::size_t>(StageId::NeonOverpass)], std::string("Neon Overpass"));
+        EXPECT_EQ(meta.stage_names[static_cast<std::size_t>(StageId::CalderaForge)], std::string("Caldera Forge"));
+        EXPECT_EQ(meta.stage_names[static_cast<std::size_t>(StageId::CascadeGorge)], std::string("Cascade Gorge"));
+        EXPECT_EQ(meta.stage_names[static_cast<std::size_t>(StageId::Custom1)], std::string("Custom Stage 1"));
     }
 }
 
