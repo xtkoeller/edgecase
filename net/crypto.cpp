@@ -37,129 +37,9 @@ constexpr uint32_t kSha256K[64] = {
     return (x >> n) | (x << (32u - n));
 }
 
-struct Sha256Ctx {
-    uint32_t state[8]{};
-    uint64_t total_bits{0u};
-    uint8_t block[64]{};
-    std::size_t block_len{0u};
-
-    void init() noexcept {
-        state[0] = 0x6a09e667u;
-        state[1] = 0xbb67ae85u;
-        state[2] = 0x3c6ef372u;
-        state[3] = 0xa54ff53au;
-        state[4] = 0x510e527fu;
-        state[5] = 0x9b05688cu;
-        state[6] = 0x1f83d9abu;
-        state[7] = 0x5be0cd19u;
-        total_bits = 0u;
-        block_len = 0u;
-    }
-
-    void compress(const uint8_t blk[64]) noexcept {
-        uint32_t w[64]{};
-        for (int i = 0; i < 16; ++i) {
-            w[i] = (static_cast<uint32_t>(blk[i * 4 + 0]) << 24) |
-                   (static_cast<uint32_t>(blk[i * 4 + 1]) << 16) |
-                   (static_cast<uint32_t>(blk[i * 4 + 2]) << 8) |
-                   (static_cast<uint32_t>(blk[i * 4 + 3]));
-        }
-        for (int i = 16; i < 64; ++i) {
-            const uint32_t s0 = rotr32(w[i - 15], 7u) ^ rotr32(w[i - 15], 18u) ^ (w[i - 15] >> 3);
-            const uint32_t s1 = rotr32(w[i - 2], 17u) ^ rotr32(w[i - 2], 19u) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-        }
-
-        uint32_t a = state[0];
-        uint32_t b = state[1];
-        uint32_t c = state[2];
-        uint32_t d = state[3];
-        uint32_t e = state[4];
-        uint32_t f = state[5];
-        uint32_t g = state[6];
-        uint32_t h = state[7];
-
-        for (int i = 0; i < 64; ++i) {
-            const uint32_t S1 = rotr32(e, 6u) ^ rotr32(e, 11u) ^ rotr32(e, 25u);
-            const uint32_t ch = (e & f) ^ ((~e) & g);
-            const uint32_t temp1 = h + S1 + ch + kSha256K[i] + w[i];
-            const uint32_t S0 = rotr32(a, 2u) ^ rotr32(a, 13u) ^ rotr32(a, 22u);
-            const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-            const uint32_t temp2 = S0 + maj;
-
-            h = g;
-            g = f;
-            f = e;
-            e = d + temp1;
-            d = c;
-            c = b;
-            b = a;
-            a = temp1 + temp2;
-        }
-
-        state[0] += a;
-        state[1] += b;
-        state[2] += c;
-        state[3] += d;
-        state[4] += e;
-        state[5] += f;
-        state[6] += g;
-        state[7] += h;
-    }
-
-    void update(const uint8_t* data, std::size_t len) noexcept {
-        if (len == 0u || data == nullptr) {
-            return;
-        }
-        total_bits += static_cast<uint64_t>(len) * 8u;
-        std::size_t off = 0u;
-        if (block_len > 0u) {
-            const std::size_t take = std::min(64u - block_len, len);
-            std::memcpy(block + block_len, data, take);
-            block_len += take;
-            off += take;
-            if (block_len == 64u) {
-                compress(block);
-                block_len = 0u;
-            }
-        }
-        while (off + 64u <= len) {
-            compress(data + off);
-            off += 64u;
-        }
-        if (off < len) {
-            block_len = len - off;
-            std::memcpy(block, data + off, block_len);
-        }
-    }
-
-    [[nodiscard]] Bytes32 finish() noexcept {
-        block[block_len++] = 0x80u;
-        if (block_len > 56u) {
-            std::memset(block + block_len, 0, 64u - block_len);
-            compress(block);
-            block_len = 0u;
-        }
-        std::memset(block + block_len, 0, 56u - block_len);
-        for (int i = 0; i < 8; ++i) {
-            block[56 + i] = static_cast<uint8_t>((total_bits >> (56 - i * 8)) & 0xFFu);
-        }
-        compress(block);
-
-        Bytes32 out{};
-        for (int i = 0; i < 8; ++i) {
-            out[static_cast<std::size_t>(i * 4 + 0)] = static_cast<uint8_t>((state[i] >> 24) & 0xFFu);
-            out[static_cast<std::size_t>(i * 4 + 1)] = static_cast<uint8_t>((state[i] >> 16) & 0xFFu);
-            out[static_cast<std::size_t>(i * 4 + 2)] = static_cast<uint8_t>((state[i] >> 8) & 0xFFu);
-            out[static_cast<std::size_t>(i * 4 + 3)] = static_cast<uint8_t>(state[i] & 0xFFu);
-        }
-        return out;
-    }
-};
-
 struct HmacKeyState {
-    Sha256Ctx inner_base{};
-    Sha256Ctx outer_base{};
+    Sha256Hasher inner_base{};
+    Sha256Hasher outer_base{};
 
     void init(const uint8_t* key, std::size_t key_len) noexcept {
         uint8_t k_block[64]{};
@@ -176,20 +56,20 @@ struct HmacKeyState {
             ipad[i] = static_cast<uint8_t>(k_block[i] ^ 0x36u);
             opad[i] = static_cast<uint8_t>(k_block[i] ^ 0x5cu);
         }
-        inner_base.init();
+        inner_base.reset();
         inner_base.update(ipad, 64u);
-        outer_base.init();
+        outer_base.reset();
         outer_base.update(opad, 64u);
     }
 
     [[nodiscard]] Bytes32 mac(const uint8_t* msg, std::size_t msg_len) const noexcept {
-        Sha256Ctx inner = inner_base;
+        Sha256Hasher inner = inner_base;
         inner.update(msg, msg_len);
-        const Bytes32 inner_hash = inner.finish();
+        const Bytes32 inner_hash = inner.finalize();
 
-        Sha256Ctx outer = outer_base;
+        Sha256Hasher outer = outer_base;
         outer.update(inner_hash.data(), inner_hash.size());
-        return outer.finish();
+        return outer.finalize();
     }
 
     [[nodiscard]] Bytes32 mac2(
@@ -197,14 +77,14 @@ struct HmacKeyState {
         std::size_t len1,
         const uint8_t* msg2,
         std::size_t len2) const noexcept {
-        Sha256Ctx inner = inner_base;
+        Sha256Hasher inner = inner_base;
         inner.update(msg1, len1);
         inner.update(msg2, len2);
-        const Bytes32 inner_hash = inner.finish();
+        const Bytes32 inner_hash = inner.finalize();
 
-        Sha256Ctx outer = outer_base;
+        Sha256Hasher outer = outer_base;
         outer.update(inner_hash.data(), inner_hash.size());
-        return outer.finish();
+        return outer.finalize();
     }
 };
 
@@ -217,11 +97,127 @@ struct HmacKeyState {
 
 }  // namespace
 
+Sha256Hasher::Sha256Hasher() noexcept {
+    reset();
+}
+
+void Sha256Hasher::reset() noexcept {
+    state_[0] = 0x6a09e667u;
+    state_[1] = 0xbb67ae85u;
+    state_[2] = 0x3c6ef372u;
+    state_[3] = 0xa54ff53au;
+    state_[4] = 0x510e527fu;
+    state_[5] = 0x9b05688cu;
+    state_[6] = 0x1f83d9abu;
+    state_[7] = 0x5be0cd19u;
+    total_bits_ = 0u;
+    block_len_ = 0u;
+}
+
+void Sha256Hasher::compress(const uint8_t blk[64]) noexcept {
+    uint32_t w[64]{};
+    for (int i = 0; i < 16; ++i) {
+        w[i] = (static_cast<uint32_t>(blk[i * 4 + 0]) << 24) |
+               (static_cast<uint32_t>(blk[i * 4 + 1]) << 16) |
+               (static_cast<uint32_t>(blk[i * 4 + 2]) << 8) |
+               (static_cast<uint32_t>(blk[i * 4 + 3]));
+    }
+    for (int i = 16; i < 64; ++i) {
+        const uint32_t s0 = rotr32(w[i - 15], 7u) ^ rotr32(w[i - 15], 18u) ^ (w[i - 15] >> 3);
+        const uint32_t s1 = rotr32(w[i - 2], 17u) ^ rotr32(w[i - 2], 19u) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+
+    uint32_t a = state_[0];
+    uint32_t b = state_[1];
+    uint32_t c = state_[2];
+    uint32_t d = state_[3];
+    uint32_t e = state_[4];
+    uint32_t f = state_[5];
+    uint32_t g = state_[6];
+    uint32_t h = state_[7];
+
+    for (int i = 0; i < 64; ++i) {
+        const uint32_t S1 = rotr32(e, 6u) ^ rotr32(e, 11u) ^ rotr32(e, 25u);
+        const uint32_t ch = (e & f) ^ ((~e) & g);
+        const uint32_t temp1 = h + S1 + ch + kSha256K[i] + w[i];
+        const uint32_t S0 = rotr32(a, 2u) ^ rotr32(a, 13u) ^ rotr32(a, 22u);
+        const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        const uint32_t temp2 = S0 + maj;
+
+        h = g;
+        g = f;
+        f = e;
+        e = d + temp1;
+        d = c;
+        c = b;
+        b = a;
+        a = temp1 + temp2;
+    }
+
+    state_[0] += a;
+    state_[1] += b;
+    state_[2] += c;
+    state_[3] += d;
+    state_[4] += e;
+    state_[5] += f;
+    state_[6] += g;
+    state_[7] += h;
+}
+
+void Sha256Hasher::update(const uint8_t* data, std::size_t len) noexcept {
+    if (len == 0u || data == nullptr) {
+        return;
+    }
+    total_bits_ += static_cast<uint64_t>(len) * 8u;
+    std::size_t off = 0u;
+    if (block_len_ > 0u) {
+        const std::size_t take = std::min(64u - block_len_, len);
+        std::memcpy(block_ + block_len_, data, take);
+        block_len_ += take;
+        off += take;
+        if (block_len_ == 64u) {
+            compress(block_);
+            block_len_ = 0u;
+        }
+    }
+    while (off + 64u <= len) {
+        compress(data + off);
+        off += 64u;
+    }
+    if (off < len) {
+        block_len_ = len - off;
+        std::memcpy(block_, data + off, block_len_);
+    }
+}
+
+Bytes32 Sha256Hasher::finalize() noexcept {
+    block_[block_len_++] = 0x80u;
+    if (block_len_ > 56u) {
+        std::memset(block_ + block_len_, 0, 64u - block_len_);
+        compress(block_);
+        block_len_ = 0u;
+    }
+    std::memset(block_ + block_len_, 0, 56u - block_len_);
+    for (int i = 0; i < 8; ++i) {
+        block_[56 + i] = static_cast<uint8_t>((total_bits_ >> (56 - i * 8)) & 0xFFu);
+    }
+    compress(block_);
+
+    Bytes32 out{};
+    for (int i = 0; i < 8; ++i) {
+        out[static_cast<std::size_t>(i * 4 + 0)] = static_cast<uint8_t>((state_[i] >> 24) & 0xFFu);
+        out[static_cast<std::size_t>(i * 4 + 1)] = static_cast<uint8_t>((state_[i] >> 16) & 0xFFu);
+        out[static_cast<std::size_t>(i * 4 + 2)] = static_cast<uint8_t>((state_[i] >> 8) & 0xFFu);
+        out[static_cast<std::size_t>(i * 4 + 3)] = static_cast<uint8_t>(state_[i] & 0xFFu);
+    }
+    return out;
+}
+
 Bytes32 sha256(const uint8_t* data, std::size_t len) noexcept {
-    Sha256Ctx ctx{};
-    ctx.init();
-    ctx.update(data, len);
-    return ctx.finish();
+    Sha256Hasher hasher{};
+    hasher.update(data, len);
+    return hasher.finalize();
 }
 
 Bytes32 hmac_sha256(

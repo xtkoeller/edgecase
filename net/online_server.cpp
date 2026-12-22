@@ -462,6 +462,18 @@ void OnlineServer::handle_packet(
     uint64_t now_ms) {
     MsgType mt{};
     if (!peek_header(data, len, mt)) {
+        uint8_t client_ver = 0u;
+        MsgType raw_mt{};
+        if (peek_header_any_version(data, len, client_ver, raw_mt) &&
+            client_ver != kProtocolVersion &&
+            (raw_mt == MsgType::Hello ||
+             raw_mt == MsgType::AuthRegisterReq ||
+             raw_mt == MsgType::AuthChallengeReq ||
+             raw_mt == MsgType::AuthTokenLoginReq)) {
+            const std::string msg =
+                "Client update required (server protocol v" + std::to_string(kProtocolVersion) + ")";
+            send_bytes(src, encode_error_resp(ErrorRespMsg{0u, ErrorCode::ProtocolMismatch, msg}, client_ver));
+        }
         return;
     }
 

@@ -892,6 +892,9 @@ void OnlineClient::handle_packet(const uint8_t* data, std::size_t len, uint64_t 
                 return;
             }
             clear_pending_if(err.req_id);
+            if (err.code == ErrorCode::ProtocolMismatch && state_ == OnlineClientState::Connecting) {
+                disconnect();
+            }
             last_error_code_ = err.code;
             last_error_ = err.message;
             return;

@@ -246,22 +246,32 @@ uint64_t hash_room_password(std::string_view pass) noexcept {
     return (h == 0u) ? 1u : h;
 }
 
-bool peek_header(const uint8_t* data, std::size_t len, MsgType& out_type) noexcept {
+bool peek_header_any_version(
+    const uint8_t* data,
+    std::size_t len,
+    uint8_t& out_version,
+    MsgType& out_type) noexcept {
     if (data == nullptr || len < kHeaderBytes || len > kMaxDatagramBytes) {
         return false;
     }
     if (data[0] != kMagic[0] || data[1] != kMagic[1] || data[2] != kMagic[2] || data[3] != kMagic[3]) {
         return false;
     }
-    if (data[4] != kProtocolVersion) {
-        return false;
-    }
     const uint8_t raw_type = data[5];
     if (raw_type < static_cast<uint8_t>(MsgType::Ping) || raw_type > static_cast<uint8_t>(MsgType::ProfileResp)) {
         return false;
     }
+    out_version = data[4];
     out_type = static_cast<MsgType>(raw_type);
     return true;
+}
+
+bool peek_header(const uint8_t* data, std::size_t len, MsgType& out_type) noexcept {
+    uint8_t ver = 0u;
+    if (!peek_header_any_version(data, len, ver, out_type)) {
+        return false;
+    }
+    return ver == kProtocolVersion;
 }
 
 std::vector<uint8_t> encode_ping(const PingMsg& m) {
@@ -878,12 +888,16 @@ bool decode_room_snapshot(const uint8_t* data, std::size_t len, RoomSnapshotMsg&
     return r.finish();
 }
 
-std::vector<uint8_t> encode_error_resp(const ErrorRespMsg& m) {
+std::vector<uint8_t> encode_error_resp(const ErrorRespMsg& m, uint8_t header_version) {
     ByteWriter w(MsgType::ErrorResp);
     w.write_u32(m.req_id);
     w.write_u8(static_cast<uint8_t>(m.code));
     w.write_str(m.message, kMaxErrorMsgLen);
-    return w.take();
+    std::vector<uint8_t> bytes = w.take();
+    if (bytes.size() >= kHeaderBytes) {
+        bytes[4] = header_version;
+    }
+    return bytes;
 }
 
 bool decode_error_resp(const uint8_t* data, std::size_t len, ErrorRespMsg& out) {

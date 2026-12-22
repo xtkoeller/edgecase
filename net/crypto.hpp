@@ -13,6 +13,23 @@ using Bytes32 = std::array<uint8_t, 32>;
 
 inline constexpr uint32_t kPbkdf2Iterations = 10000u;
 
+class Sha256Hasher {
+public:
+    Sha256Hasher() noexcept;
+
+    void reset() noexcept;
+    void update(const uint8_t* data, std::size_t len) noexcept;
+    [[nodiscard]] Bytes32 finalize() noexcept;
+
+private:
+    void compress(const uint8_t blk[64]) noexcept;
+
+    uint32_t state_[8]{};
+    uint64_t total_bits_{0u};
+    uint8_t block_[64]{};
+    std::size_t block_len_{0u};
+};
+
 [[nodiscard]] Bytes32 sha256(const uint8_t* data, std::size_t len) noexcept;
 
 [[nodiscard]] Bytes32 hmac_sha256(

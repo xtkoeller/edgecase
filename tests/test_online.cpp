@@ -1722,6 +1722,210 @@ EDGECASE_TEST(test_account_store_and_server_rollback_on_disk_write_failure) {
     std::filesystem::remove_all(tmp_dir, ec);
 }
 
+EDGECASE_TEST(test_sha256_hasher_streaming_equivalence) {
+    // 1. Empty input matches FIPS 180-4 empty vector
+    {
+        Sha256Hasher h{};
+        const Bytes32 d = h.finalize();
+        EXPECT_EQ(
+            to_hex(d.data(), d.size()),
+            std::string("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    }
+
+    // 2. Irregular chunk boundaries (1, 7, 63, 64, 65, 131 bytes) match single-shot sha256
+    {
+        std::vector<uint8_t> payload(200u * 1024u);
+        for (std::size_t i = 0; i < payload.size(); ++i) {
+            payload[i] = static_cast<uint8_t>((i * 73u + 19u) & 0xFFu);
+        }
+        const Bytes32 expected = sha256(payload.data(), payload.size());
+
+        const std::array<std::size_t, 6> chunks = {1u, 7u, 63u, 64u, 65u, 131u};
+        Sha256Hasher h{};
+        std::size_t off = 0u;
+        std::size_t ci = 0u;
+        while (off < payload.size()) {
+            const std::size_t take = std::min(chunks[ci % chunks.size()], payload.size() - off);
+            h.update(payload.data() + off, take);
+            off += take;
+            ++ci;
+        }
+        const Bytes32 actual = h.finalize();
+        EXPECT_TRUE(ct_equal_32(expected, actual));
+    }
+
+    // 3. Exact 55, 56, 63, 64, 65-byte boundary lengths match single-shot sha256
+    for (std::size_t n : {std::size_t{55}, std::size_t{56}, std::size_t{63}, std::size_t{64}, std::size_t{65}}) {
+        std::vector<uint8_t> buf(n, static_cast<uint8_t>(0xA5u));
+        Sha256Hasher h{};
+        for (std::size_t i = 0; i < n; ++i) {
+            h.update(&buf[i], 1u);
+        }
+        EXPECT_TRUE(ct_equal_32(sha256(buf.data(), buf.size()), h.finalize()));
+    }
+}
+
+EDGECASE_TEST(test_protocol_mismatch_hello_handshake) {
+    // 1. peek_header_any_version accepts any version with valid EDGC magic + MsgType
+    {
+        HelloMsg hm{};
+        hm.req_id = 1u;
+        hm.player_name = "OldClient";
+        std::vector<uint8_t> wire = encode_hello(hm);
+        wire[4] = 1u;  // Simulate older protocol v1 client
+
+        uint8_t ver = 0u;
+        MsgType mt{};
+        EXPECT_TRUE(peek_header_any_version(wire.data(), wire.size(), ver, mt));
+        EXPECT_EQ(ver, 1u);
+        EXPECT_EQ(mt, MsgType::Hello);
+
+        // Normal peek_header still rejects mismatched version
+        MsgType strict_mt{};
+        EXPECT_TRUE(!peek_header(wire.data(), wire.size(), strict_mt));
+
+        // Bad magic, short buffer, or invalid msg type rejected
+        std::vector<uint8_t> bad = wire;
+        bad[0] = 'X';
+        EXPECT_TRUE(!peek_header_any_version(bad.data(), bad.size(), ver, mt));
+        EXPECT_TRUE(!peek_header_any_version(wire.data(), 4u, ver, mt));
+        std::vector<uint8_t> bad_mt = wire;
+        bad_mt[5] = 250u;
+        EXPECT_TRUE(!peek_header_any_version(bad_mt.data(), bad_mt.size(), ver, mt));
+    }
+
+    // 2. OnlineServer replies with version-matched ErrorResp(ProtocolMismatch) on Hello & Auth handshakes,
+    //    and drops non-handshake mismatched packets silently (no amplification).
+    OnlineServer srv{};
+    OnlineServerConfig cfg{};
+    cfg.port = 0u;
+    cfg.bind_host = "127.0.0.1";
+    EXPECT_TRUE(srv.start(cfg));
+    NetAddress srv_addr{};
+    EXPECT_TRUE(resolve_ipv4("127.0.0.1", srv.bound_port(), srv_addr));
+
+    UdpSocket raw_sock{};
+    EXPECT_TRUE(raw_sock.bind(0u, "127.0.0.1"));
+
+    // 2a. Mismatched Hello (v1) -> single ErrorResp stamped with v1 header
+    {
+        HelloMsg hm{};
+        hm.req_id = 7u;
+        hm.player_name = "LegacyGuest";
+        std::vector<uint8_t> v1_hello = encode_hello(hm);
+        v1_hello[4] = 1u;
+        EXPECT_TRUE(raw_sock.send_to(srv_addr, v1_hello.data(), v1_hello.size()));
+
+        std::array<uint8_t, kMaxDatagramBytes> rx{};
+        NetAddress from{};
+        std::size_t rx_len = 0u;
+        bool got_reply = false;
+        for (int i = 0; i < 40 && !got_reply; ++i) {
+            srv.poll_once(1000u + static_cast<uint64_t>(i * 10));
+            got_reply = raw_sock.recv_from(from, rx.data(), rx.size(), rx_len);
+        }
+        EXPECT_TRUE(got_reply);
+        uint8_t reply_ver = 0u;
+        MsgType reply_mt{};
+        EXPECT_TRUE(peek_header_any_version(rx.data(), rx_len, reply_ver, reply_mt));
+        EXPECT_EQ(reply_ver, 1u);
+        EXPECT_EQ(reply_mt, MsgType::ErrorResp);
+
+        // Normalize header version byte to decode with current v2 decoder
+        rx[4] = kProtocolVersion;
+        ErrorRespMsg err{};
+        EXPECT_TRUE(decode_error_resp(rx.data(), rx_len, err));
+        EXPECT_EQ(err.code, ErrorCode::ProtocolMismatch);
+        EXPECT_TRUE(!err.message.empty());
+    }
+
+    // 2b. Mismatched AuthChallengeReq (v1) -> also replies ProtocolMismatch
+    {
+        AuthChallengeReqMsg req{};
+        req.req_id = 8u;
+        req.username = "Alice";
+        std::vector<uint8_t> v1_auth = encode_auth_challenge_req(req);
+        v1_auth[4] = 1u;
+        EXPECT_TRUE(raw_sock.send_to(srv_addr, v1_auth.data(), v1_auth.size()));
+
+        std::array<uint8_t, kMaxDatagramBytes> rx{};
+        NetAddress from{};
+        std::size_t rx_len = 0u;
+        bool got_reply = false;
+        for (int i = 0; i < 40 && !got_reply; ++i) {
+            srv.poll_once(2000u + static_cast<uint64_t>(i * 10));
+            got_reply = raw_sock.recv_from(from, rx.data(), rx.size(), rx_len);
+        }
+        EXPECT_TRUE(got_reply);
+        uint8_t reply_ver = 0u;
+        MsgType reply_mt{};
+        EXPECT_TRUE(peek_header_any_version(rx.data(), rx_len, reply_ver, reply_mt));
+        EXPECT_EQ(reply_ver, 1u);
+        EXPECT_EQ(reply_mt, MsgType::ErrorResp);
+    }
+
+    // 2c. Mismatched non-handshake packets (Heartbeat, ListRoomsReq) -> zero replies
+    {
+        std::vector<uint8_t> v1_hb = encode_heartbeat(HeartbeatMsg{1u, 0u, 100u, 0u, 0u});
+        v1_hb[4] = 1u;
+        std::vector<uint8_t> v1_list = encode_list_rooms_req(ListRoomsReqMsg{1u, 9u});
+        v1_list[4] = 1u;
+        EXPECT_TRUE(raw_sock.send_to(srv_addr, v1_hb.data(), v1_hb.size()));
+        EXPECT_TRUE(raw_sock.send_to(srv_addr, v1_list.data(), v1_list.size()));
+
+        std::array<uint8_t, kMaxDatagramBytes> rx{};
+        NetAddress from{};
+        std::size_t rx_len = 0u;
+        bool got_any = false;
+        for (int i = 0; i < 20; ++i) {
+            srv.poll_once(3000u + static_cast<uint64_t>(i * 10));
+            if (raw_sock.recv_from(from, rx.data(), rx.size(), rx_len)) {
+                got_any = true;
+            }
+        }
+        EXPECT_TRUE(!got_any);
+    }
+
+    // 3. OnlineClient receiving ProtocolMismatch ErrorResp while Connecting disconnects cleanly
+    //    and preserves last_error_code() == ErrorCode::ProtocolMismatch (instead of timing out).
+    {
+        UdpSocket fake_future_srv{};
+        EXPECT_TRUE(fake_future_srv.bind(0u, "127.0.0.1"));
+        const std::string fake_addr = "127.0.0.1:" + std::to_string(fake_future_srv.local_port());
+
+        OnlineClient client{};
+        uint64_t now_ms = 5000u;
+        EXPECT_TRUE(client.connect_guest(fake_addr, "Tester", 0x1234ULL, now_ms));
+        EXPECT_EQ(client.state(), OnlineClientState::Connecting);
+
+        std::array<uint8_t, kMaxDatagramBytes> req_buf{};
+        NetAddress cli_addr{};
+        std::size_t req_len = 0u;
+        bool got_hello = false;
+        for (int i = 0; i < 20 && !got_hello; ++i) {
+            got_hello = fake_future_srv.recv_from(cli_addr, req_buf.data(), req_buf.size(), req_len);
+            if (!got_hello) {
+                now_ms += 20u;
+                client.poll(now_ms);
+            }
+        }
+        EXPECT_TRUE(got_hello);
+
+        const std::vector<uint8_t> mismatch = encode_error_resp(
+            ErrorRespMsg{0u, ErrorCode::ProtocolMismatch, "Client update required (server protocol v3)"},
+            kProtocolVersion);
+        EXPECT_TRUE(fake_future_srv.send_to(cli_addr, mismatch.data(), mismatch.size()));
+
+        for (int i = 0; i < 20 && client.state() != OnlineClientState::Disconnected; ++i) {
+            now_ms += 20u;
+            client.poll(now_ms);
+        }
+        EXPECT_EQ(client.state(), OnlineClientState::Disconnected);
+        EXPECT_EQ(client.last_error_code(), ErrorCode::ProtocolMismatch);
+        EXPECT_TRUE(client.last_error().find("update") != std::string::npos);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

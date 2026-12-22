@@ -432,6 +432,11 @@ struct ProfileRespMsg {
 
 [[nodiscard]] std::string sanitize_wire_text(std::string_view text, std::size_t max_len);
 [[nodiscard]] uint64_t hash_room_password(std::string_view pass) noexcept;
+[[nodiscard]] bool peek_header_any_version(
+    const uint8_t* data,
+    std::size_t len,
+    uint8_t& out_version,
+    MsgType& out_type) noexcept;
 [[nodiscard]] bool peek_header(const uint8_t* data, std::size_t len, MsgType& out_type) noexcept;
 
 [[nodiscard]] std::vector<uint8_t> encode_ping(const PingMsg& m);
@@ -507,7 +512,9 @@ struct ProfileRespMsg {
 [[nodiscard]] std::vector<uint8_t> encode_room_snapshot(const RoomSnapshotMsg& m);
 [[nodiscard]] bool decode_room_snapshot(const uint8_t* data, std::size_t len, RoomSnapshotMsg& out);
 
-[[nodiscard]] std::vector<uint8_t> encode_error_resp(const ErrorRespMsg& m);
+[[nodiscard]] std::vector<uint8_t> encode_error_resp(
+    const ErrorRespMsg& m,
+    uint8_t header_version = kProtocolVersion);
 [[nodiscard]] bool decode_error_resp(const uint8_t* data, std::size_t len, ErrorRespMsg& out);
 
 [[nodiscard]] std::vector<uint8_t> encode_auth_register_req(const AuthRegisterReqMsg& m);
