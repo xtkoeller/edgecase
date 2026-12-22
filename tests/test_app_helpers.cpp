@@ -1,6 +1,9 @@
 #include "app/anim_gizmo.hpp"
 #include "app/audio.hpp"
 #include "app/audio_config.hpp"
+#include "app/music_io.hpp"
+#include "app/music_synth.hpp"
+#include "app/voice_synth.hpp"
 #include "app/camera.hpp"
 #include "app/content_io.hpp"
 #include "app/controls_config.hpp"
@@ -2737,6 +2740,292 @@ EDGECASE_TEST(test_stereo_spatial_sfx_panning_expanded_cues_and_audio_config_rou
         float rms_l = 0.0f, rms_r = 0.0f;
         measure_lr_rms(stress, 4096u, rms_l, rms_r);
         EXPECT_TRUE(rms_l > 0.05f && rms_r > 0.05f);
+    }
+}
+
+EDGECASE_TEST(test_robot_announcer_voice_synth_ducking_and_priority) {
+    const AnnouncerCue all_cues[] = {
+        AnnouncerCue::Fight,
+        AnnouncerCue::KO,
+        AnnouncerCue::FinalTwo,
+        AnnouncerCue::LastStock,
+        AnnouncerCue::Game,
+    };
+
+    for (AnnouncerCue cue : all_cues) {
+        VoiceSynth vs{};
+        vs.trigger(cue);
+        EXPECT_TRUE(vs.is_active());
+
+        double energy = 0.0;
+        float max_lr_diff = 0.0f;
+        float peak_duck = 0.0f;
+        constexpr std::size_t kActiveFrames = 24000u;  // 0.5s
+        for (std::size_t i = 0u; i < kActiveFrames; ++i) {
+            float l = 0.0f;
+            float r = 0.0f;
+            vs.render_frame(l, r);
+            EXPECT_TRUE(std::isfinite(l) && l >= -1.0f && l <= 1.0f);
+            EXPECT_TRUE(std::isfinite(r) && r >= -1.0f && r <= 1.0f);
+            energy += static_cast<double>(l) * static_cast<double>(l) +
+                      static_cast<double>(r) * static_cast<double>(r);
+            max_lr_diff = std::max(max_lr_diff, std::fabs(l - r));
+            peak_duck = std::max(peak_duck, vs.music_duck());
+        }
+        const float rms = static_cast<float>(std::sqrt(energy / (2.0 * static_cast<double>(kActiveFrames))));
+        EXPECT_TRUE(rms > 0.01f);
+        EXPECT_TRUE(max_lr_diff > 0.002f);
+        EXPECT_TRUE(peak_duck > 0.25f);
+
+        // Render out remaining tail (~1.8s) so utterance finishes and ducking settles back near 0
+        for (std::size_t i = 0u; i < 88000u; ++i) {
+            float l = 0.0f;
+            float r = 0.0f;
+            vs.render_frame(l, r);
+            EXPECT_TRUE(std::isfinite(l) && std::isfinite(r));
+        }
+        EXPECT_TRUE(!vs.is_active());
+        EXPECT_TRUE(vs.music_duck() < 0.05f);
+    }
+
+    // Priority override: Game supersedes active KO; duplicate cue does not double-queue
+    {
+        VoiceSynth vs{};
+        vs.trigger(AnnouncerCue::KO);
+        vs.trigger(AnnouncerCue::KO);  // duplicate ignored
+        for (int i = 0; i < 1200; ++i) {
+            float l = 0.0f, r = 0.0f;
+            vs.render_frame(l, r);
+        }
+        EXPECT_EQ(vs.active_cue(), AnnouncerCue::KO);
+        vs.trigger(AnnouncerCue::Game);
+        EXPECT_EQ(vs.active_cue(), AnnouncerCue::Game);
+    }
+}
+
+EDGECASE_TEST(test_adaptive_music_synth_stereo_modes_beat_drop_and_music_io) {
+    // 1. Default-constructed MusicTrackDef initializes all 4 melodic lanes to kMusicRest (-1)
+    {
+        MusicTrackDef blank{};
+        for (std::size_t s = 0u; s < kMusicSteps; ++s) {
+            EXPECT_EQ(blank.bass_steps[s], kMusicRest);
+            EXPECT_EQ(blank.pluck_steps[s], kMusicRest);
+            EXPECT_EQ(blank.arp_steps[s], kMusicRest);
+            EXPECT_EQ(blank.lead_steps[s], kMusicRest);
+        }
+    }
+
+    // 2. All 5 factory tracks render finite stereo audio with real stereo width
+    const MusicBank bank = MusicBank::defaults();
+    EXPECT_EQ(music_track_for_stage(StageId::Arena), MusicTrackId::ForgePulse);
+    EXPECT_EQ(music_track_for_stage(StageId::Dreamscape), MusicTrackId::NeonDrift);
+    EXPECT_EQ(music_track_for_stage(StageId::FinalGrid), MusicTrackId::HexgridOverdrive);
+    EXPECT_EQ(music_track_for_stage(StageId::Spire), MusicTrackId::CitadelSurge);
+    EXPECT_EQ(music_track_for_stage(StageId::Custom1), MusicTrackId::CircuitBit);
+
+    for (std::size_t t = 0u; t < static_cast<std::size_t>(MusicTrackId::Count); ++t) {
+        const auto tid = static_cast<MusicTrackId>(t);
+        EXPECT_TRUE(bank.tracks[t].bpm >= 100.0f && bank.tracks[t].bpm <= 145.0f);
+        MusicSynth ms{};
+        ms.set_bank(bank);
+        ms.set_track(tid, 0u);
+        ms.set_intensity(MusicIntensity::Normal);
+
+        double energy = 0.0;
+        float max_diff = 0.0f;
+        constexpr std::size_t kFrames = 48000u;  // 1.0s
+        for (std::size_t i = 0u; i < kFrames; ++i) {
+            float l = 0.0f, r = 0.0f;
+            ms.render_frame(l, r);
+            EXPECT_TRUE(std::isfinite(l) && l >= -1.0f && l <= 1.0f);
+            EXPECT_TRUE(std::isfinite(r) && r >= -1.0f && r <= 1.0f);
+            energy += static_cast<double>(l) * static_cast<double>(l) +
+                      static_cast<double>(r) * static_cast<double>(r);
+            max_diff = std::max(max_diff, std::fabs(l - r));
+        }
+        const float rms = static_cast<float>(std::sqrt(energy / (2.0 * static_cast<double>(kFrames))));
+        EXPECT_TRUE(rms > 0.02f);
+        EXPECT_TRUE(max_diff > 0.01f);
+    }
+
+    // 3. Mellow attenuates high-frequency energy compared to Normal
+    auto measure_hf_proxy = [&](MusicIntensity mode) -> float {
+        MusicSynth ms{};
+        ms.set_bank(bank);
+        ms.set_track(MusicTrackId::HexgridOverdrive, 0u);
+        ms.set_intensity(mode);
+        double hf_sum = 0.0;
+        float prev_l = 0.0f;
+        constexpr std::size_t kWarmup = 12000u;
+        constexpr std::size_t kMeasure = 36000u;
+        for (std::size_t i = 0u; i < kWarmup + kMeasure; ++i) {
+            float l = 0.0f, r = 0.0f;
+            ms.render_frame(l, r);
+            if (i >= kWarmup) {
+                hf_sum += std::fabs(static_cast<double>(l) - static_cast<double>(prev_l));
+            }
+            prev_l = l;
+        }
+        return static_cast<float>(hf_sum / static_cast<double>(kMeasure));
+    };
+    const float hf_mellow = measure_hf_proxy(MusicIntensity::Mellow);
+    const float hf_normal = measure_hf_proxy(MusicIntensity::Normal);
+    EXPECT_TRUE(hf_normal > hf_mellow * 1.25f);
+
+    // 4. Climax enters 8-step riser -> beat drop with >1.04x BPM, trigger_beat_drop restarts riser, restart_bar resets
+    {
+        MusicSynth ms{};
+        ms.set_bank(bank);
+        ms.set_track(MusicTrackId::HexgridOverdrive, 0u);
+        ms.set_intensity(MusicIntensity::Normal);
+        const float base_bpm = bank.tracks[static_cast<std::size_t>(MusicTrackId::HexgridOverdrive)].bpm;
+
+        for (int i = 0; i < 4800; ++i) {
+            float l = 0.0f, r = 0.0f;
+            ms.render_frame(l, r);
+        }
+        ms.set_intensity(MusicIntensity::Climax);
+        EXPECT_TRUE(ms.snapshot().in_riser);
+
+        // Advance ~1.6s past the 8-step riser into the dropped Climax groove
+        for (int i = 0; i < 76800; ++i) {
+            float l = 0.0f, r = 0.0f;
+            ms.render_frame(l, r);
+            EXPECT_TRUE(std::isfinite(l) && l >= -1.0f && l <= 1.0f);
+            EXPECT_TRUE(std::isfinite(r) && r >= -1.0f && r <= 1.0f);
+        }
+        const MusicPlaybackSnapshot dropped = ms.snapshot();
+        EXPECT_TRUE(!dropped.in_riser);
+        EXPECT_TRUE(dropped.effective_bpm > base_bpm * 1.04f);
+
+        // Imperative trigger_beat_drop restarts riser even when already in Climax
+        ms.trigger_beat_drop();
+        EXPECT_TRUE(ms.snapshot().in_riser);
+
+        // Imperative restart_bar resets cleanly to Bar 0, Step 0
+        ms.restart_bar();
+        const MusicPlaybackSnapshot restarted = ms.snapshot();
+        EXPECT_EQ(restarted.bar_index, 0u);
+        EXPECT_EQ(restarted.step_index, 0u);
+    }
+
+    // 5. FeelAudio integration: live track def edits, music_enabled toggle, rapid track swaps & hostile values
+    {
+        FeelAudio audio{};
+        audio.set_music_playing(true);
+        audio.set_music_track(MusicTrackId::ForgePulse, 0u);
+        audio.set_music_intensity(MusicIntensity::Normal);
+
+        // Muting all layers in MusicTrackDef silences music output
+        MusicTrackDef muted_def = bank.tracks[static_cast<std::size_t>(MusicTrackId::ForgePulse)];
+        muted_def.layer_muted.fill(1u);
+        audio.set_music_track_def(MusicTrackId::ForgePulse, muted_def);
+        std::vector<float> buf(48000u * 2u, 0.0f);
+        // Drain delay tail + crossfade, then confirm quiet
+        audio.mix_stereo_frames(buf.data(), 48000u);
+        std::fill(buf.begin(), buf.end(), 0.0f);
+        audio.mix_stereo_frames(buf.data(), 8192u);
+        float max_muted = 0.0f;
+        for (float v : buf) {
+            EXPECT_TRUE(std::isfinite(v));
+            max_muted = std::max(max_muted, std::fabs(v));
+        }
+        EXPECT_TRUE(max_muted < 0.005f);
+
+        // Restore defaults, disable music_enabled -> music silent while SFX still renders!
+        audio.set_music_track_def(MusicTrackId::ForgePulse, bank.tracks[static_cast<std::size_t>(MusicTrackId::ForgePulse)]);
+        AudioSettings s = AudioSettings::defaults();
+        s.music_enabled = false;
+        audio.set_settings(s);
+        std::fill(buf.begin(), buf.end(), 0.0f);
+        audio.mix_stereo_frames(buf.data(), 4096u);
+        float max_off = 0.0f;
+        for (std::size_t i = 0u; i < 4096u * 2u; ++i) {
+            max_off = std::max(max_off, std::fabs(buf[i]));
+        }
+        EXPECT_TRUE(max_off < 0.001f);
+
+        audio.trigger_cue(SoundCue::Hit, 1.5f, -0.5f);
+        audio.mix_stereo_frames(buf.data(), 2048u);
+        float max_sfx = 0.0f;
+        for (std::size_t i = 0u; i < 2048u * 2u; ++i) {
+            max_sfx = std::max(max_sfx, std::fabs(buf[i]));
+        }
+        EXPECT_TRUE(max_sfx > 0.02f);
+
+        // Rapid track swaps + hostile track def sanitization stay strictly finite in [-1, 1]
+        s.music_enabled = true;
+        audio.set_settings(s);
+        MusicTrackDef hostile = bank.tracks[0];
+        hostile.bpm = std::numeric_limits<float>::quiet_NaN();
+        hostile.bass_warmth_hz = 999999.0f;
+        hostile.bass_grit_q = 100.0f;
+        hostile.pluck_echo_mix = 5.0f;
+        hostile.layer_gain.fill(std::numeric_limits<float>::infinity());
+        audio.set_music_track_def(MusicTrackId::CircuitBit, hostile);
+        for (int sw = 0; sw < 5; ++sw) {
+            audio.set_music_track(static_cast<MusicTrackId>(sw), static_cast<uint8_t>(sw));
+            audio.mix_stereo_frames(buf.data(), 1024u);
+            for (std::size_t i = 0u; i < 1024u * 2u; ++i) {
+                EXPECT_TRUE(std::isfinite(buf[i]) && buf[i] >= -1.0f && buf[i] <= 1.0f);
+            }
+        }
+    }
+
+    // 6. music_io save/load round-trip, partial JSON overlay preservation, corrupt rejection & autoload
+    {
+        const std::filesystem::path tmp_dir =
+            std::filesystem::temp_directory_path() / "edgecase_music_io_test";
+        std::error_code ec{};
+        std::filesystem::remove_all(tmp_dir, ec);
+
+        MusicTrackDef edited = bank.tracks[static_cast<std::size_t>(MusicTrackId::HexgridOverdrive)];
+        edited.bpm = 132.0f;
+        edited.root_midi = 52u;
+        edited.scale = MusicScale::Dorian;
+        edited.layer_muted[static_cast<std::size_t>(MusicLayer::Hats)] = 1u;
+        edited.bass_steps[2] = 7;
+        edited.pluck_echo_mix = 0.44f;
+
+        std::string saved_path{};
+        EXPECT_TRUE(save_music_track_file(tmp_dir.string(), MusicTrackId::HexgridOverdrive, edited, &saved_path));
+        EXPECT_TRUE(saved_path.find("hexgrid_overdrive.json") != std::string::npos);
+
+        MusicBank loaded_bank = MusicBank::defaults();
+        autoload_music_bank(tmp_dir.string(), loaded_bank);
+        const MusicTrackDef& got = loaded_bank.tracks[static_cast<std::size_t>(MusicTrackId::HexgridOverdrive)];
+        EXPECT_TRUE(std::fabs(got.bpm - 132.0f) < 1e-3f);
+        EXPECT_EQ(got.root_midi, 52u);
+        EXPECT_EQ(got.scale, MusicScale::Dorian);
+        EXPECT_EQ(got.layer_muted[static_cast<std::size_t>(MusicLayer::Hats)], 1u);
+        EXPECT_EQ(got.bass_steps[2], 7);
+        EXPECT_TRUE(std::fabs(got.pluck_echo_mix - 0.44f) < 1e-3f);
+
+        // Partial JSON overlays only present fields onto caller's pre-populated factory preset
+        const std::string partial_path = (tmp_dir / "partial.json").string();
+        {
+            std::ofstream ofs(partial_path, std::ios::binary | std::ios::trunc);
+            ofs << "{\"version\": 1, \"bpm\": 116.5}\n";
+        }
+        MusicTrackDef overlaid = bank.tracks[static_cast<std::size_t>(MusicTrackId::NeonDrift)];
+        const uint8_t orig_root = overlaid.root_midi;
+        const int8_t orig_bass0 = overlaid.bass_steps[0];
+        EXPECT_TRUE(load_music_track_file(partial_path, overlaid));
+        EXPECT_TRUE(std::fabs(overlaid.bpm - 116.5f) < 1e-3f);
+        EXPECT_EQ(overlaid.root_midi, orig_root);
+        EXPECT_EQ(overlaid.bass_steps[0], orig_bass0);
+
+        // Corrupt JSON returns false and leaves caller's out_def untouched
+        const std::string corrupt_path = (tmp_dir / "corrupt.json").string();
+        {
+            std::ofstream ofs(corrupt_path, std::ios::binary | std::ios::trunc);
+            ofs << "[1, 2, 3]";
+        }
+        MusicTrackDef preserved = overlaid;
+        EXPECT_TRUE(!load_music_track_file(corrupt_path, preserved));
+        EXPECT_TRUE(std::fabs(preserved.bpm - 116.5f) < 1e-3f);
+
+        std::filesystem::remove_all(tmp_dir, ec);
     }
 }
 

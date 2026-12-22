@@ -1,5 +1,7 @@
 #pragma once
 
+#include "app/music_synth.hpp"
+#include "app/voice_synth.hpp"
 #include "sim/state.hpp"
 
 #include <array>
@@ -68,6 +70,18 @@ public:
 
     void on_state_step(const sim::GameState& prev, const sim::GameState& curr);
     void trigger_cue(SoundCue cue, float intensity = 1.0f, float pan = 0.0f);
+
+    // Procedural robot announcer & adaptive music controls
+    void trigger_announcer(AnnouncerCue cue) noexcept;
+    void set_music_playing(bool playing) noexcept;
+    void set_music_track(MusicTrackId id, uint8_t variant = 0u) noexcept;
+    void set_music_intensity(MusicIntensity intensity) noexcept;
+    void set_music_bank(const MusicBank& bank) noexcept;
+    void set_music_track_def(MusicTrackId id, const MusicTrackDef& def) noexcept;
+    [[nodiscard]] MusicBank music_bank() const noexcept;
+    void trigger_music_beat_drop() noexcept;
+    void restart_music_bar() noexcept;
+    [[nodiscard]] MusicPlaybackSnapshot music_playback_snapshot() const noexcept;
 
     // Primary 48 kHz stereo interleaved L/R mixer (frame_count stereo frames = 2 * frame_count floats).
     void mix_stereo_frames(float* out_interleaved, std::size_t frame_count) noexcept;
@@ -139,10 +153,15 @@ private:
 
     mutable std::mutex mutex_{};
     std::array<SfxVoice, kMaxVoices> voices_{};
+    VoiceSynth voice_{};
+    MusicSynth music_{};
     uint32_t noise_state_{0xA511E9B3u};
     AudioSettings settings_{AudioSettings::defaults()};
+    bool music_playing_{false};
     float smooth_master_gain_{AudioSettings::defaults().master_volume};
     float smooth_sfx_gain_{AudioSettings::defaults().sfx_volume};
+    float smooth_music_gain_{AudioSettings::defaults().music_volume};
+    float smooth_announcer_gain_{AudioSettings::defaults().announcer_volume};
     float ko_duck_{0.0f};
     uint32_t last_triggered_count_{0u};
     SDL_AudioStream* stream_{nullptr};

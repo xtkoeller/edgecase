@@ -188,6 +188,13 @@ void FeelAudio::set_settings(const AudioSettings& settings) noexcept {
         // Unmute ramps smoothly up from 0 over ~8 ms.
         smooth_master_gain_ = 0.0f;
     }
+    if (!settings_.music_enabled) {
+        smooth_music_gain_ = 0.0f;
+    }
+    if (!settings_.announcer_enabled) {
+        voice_.clear();
+        smooth_announcer_gain_ = 0.0f;
+    }
 }
 
 AudioSettings FeelAudio::settings() const noexcept {
@@ -217,6 +224,59 @@ void FeelAudio::set_volume(float volume) noexcept {
 float FeelAudio::volume() const noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     return settings_.master_volume;
+}
+
+void FeelAudio::trigger_announcer(AnnouncerCue cue) noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!settings_.announcer_enabled) {
+        return;
+    }
+    voice_.trigger(cue);
+}
+
+void FeelAudio::set_music_playing(bool playing) noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    music_playing_ = playing;
+}
+
+void FeelAudio::set_music_track(MusicTrackId id, uint8_t variant) noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    music_.set_track(id, variant);
+}
+
+void FeelAudio::set_music_intensity(MusicIntensity intensity) noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    music_.set_intensity(intensity);
+}
+
+void FeelAudio::set_music_bank(const MusicBank& bank) noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    music_.set_bank(bank);
+}
+
+void FeelAudio::set_music_track_def(MusicTrackId id, const MusicTrackDef& def) noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    music_.set_track_def(id, def);
+}
+
+MusicBank FeelAudio::music_bank() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return music_.bank();
+}
+
+void FeelAudio::trigger_music_beat_drop() noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    music_.trigger_beat_drop();
+}
+
+void FeelAudio::restart_music_bar() noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    music_.restart_bar();
+}
+
+MusicPlaybackSnapshot FeelAudio::music_playback_snapshot() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return music_.snapshot();
 }
 
 void FeelAudio::trigger_cue(SoundCue cue, float intensity, float pan) {
@@ -642,11 +702,15 @@ void FeelAudio::mix_stereo_locked(float* out_interleaved, std::size_t frame_coun
 
     const float target_master = settings_.master_volume;
     const float target_sfx = settings_.sfx_volume;
+    const float target_music = (settings_.music_enabled && music_playing_) ? settings_.music_volume : 0.0f;
+    const float target_announcer = settings_.announcer_enabled ? settings_.announcer_volume : 0.0f;
 
     for (std::size_t s = 0u; s < frame_count; ++s) {
         const float master_step = (smooth_master_gain_ < target_master) ? kUnmuteSlew : kMasterSlew;
         smooth_master_gain_ += (target_master - smooth_master_gain_) * std::min(1.0f, master_step * 4.0f);
         smooth_sfx_gain_ += (target_sfx - smooth_sfx_gain_) * std::min(1.0f, kMasterSlew * 4.0f);
+        smooth_music_gain_ += (target_music - smooth_music_gain_) * std::min(1.0f, kMasterSlew * 4.0f);
+        smooth_announcer_gain_ += (target_announcer - smooth_announcer_gain_) * std::min(1.0f, kMasterSlew * 4.0f);
         if (ko_duck_ > 0.0f) {
             ko_duck_ = std::max(0.0f, ko_duck_ - kKoDuckDecay);
         }
@@ -709,8 +773,29 @@ void FeelAudio::mix_stereo_locked(float* out_interleaved, std::size_t frame_coun
             }
         }
 
-        const float mix_l = sfx_l * smooth_sfx_gain_ * smooth_master_gain_;
-        const float mix_r = sfx_r * smooth_sfx_gain_ * smooth_master_gain_;
+        float voice_l = 0.0f;
+        float voice_r = 0.0f;
+        if (voice_.is_active() || voice_.music_duck() > 0.0001f) {
+            voice_.render_frame(voice_l, voice_r);
+        }
+
+        float music_l = 0.0f;
+        float music_r = 0.0f;
+        if (music_playing_ && settings_.music_enabled && smooth_music_gain_ > 0.0001f) {
+            music_.render_frame(music_l, music_r);
+        }
+        const float music_duck = 1.0f - std::max(voice_.music_duck(), ko_duck_);
+
+        const float mix_l =
+            (sfx_l * smooth_sfx_gain_ +
+             voice_l * smooth_announcer_gain_ +
+             music_l * smooth_music_gain_ * music_duck) *
+            smooth_master_gain_;
+        const float mix_r =
+            (sfx_r * smooth_sfx_gain_ +
+             voice_r * smooth_announcer_gain_ +
+             music_r * smooth_music_gain_ * music_duck) *
+            smooth_master_gain_;
         const float out_l = std::isfinite(mix_l) ? std::clamp(std::tanh(mix_l) * 0.95f, -1.0f, 1.0f) : 0.0f;
         const float out_r = std::isfinite(mix_r) ? std::clamp(std::tanh(mix_r) * 0.95f, -1.0f, 1.0f) : 0.0f;
         out_interleaved[s * 2u] = out_l;
