@@ -5,6 +5,7 @@
 #include "app/controls_config.hpp"
 #include "app/input_driver.hpp"
 #include "app/renderer.hpp"
+#include "app/online_config.hpp"
 #include "app/ui_theme_tokens.hpp"
 #include "sim/anim.hpp"
 #include "sim/anim_bank.hpp"
@@ -1213,6 +1214,33 @@ EDGECASE_TEST(test_ui_theme_tokens_wcag_contrast_and_hud_card_layout) {
     EXPECT_TRUE(!lay6_closed.compact);
     EXPECT_TRUE(lay6_closed.start_x > 12.0f);
     EXPECT_TRUE(lay6_closed.start_x + 6.0f * lay6_closed.card_w + 5.0f * lay6_closed.gap < 1280.0f - 12.0f);
+}
+
+EDGECASE_TEST(test_online_config_roundtrip_and_sanitization) {
+    using namespace edgecase::app;
+    OnlineConfig cfg = OnlineConfig::defaults();
+    cfg.player_name = "Bro\t\nLinuxPlayerWithAReallyLongName12345";
+    cfg.server_address = "edgecase.fly.dev:7777";
+    cfg.preferred_character = 99;
+    cfg.preferred_color = -4;
+    cfg.use_default_online_rules = false;
+    sanitize_online_config(cfg);
+    EXPECT_EQ(cfg.player_name.size(), static_cast<std::size_t>(20u));
+    EXPECT_TRUE(cfg.player_name.find('\t') == std::string::npos);
+    EXPECT_TRUE(cfg.preferred_character >= 0 && cfg.preferred_character < static_cast<int>(edgecase::sim::kCharacterCount));
+    EXPECT_TRUE(cfg.preferred_color >= 0 && cfg.preferred_color < static_cast<int>(edgecase::sim::kMaxPlayers));
+
+    const std::string path = "test_tmp_online_config.json";
+    EXPECT_TRUE(save_online_config_file(path, cfg));
+    OnlineConfig loaded{};
+    EXPECT_TRUE(load_online_config_file(path, loaded));
+    EXPECT_EQ(loaded.player_name, cfg.player_name);
+    EXPECT_EQ(loaded.server_address, cfg.server_address);
+    EXPECT_EQ(loaded.preferred_character, cfg.preferred_character);
+    EXPECT_EQ(loaded.preferred_color, cfg.preferred_color);
+    EXPECT_EQ(loaded.use_default_online_rules, false);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
 }
 
 int main() {

@@ -909,8 +909,8 @@ void TelemetryRenderer::render(
             const float ly = to_f(ledge.grab_pos.y) - 0.14f;
             const int8_t occ = state.stage.ledge_occupant[l];
             std::array<float, 3> cap_col = {0.13f, 0.83f, 0.93f};
-            if (occ >= 0) {
-                const auto acc = player_accent_color(static_cast<std::size_t>(occ));
+            if (occ >= 0 && static_cast<std::size_t>(occ) < sim::kMaxPlayers) {
+                const auto acc = player_accent_color(highlights.player_color_slots[static_cast<std::size_t>(occ)]);
                 cap_col = {acc[0], acc[1], acc[2]};
             }
             opaque_solids_.push_back(SolidDraw{
@@ -964,7 +964,7 @@ void TelemetryRenderer::render(
             (i == 0u && highlights.override_p0_pose)
                 ? to_render_pose(highlights.p0_override_pose, Vec3f{to_f(f.pos.x), to_f(f.pos.y), 0.0f}, true)
                 : interpolate_fighter_pose(prev_state.fighters[i], f, rules, interp_alpha);
-        const auto acc = player_accent_color(i);
+        const auto acc = player_accent_color(highlights.player_color_slots[i]);
 
         Vec3f jitter{0.0f, 0.0f, 0.0f};
         if (f.hitlag_frames > 0u) {

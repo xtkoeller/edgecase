@@ -39,6 +39,9 @@ void SessionController::reset_match(
     uint8_t player_count,
     uint8_t stocks,
     uint32_t seed) {
+    if (mode_ == SessionMode::OnlineMatch) {
+        end_online_match();
+    }
     mode_ = mode;
     if (mode_ == SessionMode::TrainingLab) {
         player_count_ = 2u;
@@ -61,6 +64,7 @@ void SessionController::reset_match(
     history_count_ = 0u;
     history_cursor_ = 0u;
     push_history(current_state_);
+    reset_match_result_tracking();
 
     dummy_driver_.reset();
     dummy_calm_frames_ = 0u;
@@ -346,7 +350,7 @@ void SessionController::reset_dummy(std::size_t dummy_slot, sim::Fixed32 reset_d
     dummy_calm_frames_ = 0u;
 
     if (history_count_ > 0u) {
-        history_[(history_start_ + history_cursor_) % kRewindCapacity] = current_state_;
+        (*history_)[(history_start_ + history_cursor_) % kRewindCapacity] = current_state_;
     }
 
     if (rollback_cfg_.enabled) {
@@ -433,9 +437,217 @@ void SessionController::clear_rollback_stats() {
     }
 }
 
+void SessionController::set_paused(bool paused) noexcept {
+    if (mode_ == SessionMode::OnlineMatch) {
+        paused_ = false;
+        return;
+    }
+    paused_ = paused;
+}
+
+void SessionController::reset_match_result_tracking() noexcept {
+    match_result_ = MatchResult{};
+    match_result_.player_count = player_count_;
+    prev_eval_active_.fill(0u);
+    for (uint8_t i = 0u; i < player_count_ && i < sim::kMaxPlayers; ++i) {
+        prev_eval_active_[i] = current_state_.fighters[i].active;
+    }
+    last_evaluated_confirmed_frame_ = current_state_.frame;
+}
+
+void SessionController::evaluate_match_result_on_state(const sim::GameState& st) noexcept {
+    if (match_result_.match_over || starting_stocks_ == 0u || player_count_ < 2u) {
+        return;
+    }
+
+    uint8_t alive_count = 0u;
+    uint8_t last_alive_slot = net::kDrawWinnerSlot;
+    for (uint8_t i = 0u; i < player_count_ && i < sim::kMaxPlayers; ++i) {
+        const uint8_t act = st.fighters[i].active;
+        if (prev_eval_active_[i] != 0u && act == 0u && match_result_.elimination_frame[i] == 0u) {
+            match_result_.elimination_frame[i] = std::max<uint32_t>(1u, st.frame);
+        }
+        prev_eval_active_[i] = act;
+        if (act != 0u) {
+            ++alive_count;
+            last_alive_slot = i;
+        }
+    }
+
+    if (alive_count <= 1u) {
+        match_result_.match_over = true;
+        match_result_.dismissed = false;
+        match_result_.player_count = player_count_;
+        match_result_.final_frame = st.frame;
+        match_result_.final_checksum = sim::checksum(st);
+        match_result_.winner_slot = (alive_count == 1u) ? last_alive_slot : net::kDrawWinnerSlot;
+
+        for (uint8_t i = 0u; i < player_count_ && i < sim::kMaxPlayers; ++i) {
+            match_result_.remaining_stocks[i] = st.fighters[i].stocks;
+            match_result_.final_damage_pct[i] = static_cast<float>(st.fighters[i].damage.raw) / 65536.0f;
+            if (st.fighters[i].active == 0u && match_result_.elimination_frame[i] == 0u) {
+                match_result_.elimination_frame[i] = std::max<uint32_t>(1u, st.frame);
+            }
+        }
+
+        // Compute deterministic 1st..Nth placement:
+        // Alive fighters rank 1st; eliminated fighters rank by descending elimination_frame (ties share rank).
+        for (uint8_t i = 0u; i < player_count_ && i < sim::kMaxPlayers; ++i) {
+            uint8_t better = 0u;
+            const bool i_alive = (st.fighters[i].active != 0u);
+            for (uint8_t j = 0u; j < player_count_ && j < sim::kMaxPlayers; ++j) {
+                if (i == j) {
+                    continue;
+                }
+                const bool j_alive = (st.fighters[j].active != 0u);
+                if (j_alive && !i_alive) {
+                    ++better;
+                } else if (!j_alive && !i_alive &&
+                           match_result_.elimination_frame[j] > match_result_.elimination_frame[i]) {
+                    ++better;
+                }
+            }
+            match_result_.placement[i] = static_cast<uint8_t>(1u + better);
+        }
+    }
+}
+
+void SessionController::evaluate_online_confirmed_results() noexcept {
+    if (online_peer_ == nullptr || match_result_.match_over) {
+        return;
+    }
+    const uint32_t synced_f = online_peer_->last_synced_state_frame();
+    if (synced_f <= last_evaluated_confirmed_frame_) {
+        return;
+    }
+    // Scan every newly confirmed frame sequentially so burst UDP delivery yields identical
+    // final_frame, final_checksum, and KO placement ordering across all 6 peers.
+    uint32_t start_f = last_evaluated_confirmed_frame_ + 1u;
+    if (synced_f >= static_cast<uint32_t>(net::kSnapshotBufferSize) &&
+        start_f + static_cast<uint32_t>(net::kSnapshotBufferSize) <= synced_f) {
+        start_f = synced_f - static_cast<uint32_t>(net::kSnapshotBufferSize) + 1u;
+    }
+    for (uint32_t f = start_f; f <= synced_f; ++f) {
+        const sim::GameState* st = online_peer_->confirmed_state(f);
+        if (st != nullptr) {
+            evaluate_match_result_on_state(*st);
+            last_evaluated_confirmed_frame_ = f;
+            if (match_result_.match_over) {
+                break;
+            }
+        }
+    }
+}
+
+void SessionController::start_online_match(const OnlineMatchParams& params, net::ITransport* transport) {
+    if (mode_ == SessionMode::OnlineMatch) {
+        end_online_match();
+    }
+    move_preview_active_ = false;
+    pre_preview_paused_ = false;
+    paused_ = false;
+    scrubbed_since_step_ = false;
+    destroy_rollback_peers();
+    accumulated_stats_ = net::RollbackStats{};
+
+    if (params.use_default_rules) {
+        saved_studio_rules_ = std::make_unique<sim::SimRules>(rules_);
+        rules_ = sim::SimRules::defaults();
+        rules_.anim_bank = nullptr;
+    } else {
+        saved_studio_rules_.reset();
+    }
+
+    mode_ = SessionMode::OnlineMatch;
+    player_count_ = static_cast<uint8_t>(
+        std::clamp<int>(static_cast<int>(params.player_count), 2, static_cast<int>(sim::kMaxPlayers)));
+    online_local_slot_ = static_cast<uint8_t>(
+        std::min<int>(static_cast<int>(params.local_slot), static_cast<int>(player_count_) - 1));
+    starting_stocks_ = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(params.starting_stocks), 1, 9));
+    active_stage_ = (static_cast<std::size_t>(params.stage) < sim::kStageCount) ? params.stage : sim::StageId::Arena;
+    active_roster_ = params.roster;
+    match_seed_ = (params.seed != 0u) ? params.seed : 0xED6ECA5Eu;
+
+    current_state_ = sim::init_game_state(
+        match_seed_, player_count_, active_roster_, starting_stocks_, active_stage_, rules_);
+
+    history_start_ = 0u;
+    history_count_ = 0u;
+    history_cursor_ = 0u;
+    push_history(current_state_);
+    reset_match_result_tracking();
+
+    net::RollbackConfig rcfg{};
+    rcfg.player_count = player_count_;
+    rcfg.local_player = online_local_slot_;
+    rcfg.input_delay = std::clamp<uint32_t>(params.input_delay, 1u, 4u);
+    rcfg.max_rollback = net::kMaxRollbackFrames;
+    online_peer_ = std::make_unique<net::RollbackSession>(current_state_, rcfg, transport, &rules_);
+}
+
+void SessionController::end_online_match() {
+    if (online_peer_ != nullptr) {
+        merge_rollback_stats(accumulated_stats_, online_peer_->stats());
+        online_peer_.reset();
+    }
+    if (saved_studio_rules_ != nullptr) {
+        rules_ = *saved_studio_rules_;
+        rules_.anim_bank = anim_bank_.get();
+        saved_studio_rules_.reset();
+    }
+    if (mode_ == SessionMode::OnlineMatch) {
+        mode_ = SessionMode::TrainingLab;
+        player_count_ = 2u;
+        starting_stocks_ = 0u;
+        current_state_ = sim::init_game_state(
+            0xED6ECA5Eu, player_count_, active_roster_, starting_stocks_, active_stage_, rules_);
+        history_start_ = 0u;
+        history_count_ = 0u;
+        history_cursor_ = 0u;
+        push_history(current_state_);
+        reset_match_result_tracking();
+        if (rollback_cfg_.enabled) {
+            rebuild_rollback_peers();
+        }
+    }
+}
+
+void SessionController::poll_online_network() {
+    if (mode_ != SessionMode::OnlineMatch || online_peer_ == nullptr) {
+        return;
+    }
+    online_peer_->poll_and_resimulate();
+    current_state_ = online_peer_->state();
+    evaluate_online_confirmed_results();
+}
+
+net::StepStatus SessionController::advance_online_tick(const sim::PlayerInput& local_input) {
+    if (mode_ != SessionMode::OnlineMatch || online_peer_ == nullptr) {
+        return net::StepStatus::Advanced;
+    }
+    if (match_result_.match_over) {
+        online_peer_->send_keepalive();
+        online_peer_->poll_and_resimulate();
+        return net::StepStatus::Advanced;
+    }
+    const net::StepStatus status = online_peer_->advance_frame(local_input);
+    current_state_ = online_peer_->state();
+    evaluate_online_confirmed_results();
+    return status;
+}
+
+int32_t SessionController::online_frame_advantage() const noexcept {
+    if (mode_ != SessionMode::OnlineMatch || online_peer_ == nullptr) {
+        return 0;
+    }
+    return online_peer_->symmetric_frame_advantage();
+}
+
 net::RollbackStats SessionController::rollback_stats() const noexcept {
     net::RollbackStats out = accumulated_stats_;
-    if (peers_[0] != nullptr) {
+    if (online_peer_ != nullptr) {
+        merge_rollback_stats(out, online_peer_->stats());
+    } else if (peers_[0] != nullptr) {
         merge_rollback_stats(out, peers_[0]->stats());
     }
     return out;
@@ -446,18 +658,18 @@ void SessionController::push_history(const sim::GameState& st) noexcept {
         history_count_ = history_cursor_ + 1u;
     }
     if (history_count_ < kRewindCapacity) {
-        history_[(history_start_ + history_count_) % kRewindCapacity] = st;
+        (*history_)[(history_start_ + history_count_) % kRewindCapacity] = st;
         ++history_count_;
         history_cursor_ = history_count_ - 1u;
     } else {
-        history_[history_start_] = st;
+        (*history_)[history_start_] = st;
         history_start_ = (history_start_ + 1u) % kRewindCapacity;
         history_cursor_ = kRewindCapacity - 1u;
     }
 }
 
 const sim::GameState& SessionController::history_at(std::size_t offset) const noexcept {
-    return history_[(history_start_ + offset) % kRewindCapacity];
+    return (*history_)[(history_start_ + offset) % kRewindCapacity];
 }
 
 void SessionController::bank_active_peer_stats() noexcept {
@@ -552,6 +764,9 @@ void SessionController::step_forward_internal(
         }
 
         push_history(current_state_);
+        if (mode_ == SessionMode::LocalVersus) {
+            evaluate_match_result_on_state(current_state_);
+        }
         return;
     }
 
@@ -583,6 +798,9 @@ void SessionController::step_forward_internal(
     current_state_ = peers_[0]->state();
     if (history_count_ == 0u || current_state_.frame != prev_frame) {
         push_history(current_state_);
+        if (mode_ == SessionMode::LocalVersus) {
+            evaluate_match_result_on_state(current_state_);
+        }
     }
 }
 
@@ -590,7 +808,7 @@ bool SessionController::step_one_frame(
     const sim::FrameInputs& live_inputs,
     const DummyConfig& dummy_cfg,
     std::size_t dummy_slot) {
-    if (move_preview_active_) {
+    if (move_preview_active_ || mode_ == SessionMode::OnlineMatch) {
         return false;
     }
     // If paused and viewing historical frames behind head, stepping forward walks history first
@@ -606,7 +824,7 @@ bool SessionController::step_one_frame(
 }
 
 bool SessionController::step_back_one_frame() noexcept {
-    if (move_preview_active_ || history_count_ <= 1u || history_cursor_ == 0u) {
+    if (move_preview_active_ || mode_ == SessionMode::OnlineMatch || history_count_ <= 1u || history_cursor_ == 0u) {
         return false;
     }
     --history_cursor_;
@@ -616,7 +834,7 @@ bool SessionController::step_back_one_frame() noexcept {
 }
 
 bool SessionController::scrub_to_offset(std::size_t offset_from_oldest) noexcept {
-    if (move_preview_active_ || history_count_ == 0u || offset_from_oldest >= history_count_) {
+    if (move_preview_active_ || mode_ == SessionMode::OnlineMatch || history_count_ == 0u || offset_from_oldest >= history_count_) {
         return false;
     }
     history_cursor_ = offset_from_oldest;

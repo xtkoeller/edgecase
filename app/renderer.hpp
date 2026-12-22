@@ -43,6 +43,9 @@ struct EditorVisualHighlights {
     // Non-wrapping preview pose override used while paused/scrubbing looping clips in Animation Studio.
     bool override_p0_pose{false};
     sim::SkeletonWorldPose p0_override_pose{};
+
+    // Milestone 3.1: Selectable player color swatches (defaults 0..5 match legacy P1..P6 palette).
+    std::array<uint8_t, sim::kMaxPlayers> player_color_slots{0u, 1u, 2u, 3u, 4u, 5u};
 };
 
 struct RenderBoneTransform {

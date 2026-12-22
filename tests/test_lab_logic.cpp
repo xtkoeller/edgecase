@@ -553,6 +553,116 @@ EDGECASE_TEST(test_anim_bank_preview_isolation_cloning_and_rollback_sync) {
         static_cast<uint8_t>(0));
 }
 
+EDGECASE_TEST(test_session_online_match_confirmed_results_and_draw) {
+    // 1. Custom Studio rules backup/restore & pause/scrub lockout in OnlineMatch
+    SessionController p0{}, p1{};
+    SimRules custom = SimRules::defaults();
+    custom.physics.hitlag_scale = Fixed32::from_ratio(18, 10);
+    p0.set_rules(custom);
+    const uint64_t custom_chk = checksum_rules(p0.rules());
+    const uint64_t default_chk = checksum_rules(SimRules::defaults());
+    EXPECT_TRUE(custom_chk != default_chk);
+
+    edgecase::net::NetworkSimConfig ncfg{};
+    ncfg.one_way_latency_ms = 20u;
+    ncfg.jitter_ms = 0u;
+    edgecase::net::LoopbackNetwork loop(2u, ncfg);
+    edgecase::net::LoopbackPeerTransport t0(loop, 0u);
+    edgecase::net::LoopbackPeerTransport t1(loop, 1u);
+
+    OnlineMatchParams mp{};
+    mp.player_count = 2u;
+    mp.starting_stocks = 1u;
+    mp.input_delay = 2u;
+    mp.stage = StageId::Arena;
+    mp.seed = 0x313131u;
+    mp.roster.fill(CharacterId::Base);
+    mp.use_default_rules = true;
+
+    mp.local_slot = 0u;
+    p0.start_online_match(mp, &t0);
+    mp.local_slot = 1u;
+    p1.start_online_match(mp, &t1);
+
+    EXPECT_EQ(p0.mode(), SessionMode::OnlineMatch);
+    EXPECT_EQ(checksum_rules(p0.rules()), default_chk);
+
+    // Pause, rewind, and scrub MUST be locked out in OnlineMatch
+    p0.set_paused(true);
+    EXPECT_TRUE(!p0.is_paused());
+    EXPECT_TRUE(!p0.step_back_one_frame());
+    EXPECT_TRUE(!p0.scrub_to_offset(0u));
+
+    // Drive P2 (slot 1) straight right off the Arena ledge to KO while P1 stands safely on stage;
+    // inject a brief burst hold on P1's packets so frames confirm in multi-frame bursts!
+    PlayerInput stay{};
+    PlayerInput walk_right{};
+    walk_right.stick_x = 127;
+    walk_right.stick_y = 0;
+
+    bool both_over = false;
+    for (int f = 0; f < 450; ++f) {
+        // Hold P0 outbound for 3 frames every 40 frames to exercise burst confirmation
+        loop.set_hold_outbound(0u, (f % 40) >= 35 && (f % 40) < 38);
+        (void)p0.advance_online_tick(stay);
+        (void)p1.advance_online_tick(walk_right);
+        loop.advance_network_tick();
+        p0.poll_online_network();
+        p1.poll_online_network();
+        if (p0.match_result().match_over && p1.match_result().match_over) {
+            both_over = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(both_over);
+    EXPECT_EQ(p0.match_result().winner_slot, static_cast<uint8_t>(0u));
+    EXPECT_EQ(p1.match_result().winner_slot, static_cast<uint8_t>(0u));
+    EXPECT_EQ(p0.match_result().final_frame, p1.match_result().final_frame);
+    EXPECT_EQ(p0.match_result().final_checksum, p1.match_result().final_checksum);
+    EXPECT_EQ(p0.match_result().placement[0], static_cast<uint8_t>(1u));
+    EXPECT_EQ(p0.match_result().placement[1], static_cast<uint8_t>(2u));
+    EXPECT_EQ(p0.rollback_stats().desync_count, 0ULL);
+
+    // End online match -> restores custom Studio rules intact!
+    p0.end_online_match();
+    p1.end_online_match();
+    EXPECT_EQ(checksum_rules(p0.rules()), custom_chk);
+
+    // 2. Simultaneous double-KO (mirrored walk off left & right blast zones) -> kDrawWinnerSlot (0xFF)
+    edgecase::net::LoopbackNetwork loop2(2u, ncfg);
+    edgecase::net::LoopbackPeerTransport d0(loop2, 0u);
+    edgecase::net::LoopbackPeerTransport d1(loop2, 1u);
+    mp.seed = 0x555555u;
+    mp.local_slot = 0u;
+    p0.start_online_match(mp, &d0);
+    mp.local_slot = 1u;
+    p1.start_online_match(mp, &d1);
+
+    PlayerInput walk_left{};
+    walk_left.stick_x = -127;
+    walk_left.stick_y = 0;
+
+    bool draw_over = false;
+    for (int f = 0; f < 450; ++f) {
+        (void)p0.advance_online_tick(walk_left);
+        (void)p1.advance_online_tick(walk_right);
+        loop2.advance_network_tick();
+        p0.poll_online_network();
+        p1.poll_online_network();
+        if (p0.match_result().match_over && p1.match_result().match_over) {
+            draw_over = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(draw_over);
+    EXPECT_EQ(p0.match_result().winner_slot, edgecase::net::kDrawWinnerSlot);
+    EXPECT_EQ(p1.match_result().winner_slot, edgecase::net::kDrawWinnerSlot);
+    EXPECT_EQ(p0.match_result().final_frame, p1.match_result().final_frame);
+    EXPECT_EQ(p0.match_result().final_checksum, p1.match_result().final_checksum);
+    EXPECT_EQ(p0.match_result().placement[0], static_cast<uint8_t>(1u));
+    EXPECT_EQ(p0.match_result().placement[1], static_cast<uint8_t>(1u));
+}
+
 int main() {
     return edgecase::test::run_all();
 }

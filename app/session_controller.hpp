@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/dummy_driver.hpp"
+#include "net/protocol.hpp"
 #include "net/rollback.hpp"
 #include "net/transport.hpp"
 #include "sim/anim_bank.hpp"
@@ -13,12 +14,47 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 
 namespace edgecase::app {
 
 enum class SessionMode : uint8_t {
     TrainingLab = 0,
     LocalVersus = 1,
+    OnlineMatch = 2,
+};
+
+struct MatchResult {
+    bool match_over{false};
+    bool dismissed{false};
+    uint8_t winner_slot{net::kDrawWinnerSlot};
+    uint32_t final_frame{0u};
+    uint64_t final_checksum{0u};
+    uint8_t player_count{0u};
+    std::array<uint8_t, sim::kMaxPlayers> placement{};
+    std::array<uint32_t, sim::kMaxPlayers> elimination_frame{};
+    std::array<uint8_t, sim::kMaxPlayers> remaining_stocks{};
+    std::array<float, sim::kMaxPlayers> final_damage_pct{};
+};
+
+struct OnlineMatchParams {
+    uint8_t player_count{2u};
+    uint8_t local_slot{0u};
+    uint8_t starting_stocks{4u};
+    uint8_t input_delay{2u};
+    sim::StageId stage{sim::StageId::Arena};
+    uint32_t seed{0xED6ECA5Eu};
+    std::array<sim::CharacterId, sim::kMaxPlayers> roster{
+        sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,
+        sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,
+    };
+    bool use_default_rules{true};
+};
+
+struct MatchPresentationMeta {
+    std::array<uint8_t, sim::kMaxPlayers> color_slots{0u, 1u, 2u, 3u, 4u, 5u};
+    std::array<std::string, sim::kMaxPlayers> player_names{};
+    bool use_player_names{false};
 };
 
 struct RollbackSimConfig {
@@ -84,8 +120,18 @@ public:
     void trigger_rollback_spike(uint32_t hold_ticks = 6u);
     void clear_rollback_stats();
 
-    void set_paused(bool paused) noexcept { paused_ = paused; }
+    void set_paused(bool paused) noexcept;
     [[nodiscard]] bool is_paused() const noexcept { return paused_; }
+
+    // Live Online Rollback Match lifecycle (Milestone 3.1)
+    void start_online_match(const OnlineMatchParams& params, net::ITransport* transport);
+    void end_online_match();
+    void poll_online_network();
+    [[nodiscard]] net::StepStatus advance_online_tick(const sim::PlayerInput& local_input);
+    [[nodiscard]] int32_t online_frame_advantage() const noexcept;
+    [[nodiscard]] uint8_t local_online_slot() const noexcept { return online_local_slot_; }
+    [[nodiscard]] const MatchResult& match_result() const noexcept { return match_result_; }
+    void dismiss_local_match_result() noexcept { match_result_.dismissed = true; }
 
     bool step_one_frame(
         const sim::FrameInputs& live_inputs,
@@ -121,6 +167,9 @@ private:
     void rebuild_rollback_peers();
     void rebuild_move_preview_state() noexcept;
     void notify_anim_bank_changed();
+    void reset_match_result_tracking() noexcept;
+    void evaluate_match_result_on_state(const sim::GameState& st) noexcept;
+    void evaluate_online_confirmed_results() noexcept;
     void step_forward_internal(
         const sim::FrameInputs& live_inputs,
         const DummyConfig& dummy_cfg,
@@ -150,7 +199,8 @@ private:
     uint16_t preview_frame_{0u};
     sim::GameState preview_state_{};
 
-    std::array<sim::GameState, kRewindCapacity> history_{};
+    std::unique_ptr<std::array<sim::GameState, kRewindCapacity>> history_{
+        std::make_unique<std::array<sim::GameState, kRewindCapacity>>()};
     std::size_t history_start_{0};
     std::size_t history_count_{0};
     std::size_t history_cursor_{0};
@@ -165,6 +215,14 @@ private:
     std::unique_ptr<net::LoopbackNetwork> network_{};
     std::array<std::unique_ptr<net::LoopbackPeerTransport>, sim::kMaxPlayers> transports_{};
     std::array<std::unique_ptr<net::RollbackSession>, sim::kMaxPlayers> peers_{};
+
+    // Live Online Match state & Match Results
+    MatchResult match_result_{};
+    std::array<uint8_t, sim::kMaxPlayers> prev_eval_active_{};
+    uint32_t last_evaluated_confirmed_frame_{0u};
+    uint8_t online_local_slot_{0u};
+    std::unique_ptr<sim::SimRules> saved_studio_rules_{};
+    std::unique_ptr<net::RollbackSession> online_peer_{};
 };
 
 }  // namespace edgecase::app

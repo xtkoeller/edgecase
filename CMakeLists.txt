@@ -97,6 +97,7 @@ add_test(NAME online_tests COMMAND edgecase_online_tests)
 
 option(EDGECASE_BUILD_APP "Build SDL3 + OpenGL + Dear ImGui desktop app" ON)
 option(EDGECASE_BUILD_STUDIO "Include Content Studio & Animation Editor in edgecase_app" ON)
+set(EDGECASE_DEFAULT_SERVER "127.0.0.1:7777" CACHE STRING "Default Battle.net lobby/relay server address (host:port)")
 
 if(EDGECASE_BUILD_APP)
     include(FetchContent)
@@ -153,11 +154,15 @@ if(EDGECASE_BUILD_APP)
         app/renderer.cpp
         app/controls_config.cpp
         app/content_io.cpp
+        app/online_config.cpp
         app/anim_gizmo.cpp
         app/dummy_driver.cpp
         app/session_controller.cpp
     )
     target_include_directories(edgecase_app_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(edgecase_app_core PUBLIC
+        EDGECASE_DEFAULT_SERVER="${EDGECASE_DEFAULT_SERVER}"
+    )
     target_link_libraries(edgecase_app_core
         PUBLIC edgecase_net SDL3::SDL3-static OpenGL::GL nlohmann_json::nlohmann_json
         PRIVATE edgecase_warnings
