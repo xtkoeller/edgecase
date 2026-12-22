@@ -5,6 +5,7 @@
 #include "app/controls_config.hpp"
 #include "app/input_driver.hpp"
 #include "app/renderer.hpp"
+#include "app/ui_theme_tokens.hpp"
 #include "sim/anim.hpp"
 #include "sim/anim_bank.hpp"
 #include "sim/fixed.hpp"
@@ -1152,6 +1153,60 @@ EDGECASE_TEST(test_anim_gizmo_picking_drag_stability_mirror_and_undo_redo) {
     }
     EXPECT_EQ(popped, static_cast<int>(AnimUndoStack::kMaxDepth));
     EXPECT_EQ(cur.keyframes[0].frame, static_cast<uint16_t>(3u));
+}
+
+EDGECASE_TEST(test_ui_theme_tokens_wcag_contrast_and_hud_card_layout) {
+    using namespace edgecase::app::ui;
+
+    // 1. WCAG luminance & contrast ratio math sanity
+    const UiColor white = rgba_hex(0xFFFFFFu);
+    const UiColor black = rgba_hex(0x000000u);
+    const float wb = wcag_contrast_ratio(white, black);
+    EXPECT_TRUE(std::fabs(wb - 21.0f) < 0.05f);
+    EXPECT_TRUE(std::fabs(wcag_contrast_ratio(kTextPrimary, kBgCard) -
+                          wcag_contrast_ratio(kBgCard, kTextPrimary)) < 0.001f);
+
+    // 2. Primary, secondary, and muted text meet WCAG AA (>= 4.5:1) across all 4 neutral surfaces
+    for (UiColor bg : {kBgVoid, kBgPanel, kBgCard, kBgInput}) {
+        EXPECT_TRUE(wcag_contrast_ratio(kTextPrimary, bg) >= 4.5f);
+        EXPECT_TRUE(wcag_contrast_ratio(kTextSecondary, bg) >= 4.5f);
+        EXPECT_TRUE(wcag_contrast_ratio(kTextMuted, bg) >= 4.5f);
+    }
+
+    // 3. Dark text on bright Orange/Amber primary buttons & badges meets AAA (>= 7.0:1) / AA (>= 4.5:1)
+    EXPECT_TRUE(wcag_contrast_ratio(kBgVoid, kAccentOrange) >= 7.0f);
+    EXPECT_TRUE(wcag_contrast_ratio(kBgVoid, kAccentOrangeHover) >= 7.0f);
+    EXPECT_TRUE(wcag_contrast_ratio(kBgVoid, kAccentAmber) >= 7.0f);
+    EXPECT_TRUE(wcag_contrast_ratio(kBgVoid, kAccentOrangeActive) >= 4.5f);
+
+    // 4. Semantic accents & status colors stay legible on elevated cards
+    EXPECT_TRUE(wcag_contrast_ratio(kStatusSuccess, kBgCard) >= 4.5f);
+    EXPECT_TRUE(wcag_contrast_ratio(kStatusDanger, kBgCard) >= 4.5f);
+    EXPECT_TRUE(wcag_contrast_ratio(kAccentOrange, kBgCard) >= 6.0f);
+    EXPECT_TRUE(wcag_contrast_ratio(kAccentAmber, kBgCard) >= 6.0f);
+
+    // 5. Responsive HUD card layout (Review Focus #2: zero 6P overlap behind 376px drawer at 1280x720)
+    const HudCardLayout lay2 = compute_hud_card_layout(2, 1280.0f, 720.0f, true, 376.0f);
+    EXPECT_TRUE(std::fabs(lay2.card_w - 174.0f) < 0.5f);
+    EXPECT_TRUE(!lay2.compact);
+    EXPECT_TRUE(lay2.start_x + 2.0f * lay2.card_w + lay2.gap < 1280.0f - 376.0f - 10.0f);
+
+    const HudCardLayout lay4 = compute_hud_card_layout(4, 1280.0f, 720.0f, true, 376.0f);
+    EXPECT_TRUE(std::fabs(lay4.card_w - 174.0f) < 0.5f);
+    EXPECT_TRUE(lay4.start_x + 4.0f * lay4.card_w + 3.0f * lay4.gap < 1280.0f - 376.0f - 10.0f);
+
+    const HudCardLayout lay6_open = compute_hud_card_layout(6, 1280.0f, 720.0f, true, 376.0f);
+    EXPECT_TRUE(lay6_open.compact);
+    EXPECT_TRUE(lay6_open.card_w >= 132.0f);
+    EXPECT_TRUE(lay6_open.start_x >= 10.0f);
+    const float right6 = lay6_open.start_x + 6.0f * lay6_open.card_w + 5.0f * lay6_open.gap;
+    EXPECT_TRUE(right6 <= 1280.0f - 376.0f - 12.0f);
+
+    const HudCardLayout lay6_closed = compute_hud_card_layout(6, 1280.0f, 720.0f, false, 376.0f);
+    EXPECT_TRUE(std::fabs(lay6_closed.card_w - 174.0f) < 0.5f);
+    EXPECT_TRUE(!lay6_closed.compact);
+    EXPECT_TRUE(lay6_closed.start_x > 12.0f);
+    EXPECT_TRUE(lay6_closed.start_x + 6.0f * lay6_closed.card_w + 5.0f * lay6_closed.gap < 1280.0f - 12.0f);
 }
 
 int main() {
