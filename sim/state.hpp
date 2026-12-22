@@ -14,7 +14,7 @@ namespace edgecase::sim {
 
 inline constexpr uint32_t kTickRateHz = 60u;
 inline constexpr std::size_t kMaxProjectiles = 16;
-inline constexpr std::size_t kMaxLedges = 2;
+inline constexpr std::size_t kMaxLedges = 4;
 inline constexpr Fixed32 kShieldMaxHp = Fixed32::from_int(50);
 
 enum class ActionState : uint8_t {
@@ -108,13 +108,14 @@ static_assert(std::has_unique_object_representations_v<ProjectileState>);
 struct StageState {
     uint32_t stage_timer{0};
     uint8_t stage_id{0};
-    std::array<int8_t, kMaxLedges> ledge_occupant{-1, -1};
-    uint8_t _pad{0};
+    uint8_t hazards_enabled{1};
+    std::array<uint8_t, 2> _pad{0, 0};
+    std::array<int8_t, kMaxLedges> ledge_occupant{-1, -1, -1, -1};
 
     [[nodiscard]] constexpr bool operator==(const StageState&) const noexcept = default;
 };
 
-static_assert(sizeof(StageState) == 8);
+static_assert(sizeof(StageState) == 12);
 static_assert(std::is_trivially_copyable_v<StageState>);
 static_assert(std::is_standard_layout_v<StageState>);
 static_assert(std::has_unique_object_representations_v<StageState>);
@@ -131,7 +132,7 @@ struct GameState {
     [[nodiscard]] constexpr bool operator==(const GameState&) const noexcept = default;
 };
 
-static_assert(sizeof(GameState) == 812);
+static_assert(sizeof(GameState) == 816);
 static_assert(std::is_trivially_copyable_v<GameState>);
 static_assert(std::is_standard_layout_v<GameState>);
 static_assert(std::has_unique_object_representations_v<GameState>);

@@ -14,7 +14,8 @@ GameState init_game_state(
     const std::array<CharacterId, kMaxPlayers>& roster,
     uint8_t starting_stocks,
     StageId stage_id,
-    const SimRules& rules) noexcept {
+    const SimRules& rules,
+    bool hazards_enabled) noexcept {
     GameState state{};
     state.frame = 0u;
     state.rng = Xorshift32::from_seed(seed);
@@ -22,11 +23,11 @@ GameState init_game_state(
     const std::size_t raw_sid = static_cast<std::size_t>(stage_id);
     const StageId valid_sid = raw_sid < kStageCount ? stage_id : StageId::Arena;
     state.stage.stage_id = static_cast<uint8_t>(valid_sid);
+    state.stage.hazards_enabled = hazards_enabled ? 1u : 0u;
+    state.stage._pad = {0u, 0u};
     state.stage.ledge_occupant.fill(-1);
 
     const StageDef& stage = rules.stage(valid_sid);
-    const Fixed32 spawn_min_x = stage.floor_x_min + Fixed32::one();
-    const Fixed32 spawn_max_x = stage.floor_x_max - Fixed32::one();
     const Fixed32 deck_mid_x = (stage.floor_x_min + stage.floor_x_max) / Fixed32::from_int(2);
 
     uint8_t clamped_count = player_count;
@@ -37,19 +38,13 @@ GameState init_game_state(
     }
     state.active_player_count = clamped_count;
 
-    const Fixed32 half_spacing = Fixed32::from_ratio(3, 2);
     for (std::size_t i = 0; i < static_cast<std::size_t>(clamped_count); ++i) {
         FighterState& f = state.fighters[i];
         const std::size_t raw_cid = static_cast<std::size_t>(roster[i]);
         const CharacterId cid = raw_cid < kCharacterCount ? roster[i] : CharacterId::Base;
         const CharacterDef& def = rules.character(cid);
 
-        const int32_t slot_offset =
-            (2 * static_cast<int32_t>(i)) - (static_cast<int32_t>(clamped_count) - 1);
-        const Fixed32 ideal_x = deck_mid_x + (Fixed32::from_int(slot_offset) * half_spacing);
-        const Fixed32 clamped_x =
-            (spawn_min_x <= spawn_max_x) ? clamp(ideal_x, spawn_min_x, spawn_max_x) : deck_mid_x;
-        f.pos = Vec2{clamped_x, stage.floor_y};
+        f.pos = sample_stage_spawn_pos(stage, i, clamped_count);
         f.vel = Vec2::zero();
         f.knockback_vel = Vec2::zero();
         f.damage = Fixed32::zero();

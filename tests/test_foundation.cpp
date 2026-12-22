@@ -383,7 +383,9 @@ EDGECASE_TEST(test_gamestate_pod_and_poisoned_memory_checksum) {
         GameState(init_game_state(0xC0FFEEu, 6, roster, 4));
     EXPECT_EQ(checksum(*poisoned), checksum(clean));
 
-    EXPECT_EQ(clean.stage._pad, static_cast<uint8_t>(0));
+    EXPECT_EQ(clean.stage._pad[0], static_cast<uint8_t>(0));
+    EXPECT_EQ(clean.stage._pad[1], static_cast<uint8_t>(0));
+    EXPECT_EQ(clean.stage.hazards_enabled, static_cast<uint8_t>(1));
     EXPECT_EQ(clean._pad[0], static_cast<uint8_t>(0));
     EXPECT_EQ(clean._pad[1], static_cast<uint8_t>(0));
     EXPECT_EQ(clean._pad[2], static_cast<uint8_t>(0));

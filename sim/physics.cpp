@@ -180,9 +180,18 @@ void step_projectiles(GameState& state, const StageDef& stage) noexcept {
         const bool out_of_bounds =
             proj.pos.x < stage.blast_x_min || proj.pos.x > stage.blast_x_max ||
             proj.pos.y < stage.blast_y_min || proj.pos.y > stage.blast_y_max;
-        const bool hit_stage =
-            proj.pos.x >= stage.floor_x_min && proj.pos.x <= stage.floor_x_max &&
-            proj.pos.y <= stage.floor_y && proj.pos.y >= stage.bottom_y;
+        bool hit_stage = false;
+        const uint8_t sc = effective_solid_count(stage);
+        for (uint8_t s = 0u; s < sc; ++s) {
+            const SolidBlockDef blk = effective_solid(stage, s);
+            if (proj.pos.x >= blk.x_min && proj.pos.x <= blk.x_max) {
+                const Fixed32 top_y = sample_solid_top_y(blk, proj.pos.x);
+                if (proj.pos.y <= top_y && proj.pos.y >= blk.bottom_y) {
+                    hit_stage = true;
+                    break;
+                }
+            }
+        }
         if (expired || out_of_bounds || hit_stage) {
             proj = ProjectileState{};
         }
@@ -207,7 +216,7 @@ void apply_linear_knockback_decay(FighterState& f, Fixed32 decay_per_frame) noex
         detail::clamp_to_i32((static_cast<int64_t>(f.knockback_vel.y.raw) * new_mag_raw) / mag_raw));
 }
 
-bool is_supported_on_stage(const FighterState& f, const StageDef& stage) noexcept;
+bool snap_grounded_to_stage(FighterState& f, const StageDef& stage) noexcept;
 
 void apply_hitlag_sdi(
     FighterState& f,
@@ -247,11 +256,18 @@ void apply_hitlag_sdi(
     f.pos.x += Fixed32::from_raw(detail::clamp_to_i32((static_cast<int64_t>(sx.raw) * dist_raw) / len_raw));
     f.pos.y += Fixed32::from_raw(detail::clamp_to_i32((static_cast<int64_t>(sy.raw) * dist_raw) / len_raw));
 
+    const uint8_t sc = effective_solid_count(stage);
     if (f.grounded != 0u) {
-        // Clamp downward SDI against both solid stage floor and supporting pass-through platforms.
-        if (prev_pos.y >= stage.floor_y && f.pos.y < stage.floor_y &&
-            f.pos.x >= stage.floor_x_min && f.pos.x <= stage.floor_x_max) {
-            f.pos.y = stage.floor_y;
+        // Clamp downward SDI against both solid stage tops and supporting pass-through platforms.
+        for (uint8_t s = 0u; s < sc; ++s) {
+            const SolidBlockDef blk = effective_solid(stage, s);
+            if (f.pos.x >= blk.x_min && f.pos.x <= blk.x_max) {
+                const Fixed32 prev_top = sample_solid_top_y(blk, prev_pos.x);
+                const Fixed32 curr_top = sample_solid_top_y(blk, f.pos.x);
+                if (prev_pos.y >= prev_top - Fixed32::from_ratio(5, 100) && f.pos.y < curr_top) {
+                    f.pos.y = curr_top;
+                }
+            }
         }
         for (uint8_t p = 0u; p < stage.platform_count && p < kMaxPlatforms; ++p) {
             const PlatformDef& plat = stage.platforms[p];
@@ -263,28 +279,40 @@ void apply_hitlag_sdi(
         }
     }
 
-    // Clamp against solid stage interior so SDI can never clip inside walls or floor.
-    if (f.pos.y < stage.floor_y && (f.pos.y + def.ecb_height) > stage.bottom_y) {
-        const Fixed32 left_wall = stage.floor_x_min - def.ecb_half_width;
-        const Fixed32 right_wall = stage.floor_x_max + def.ecb_half_width;
-        if (f.pos.x > left_wall && f.pos.x < right_wall) {
-            if (prev_pos.y >= stage.floor_y) {
-                f.pos.y = stage.floor_y;
-            } else if (prev_pos.y + def.ecb_height <= stage.bottom_y) {
-                f.pos.y = stage.bottom_y - def.ecb_height;
+    // Clamp against all solid stage interiors (sloped tops, ceilings, exposed side walls)
+    for (int pass = 0; pass < 2; ++pass) {
+        for (uint8_t s = 0u; s < sc; ++s) {
+            const SolidBlockDef blk = effective_solid(stage, s);
+            const Fixed32 left_wall = blk.x_min - def.ecb_half_width;
+            const Fixed32 right_wall = blk.x_max + def.ecb_half_width;
+            if (f.pos.x <= left_wall || f.pos.x >= right_wall) {
+                continue;
+            }
+            const Fixed32 top_at_x = sample_solid_top_y(blk, f.pos.x);
+            if (f.pos.y >= top_at_x || (f.pos.y + def.ecb_height) <= blk.bottom_y) {
+                continue;
+            }
+            const Fixed32 prev_top = sample_solid_top_y(blk, prev_pos.x);
+            if (prev_pos.y >= prev_top - Fixed32::from_ratio(5, 100) &&
+                f.pos.x >= blk.x_min && f.pos.x <= blk.x_max) {
+                f.pos.y = top_at_x;
+            } else if (prev_pos.y + def.ecb_height <= blk.bottom_y) {
+                f.pos.y = blk.bottom_y - def.ecb_height;
             } else {
+                const bool exp_l = is_solid_wall_exposed(stage, s, false, f.pos.y, f.pos.y + def.ecb_height);
+                const bool exp_r = is_solid_wall_exposed(stage, s, true, f.pos.y, f.pos.y + def.ecb_height);
                 const Fixed32 dist_left = f.pos.x - left_wall;
                 const Fixed32 dist_right = right_wall - f.pos.x;
-                if (prev_pos.x <= left_wall || (prev_pos.x < right_wall && dist_left <= dist_right)) {
+                if (exp_l && (!exp_r || prev_pos.x <= left_wall || (prev_pos.x < right_wall && dist_left <= dist_right))) {
                     f.pos.x = left_wall;
-                } else {
+                } else if (exp_r) {
                     f.pos.x = right_wall;
                 }
             }
         }
     }
 
-    if (f.grounded != 0u && !is_supported_on_stage(f, stage)) {
+    if (f.grounded != 0u && !snap_grounded_to_stage(f, stage)) {
         f.grounded = 0u;
     }
 }
@@ -334,26 +362,97 @@ void apply_trajectory_di(
     f.knockback_vel = Vec2{new_kx, new_ky};
 }
 
-bool is_supported_on_stage(const FighterState& f, const StageDef& stage) noexcept {
-    if (f.pos.y == stage.floor_y &&
-        f.pos.x >= stage.floor_x_min && f.pos.x <= stage.floor_x_max) {
-        return true;
-    }
+bool snap_grounded_to_stage(FighterState& f, const StageDef& stage) noexcept {
+    const Fixed32 plat_tol = Fixed32::from_ratio(8, 100);
     if (f.drop_through_timer == 0u) {
         for (uint8_t p = 0u; p < stage.platform_count && p < kMaxPlatforms; ++p) {
             const PlatformDef& plat = stage.platforms[p];
-            if (f.pos.y == plat.y && f.pos.x >= plat.x_min && f.pos.x <= plat.x_max) {
+            if (abs(f.pos.y - plat.y) <= plat_tol &&
+                f.pos.x >= plat.x_min && f.pos.x <= plat.x_max) {
+                f.pos.y = plat.y;
                 return true;
             }
         }
     }
+
+    const uint8_t sc = effective_solid_count(stage);
+    const Fixed32 max_step_down = Fixed32::from_ratio(65, 100);
+    const Fixed32 max_step_up = Fixed32::from_ratio(55, 100);
+    bool found = false;
+    Fixed32 best_diff = Fixed32::max_val();
+    Fixed32 best_y = f.pos.y;
+
+    for (uint8_t s = 0u; s < sc; ++s) {
+        const SolidBlockDef blk = effective_solid(stage, s);
+        if (f.pos.x < blk.x_min || f.pos.x > blk.x_max) {
+            continue;
+        }
+        const Fixed32 sy = sample_solid_top_y(blk, f.pos.x);
+        if (sy < (f.pos.y - max_step_down) || sy > (f.pos.y + max_step_up)) {
+            continue;
+        }
+        const Fixed32 diff = abs(sy - f.pos.y);
+        if (!found || diff < best_diff || (diff == best_diff && sy > best_y)) {
+            found = true;
+            best_diff = diff;
+            best_y = sy;
+        }
+    }
+    if (found) {
+        f.pos.y = best_y;
+        return true;
+    }
     return false;
 }
 
+void clamp_grounded_against_cliff_walls(
+    FighterState& f,
+    const Vec2& prev_pos,
+    const CharacterDef& def,
+    const StageDef& stage) noexcept {
+    const uint8_t sc = effective_solid_count(stage);
+    const Fixed32 step_thresh = Fixed32::from_ratio(60, 100);
+    const Fixed32 edge_tol = Fixed32::from_ratio(5, 100);
+
+    for (uint8_t s = 0u; s < sc; ++s) {
+        const SolidBlockDef blk = effective_solid(stage, s);
+        if ((f.pos.y + def.ecb_height) <= blk.bottom_y) {
+            continue;
+        }
+        const Fixed32 left_wall = blk.x_min - def.ecb_half_width;
+        const Fixed32 right_wall = blk.x_max + def.ecb_half_width;
+        if (f.pos.x <= left_wall || f.pos.x >= right_wall) {
+            continue;
+        }
+        if (blk.top_y_left > (prev_pos.y + step_thresh) &&
+            prev_pos.x <= (left_wall + edge_tol) &&
+            is_solid_wall_exposed(stage, s, false, f.pos.y, f.pos.y + def.ecb_height)) {
+            f.pos.x = left_wall;
+            if (f.vel.x > Fixed32::zero()) {
+                f.vel.x = Fixed32::zero();
+            }
+            if (f.knockback_vel.x > Fixed32::zero()) {
+                f.knockback_vel.x = Fixed32::zero();
+            }
+        } else if (blk.top_y_right > (prev_pos.y + step_thresh) &&
+                   prev_pos.x >= (right_wall - edge_tol) &&
+                   is_solid_wall_exposed(stage, s, true, f.pos.y, f.pos.y + def.ecb_height)) {
+            f.pos.x = right_wall;
+            if (f.vel.x < Fixed32::zero()) {
+                f.vel.x = Fixed32::zero();
+            }
+            if (f.knockback_vel.x < Fixed32::zero()) {
+                f.knockback_vel.x = Fixed32::zero();
+            }
+        }
+    }
+}
+
 bool is_on_passthrough_platform(const FighterState& f, const StageDef& stage) noexcept {
+    const Fixed32 plat_tol = Fixed32::from_ratio(5, 100);
     for (uint8_t p = 0u; p < stage.platform_count && p < kMaxPlatforms; ++p) {
         const PlatformDef& plat = stage.platforms[p];
-        if (f.pos.y == plat.y && f.pos.x >= plat.x_min && f.pos.x <= plat.x_max) {
+        if (abs(f.pos.y - plat.y) <= plat_tol && f.pos.x >= plat.x_min && f.pos.x <= plat.x_max) {
             return true;
         }
     }
@@ -393,7 +492,11 @@ void try_grab_ledge(GameState& state, std::size_t idx, const CharacterDef& def,
     const Fixed32 box_cy = f.pos.y + def.ledge_grab_offset_y;
     const Fixed32 offstage_margin = Fixed32::from_ratio(35, 100);
 
-    for (std::size_t l = 0; l < kMaxLedges; ++l) {
+    const std::size_t ledge_n =
+        stage.ledge_count > static_cast<uint8_t>(kMaxLedges)
+            ? kMaxLedges
+            : static_cast<std::size_t>(stage.ledge_count);
+    for (std::size_t l = 0; l < ledge_n; ++l) {
         if (state.stage.ledge_occupant[l] != -1) {
             continue;
         }
@@ -559,33 +662,122 @@ void resolve_stage_collision(
         }
     }
 
-    // 2. Solid stage floor (top surface, using interpolated crossing X)
-    if (total_vy <= Fixed32::zero() && prev_pos.y >= stage.floor_y && f.pos.y <= stage.floor_y) {
-        const Fixed32 x_cross = interpolate_crossing_x(prev_pos, f.pos, stage.floor_y);
-        if (x_cross >= stage.floor_x_min && x_cross <= stage.floor_x_max) {
-            f.pos.x = clamp(x_cross, stage.floor_x_min, stage.floor_x_max);
-            if (try_ground_tech(f, stage.floor_y, def, rules.physics, sx)) {
+    // 2. Solid stage sloped/flat top surfaces (highest strictly crossed solid wins)
+    const uint8_t sc = effective_solid_count(stage);
+    {
+        int best_solid = -1;
+        Fixed32 best_y = Fixed32::min_val();
+        Fixed32 best_x = f.pos.x;
+
+        for (uint8_t s = 0u; s < sc; ++s) {
+            const SolidBlockDef blk = effective_solid(stage, s);
+            const Fixed32 top_prev = sample_solid_top_y(blk, prev_pos.x);
+            const Fixed32 top_curr = sample_solid_top_y(blk, f.pos.x);
+            const bool flat = (blk.top_y_left == blk.top_y_right);
+
+            Fixed32 x_cross = f.pos.x;
+            Fixed32 surf_y = top_curr;
+            bool crossed = false;
+
+            if (total_vy <= Fixed32::zero()) {
+                // Descending or horizontal: require starting at/above the surface and crossing to/below it
+                const Fixed32 prev_margin = flat ? Fixed32::zero() : Fixed32::from_ratio(5, 100);
+                if (prev_pos.y >= (top_prev - prev_margin) && f.pos.y <= top_curr) {
+                    if (flat) {
+                        x_cross = interpolate_crossing_x(prev_pos, f.pos, blk.top_y_left);
+                        surf_y = blk.top_y_left;
+                    } else {
+                        const int64_t d0 = static_cast<int64_t>(prev_pos.y.raw) - static_cast<int64_t>(top_prev.raw);
+                        const int64_t d1 = static_cast<int64_t>(f.pos.y.raw) - static_cast<int64_t>(top_curr.raw);
+                        const int64_t denom = d0 - d1;
+                        if (denom > 0 && d0 >= 0) {
+                            const int64_t dx = static_cast<int64_t>(f.pos.x.raw) - static_cast<int64_t>(prev_pos.x.raw);
+                            x_cross = Fixed32::from_raw(detail::clamp_to_i32(
+                                static_cast<int64_t>(prev_pos.x.raw) + ((dx * d0) / denom)));
+                        } else {
+                            x_cross = f.pos.x;
+                        }
+                        surf_y = sample_solid_top_y(blk, x_cross);
+                    }
+                    // Reject false upward cliff-snap when entering horizontally from outside below the edge lip
+                    const bool from_outside_below =
+                        (prev_pos.x < blk.x_min && prev_pos.y < blk.top_y_left) ||
+                        (prev_pos.x > blk.x_max && prev_pos.y < blk.top_y_right);
+                    if (!from_outside_below && x_cross >= blk.x_min && x_cross <= blk.x_max) {
+                        crossed = true;
+                    }
+                }
+            } else if (!flat && total_vy <= Fixed32::from_ratio(5, 100)) {
+                // Gentle lateral skim onto an uphill slope strictly when already inside [x_min, x_max]
+                if (prev_pos.x >= blk.x_min && prev_pos.x <= blk.x_max &&
+                    f.pos.x >= blk.x_min && f.pos.x <= blk.x_max &&
+                    prev_pos.y >= top_prev && f.pos.y <= top_curr) {
+                    x_cross = f.pos.x;
+                    surf_y = top_curr;
+                    crossed = true;
+                }
+            }
+
+            if (crossed && surf_y > best_y) {
+                best_solid = static_cast<int>(s);
+                best_y = surf_y;
+                best_x = x_cross;
+            }
+        }
+
+        if (best_solid >= 0) {
+            const SolidBlockDef blk = effective_solid(stage, static_cast<uint8_t>(best_solid));
+            f.pos.x = clamp(best_x, blk.x_min, blk.x_max);
+            const Fixed32 land_y = sample_solid_top_y(blk, f.pos.x);
+            if (try_ground_tech(f, land_y, def, rules.physics, sx)) {
                 return;
             }
-            if (f.action_state == ActionState::Hitstun && f.knockback_vel.y < -bounce_min) {
-                f.pos.y = stage.floor_y;
-                f.knockback_vel.y = -(f.knockback_vel.y * restitution);
-                f.vel.y = Fixed32::zero();
-                f.grounded = 0u;
-                return;
+            if (f.action_state == ActionState::Hitstun) {
+                if (blk.top_y_left == blk.top_y_right) {
+                    if (f.knockback_vel.y < -bounce_min) {
+                        f.pos.y = land_y;
+                        f.knockback_vel.y = -(f.knockback_vel.y * restitution);
+                        f.vel.y = Fixed32::zero();
+                        f.grounded = 0u;
+                        return;
+                    }
+                } else {
+                    const Fixed32 sl = sample_solid_slope(blk);
+                    const Fixed32 nlen = sqrt_fixed(Fixed32::one() + (sl * sl));
+                    const Fixed32 nx = -sl / nlen;
+                    const Fixed32 ny = Fixed32::one() / nlen;
+                    const Fixed32 vn = (f.knockback_vel.x * nx) + (f.knockback_vel.y * ny);
+                    if (vn < -bounce_min) {
+                        const Fixed32 factor = (Fixed32::one() + restitution) * vn;
+                        f.pos.y = land_y;
+                        f.knockback_vel.x -= factor * nx;
+                        f.knockback_vel.y -= factor * ny;
+                        f.vel.y = Fixed32::zero();
+                        f.grounded = 0u;
+                        return;
+                    }
+                }
             }
-            on_land_surface(f, stage.floor_y, def, rules);
+            on_land_surface(f, land_y, def, rules);
             return;
         }
     }
 
-    // 3. Solid stage side walls & underside (resolve penetration unconditionally so no interior clip occurs)
-    if (f.pos.y < stage.floor_y && (f.pos.y + def.ecb_height) > stage.bottom_y) {
-        const Fixed32 left_wall = stage.floor_x_min - def.ecb_half_width;
-        const Fixed32 right_wall = stage.floor_x_max + def.ecb_half_width;
-        if (f.pos.x > left_wall && f.pos.x < right_wall) {
-            if (prev_pos.y + def.ecb_height <= stage.bottom_y) {
-                f.pos.y = stage.bottom_y - def.ecb_height;
+    // 3. Solid stage ceilings & exposed exterior side walls (2 relaxation passes for cavern corners)
+    for (int pass = 0; pass < 2; ++pass) {
+        for (uint8_t s = 0u; s < sc; ++s) {
+            const SolidBlockDef blk = effective_solid(stage, s);
+            const Fixed32 left_wall = blk.x_min - def.ecb_half_width;
+            const Fixed32 right_wall = blk.x_max + def.ecb_half_width;
+            if (f.pos.x <= left_wall || f.pos.x >= right_wall) {
+                continue;
+            }
+            const Fixed32 top_at_x = sample_solid_top_y(blk, f.pos.x);
+            if (f.pos.y >= top_at_x || (f.pos.y + def.ecb_height) <= blk.bottom_y) {
+                continue;
+            }
+            if (prev_pos.y + def.ecb_height <= blk.bottom_y) {
+                f.pos.y = blk.bottom_y - def.ecb_height;
                 if (f.action_state == ActionState::Hitstun && f.knockback_vel.y > bounce_min) {
                     f.knockback_vel.y = -(f.knockback_vel.y * restitution);
                 }
@@ -593,9 +785,11 @@ void resolve_stage_collision(
                     f.vel.y = Fixed32::zero();
                 }
             } else {
+                const bool exp_l = is_solid_wall_exposed(stage, s, false, f.pos.y, f.pos.y + def.ecb_height);
+                const bool exp_r = is_solid_wall_exposed(stage, s, true, f.pos.y, f.pos.y + def.ecb_height);
                 const Fixed32 dist_left = f.pos.x - left_wall;
                 const Fixed32 dist_right = right_wall - f.pos.x;
-                if (prev_pos.x <= left_wall || (prev_pos.x < right_wall && dist_left <= dist_right)) {
+                if (exp_l && (!exp_r || prev_pos.x <= left_wall || (prev_pos.x < right_wall && dist_left <= dist_right))) {
                     f.pos.x = left_wall;
                     if (f.action_state == ActionState::Hitstun && f.knockback_vel.x > Fixed32::zero()) {
                         f.knockback_vel.x = -(f.knockback_vel.x * restitution);
@@ -603,13 +797,28 @@ void resolve_stage_collision(
                     if (f.vel.x > Fixed32::zero()) {
                         f.vel.x = Fixed32::zero();
                     }
-                } else {
+                } else if (exp_r) {
                     f.pos.x = right_wall;
                     if (f.action_state == ActionState::Hitstun && f.knockback_vel.x < Fixed32::zero()) {
                         f.knockback_vel.x = -(f.knockback_vel.x * restitution);
                     }
                     if (f.vel.x < Fixed32::zero()) {
                         f.vel.x = Fixed32::zero();
+                    }
+                } else {
+                    // Both vertical seams are shielded by adjacent solids -> push out of ceiling/floor safely
+                    const Fixed32 d_bot = (f.pos.y + def.ecb_height) - blk.bottom_y;
+                    const Fixed32 d_top = top_at_x - f.pos.y;
+                    if (d_bot <= d_top) {
+                        f.pos.y = blk.bottom_y - def.ecb_height;
+                        if (f.vel.y > Fixed32::zero()) {
+                            f.vel.y = Fixed32::zero();
+                        }
+                    } else {
+                        f.pos.y = top_at_x;
+                        if (f.vel.y < Fixed32::zero()) {
+                            f.vel.y = Fixed32::zero();
+                        }
                     }
                 }
             }
@@ -687,7 +896,7 @@ void release_grab_pair(GameState& state, std::size_t player_idx, const SimRules&
             other.grab_partner = -1;
             other.grab_timer = 0u;
             const StageDef& stage = rules.stage(static_cast<StageId>(state.stage.stage_id));
-            const bool supported = is_supported_on_stage(other, stage);
+            const bool supported = snap_grounded_to_stage(other, stage);
             other.grounded = supported ? static_cast<uint8_t>(1u) : static_cast<uint8_t>(0u);
             if (other.action_state == ActionState::Grabbed ||
                 other.action_state == ActionState::GrabHold) {
@@ -1149,9 +1358,11 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                         f.invuln_frames = 16u;
                         set_state(f, ActionState::LedgeRoll);
                     } else if (toward >= phys.stick_deadzone || jump_pressed) {
+                        const uint16_t climb_ledge_idx = static_cast<uint16_t>(f.grabbed_ledge);
                         release_ledge(state, i);
                         f.invuln_frames = 12u;
                         set_state(f, ActionState::LedgeClimb);
+                        f.active_move_id = climb_ledge_idx;
                     } else if (sy <= -Fixed32::from_ratio(50, 100) || toward <= -phys.stick_deadzone) {
                         release_ledge(state, i);
                         f.pos.x = ledge.grab_pos.x -
@@ -1170,7 +1381,20 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
 
             case ActionState::LedgeClimb: {
                 inc_state_frame(f);
-                const LedgeDef& ledge = stage.ledges[f.facing > 0 ? 0u : 1u];
+                const std::size_t ledge_n =
+                    stage.ledge_count > static_cast<uint8_t>(kMaxLedges)
+                        ? kMaxLedges
+                        : static_cast<std::size_t>(stage.ledge_count);
+                if (ledge_n == 0u) {
+                    f.vel = Vec2::zero();
+                    f.grounded = 1u;
+                    set_state(f, ActionState::Idle);
+                    break;
+                }
+                const std::size_t li = (static_cast<std::size_t>(f.active_move_id) < ledge_n)
+                                           ? static_cast<std::size_t>(f.active_move_id)
+                                           : (ledge_n - 1u);
+                const LedgeDef& ledge = stage.ledges[li];
                 const Fixed32 t = Fixed32::from_ratio(f.state_frame, kLedgeClimbFrames);
                 f.pos.x = lerp(ledge.grab_pos.x, ledge.stand_pos.x, t);
                 f.pos.y = lerp(ledge.grab_pos.y, ledge.stand_pos.y, t);
@@ -1277,25 +1501,28 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             if (f.grounded == 0u) {
                 resolve_stage_collision(f, prev_pos, def, stage, rules, sx);
                 try_grab_ledge(state, i, def, stage, sy);
-            } else if (!is_supported_on_stage(f, stage)) {
-                f.grounded = 0u;
-                if (f.action_state == ActionState::GrabHold) {
-                    release_grab_pair(state, i, rules);
-                    set_state(f, ActionState::Fall);
-                } else if (f.action_state == ActionState::Shield) {
-                    f.shieldstun_frames = 0u;
-                    set_state(f, ActionState::Fall);
-                } else if (f.action_state == ActionState::Idle ||
-                           f.action_state == ActionState::Walk ||
-                           f.action_state == ActionState::Run ||
-                           f.action_state == ActionState::Crouch ||
-                           f.action_state == ActionState::Roll ||
-                           f.action_state == ActionState::SpotDodge ||
-                           f.action_state == ActionState::Landing ||
-                           f.action_state == ActionState::Jumpsquat ||
-                           f.action_state == ActionState::Grab ||
-                           f.action_state == ActionState::LedgeRoll) {
-                    set_state(f, ActionState::Fall);
+            } else {
+                clamp_grounded_against_cliff_walls(f, prev_pos, def, stage);
+                if (!snap_grounded_to_stage(f, stage)) {
+                    f.grounded = 0u;
+                    if (f.action_state == ActionState::GrabHold) {
+                        release_grab_pair(state, i, rules);
+                        set_state(f, ActionState::Fall);
+                    } else if (f.action_state == ActionState::Shield) {
+                        f.shieldstun_frames = 0u;
+                        set_state(f, ActionState::Fall);
+                    } else if (f.action_state == ActionState::Idle ||
+                               f.action_state == ActionState::Walk ||
+                               f.action_state == ActionState::Run ||
+                               f.action_state == ActionState::Crouch ||
+                               f.action_state == ActionState::Roll ||
+                               f.action_state == ActionState::SpotDodge ||
+                               f.action_state == ActionState::Landing ||
+                               f.action_state == ActionState::Jumpsquat ||
+                               f.action_state == ActionState::Grab ||
+                               f.action_state == ActionState::LedgeRoll) {
+                        set_state(f, ActionState::Fall);
+                    }
                 }
             }
         }
@@ -1330,11 +1557,34 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
 
         auto support_x_bounds = [&](const FighterState& f, Fixed32& out_min, Fixed32& out_max) noexcept -> bool {
             const Fixed32 tol = Fixed32::from_ratio(15, 100);
-            if (abs(f.pos.y - stage.floor_y) <= tol &&
-                f.pos.x >= stage.floor_x_min && f.pos.x <= stage.floor_x_max) {
-                out_min = stage.floor_x_min;
-                out_max = stage.floor_x_max;
-                return true;
+            const uint8_t sc = effective_solid_count(stage);
+            for (uint8_t s = 0u; s < sc; ++s) {
+                const SolidBlockDef blk = effective_solid(stage, s);
+                if (f.pos.x >= blk.x_min && f.pos.x <= blk.x_max &&
+                    abs(f.pos.y - sample_solid_top_y(blk, f.pos.x)) <= tol) {
+                    out_min = blk.x_min;
+                    out_max = blk.x_max;
+                    // Expand continuously across adjacent connected solid seams at matching top Y
+                    const Fixed32 seam_tol = Fixed32::from_ratio(8, 100);
+                    bool grew = true;
+                    while (grew) {
+                        grew = false;
+                        for (uint8_t j = 0u; j < sc; ++j) {
+                            const SolidBlockDef nb = effective_solid(stage, j);
+                            if (nb.x_min < out_min && abs(nb.x_max - out_min) <= seam_tol &&
+                                abs(nb.top_y_right - sample_solid_top_y(blk, out_min)) <= Fixed32::from_ratio(60, 100)) {
+                                out_min = nb.x_min;
+                                grew = true;
+                            }
+                            if (nb.x_max > out_max && abs(nb.x_min - out_max) <= seam_tol &&
+                                abs(nb.top_y_left - sample_solid_top_y(blk, out_max)) <= Fixed32::from_ratio(60, 100)) {
+                                out_max = nb.x_max;
+                                grew = true;
+                            }
+                        }
+                    }
+                    return true;
+                }
             }
             for (uint8_t p = 0u; p < stage.platform_count && p < kMaxPlatforms; ++p) {
                 const PlatformDef& pl = stage.platforms[p];
@@ -1398,7 +1648,10 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             FighterState& f = state.fighters[i];
             Fixed32 sup_min{}, sup_max{};
             if (support_x_bounds(f, sup_min, sup_max)) {
+                const Vec2 before_push = f.pos;
                 f.pos.x = clamp(f.pos.x + push_dx[i], sup_min, sup_max);
+                clamp_grounded_against_cliff_walls(f, before_push, rules.character(f.character_id), stage);
+                (void)snap_grounded_to_stage(f, stage);
             }
         }
     }

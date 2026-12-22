@@ -425,10 +425,10 @@ EDGECASE_TEST(test_articulated_walk_run_knees_and_elbows) {
 EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     // 1. Multi-slot capacities & stack-safe POD guarantees
     EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(8));
-    EXPECT_EQ(kStageCount, static_cast<std::size_t>(8));
+    EXPECT_EQ(kStageCount, static_cast<std::size_t>(12));
     EXPECT_EQ(kMoveCount, static_cast<std::size_t>(25));
     EXPECT_TRUE(sizeof(SimRules) <= 48u * 1024u);
-    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(812));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(816));
     EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(68));
 
     const SimRules rules = SimRules::defaults();
@@ -759,7 +759,7 @@ EDGECASE_TEST(test_anim_bank_bezier_easing_sanitization_and_hitbox_sync) {
 
     // 2. Stack-safe POD layout invariants
     EXPECT_TRUE(sizeof(SimRules) <= 48u * 1024u);
-    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(812));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(816));
     EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(68));
 
     // 3. Canonical checksum_rules parity: anim_bank == nullptr matches empty AnimBank

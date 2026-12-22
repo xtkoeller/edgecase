@@ -113,9 +113,57 @@ constexpr void sanitize_stage_def(StageDef& s) noexcept {
     s.floor_y = clamp(s.floor_y, F::from_int(-20), F::from_int(20));
     s.bottom_y = clamp(s.bottom_y, s.floor_y - F::from_int(25), s.floor_y - F::one());
 
+    if (s.solid_count > static_cast<uint8_t>(kMaxSolidBlocks)) {
+        s.solid_count = static_cast<uint8_t>(kMaxSolidBlocks);
+    }
+    for (std::size_t b = 0; b < static_cast<std::size_t>(s.solid_count); ++b) {
+        SolidBlockDef& blk = s.solids[b];
+        blk.x_min = clamp(blk.x_min, F::from_int(-60), F::from_ratio(595, 10));
+        blk.x_max = clamp(blk.x_max, F::from_ratio(-595, 10), F::from_int(60));
+        if (blk.x_max < blk.x_min + F::from_ratio(5, 10)) {
+            blk.x_max = blk.x_min + F::from_ratio(5, 10);
+        }
+        blk.top_y_left = clamp(blk.top_y_left, F::from_int(-20), F::from_int(20));
+        blk.top_y_right = clamp(blk.top_y_right, F::from_int(-20), F::from_int(20));
+        const F min_top = min(blk.top_y_left, blk.top_y_right);
+        blk.bottom_y = clamp(blk.bottom_y, min_top - F::from_int(25), min_top - F::from_ratio(5, 10));
+        if (blk.style_hint > 5u) {
+            blk.style_hint = 0u;
+        }
+        blk._pad = {0u, 0u, 0u};
+    }
+    for (std::size_t b = static_cast<std::size_t>(s.solid_count); b < kMaxSolidBlocks; ++b) {
+        s.solids[b] = SolidBlockDef{};
+    }
+
+    // Compute solid union envelope so multi-solid/cavern stages preserve lower platforms & outer ledges
+    F env_x_min = s.floor_x_min;
+    F env_x_max = s.floor_x_max;
+    F env_top_min = s.floor_y;
+    F env_top_max = s.floor_y;
+    F env_bot_min = s.bottom_y;
+    if (s.solid_count > 0u) {
+        const SolidBlockDef& b0 = s.solids[0];
+        env_x_min = b0.x_min;
+        env_x_max = b0.x_max;
+        env_top_min = min(b0.top_y_left, b0.top_y_right);
+        env_top_max = max(b0.top_y_left, b0.top_y_right);
+        env_bot_min = b0.bottom_y;
+        for (std::size_t b = 1; b < static_cast<std::size_t>(s.solid_count); ++b) {
+            const SolidBlockDef& blk = s.solids[b];
+            env_x_min = min(env_x_min, blk.x_min);
+            env_x_max = max(env_x_max, blk.x_max);
+            env_top_min = min(env_top_min, min(blk.top_y_left, blk.top_y_right));
+            env_top_max = max(env_top_max, max(blk.top_y_left, blk.top_y_right));
+            env_bot_min = min(env_bot_min, blk.bottom_y);
+        }
+    }
+
     if (s.platform_count > static_cast<uint8_t>(kMaxPlatforms)) {
         s.platform_count = static_cast<uint8_t>(kMaxPlatforms);
     }
+    const F plat_min_y = (s.solid_count > 0u ? env_top_min : s.floor_y) + F::from_ratio(5, 10);
+    const F plat_max_y = (s.solid_count > 0u ? env_top_max : s.floor_y) + F::from_int(25);
     for (std::size_t p = 0; p < static_cast<std::size_t>(s.platform_count); ++p) {
         PlatformDef& pl = s.platforms[p];
         pl.x_min = clamp(pl.x_min, F::from_int(-60), F::from_int(59));
@@ -123,32 +171,86 @@ constexpr void sanitize_stage_def(StageDef& s) noexcept {
         if (pl.x_max < pl.x_min + F::one()) {
             pl.x_max = pl.x_min + F::one();
         }
-        pl.y = clamp(pl.y, s.floor_y + F::from_ratio(5, 10), s.floor_y + F::from_int(25));
+        pl.y = clamp(pl.y, plat_min_y, plat_max_y);
     }
     for (std::size_t p = static_cast<std::size_t>(s.platform_count); p < kMaxPlatforms; ++p) {
         s.platforms[p] = PlatformDef{};
     }
 
-    for (std::size_t l = 0; l < kMaxLedges; ++l) {
+    if (s.ledge_count > static_cast<uint8_t>(kMaxLedges)) {
+        s.ledge_count = static_cast<uint8_t>(kMaxLedges);
+    }
+    for (std::size_t l = 0; l < static_cast<std::size_t>(s.ledge_count); ++l) {
         LedgeDef& ld = s.ledges[l];
         ld.grab_pos.x = clamp(ld.grab_pos.x, F::from_int(-60), F::from_int(60));
         ld.grab_pos.y = clamp(ld.grab_pos.y, F::from_int(-25), F::from_int(25));
-        ld.stand_pos.x = clamp(ld.stand_pos.x, s.floor_x_min, s.floor_x_max);
+        ld.stand_pos.x = clamp(ld.stand_pos.x, env_x_min, env_x_max);
         ld.stand_pos.y = clamp(ld.stand_pos.y, F::from_int(-25), F::from_int(25));
         if (ld.facing == 0) {
-            ld.facing = (l == 0u) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+            ld.facing = ((l & 1u) == 0u) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
         } else {
             ld.facing = (ld.facing > 0) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
         }
     }
+    for (std::size_t l = static_cast<std::size_t>(s.ledge_count); l < kMaxLedges; ++l) {
+        s.ledges[l] = LedgeDef{};
+    }
 
-    s.blast_x_min = clamp(s.blast_x_min, F::from_int(-120), s.floor_x_min - F::from_int(4));
-    s.blast_x_max = clamp(s.blast_x_max, s.floor_x_max + F::from_int(4), F::from_int(120));
-    s.blast_y_min = clamp(s.blast_y_min, F::from_int(-120), s.bottom_y - F::from_int(4));
-    s.blast_y_max = clamp(s.blast_y_max, s.floor_y + F::from_int(10), F::from_int(120));
+    if (s.hazard_count > static_cast<uint8_t>(kMaxStageHazards)) {
+        s.hazard_count = static_cast<uint8_t>(kMaxStageHazards);
+    }
+    for (std::size_t hi = 0; hi < static_cast<std::size_t>(s.hazard_count); ++hi) {
+        StageHazardDef& hz = s.hazards[hi];
+        if (static_cast<uint8_t>(hz.kind) > static_cast<uint8_t>(HazardKind::ThrusterBlast)) {
+            hz.kind = HazardKind::None;
+        }
+        hz.dir_x = (hz.dir_x < 0) ? static_cast<int8_t>(-1) : static_cast<int8_t>(1);
+        hz.unblockable = (hz.unblockable != 0u) ? 1u : 0u;
+        hz._pad = 0u;
+        hz._pad_ang = 0u;
+        hz.x_min = clamp(hz.x_min, F::from_int(-80), F::from_int(80));
+        hz.x_max = clamp(hz.x_max, hz.x_min, F::from_int(80));
+        hz.y_min = clamp(hz.y_min, F::from_int(-40), F::from_int(40));
+        hz.y_max = clamp(hz.y_max, hz.y_min, F::from_int(40));
+        if (hz.kind == HazardKind::LavaZone) {
+            hz.period_frames = 0u;
+            hz.warning_frames = 0u;
+            hz.active_frames = 1u;
+        } else if (hz.kind != HazardKind::None) {
+            if (hz.active_frames < 1u) {
+                hz.active_frames = 1u;
+            } else if (hz.active_frames > 600u) {
+                hz.active_frames = 600u;
+            }
+            if (hz.warning_frames > 600u) {
+                hz.warning_frames = 600u;
+            }
+            const uint32_t min_p = static_cast<uint32_t>(hz.warning_frames) + static_cast<uint32_t>(hz.active_frames);
+            const uint32_t clamped_min = min_p < 1u ? 1u : min_p;
+            if (static_cast<uint32_t>(hz.period_frames) < clamped_min) {
+                hz.period_frames = static_cast<uint16_t>(clamped_min > 3600u ? 3600u : clamped_min);
+            } else if (hz.period_frames > 3600u) {
+                hz.period_frames = 3600u;
+            }
+            hz.phase_offset = static_cast<uint16_t>(hz.phase_offset % hz.period_frames);
+        }
+        hz.damage = clamp(hz.damage, F::zero(), F::from_int(40));
+        hz.kb_base = clamp(hz.kb_base, F::zero(), F::from_int(200));
+        hz.kb_scaling = clamp(hz.kb_scaling, F::zero(), F::from_int(4));
+        hz.push_x = clamp(hz.push_x, F::from_ratio(-25, 100), F::from_ratio(25, 100));
+        hz.push_y = clamp(hz.push_y, F::from_ratio(-25, 100), F::from_ratio(25, 100));
+    }
+    for (std::size_t hi = static_cast<std::size_t>(s.hazard_count); hi < kMaxStageHazards; ++hi) {
+        s.hazards[hi] = StageHazardDef{};
+    }
 
-    s.respawn_pos.x = clamp(s.respawn_pos.x, s.floor_x_min + F::one(), s.floor_x_max - F::one());
-    s.respawn_pos.y = clamp(s.respawn_pos.y, s.floor_y + F::from_int(2), s.blast_y_max - F::from_int(2));
+    s.blast_x_min = clamp(s.blast_x_min, F::from_int(-120), min(s.floor_x_min, env_x_min) - F::from_int(4));
+    s.blast_x_max = clamp(s.blast_x_max, max(s.floor_x_max, env_x_max) + F::from_int(4), F::from_int(120));
+    s.blast_y_min = clamp(s.blast_y_min, F::from_int(-120), min(s.bottom_y, env_bot_min) - F::from_int(4));
+    s.blast_y_max = clamp(s.blast_y_max, max(s.floor_y, env_top_max) + F::from_int(10), F::from_int(120));
+
+    s.respawn_pos.x = clamp(s.respawn_pos.x, env_x_min + F::one(), env_x_max - F::one());
+    s.respawn_pos.y = clamp(s.respawn_pos.y, max(s.floor_y, env_top_max) + F::from_int(2), s.blast_y_max - F::from_int(2));
 }
 
 constexpr void sanitize_character_def(CharacterDef& c) noexcept {
@@ -415,16 +517,46 @@ constexpr void fnv1a_mix_vec3(uint64_t& hash, Vec3 v) noexcept {
         detail::fnv1a_mix_fixed(h, s.floor_x_max);
         detail::fnv1a_mix_fixed(h, s.floor_y);
         detail::fnv1a_mix_fixed(h, s.bottom_y);
+        detail::fnv1a_mix_u64(h, s.solid_count);
+        for (const SolidBlockDef& blk : s.solids) {
+            detail::fnv1a_mix_fixed(h, blk.x_min);
+            detail::fnv1a_mix_fixed(h, blk.x_max);
+            detail::fnv1a_mix_fixed(h, blk.top_y_left);
+            detail::fnv1a_mix_fixed(h, blk.top_y_right);
+            detail::fnv1a_mix_fixed(h, blk.bottom_y);
+            detail::fnv1a_mix_u64(h, blk.style_hint);
+        }
         detail::fnv1a_mix_u64(h, s.platform_count);
         for (const PlatformDef& pl : s.platforms) {
             detail::fnv1a_mix_fixed(h, pl.x_min);
             detail::fnv1a_mix_fixed(h, pl.x_max);
             detail::fnv1a_mix_fixed(h, pl.y);
         }
+        detail::fnv1a_mix_u64(h, s.ledge_count);
         for (const LedgeDef& ld : s.ledges) {
             detail::fnv1a_mix_vec2(h, ld.grab_pos);
             detail::fnv1a_mix_vec2(h, ld.stand_pos);
             detail::fnv1a_mix_i32(h, ld.facing);
+        }
+        detail::fnv1a_mix_u64(h, s.hazard_count);
+        for (const StageHazardDef& hz : s.hazards) {
+            detail::fnv1a_mix_u64(h, static_cast<uint8_t>(hz.kind));
+            detail::fnv1a_mix_i32(h, hz.dir_x);
+            detail::fnv1a_mix_u64(h, hz.unblockable);
+            detail::fnv1a_mix_fixed(h, hz.x_min);
+            detail::fnv1a_mix_fixed(h, hz.x_max);
+            detail::fnv1a_mix_fixed(h, hz.y_min);
+            detail::fnv1a_mix_fixed(h, hz.y_max);
+            detail::fnv1a_mix_u64(h, hz.period_frames);
+            detail::fnv1a_mix_u64(h, hz.warning_frames);
+            detail::fnv1a_mix_u64(h, hz.active_frames);
+            detail::fnv1a_mix_u64(h, hz.phase_offset);
+            detail::fnv1a_mix_fixed(h, hz.damage);
+            detail::fnv1a_mix_fixed(h, hz.kb_base);
+            detail::fnv1a_mix_fixed(h, hz.kb_scaling);
+            detail::fnv1a_mix_u64(h, hz.launch_angle);
+            detail::fnv1a_mix_fixed(h, hz.push_x);
+            detail::fnv1a_mix_fixed(h, hz.push_y);
         }
         detail::fnv1a_mix_fixed(h, s.blast_x_min);
         detail::fnv1a_mix_fixed(h, s.blast_x_max);

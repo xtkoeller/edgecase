@@ -1931,6 +1931,234 @@ EDGECASE_TEST(test_grounded_pushbox_separation_and_point_blank_hitboxes) {
     }
 }
 
+EDGECASE_TEST(test_sloped_multi_solid_terrain_seams_cavern_4ledges_and_sanitizer) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
+        CharacterId::Zephyr, CharacterId::Titan, CharacterId::Base,
+    };
+
+    // 1. StarshipCruiser sloped ramp: continuous seam walk/run uphill & downhill, cliff wall clamp, uphill jump
+    {
+        const StageDef& ship = rules.stage(StageId::StarshipCruiser);
+        EXPECT_TRUE(ship.solid_count >= 5u);
+        EXPECT_EQ(ship.ledge_count, static_cast<uint8_t>(4));
+        EXPECT_TRUE(stage_has_hazards(ship));
+
+        // Grounded run right across continuous seam x = -3.5 from solids[0] onto sloped dorsal fin solids[1]
+        GameState s = init_game_state(1u, 1u, roster, 4u, StageId::StarshipCruiser, rules, false);
+        const Fixed32 start_x = Fixed32::from_int(-6);
+        s.fighters[0].pos = Vec2{start_x, sample_solid_top_y(ship.solids[0], start_x)};
+        s.fighters[0].grounded = 1u;
+        s.fighters[0].facing = 1;
+        const Fixed32 start_y = s.fighters[0].pos.y;
+
+        FrameInputs right{};
+        right.players[0].stick_x = 127;
+        bool reached_fin = false;
+        for (int f = 0; f < 30; ++f) {
+            step_frame(s, right, rules);
+            if (s.fighters[0].pos.x > Fixed32::from_ratio(-30, 10) &&
+                s.fighters[0].pos.x < Fixed32::from_ratio(8, 10)) {
+                reached_fin = true;
+                EXPECT_EQ(s.fighters[0].grounded, static_cast<uint8_t>(1));
+                EXPECT_TRUE(s.fighters[0].pos.y > start_y + Fixed32::from_ratio(5, 10));
+            }
+        }
+        EXPECT_TRUE(reached_fin);
+
+        // Jumping while moving uphill on steep dorsal fin must stay airborne (never snap back mid-jump)
+        GameState jmp = init_game_state(1u, 1u, roster, 4u, StageId::StarshipCruiser, rules, false);
+        const Fixed32 jx = Fixed32::from_int(-2);
+        jmp.fighters[0].pos = Vec2{jx, sample_solid_top_y(ship.solids[1], jx)};
+        jmp.fighters[0].grounded = 1u;
+        jmp.fighters[0].facing = 1;
+        FrameInputs jump_right{};
+        jump_right.players[0].stick_x = 127;
+        jump_right.players[0].buttons = InputButton::Jump;
+        step_frame(jmp, jump_right, rules);
+        for (int f = 0; f < 10; ++f) {
+            step_frame(jmp, right, rules);
+        }
+        EXPECT_EQ(jmp.fighters[0].grounded, static_cast<uint8_t>(0));
+        EXPECT_TRUE(jmp.fighters[0].pos.y > sample_solid_top_y(ship.solids[1], jmp.fighters[0].pos.x));
+
+        // Running left from bow deck (solids[2]) into exposed vertical cliff face of dorsal fin (x = 1.2) stops cleanly
+        GameState wall = init_game_state(1u, 1u, roster, 4u, StageId::StarshipCruiser, rules, false);
+        const CharacterDef& base_def = rules.character(CharacterId::Base);
+        const Fixed32 wx = Fixed32::from_int(3);
+        wall.fighters[0].pos = Vec2{wx, sample_solid_top_y(ship.solids[2], wx)};
+        wall.fighters[0].grounded = 1u;
+        wall.fighters[0].facing = -1;
+        FrameInputs left{};
+        left.players[0].stick_x = -127;
+        for (int f = 0; f < 25; ++f) {
+            step_frame(wall, left, rules);
+        }
+        const Fixed32 cliff_face = ship.solids[1].x_max + base_def.ecb_half_width;
+        EXPECT_TRUE(wall.fighters[0].pos.x >= cliff_face - Fixed32::from_ratio(2, 100));
+    }
+
+    // 2. Obsidian Citadel (StageId::Spire): cavern ceiling bounce, sloped floor landing, no seam ping-pong, cavern platform survives sanitize
+    {
+        StageDef cit = rules.stage(StageId::Spire);
+        EXPECT_TRUE(!stage_has_hazards(cit));
+        EXPECT_EQ(cit.ledge_count, static_cast<uint8_t>(4));
+        EXPECT_EQ(cit.platform_count, static_cast<uint8_t>(4));
+
+        // Cavern platform below y = 0 survives sanitize_stage_def untouched
+        const Fixed32 orig_cav_plat_y = cit.platforms[3].y;
+        EXPECT_TRUE(orig_cav_plat_y < Fixed32::zero());
+        sanitize_stage_def(cit);
+        EXPECT_EQ(cit.platforms[3].y, orig_cav_plat_y);
+
+        // Launched upward inside lower cavern bounces off bridge underside (solids[1].bottom_y) and lands on cavern floor
+        GameState cav = init_game_state(1u, 1u, roster, 4u, StageId::Spire, rules, false);
+        cav.fighters[0].pos = Vec2{Fixed32::from_int(-1), Fixed32::from_int(-5)};
+        cav.fighters[0].grounded = 0u;
+        cav.fighters[0].action_state = ActionState::Hitstun;
+        cav.fighters[0].hitstun_frames = 35u;
+        cav.fighters[0].knockback_vel = Vec2{Fixed32::from_ratio(15, 100), Fixed32::from_ratio(90, 100)};
+        bool bounced_ceiling = false;
+        for (int f = 0; f < 20; ++f) {
+            step_frame(cav, FrameInputs{}, rules);
+            if (cav.fighters[0].knockback_vel.y < Fixed32::zero()) {
+                bounced_ceiling = true;
+            }
+            // Fighter inside cavern must never warp above the cavern ceiling
+            EXPECT_TRUE(cav.fighters[0].pos.y + rules.character(CharacterId::Base).ecb_height <=
+                        cit.solids[1].bottom_y + Fixed32::from_ratio(5, 100));
+        }
+        EXPECT_TRUE(bounced_ceiling);
+
+        // Straddling internal seam x = 0 above cavern floor must fall smoothly onto cavern floor with zero ping-pong
+        GameState seam = init_game_state(1u, 1u, roster, 4u, StageId::Spire, rules, false);
+        seam.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(-6)};
+        seam.fighters[0].grounded = 0u;
+        seam.fighters[0].action_state = ActionState::Fall;
+        for (int f = 0; f < 40; ++f) {
+            step_frame(seam, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(seam.fighters[0].grounded, static_cast<uint8_t>(1));
+        EXPECT_TRUE(abs(seam.fighters[0].pos.x) < Fixed32::from_ratio(5, 100));
+        EXPECT_TRUE(abs(seam.fighters[0].pos.y - cit.solids[3].top_y_right) < Fixed32::from_ratio(5, 100));
+    }
+
+    // 3. 4-ledge grab & climb reaches exact ledges[2] and ledges[3] stand_pos; ledge_count == 0 never underflows
+    {
+        const StageDef& cit = rules.stage(StageId::Spire);
+        for (std::size_t li : {static_cast<std::size_t>(2), static_cast<std::size_t>(3)}) {
+            GameState s = init_game_state(1u, 1u, roster, 4u, StageId::Spire, rules, false);
+            const LedgeDef& ld = cit.ledges[li];
+            s.fighters[0].pos = Vec2{
+                ld.grab_pos.x - Fixed32::from_int(ld.facing) * Fixed32::from_ratio(20, 100),
+                ld.grab_pos.y - Fixed32::from_int(1),
+            };
+            s.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-10, 100)};
+            s.fighters[0].grounded = 0u;
+            s.fighters[0].facing = ld.facing;
+            s.fighters[0].action_state = ActionState::Fall;
+
+            step_frame(s, FrameInputs{}, rules);
+            EXPECT_EQ(s.fighters[0].action_state, ActionState::LedgeHang);
+            EXPECT_EQ(s.fighters[0].grabbed_ledge, static_cast<int8_t>(li));
+
+            for (int g = 0; g < 5; ++g) {
+                step_frame(s, FrameInputs{}, rules);
+            }
+            FrameInputs climb{};
+            climb.players[0].buttons = InputButton::Jump;
+            step_frame(s, climb, rules);
+            EXPECT_EQ(s.fighters[0].action_state, ActionState::LedgeClimb);
+
+            for (int c = 0; c < 20; ++c) {
+                step_frame(s, FrameInputs{}, rules);
+            }
+            EXPECT_EQ(s.fighters[0].action_state, ActionState::Idle);
+            EXPECT_EQ(s.fighters[0].grounded, static_cast<uint8_t>(1));
+            EXPECT_EQ(s.fighters[0].pos.x, ld.stand_pos.x);
+            EXPECT_EQ(s.fighters[0].pos.y, ld.stand_pos.y);
+        }
+
+        // Zero-ledge custom stage in LedgeClimb must recover safely to Idle without underflow
+        SimRules zero_ledge_rules = rules;
+        zero_ledge_rules.stages[static_cast<std::size_t>(StageId::Custom1)].ledge_count = 0u;
+        GameState zl = init_game_state(1u, 1u, roster, 4u, StageId::Custom1, zero_ledge_rules, false);
+        zl.fighters[0].action_state = ActionState::LedgeClimb;
+        zl.fighters[0].active_move_id = 3u;
+        step_frame(zl, FrameInputs{}, zero_ledge_rules);
+        EXPECT_EQ(zl.fighters[0].action_state, ActionState::Idle);
+    }
+
+    // 4. Safe multi-island spawns across all 8 built-in stages for 2..6 players (never inside LavaZone or empty pit)
+    {
+        const std::array<StageId, 8> all_builtins = {
+            StageId::Arena, StageId::Dreamscape, StageId::FinalGrid, StageId::Spire,
+            StageId::StarshipCruiser, StageId::NeonOverpass, StageId::CalderaForge, StageId::CascadeGorge,
+        };
+        for (StageId sid : all_builtins) {
+            const StageDef& st = rules.stage(sid);
+            for (uint8_t pc = 2u; pc <= 6u; ++pc) {
+                const GameState gs = init_game_state(7u, pc, roster, 4u, sid, rules, true);
+                for (uint8_t p = 0u; p < pc; ++p) {
+                    const FighterState& f = gs.fighters[p];
+                    bool on_solid = false;
+                    const uint8_t sc = effective_solid_count(st);
+                    for (uint8_t s = 0u; s < sc; ++s) {
+                        const SolidBlockDef blk = effective_solid(st, s);
+                        if (f.pos.x >= blk.x_min && f.pos.x <= blk.x_max &&
+                            abs(f.pos.y - sample_solid_top_y(blk, f.pos.x)) <= Fixed32::from_ratio(2, 100)) {
+                            on_solid = true;
+                        }
+                    }
+                    EXPECT_TRUE(on_solid);
+                    for (uint8_t h = 0u; h < st.hazard_count && h < kMaxStageHazards; ++h) {
+                        if (st.hazards[h].kind == HazardKind::LavaZone) {
+                            const bool in_lava =
+                                f.pos.x >= st.hazards[h].x_min && f.pos.x <= st.hazards[h].x_max &&
+                                f.pos.y <= st.hazards[h].y_max;
+                            EXPECT_TRUE(!in_lava);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 5. Degenerate sanitizer & pure helper safety (zero divide/mod-by-zero)
+    {
+        StageDef bad = rules.stage(StageId::Arena);
+        bad.solid_count = 99u;
+        bad.solids[0] = SolidBlockDef{
+            Fixed32::from_int(5), Fixed32::from_int(5),
+            Fixed32::from_int(0), Fixed32::from_int(0),
+            Fixed32::from_int(2), 99u};
+        bad.ledge_count = 99u;
+        bad.hazard_count = 99u;
+        bad.hazards[0].kind = HazardKind::PassingVehicle;
+        bad.hazards[0].period_frames = 0u;
+        bad.hazards[0].warning_frames = 50u;
+        bad.hazards[0].active_frames = 0u;
+        bad.hazards[0].dir_x = 0;
+
+        // Pure helpers must also stay safe even on unsanitized degenerate inputs
+        (void)sample_solid_top_y(bad.solids[0], Fixed32::from_int(5));
+        EXPECT_EQ(sample_solid_slope(bad.solids[0]), Fixed32::zero());
+        (void)evaluate_stage_hazard(bad.hazards[0], 123u);
+
+        sanitize_stage_def(bad);
+        EXPECT_EQ(bad.solid_count, static_cast<uint8_t>(kMaxSolidBlocks));
+        EXPECT_TRUE(bad.solids[0].x_max >= bad.solids[0].x_min + Fixed32::from_ratio(5, 10));
+        EXPECT_TRUE(bad.solids[0].bottom_y <= bad.solids[0].top_y_left - Fixed32::from_ratio(5, 10));
+        EXPECT_TRUE(bad.solids[0].style_hint <= 5u);
+        EXPECT_EQ(bad.ledge_count, static_cast<uint8_t>(kMaxLedges));
+        EXPECT_EQ(bad.hazard_count, static_cast<uint8_t>(kMaxStageHazards));
+        EXPECT_TRUE(bad.hazards[0].period_frames >= bad.hazards[0].warning_frames + bad.hazards[0].active_frames);
+        EXPECT_TRUE(bad.hazards[0].active_frames >= 1u);
+        EXPECT_TRUE(bad.hazards[0].dir_x == 1 || bad.hazards[0].dir_x == -1);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

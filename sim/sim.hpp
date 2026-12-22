@@ -16,7 +16,8 @@ namespace edgecase::sim {
     const std::array<CharacterId, kMaxPlayers>& roster,
     uint8_t starting_stocks,
     StageId stage_id,
-    const SimRules& rules = default_rules()) noexcept;
+    const SimRules& rules = default_rules(),
+    bool hazards_enabled = true) noexcept;
 
 [[nodiscard]] GameState init_game_state(
     uint32_t seed,
