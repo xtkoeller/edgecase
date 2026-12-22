@@ -299,17 +299,35 @@ uniform vec3 uCamPos;
 uniform vec3 uBaseColor;
 uniform vec3 uRimColor;
 uniform float uAlpha;
+uniform float uSpecStrength;
+uniform float uEmissive;
+uniform float uFogWeight;
+uniform vec3 uFogColor;
 out vec4 FragColor;
 void main() {
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCamPos - vWorldPos);
-    vec3 L1 = normalize(vec3(0.45, 0.80, 0.65));
-    vec3 L2 = normalize(vec3(-0.60, 0.25, 0.45));
+    vec3 L1 = normalize(vec3(0.42, 0.82, 0.62));
+    vec3 L2 = normalize(vec3(-0.62, 0.28, 0.48));
     float diff1 = max(dot(N, L1), 0.0);
-    float diff2 = max(dot(N, L2), 0.0) * 0.35;
-    float ambient = 0.28;
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.3);
-    vec3 col = uBaseColor * (ambient + diff1 * 0.72 + diff2) + uRimColor * (fresnel * 0.85);
+    float diff2 = max(dot(N, L2), 0.0) * 0.34;
+    // Obsidian hemisphere ambient (cool zenith fill + subtle stage-tinted lower bounce)
+    float hemi = N.y * 0.5 + 0.5;
+    vec3 ambient = mix(uFogColor * 0.65 + vec3(0.10, 0.11, 0.14), vec3(0.32, 0.35, 0.40), hemi);
+    // Blinn-Phong specular sheen catching chamfered bevel edges
+    vec3 H1 = normalize(L1 + V);
+    vec3 H2 = normalize(L2 + V);
+    float spec1 = pow(max(dot(N, H1), 0.0), 42.0);
+    float spec2 = pow(max(dot(N, H2), 0.0), 28.0) * 0.40;
+    vec3 spec_col = mix(vec3(0.88, 0.94, 1.0), uRimColor, 0.38) * ((spec1 + spec2) * uSpecStrength * 0.68);
+    // Crisp Fresnel cyber rim
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.25);
+    vec3 lit = uBaseColor * (ambient + diff1 * 0.72 + diff2) + uRimColor * (fresnel * 0.88) + spec_col;
+    // Self-illuminated boost for visors, cyber seam strips, ledge caps, projectiles, and sparks
+    vec3 em = mix(uBaseColor, uRimColor, 0.42) * (uEmissive * 1.15);
+    vec3 col = lit + em;
+    // Atmospheric depth fog strictly for distant backdrops (uFogWeight == 0 on active combat)
+    col = mix(col, uFogColor, clamp(uFogWeight, 0.0, 0.92));
     FragColor = vec4(col, uAlpha);
 }
 )GLSL";
@@ -436,6 +454,177 @@ std::vector<MeshVertex> build_unit_taper_mesh() {
         push_quad(v, b0, t0, t1, b1);
         push_tri(v, c_top, t1, t0);
         push_tri(v, c_bot, b0, b1);
+    }
+    return v;
+}
+
+std::vector<MeshVertex> build_chamfer_box_mesh(float bevel) {
+    std::vector<MeshVertex> v;
+    v.reserve(44u * 3u);
+    const float b = std::isfinite(bevel) ? std::clamp(bevel, 0.02f, 0.42f) : 0.14f;
+    constexpr float h = 0.5f;
+    const float e = h - b;
+
+    auto vx = [&](float sx, float sy, float sz) -> Vec3f { return Vec3f{sx * h, sy * e, sz * e}; };
+    auto vy = [&](float sx, float sy, float sz) -> Vec3f { return Vec3f{sx * e, sy * h, sz * e}; };
+    auto vz = [&](float sx, float sy, float sz) -> Vec3f { return Vec3f{sx * e, sy * e, sz * h}; };
+
+    // 6 main inset faces (12 tris)
+    push_quad(v, vz(-1, -1, +1), vz(+1, -1, +1), vz(+1, +1, +1), vz(-1, +1, +1));  // +Z
+    push_quad(v, vz(+1, -1, -1), vz(-1, -1, -1), vz(-1, +1, -1), vz(+1, +1, -1));  // -Z
+    push_quad(v, vx(+1, -1, +1), vx(+1, -1, -1), vx(+1, +1, -1), vx(+1, +1, +1));  // +X
+    push_quad(v, vx(-1, -1, -1), vx(-1, -1, +1), vx(-1, +1, +1), vx(-1, +1, -1));  // -X
+    push_quad(v, vy(-1, +1, +1), vy(+1, +1, +1), vy(+1, +1, -1), vy(-1, +1, -1));  // +Y
+    push_quad(v, vy(-1, -1, -1), vy(+1, -1, -1), vy(+1, -1, +1), vy(-1, -1, +1));  // -Y
+
+    // 4 vertical X-Z edge bevels (8 tris)
+    push_quad(v, vz(+1, -1, +1), vx(+1, -1, +1), vx(+1, +1, +1), vz(+1, +1, +1));  // +X +Z
+    push_quad(v, vx(+1, -1, -1), vz(+1, -1, -1), vz(+1, +1, -1), vx(+1, +1, -1));  // +X -Z
+    push_quad(v, vz(-1, -1, -1), vx(-1, -1, -1), vx(-1, +1, -1), vz(-1, +1, -1));  // -X -Z
+    push_quad(v, vx(-1, -1, +1), vz(-1, -1, +1), vz(-1, +1, +1), vx(-1, +1, +1));  // -X +Z
+
+    // 4 horizontal Y-Z edge bevels (8 tris)
+    push_quad(v, vz(-1, +1, +1), vz(+1, +1, +1), vy(+1, +1, +1), vy(-1, +1, +1));  // +Y +Z
+    push_quad(v, vy(-1, -1, +1), vy(+1, -1, +1), vz(+1, -1, +1), vz(-1, -1, +1));  // -Y +Z
+    push_quad(v, vz(+1, +1, -1), vz(-1, +1, -1), vy(-1, +1, -1), vy(+1, +1, -1));  // +Y -Z
+    push_quad(v, vy(+1, -1, -1), vy(-1, -1, -1), vz(-1, -1, -1), vz(+1, -1, -1));  // -Y -Z
+
+    // 4 horizontal X-Y edge bevels (8 tris)
+    push_quad(v, vx(+1, +1, +1), vx(+1, +1, -1), vy(+1, +1, -1), vy(+1, +1, +1));  // +X +Y
+    push_quad(v, vy(+1, -1, +1), vy(+1, -1, -1), vx(+1, -1, -1), vx(+1, -1, +1));  // +X -Y
+    push_quad(v, vx(-1, +1, -1), vx(-1, +1, +1), vy(-1, +1, +1), vy(-1, +1, -1));  // -X +Y
+    push_quad(v, vy(-1, -1, -1), vy(-1, -1, +1), vx(-1, -1, +1), vx(-1, -1, -1));  // -X -Y
+
+    // 8 corner triangles (8 tris)
+    for (float sx : {-1.0f, 1.0f}) {
+        for (float sy : {-1.0f, 1.0f}) {
+            for (float sz : {-1.0f, 1.0f}) {
+                const Vec3f a = vx(sx, sy, sz);
+                const Vec3f c_y = vy(sx, sy, sz);
+                const Vec3f c_z = vz(sx, sy, sz);
+                if (sx * sy * sz > 0.0f) {
+                    push_tri(v, a, c_y, c_z);
+                } else {
+                    push_tri(v, a, c_z, c_y);
+                }
+            }
+        }
+    }
+    return v;
+}
+
+std::vector<MeshVertex> build_bevel_slab_mesh() {
+    std::vector<MeshVertex> v;
+    v.reserve(20u * 3u);
+    constexpr float tx = 0.5f;
+    constexpr float tz = 0.5f;
+    constexpr float y_top = 0.5f;
+    constexpr float y_mid = 0.20f;
+    constexpr float y_bot = -0.5f;
+    constexpr float bx = 0.43f;
+    constexpr float bz = 0.40f;
+
+    const Vec3f t00{-tx, y_top, -tz}, t10{tx, y_top, -tz}, t11{tx, y_top, tz}, t01{-tx, y_top, tz};
+    const Vec3f m00{-tx, y_mid, -tz}, m10{tx, y_mid, -tz}, m11{tx, y_mid, tz}, m01{-tx, y_mid, tz};
+    const Vec3f b00{-bx, y_bot, -bz}, b10{bx, y_bot, -bz}, b11{bx, y_bot, bz}, b01{-bx, y_bot, bz};
+
+    // Full-width flush top walking deck (+Y)
+    push_quad(v, t01, t11, t10, t00);
+    // Tapered bottom cap (-Y)
+    push_quad(v, b00, b10, b11, b01);
+
+    // Crisp upper rim band (full width)
+    push_quad(v, m01, m11, t11, t01);  // +Z
+    push_quad(v, m10, m00, t00, t10);  // -Z
+    push_quad(v, m11, m10, t10, t11);  // +X
+    push_quad(v, m00, m01, t01, t00);  // -X
+
+    // Angled underside chamfer skirt
+    push_quad(v, b01, b11, m11, m01);  // +Z
+    push_quad(v, b10, b00, m00, m10);  // -Z
+    push_quad(v, b11, b10, m10, m11);  // +X
+    push_quad(v, b00, b01, m01, m00);  // -X
+    return v;
+}
+
+std::vector<MeshVertex> build_faceted_armor_mesh() {
+    std::vector<MeshVertex> v;
+    constexpr int kSides = 10;
+    v.reserve(static_cast<std::size_t>(kSides * 6 * 3));
+    constexpr float y_bot = -0.5f;
+    constexpr float y_mid = 0.16f;
+    constexpr float y_top = 0.5f;
+    const Vec3f c_bot{0.0f, y_bot, 0.0f};
+    const Vec3f c_top{0.0f, y_top, 0.0f};
+
+    auto ring_pt = [](float angle, float y, float base_r, float crest_boost) -> Vec3f {
+        const float ca = std::cos(angle);
+        const float sa = std::sin(angle);
+        const float r = base_r + (ca > 0.0f ? crest_boost * ca : 0.0f);
+        return Vec3f{ca * r, y, sa * r};
+    };
+
+    for (int i = 0; i < kSides; ++i) {
+        const float a0 = (static_cast<float>(i) / static_cast<float>(kSides)) * kTwoPi;
+        const float a1 = (static_cast<float>(i + 1) / static_cast<float>(kSides)) * kTwoPi;
+
+        const Vec3f b0 = ring_pt(a0, y_bot, 0.40f, 0.02f);
+        const Vec3f b1 = ring_pt(a1, y_bot, 0.40f, 0.02f);
+        const Vec3f m0 = ring_pt(a0, y_mid, 0.54f, 0.06f);
+        const Vec3f m1 = ring_pt(a1, y_mid, 0.54f, 0.06f);
+        const Vec3f t0 = ring_pt(a0, y_top, 0.46f, 0.03f);
+        const Vec3f t1 = ring_pt(a1, y_top, 0.46f, 0.03f);
+
+        push_quad(v, b0, m0, m1, b1);
+        push_quad(v, m0, t0, t1, m1);
+        push_tri(v, c_top, t1, t0);
+        push_tri(v, c_bot, b0, b1);
+    }
+    return v;
+}
+
+std::vector<MeshVertex> build_hex_shield_mesh() {
+    std::vector<MeshVertex> v;
+    v.reserve(80u * 3u);
+    const float phi = (1.0f + std::sqrt(5.0f)) * 0.5f;
+    const std::array<Vec3f, 12> base_verts = {{
+        norm_v(Vec3f{-1.0f,  phi,  0.0f}),
+        norm_v(Vec3f{ 1.0f,  phi,  0.0f}),
+        norm_v(Vec3f{-1.0f, -phi,  0.0f}),
+        norm_v(Vec3f{ 1.0f, -phi,  0.0f}),
+        norm_v(Vec3f{ 0.0f, -1.0f,  phi}),
+        norm_v(Vec3f{ 0.0f,  1.0f,  phi}),
+        norm_v(Vec3f{ 0.0f, -1.0f, -phi}),
+        norm_v(Vec3f{ 0.0f,  1.0f, -phi}),
+        norm_v(Vec3f{  phi,  0.0f, -1.0f}),
+        norm_v(Vec3f{  phi,  0.0f,  1.0f}),
+        norm_v(Vec3f{ -phi,  0.0f, -1.0f}),
+        norm_v(Vec3f{ -phi,  0.0f,  1.0f}),
+    }};
+
+    static constexpr std::array<std::array<int, 3>, 20> kFaces = {{
+        {{0, 11, 5}}, {{0, 5, 1}}, {{0, 1, 7}}, {{0, 7, 10}}, {{0, 10, 11}},
+        {{1, 5, 9}}, {{5, 11, 4}}, {{11, 10, 2}}, {{10, 7, 6}}, {{7, 1, 8}},
+        {{3, 9, 4}}, {{3, 4, 2}}, {{3, 2, 6}}, {{3, 6, 8}}, {{3, 8, 9}},
+        {{4, 9, 5}}, {{2, 4, 11}}, {{6, 2, 10}}, {{8, 6, 7}}, {{9, 8, 1}},
+    }};
+
+    for (const auto& f : kFaces) {
+        Vec3f v0 = base_verts[static_cast<std::size_t>(f[0])];
+        Vec3f v1 = base_verts[static_cast<std::size_t>(f[1])];
+        Vec3f v2 = base_verts[static_cast<std::size_t>(f[2])];
+        // Guarantee outward CCW winding before subdivision
+        const Vec3f n = cross_v(sub(v1, v0), sub(v2, v0));
+        if (dot_v(n, add(add(v0, v1), v2)) < 0.0f) {
+            std::swap(v1, v2);
+        }
+        const Vec3f m01 = norm_v(add(v0, v1));
+        const Vec3f m12 = norm_v(add(v1, v2));
+        const Vec3f m20 = norm_v(add(v2, v0));
+        push_tri(v, v0, m01, m20);
+        push_tri(v, v1, m12, m01);
+        push_tri(v, v2, m20, m12);
+        push_tri(v, m01, m12, m20);
     }
     return v;
 }
@@ -792,6 +981,10 @@ bool TelemetryRenderer::init() {
     u_solid_base_ = gl::GetUniformLocation(solid_prog_, "uBaseColor");
     u_solid_rim_ = gl::GetUniformLocation(solid_prog_, "uRimColor");
     u_solid_alpha_ = gl::GetUniformLocation(solid_prog_, "uAlpha");
+    u_solid_spec_ = gl::GetUniformLocation(solid_prog_, "uSpecStrength");
+    u_solid_emissive_ = gl::GetUniformLocation(solid_prog_, "uEmissive");
+    u_solid_fog_weight_ = gl::GetUniformLocation(solid_prog_, "uFogWeight");
+    u_solid_fog_color_ = gl::GetUniformLocation(solid_prog_, "uFogColor");
     u_line_vp_ = gl::GetUniformLocation(line_prog_, "uViewProj");
 
     auto upload_mesh = [](const std::vector<MeshVertex>& verts) -> Mesh {
@@ -821,6 +1014,10 @@ bool TelemetryRenderer::init() {
     unit_sphere_ = upload_mesh(build_unit_sphere_mesh());
     unit_octa_ = upload_mesh(build_unit_octa_mesh());
     unit_taper_ = upload_mesh(build_unit_taper_mesh());
+    chamfer_box_ = upload_mesh(build_chamfer_box_mesh());
+    bevel_slab_ = upload_mesh(build_bevel_slab_mesh());
+    faceted_armor_ = upload_mesh(build_faceted_armor_mesh());
+    hex_shield_ = upload_mesh(build_hex_shield_mesh());
 
     // 5. Dynamic line batch VAO/VBO
     gl::GenVertexArrays(1, &line_vao_);
@@ -861,6 +1058,10 @@ void TelemetryRenderer::shutdown() {
     free_mesh(unit_sphere_);
     free_mesh(unit_octa_);
     free_mesh(unit_taper_);
+    free_mesh(chamfer_box_);
+    free_mesh(bevel_slab_);
+    free_mesh(faceted_armor_);
+    free_mesh(hex_shield_);
 
     if (line_vbo_ != 0u) {
         gl::DeleteBuffers(1, &line_vbo_);
@@ -1032,13 +1233,17 @@ void TelemetryRenderer::push_ghost_pose(
 void TelemetryRenderer::draw_solid_list(
     const std::vector<SolidDraw>& list,
     const Mat4& vp,
-    Vec3f cam_pos) {
+    Vec3f cam_pos,
+    std::array<float, 3> fog_color) {
     if (list.empty()) {
         return;
     }
     gl::UseProgram(solid_prog_);
     gl::UniformMatrix4fv(u_solid_vp_, 1, GL_FALSE, vp.m.data());
     gl::Uniform3f(u_solid_cam_, cam_pos.x, cam_pos.y, cam_pos.z);
+    if (u_solid_fog_color_ >= 0) {
+        gl::Uniform3f(u_solid_fog_color_, fog_color[0], fog_color[1], fog_color[2]);
+    }
 
     uint32_t bound_vao = 0u;
     for (const SolidDraw& d : list) {
@@ -1053,6 +1258,15 @@ void TelemetryRenderer::draw_solid_list(
         gl::Uniform3f(u_solid_base_, d.base_color[0], d.base_color[1], d.base_color[2]);
         gl::Uniform3f(u_solid_rim_, d.rim_color[0], d.rim_color[1], d.rim_color[2]);
         gl::Uniform1f(u_solid_alpha_, d.alpha);
+        if (u_solid_spec_ >= 0) {
+            gl::Uniform1f(u_solid_spec_, d.spec_strength);
+        }
+        if (u_solid_emissive_ >= 0) {
+            gl::Uniform1f(u_solid_emissive_, d.emissive);
+        }
+        if (u_solid_fog_weight_ >= 0) {
+            gl::Uniform1f(u_solid_fog_weight_, d.fog_weight);
+        }
         glDrawArrays(GL_TRIANGLES, 0, d.mesh->vertex_count);
     }
     gl::BindVertexArray(0);
@@ -1179,12 +1393,35 @@ void TelemetryRenderer::render(
             theme.deck_base[2] * 0.72f,
         };
 
+        const std::array<float, 3> cap_base = {
+            std::min(1.0f, theme.deck_base[0] * 1.18f + 0.02f),
+            std::min(1.0f, theme.deck_base[1] * 1.18f + 0.02f),
+            std::min(1.0f, theme.deck_base[2] * 1.18f + 0.02f),
+        };
+        const float cap_h = std::min(0.36f, deck_h * 0.14f);
+        const float body_h = std::max(0.25f, deck_h - cap_h);
+
+        // Flush full-width armored top deck cap at y = fy (zero floating edge gap)
         opaque_solids_.push_back(SolidDraw{
             &unit_box_,
-            make_trs(Vec3f{deck_cx, deck_cy, 0.0f}, Vec3f{deck_w, deck_h, 3.0f}),
+            make_trs(Vec3f{deck_cx, fy - cap_h * 0.5f, 0.0f}, Vec3f{deck_w, cap_h, 3.04f}),
+            cap_base,
+            theme.deck_trim,
+            1.0f,
+            0.80f,
+            0.06f,
+            0.0f,
+        });
+        // Sleek flat-top beveled main deck chassis tapering inward underneath
+        opaque_solids_.push_back(SolidDraw{
+            &bevel_slab_,
+            make_trs(Vec3f{deck_cx, by + body_h * 0.5f, 0.0f}, Vec3f{deck_w, body_h, 3.0f}),
             theme.deck_base,
             theme.deck_rim,
             1.0f,
+            0.62f,
+            0.0f,
+            0.0f,
         });
 
         // Stage-specific architectural silhouettes beneath and framing the main deck
@@ -1192,33 +1429,38 @@ void TelemetryRenderer::render(
             case StageBackdropStyle::ForgeStruts: {
                 // Beveled industrial forge chassis + angled structural V-struts + glowing core beam
                 opaque_solids_.push_back(SolidDraw{
-                    &unit_box_,
+                    &bevel_slab_,
                     make_trs(Vec3f{deck_cx, by - 0.85f, 0.0f}, Vec3f{deck_w * 0.68f, 1.7f, 2.3f}),
                     sub_base,
                     theme.deck_rim,
                     1.0f,
+                    0.55f,
                 });
                 const Vec3f keel_c{deck_cx, by - 2.3f, 0.0f};
                 opaque_solids_.push_back(SolidDraw{
-                    &unit_prism_,
+                    &faceted_armor_,
                     make_segment_mat(keel_c, Vec3f{fx0 + deck_w * 0.12f, by + 0.3f, 0.0f}, 0.85f, 0.95f),
                     sub_base,
                     theme.deck_rim,
                     1.0f,
+                    0.60f,
                 });
                 opaque_solids_.push_back(SolidDraw{
-                    &unit_prism_,
+                    &faceted_armor_,
                     make_segment_mat(keel_c, Vec3f{fx1 - deck_w * 0.12f, by + 0.3f, 0.0f}, 0.85f, 0.95f),
                     sub_base,
                     theme.deck_rim,
                     1.0f,
+                    0.60f,
                 });
                 opaque_solids_.push_back(SolidDraw{
-                    &unit_box_,
-                    make_trs(Vec3f{deck_cx, deck_cy, 1.54f}, Vec3f{deck_w * 0.78f, 0.24f, 0.10f}),
+                    &chamfer_box_,
+                    make_trs(Vec3f{deck_cx, deck_cy, 1.54f}, Vec3f{deck_w * 0.78f, 0.24f, 0.12f}),
                     theme.deck_rim,
                     theme.deck_trim,
                     1.0f,
+                    0.85f,
+                    0.62f,
                 });
                 break;
             }
@@ -1234,6 +1476,7 @@ void TelemetryRenderer::render(
                     sub_base,
                     theme.deck_rim,
                     1.0f,
+                    0.62f,
                 });
                 for (float side : {-1.0f, 1.0f}) {
                     const Vec3f cr_p{deck_cx + side * (deck_w * 0.42f), by - 2.6f, -1.2f};
@@ -1243,6 +1486,8 @@ void TelemetryRenderer::render(
                         theme.plat_base,
                         theme.deck_rim,
                         1.0f,
+                        0.85f,
+                        0.30f,
                     });
                 }
                 push_circle_xz(
@@ -1262,15 +1507,18 @@ void TelemetryRenderer::render(
                     sub_base,
                     theme.deck_rim,
                     1.0f,
+                    0.68f,
                 });
                 for (float side : {-1.0f, 1.0f}) {
                     const Vec3f fin_p{deck_cx + side * (deck_w * 0.53f), fy - 1.3f, 0.0f};
                     opaque_solids_.push_back(SolidDraw{
-                        &unit_box_,
+                        &bevel_slab_,
                         make_trs(fin_p, Vec3f{2.8f, 0.36f, 2.4f}),
                         theme.plat_base,
                         theme.deck_rim,
                         1.0f,
+                        0.80f,
+                        0.28f,
                     });
                 }
                 push_line(opaque_lines_, Vec3f{-38.0f, 1.5f, -5.8f}, Vec3f{38.0f, 1.5f, -5.8f}, 0.88f, 0.32f, 1.0f, 0.55f);
@@ -1280,27 +1528,31 @@ void TelemetryRenderer::render(
             case StageBackdropStyle::CitadelPillars: {
                 // Stepped sandstone temple plinth + 3 monumental stone columns descending below
                 opaque_solids_.push_back(SolidDraw{
-                    &unit_box_,
+                    &bevel_slab_,
                     make_trs(Vec3f{deck_cx, by - 0.65f, 0.0f}, Vec3f{deck_w * 0.86f, 1.3f, 2.6f}),
                     sub_base,
                     theme.deck_rim,
                     1.0f,
+                    0.50f,
                 });
                 for (float frac : {-0.34f, 0.0f, 0.34f}) {
                     const float px = deck_cx + deck_w * frac;
                     opaque_solids_.push_back(SolidDraw{
-                        &unit_prism_,
+                        &faceted_armor_,
                         make_trs(Vec3f{px, by - 6.0f, -0.4f}, Vec3f{2.4f, 10.5f, 2.4f}),
                         sub_base,
                         theme.deck_rim,
                         1.0f,
+                        0.48f,
                     });
                     opaque_solids_.push_back(SolidDraw{
-                        &unit_box_,
+                        &chamfer_box_,
                         make_trs(Vec3f{px, by - 1.2f, -0.4f}, Vec3f{3.1f, 0.55f, 2.9f}),
                         theme.plat_base,
                         theme.deck_trim,
                         1.0f,
+                        0.72f,
+                        0.18f,
                     });
                 }
                 break;
@@ -1315,36 +1567,42 @@ void TelemetryRenderer::render(
             }
         }
 
-        // Crisp stage-themed top deck rail
-        push_line(opaque_lines_, Vec3f{fx0, fy + 0.02f, 1.52f}, Vec3f{fx1, fy + 0.02f, 1.52f},
-                  theme.deck_trim[0], theme.deck_trim[1], theme.deck_trim[2], 0.96f);
-        push_line(opaque_lines_, Vec3f{fx0, fy + 0.02f, -1.52f}, Vec3f{fx1, fy + 0.02f, -1.52f},
+        // Crisp stage-themed top deck rail + glowing front seam
+        push_line(opaque_lines_, Vec3f{fx0, fy + 0.02f, 1.54f}, Vec3f{fx1, fy + 0.02f, 1.54f},
+                  theme.deck_trim[0], theme.deck_trim[1], theme.deck_trim[2], 0.98f);
+        push_line(opaque_lines_, Vec3f{fx0, fy + 0.02f, -1.54f}, Vec3f{fx1, fy + 0.02f, -1.54f},
                   theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.72f);
+        push_line(opaque_lines_, Vec3f{fx0, fy - cap_h, 1.54f}, Vec3f{fx1, fy - cap_h, 1.54f},
+                  theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.76f);
         push_rect_xy(opaque_lines_, fx0, by, fx1, fy, 1.52f,
-                     theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.85f);
+                     theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.72f);
 
-        // Glowing ledge grab caps (highlight with occupant player accent when held)
+        // Glowing beveled ledge grab caps (highlight with occupant player accent when held)
         for (std::size_t l = 0; l < sim::kMaxLedges; ++l) {
             const sim::LedgeDef& ledge = stage.ledges[l];
             const float lx = to_f(ledge.grab_pos.x) + (ledge.facing > 0 ? 0.28f : -0.28f);
             const float ly = to_f(ledge.grab_pos.y) - 0.14f;
             const int8_t occ = state.stage.ledge_occupant[l];
             std::array<float, 3> cap_col = theme.ledge_default;
+            float cap_emissive = 0.58f;
             if (occ >= 0 && static_cast<std::size_t>(occ) < sim::kMaxPlayers) {
                 const auto acc = player_accent_color(highlights.player_color_slots[static_cast<std::size_t>(occ)]);
                 cap_col = {acc[0], acc[1], acc[2]};
+                cap_emissive = 0.85f;
             }
             opaque_solids_.push_back(SolidDraw{
-                &unit_box_,
+                &chamfer_box_,
                 make_trs(Vec3f{lx, ly, 0.0f}, Vec3f{0.62f, 0.32f, 3.16f}),
                 cap_col,
                 {1.0f, 1.0f, 1.0f},
                 1.0f,
+                0.88f,
+                cap_emissive,
             });
         }
     }
 
-    // 3. Pass-through platforms (stage-themed translucent slabs + crisp top rails; gold when selected in Studio)
+    // 3. Pass-through platforms (flat-top beveled energy slabs + crisp luminous perimeter rails)
     for (uint8_t p = 0u; p < stage.platform_count && p < sim::kMaxPlatforms; ++p) {
         const sim::PlatformDef& plat = stage.platforms[p];
         const float px0 = to_f(plat.x_min);
@@ -1354,20 +1612,26 @@ void TelemetryRenderer::render(
         const std::array<float, 3> p_base = is_sel ? std::array<float, 3>{0.58f, 0.44f, 0.08f} : theme.plat_base;
         const std::array<float, 3> p_rim = is_sel ? std::array<float, 3>{1.0f, 0.85f, 0.15f} : theme.plat_rim;
         alpha_solids_.push_back(SolidDraw{
-            &unit_box_,
-            make_trs(Vec3f{0.5f * (px0 + px1), py - 0.07f, 0.0f}, Vec3f{px1 - px0, 0.14f, 2.2f}),
+            &bevel_slab_,
+            make_trs(Vec3f{0.5f * (px0 + px1), py - 0.09f, 0.0f}, Vec3f{px1 - px0, 0.18f, 2.25f}),
             p_base,
             p_rim,
-            is_sel ? 0.66f : 0.52f,
+            is_sel ? 0.70f : 0.56f,
+            0.80f,
+            is_sel ? 0.45f : 0.24f,
         });
         if (is_sel) {
-            push_rect_xy(overlay_lines_, px0, py - 0.14f, px1, py + 0.02f, 1.16f, 1.0f, 0.85f, 0.15f, 1.0f);
+            push_rect_xy(overlay_lines_, px0, py - 0.18f, px1, py + 0.02f, 1.16f, 1.0f, 0.85f, 0.15f, 1.0f);
             push_line(overlay_lines_, Vec3f{px0, py + 0.02f, -1.16f}, Vec3f{px1, py + 0.02f, -1.16f}, 1.0f, 0.85f, 0.15f, 0.9f);
         } else {
-            push_line(opaque_lines_, Vec3f{px0, py + 0.01f, 1.12f}, Vec3f{px1, py + 0.01f, 1.12f},
-                      theme.plat_rail[0], theme.plat_rail[1], theme.plat_rail[2], 0.96f);
-            push_line(opaque_lines_, Vec3f{px0, py + 0.01f, -1.12f}, Vec3f{px1, py + 0.01f, -1.12f},
-                      theme.plat_rim[0] * 0.72f, theme.plat_rim[1] * 0.72f, theme.plat_rim[2] * 0.72f, 0.68f);
+            push_line(opaque_lines_, Vec3f{px0, py + 0.01f, 1.14f}, Vec3f{px1, py + 0.01f, 1.14f},
+                      theme.plat_rail[0], theme.plat_rail[1], theme.plat_rail[2], 0.98f);
+            push_line(opaque_lines_, Vec3f{px0, py + 0.01f, -1.14f}, Vec3f{px1, py + 0.01f, -1.14f},
+                      theme.plat_rim[0] * 0.78f, theme.plat_rim[1] * 0.78f, theme.plat_rim[2] * 0.78f, 0.72f);
+            push_line(opaque_lines_, Vec3f{px0, py + 0.01f, -1.14f}, Vec3f{px0, py + 0.01f, 1.14f},
+                      theme.plat_rail[0], theme.plat_rail[1], theme.plat_rail[2], 0.82f);
+            push_line(opaque_lines_, Vec3f{px1, py + 0.01f, -1.14f}, Vec3f{px1, py + 0.01f, 1.14f},
+                      theme.plat_rail[0], theme.plat_rail[1], theme.plat_rail[2], 0.82f);
         }
     }
 
@@ -1426,7 +1690,8 @@ void TelemetryRenderer::render(
         auto& target_solids = (body_alpha < 0.99f) ? alpha_solids_ : opaque_solids_;
 
         auto add_limb_mesh = [&](const Mesh* mesh, sim::BoneId a_id, sim::BoneId b_id,
-                                 float rx, float rz, const std::array<float, 3>& col) {
+                                 float rx, float rz, const std::array<float, 3>& col,
+                                 float spec = 0.68f, float seam_alpha = 0.48f) {
             const Vec3f pa = bone_pos(a_id);
             const Vec3f pb = bone_pos(b_id);
             target_solids.push_back(SolidDraw{
@@ -1435,9 +1700,11 @@ void TelemetryRenderer::render(
                 col,
                 body_rim,
                 body_alpha,
+                spec,
             });
-            push_line(opaque_lines_, pa, pb, body_rim[0], body_rim[1], body_rim[2], 0.45f);
+            push_line(opaque_lines_, pa, pb, body_rim[0], body_rim[1], body_rim[2], seam_alpha);
         };
+        const float seam_emissive = (f.helpless != 0u) ? 0.08f : 0.62f;
 
         // Subtle custom-slot breadth scaling around the archetype's baseline silhouette
         const float sh_z = std::fabs(to_f(def.rest_offsets[static_cast<std::size_t>(sim::BoneId::ShoulderR)].z));
@@ -1449,7 +1716,7 @@ void TelemetryRenderer::render(
         const auto& pelvis_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::Pelvis)];
 
         if (sil.round_core) {
-            // Zephyr (Floaty): big plump spherical body core + protruding visor locked to Chest local frame
+            // Zephyr (Floaty): big plump spherical body core + protruding chamfered luminous visor locked to Chest
             const RoundCoreLayout rc = compute_round_core_layout(sil, mod);
             target_solids.push_back(SolidDraw{
                 &unit_sphere_,
@@ -1460,10 +1727,24 @@ void TelemetryRenderer::render(
                 armor_base,
                 body_rim,
                 body_alpha,
+                0.78f,
+            });
+            // Subtle glowing cyber core belt strip around Zephyr's equator
+            target_solids.push_back(SolidDraw{
+                &chamfer_box_,
+                make_bone_mat(
+                    chest_bt, jitter,
+                    Vec3f{rc.radius_x * 0.76f, rc.core_offset_y - 0.05f * mod, 0.0f},
+                    Vec3f{0.05f * mod, 0.045f * mod, sil.visor_w * 1.05f * mod}),
+                body_rim,
+                {1.0f, 1.0f, 1.0f},
+                body_alpha,
+                0.90f,
+                seam_emissive,
             });
             // Wide bright glowing eyes/visor bar cleanly proud of the front sphere surface
             opaque_solids_.push_back(SolidDraw{
-                &unit_box_,
+                &chamfer_box_,
                 make_bone_mat(
                     chest_bt, jitter,
                     Vec3f{rc.visor_center_x, rc.core_offset_y + rc.visor_rel_y, 0.0f},
@@ -1471,71 +1752,105 @@ void TelemetryRenderer::render(
                 {std::min(1.0f, acc[0] + 0.40f), std::min(1.0f, acc[1] + 0.40f), std::min(1.0f, acc[2] + 0.40f)},
                 {1.0f, 1.0f, 1.0f},
                 1.0f,
+                0.92f,
+                0.85f,
             });
         } else {
-            // Sculpted Pelvis + Torso + Chest + Neck
-            add_limb_mesh(&unit_prism_, sim::BoneId::Pelvis, sim::BoneId::Spine,
-                          sil.torso_rx * mod, sil.torso_rz * mod, body_base);
-            const Mesh* chest_mesh = (sil.accessory == HeadAccessory::HeavyHorns) ? &unit_box_ : &unit_prism_;
+            // Sculpted Pelvis + Faceted Cyber Armor Torso + Chest + Neck
+            add_limb_mesh(&faceted_armor_, sim::BoneId::Pelvis, sim::BoneId::Spine,
+                          sil.torso_rx * mod, sil.torso_rz * mod, body_base, 0.65f, 0.45f);
+            const Mesh* chest_mesh = (sil.accessory == HeadAccessory::HeavyHorns) ? &chamfer_box_ : &faceted_armor_;
             add_limb_mesh(chest_mesh, sim::BoneId::Spine, sim::BoneId::Chest,
-                          sil.chest_rx * mod, sil.chest_rz * mod, armor_base);
+                          sil.chest_rx * mod, sil.chest_rz * mod, armor_base, 0.80f, 0.55f);
             add_limb_mesh(&unit_prism_, sim::BoneId::Chest, sim::BoneId::Neck,
-                          0.12f * mod, 0.12f * mod, body_base);
+                          0.12f * mod, 0.12f * mod, body_base, 0.60f, 0.35f);
 
-            // Pelvis belt / armor waist block
+            // Luminous cyber chest-core trim strip along front chest plate
             target_solids.push_back(SolidDraw{
-                &unit_box_,
+                &chamfer_box_,
+                make_bone_mat(
+                    chest_bt, jitter,
+                    Vec3f{sil.chest_rx * 0.52f * mod, -0.04f * mod, 0.0f},
+                    Vec3f{0.045f * mod, 0.15f * mod, sil.chest_rz * 0.36f * mod}),
+                body_rim,
+                {1.0f, 1.0f, 1.0f},
+                body_alpha,
+                0.92f,
+                seam_emissive,
+            });
+
+            // Chamfered Pelvis belt / armor waist block + glowing cyber buckle strip
+            target_solids.push_back(SolidDraw{
+                &chamfer_box_,
                 make_bone_mat(
                     pelvis_bt, jitter, Vec3f{0.0f, 0.02f, 0.0f},
-                    Vec3f{sil.torso_rx * 1.08f * mod, 0.16f * mod, sil.torso_rz * 1.08f * mod}),
+                    Vec3f{sil.torso_rx * 1.10f * mod, 0.16f * mod, sil.torso_rz * 1.10f * mod}),
                 body_base,
                 body_rim,
                 body_alpha,
+                0.76f,
+            });
+            target_solids.push_back(SolidDraw{
+                &chamfer_box_,
+                make_bone_mat(
+                    pelvis_bt, jitter, Vec3f{sil.torso_rx * 0.56f * mod, 0.02f, 0.0f},
+                    Vec3f{0.04f * mod, 0.055f * mod, sil.torso_rz * 0.55f * mod}),
+                body_rim,
+                {1.0f, 1.0f, 1.0f},
+                body_alpha,
+                0.90f,
+                seam_emissive * 0.85f,
             });
 
-            // Heavy Titan hunched upper-back carapace block for unmistakable brute mass
+            // Heavy Titan hunched chamfered upper-back carapace block for unmistakable brute mass
             if (sil.accessory == HeadAccessory::HeavyHorns) {
                 target_solids.push_back(SolidDraw{
-                    &unit_box_,
+                    &chamfer_box_,
                     make_bone_mat(
                         chest_bt, jitter, Vec3f{-0.06f * mod, 0.06f * mod, 0.0f},
                         Vec3f{0.44f * mod, 0.34f * mod, 0.64f * mod}),
                     armor_base,
                     body_rim,
                     body_alpha,
+                    0.82f,
                 });
             }
 
-            // Head block + forward visor + archetype-specific helmet/head accessories
+            // Chamfered cyber helmet + glowing forward visor + archetype-specific helmet accessories
             target_solids.push_back(SolidDraw{
-                &unit_box_,
+                &chamfer_box_,
                 make_bone_mat(
                     head_bt, jitter, Vec3f{0.0f, 0.02f, 0.0f},
                     Vec3f{sil.head_sx * mod, sil.head_sy * mod, sil.head_sz * mod}),
                 body_base,
                 body_rim,
                 body_alpha,
+                0.82f,
             });
             opaque_solids_.push_back(SolidDraw{
-                &unit_box_,
+                &chamfer_box_,
                 make_bone_mat(
                     head_bt, jitter, Vec3f{sil.head_sx * 0.48f * mod, 0.04f * mod, 0.0f},
                     Vec3f{0.06f * mod, sil.visor_h * mod, sil.visor_w * mod}),
                 {std::min(1.0f, acc[0] + 0.35f), std::min(1.0f, acc[1] + 0.35f), std::min(1.0f, acc[2] + 0.35f)},
                 {1.0f, 1.0f, 1.0f},
                 1.0f,
+                0.92f,
+                0.85f,
             });
 
             if (sil.accessory == HeadAccessory::Crest) {
-                // Vanguard hero helmet crest ridge
+                // Vanguard beveled hero helmet crest ridge
                 target_solids.push_back(SolidDraw{
-                    &unit_box_,
+                    &chamfer_box_,
                     make_bone_mat(
                         head_bt, jitter, Vec3f{-0.02f * mod, sil.head_sy * 0.56f * mod, 0.0f},
                         Vec3f{0.26f * mod, 0.09f * mod, 0.07f * mod}),
                     armor_base,
                     body_rim,
                     body_alpha,
+                    0.84f,
+                    seam_emissive * 0.30f,
                 });
             } else if (sil.accessory == HeadAccessory::SweptFin) {
                 // Striker aerodynamic swept helmet crest fin
@@ -1547,6 +1862,8 @@ void TelemetryRenderer::render(
                     armor_base,
                     body_rim,
                     body_alpha,
+                    0.84f,
+                    seam_emissive * 0.30f,
                 });
             } else if (sil.accessory == HeadAccessory::TwinEars) {
                 // Blitz twin angular ear / antenna fins
@@ -1560,18 +1877,21 @@ void TelemetryRenderer::render(
                         armor_base,
                         body_rim,
                         body_alpha,
+                        0.82f,
+                        seam_emissive * 0.25f,
                     });
                 }
             } else if (sil.accessory == HeadAccessory::HeavyHorns) {
-                // Titan heavy brow ridge & twin swept horns
+                // Titan beveled brow ridge & twin swept horns
                 target_solids.push_back(SolidDraw{
-                    &unit_box_,
+                    &chamfer_box_,
                     make_bone_mat(
                         head_bt, jitter, Vec3f{0.10f * mod, sil.head_sy * 0.36f * mod, 0.0f},
                         Vec3f{0.26f * mod, 0.10f * mod, 0.40f * mod}),
                     armor_base,
                     body_rim,
                     body_alpha,
+                    0.80f,
                 });
                 for (float side : {-1.0f, 1.0f}) {
                     target_solids.push_back(SolidDraw{
@@ -1583,6 +1903,8 @@ void TelemetryRenderer::render(
                         armor_base,
                         body_rim,
                         body_alpha,
+                        0.82f,
+                        seam_emissive * 0.30f,
                     });
                 }
             }
@@ -1610,10 +1932,10 @@ void TelemetryRenderer::render(
             });
         }
 
-        // Shoulder pauldrons (Vanguard / Striker / Blitz / huge on Titan)
+        // Shoulder pauldrons (Vanguard / Striker / Blitz / huge beveled pauldrons on Titan)
         if (sil.shoulder_pad_scale > 0.01f) {
             const float ps = sil.shoulder_pad_scale * mod;
-            const Mesh* pad_mesh = (sil.accessory == HeadAccessory::HeavyHorns) ? &unit_box_ : &unit_taper_;
+            const Mesh* pad_mesh = (sil.accessory == HeadAccessory::HeavyHorns) ? &chamfer_box_ : &faceted_armor_;
             for (sim::BoneId sh_id : {sim::BoneId::ShoulderL, sim::BoneId::ShoulderR}) {
                 const auto& sh_bt = pose.bones[static_cast<std::size_t>(sh_id)];
                 target_solids.push_back(SolidDraw{
@@ -1622,37 +1944,39 @@ void TelemetryRenderer::render(
                     armor_base,
                     body_rim,
                     body_alpha,
+                    0.82f,
                 });
             }
         }
 
-        // Arms & forearms (Titan gets thick inverted-taper gorilla forearms!)
-        const Mesh* forearm_mesh = sil.hand_boxy ? &unit_prism_ : &unit_taper_;
+        // Arms & forearms (faceted cyber gauntlets + subtle glowing seam lines)
+        const Mesh* forearm_mesh = sil.hand_boxy ? &chamfer_box_ : &faceted_armor_;
         add_limb_mesh(&unit_prism_, sim::BoneId::Chest, sim::BoneId::ShoulderL,
-                      sil.upper_arm_r * 0.9f * mod, sil.upper_arm_r * 0.9f * mod, body_base);
+                      sil.upper_arm_r * 0.9f * mod, sil.upper_arm_r * 0.9f * mod, body_base, 0.62f, 0.42f);
         add_limb_mesh(&unit_prism_, sim::BoneId::ShoulderL, sim::BoneId::ElbowL,
-                      sil.upper_arm_r * mod, sil.upper_arm_r * mod, body_base);
+                      sil.upper_arm_r * mod, sil.upper_arm_r * mod, body_base, 0.62f, 0.42f);
         add_limb_mesh(forearm_mesh, sim::BoneId::ElbowL, sim::BoneId::HandL,
-                      sil.forearm_r * mod, sil.forearm_r * mod, armor_base);
+                      sil.forearm_r * mod, sil.forearm_r * mod, armor_base, 0.84f, 0.72f);
 
         add_limb_mesh(&unit_prism_, sim::BoneId::Chest, sim::BoneId::ShoulderR,
-                      sil.upper_arm_r * 0.9f * mod, sil.upper_arm_r * 0.9f * mod, body_base);
+                      sil.upper_arm_r * 0.9f * mod, sil.upper_arm_r * 0.9f * mod, body_base, 0.62f, 0.42f);
         add_limb_mesh(&unit_prism_, sim::BoneId::ShoulderR, sim::BoneId::ElbowR,
-                      sil.upper_arm_r * mod, sil.upper_arm_r * mod, body_base);
+                      sil.upper_arm_r * mod, sil.upper_arm_r * mod, body_base, 0.62f, 0.42f);
         add_limb_mesh(forearm_mesh, sim::BoneId::ElbowR, sim::BoneId::HandR,
-                      sil.forearm_r * mod, sil.forearm_r * mod, armor_base);
+                      sil.forearm_r * mod, sil.forearm_r * mod, armor_base, 0.84f, 0.72f);
 
-        // Hands / Fists (normalized full-extent scaling across blocky Titan fists and rounded gloves)
+        // Hands / Fists (normalized full-extent scaling across chamfered Titan gauntlets and rounded gloves)
         const std::array<float, 3> hand_sc = fighter_hand_draw_scale(sil, mod);
         for (sim::BoneId hand_id : {sim::BoneId::HandL, sim::BoneId::HandR}) {
             if (sil.hand_boxy) {
                 const auto& hbt = pose.bones[static_cast<std::size_t>(hand_id)];
                 target_solids.push_back(SolidDraw{
-                    &unit_box_,
+                    &chamfer_box_,
                     make_bone_mat(hbt, jitter, Vec3f{0.0f, 0.0f, 0.0f}, Vec3f{hand_sc[0], hand_sc[1], hand_sc[2]}),
                     armor_base,
                     body_rim,
                     body_alpha,
+                    0.85f,
                 });
             } else {
                 target_solids.push_back(SolidDraw{
@@ -1661,24 +1985,25 @@ void TelemetryRenderer::render(
                     armor_base,
                     body_rim,
                     body_alpha,
+                    0.78f,
                 });
             }
         }
 
-        // Legs (including stubby legs connecting Zephyr's round core to its oversized shoes)
+        // Legs (faceted cyber greaves on shins + subtle luminous seam accent)
         add_limb_mesh(&unit_prism_, sim::BoneId::Pelvis, sim::BoneId::HipL,
-                      sil.thigh_r * 0.92f * mod, sil.thigh_r * 0.92f * mod, body_base);
+                      sil.thigh_r * 0.92f * mod, sil.thigh_r * 0.92f * mod, body_base, 0.62f, 0.40f);
         add_limb_mesh(&unit_prism_, sim::BoneId::HipL, sim::BoneId::KneeL,
-                      sil.thigh_r * mod, sil.thigh_r * mod, body_base);
-        add_limb_mesh(&unit_prism_, sim::BoneId::KneeL, sim::BoneId::FootL,
-                      sil.shin_r * mod, sil.shin_r * mod, armor_base);
+                      sil.thigh_r * mod, sil.thigh_r * mod, body_base, 0.62f, 0.42f);
+        add_limb_mesh(&faceted_armor_, sim::BoneId::KneeL, sim::BoneId::FootL,
+                      sil.shin_r * mod, sil.shin_r * mod, armor_base, 0.84f, 0.72f);
 
         add_limb_mesh(&unit_prism_, sim::BoneId::Pelvis, sim::BoneId::HipR,
-                      sil.thigh_r * 0.92f * mod, sil.thigh_r * 0.92f * mod, body_base);
+                      sil.thigh_r * 0.92f * mod, sil.thigh_r * 0.92f * mod, body_base, 0.62f, 0.40f);
         add_limb_mesh(&unit_prism_, sim::BoneId::HipR, sim::BoneId::KneeR,
-                      sil.thigh_r * mod, sil.thigh_r * mod, body_base);
-        add_limb_mesh(&unit_prism_, sim::BoneId::KneeR, sim::BoneId::FootR,
-                      sil.shin_r * mod, sil.shin_r * mod, armor_base);
+                      sil.thigh_r * mod, sil.thigh_r * mod, body_base, 0.62f, 0.42f);
+        add_limb_mesh(&faceted_armor_, sim::BoneId::KneeR, sim::BoneId::FootR,
+                      sil.shin_r * mod, sil.shin_r * mod, armor_base, 0.84f, 0.72f);
 
         if (sil.knee_guard) {
             for (sim::BoneId kn_id : {sim::BoneId::KneeL, sim::BoneId::KneeR}) {
@@ -1690,17 +2015,19 @@ void TelemetryRenderer::render(
                     armor_base,
                     body_rim,
                     body_alpha,
+                    0.88f,
+                    seam_emissive * 0.25f,
                 });
             }
         }
 
-        // Feet / Shoes (normalized full-extent scaling; bottom sits flush at y = 0 on the deck)
+        // Feet / Shoes (normalized full-extent scaling; beveled angular boots sit flush at y = 0 on deck)
         const std::array<float, 3> foot_sc = fighter_foot_draw_scale(sil, mod);
         const float fl = sil.foot_len * mod;
         const float fh = sil.foot_h * mod;
         for (sim::BoneId foot_id : {sim::BoneId::FootL, sim::BoneId::FootR}) {
             const auto& fbt = pose.bones[static_cast<std::size_t>(foot_id)];
-            const Mesh* foot_mesh = sil.foot_round ? &unit_sphere_ : &unit_box_;
+            const Mesh* foot_mesh = sil.foot_round ? &unit_sphere_ : &chamfer_box_;
             const float x_off = sil.foot_round ? (fl * 0.22f) : (fl * 0.24f);
             target_solids.push_back(SolidDraw{
                 foot_mesh,
@@ -1708,6 +2035,7 @@ void TelemetryRenderer::render(
                 armor_base,
                 body_rim,
                 body_alpha,
+                0.82f,
             });
         }
 
@@ -2009,6 +2337,8 @@ void TelemetryRenderer::render(
             {acc[0], acc[1], acc[2]},
             {1.0f, 1.0f, 1.0f},
             1.0f,
+            0.92f,
+            0.80f,
         });
         push_circle_xy(opaque_lines_, pp.x, pp.y, 0.0f, 0.32f, 16, acc[0], acc[1], acc[2], 0.85f);
 
@@ -2039,7 +2369,7 @@ void TelemetryRenderer::render(
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
-    draw_solid_list(opaque_solids_, vp, cam_pos);
+    draw_solid_list(opaque_solids_, vp, cam_pos, theme.clear_color);
 
     // Pass 2: Depth-tested telemetry grid, stage rails, drop lines
     glEnable(GL_BLEND);
@@ -2048,7 +2378,7 @@ void TelemetryRenderer::render(
     flush_lines(opaque_lines_, vp);
 
     // Pass 3: Translucent 3D solids (platforms, shields, hitboxes, hurtboxes)
-    draw_solid_list(alpha_solids_, vp, cam_pos);
+    draw_solid_list(alpha_solids_, vp, cam_pos, theme.clear_color);
 
     // Pass 4: Always-on-top debug wireframes (hitboxes, hurtboxes, bones, ECB, vectors, blast zones)
     glDisable(GL_DEPTH_TEST);

@@ -90,6 +90,10 @@ struct MeshVertex {
 [[nodiscard]] std::vector<MeshVertex> build_unit_sphere_mesh();
 [[nodiscard]] std::vector<MeshVertex> build_unit_octa_mesh();
 [[nodiscard]] std::vector<MeshVertex> build_unit_taper_mesh();
+[[nodiscard]] std::vector<MeshVertex> build_chamfer_box_mesh(float bevel = 0.14f);
+[[nodiscard]] std::vector<MeshVertex> build_bevel_slab_mesh();
+[[nodiscard]] std::vector<MeshVertex> build_faceted_armor_mesh();
+[[nodiscard]] std::vector<MeshVertex> build_hex_shield_mesh();
 
 enum class StageBackdropStyle : uint8_t {
     ForgeStruts = 0,
@@ -222,6 +226,9 @@ private:
         std::array<float, 3> base_color{0.15f, 0.22f, 0.30f};
         std::array<float, 3> rim_color{0.2f, 0.8f, 0.95f};
         float alpha{1.0f};
+        float spec_strength{0.55f};
+        float emissive{0.0f};
+        float fog_weight{0.0f};
     };
 
     void push_line(
@@ -257,7 +264,8 @@ private:
     void draw_solid_list(
         const std::vector<SolidDraw>& list,
         const Mat4& vp,
-        Vec3f cam_pos);
+        Vec3f cam_pos,
+        std::array<float, 3> fog_color);
     void flush_lines(
         const std::vector<LineVertex>& lines,
         const Mat4& vp);
@@ -270,6 +278,10 @@ private:
     int u_solid_base_{-1};
     int u_solid_rim_{-1};
     int u_solid_alpha_{-1};
+    int u_solid_spec_{-1};
+    int u_solid_emissive_{-1};
+    int u_solid_fog_weight_{-1};
+    int u_solid_fog_color_{-1};
     int u_line_vp_{-1};
 
     Mesh unit_box_{};
@@ -277,6 +289,10 @@ private:
     Mesh unit_sphere_{};
     Mesh unit_octa_{};
     Mesh unit_taper_{};
+    Mesh chamfer_box_{};
+    Mesh bevel_slab_{};
+    Mesh faceted_armor_{};
+    Mesh hex_shield_{};
 
     uint32_t line_vao_{0};
     uint32_t line_vbo_{0};

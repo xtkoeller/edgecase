@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 
 using namespace edgecase::app;
@@ -1887,6 +1888,87 @@ EDGECASE_TEST(test_updater_manifest_validation_crypto_and_policy) {
         EXPECT_TRUE(!should_apply_update_restart(true, false, true));
         EXPECT_TRUE(!should_apply_update_restart(true, true, true));
     }
+}
+
+EDGECASE_TEST(test_stylized_cyber_meshes_normals_bounds_and_flat_slab_top) {
+    auto verify_mesh = [](const std::vector<MeshVertex>& verts,
+                          float max_abs_x, float max_abs_y, float max_abs_z,
+                          float min_rad, float max_rad) {
+        EXPECT_TRUE(!verts.empty());
+        EXPECT_EQ(verts.size() % 3u, static_cast<std::size_t>(0));
+        for (std::size_t i = 0; i < verts.size(); i += 3u) {
+            const MeshVertex& a = verts[i];
+            const MeshVertex& b = verts[i + 1u];
+            const MeshVertex& c = verts[i + 2u];
+            for (const MeshVertex* v : {&a, &b, &c}) {
+                EXPECT_TRUE(std::isfinite(v->px) && std::isfinite(v->py) && std::isfinite(v->pz));
+                EXPECT_TRUE(std::isfinite(v->nx) && std::isfinite(v->ny) && std::isfinite(v->nz));
+                EXPECT_TRUE(std::fabs(v->px) <= max_abs_x);
+                EXPECT_TRUE(std::fabs(v->py) <= max_abs_y);
+                EXPECT_TRUE(std::fabs(v->pz) <= max_abs_z);
+                const float nlen = std::sqrt(v->nx * v->nx + v->ny * v->ny + v->nz * v->nz);
+                EXPECT_TRUE(std::fabs(nlen - 1.0f) < 1e-4f);
+                if (min_rad > 0.0f) {
+                    const float r = std::sqrt(v->px * v->px + v->py * v->py + v->pz * v->pz);
+                    EXPECT_TRUE(r >= min_rad && r <= max_rad);
+                }
+            }
+            const float cx = (a.px + b.px + c.px) / 3.0f;
+            const float cy = (a.py + b.py + c.py) / 3.0f;
+            const float cz = (a.pz + b.pz + c.pz) / 3.0f;
+            const float e1x = b.px - a.px, e1y = b.py - a.py, e1z = b.pz - a.pz;
+            const float e2x = c.px - a.px, e2y = c.py - a.py, e2z = c.pz - a.pz;
+            const float nx = e1y * e2z - e1z * e2y;
+            const float ny = e1z * e2x - e1x * e2z;
+            const float nz = e1x * e2y - e1y * e2x;
+            const float winding_dot = cx * nx + cy * ny + cz * nz;
+            const float normal_dot = cx * a.nx + cy * a.ny + cz * a.nz;
+            EXPECT_TRUE(winding_dot > 0.0f);
+            EXPECT_TRUE(normal_dot > 0.0f);
+        }
+    };
+
+    // 1. Chamfer box default & clamped extreme bevel values
+    const std::vector<MeshVertex> chamfer = build_chamfer_box_mesh(0.14f);
+    EXPECT_TRUE(chamfer.size() >= static_cast<std::size_t>(44u * 3u));
+    verify_mesh(chamfer, 0.501f, 0.501f, 0.501f, 0.0f, 0.0f);
+
+    for (float b : {0.0f, 0.49f, -1.0f, 9.0f, std::numeric_limits<float>::quiet_NaN()}) {
+        const std::vector<MeshVertex> clamped = build_chamfer_box_mesh(b);
+        verify_mesh(clamped, 0.501f, 0.501f, 0.501f, 0.0f, 0.0f);
+    }
+
+    // 2. Bevel slab: full-width flat top at y = +0.5, tapered underside at y = -0.5
+    const std::vector<MeshVertex> slab = build_bevel_slab_mesh();
+    verify_mesh(slab, 0.501f, 0.501f, 0.501f, 0.0f, 0.0f);
+    float top_min_x = 1e9f, top_max_x = -1e9f, top_min_z = 1e9f, top_max_z = -1e9f;
+    float bot_min_x = 1e9f, bot_max_x = -1e9f, bot_min_z = 1e9f, bot_max_z = -1e9f;
+    for (const MeshVertex& v : slab) {
+        if (v.py >= 0.499f) {
+            top_min_x = std::min(top_min_x, v.px);
+            top_max_x = std::max(top_max_x, v.px);
+            top_min_z = std::min(top_min_z, v.pz);
+            top_max_z = std::max(top_max_z, v.pz);
+        } else if (v.py <= -0.499f) {
+            bot_min_x = std::min(bot_min_x, v.px);
+            bot_max_x = std::max(bot_max_x, v.px);
+            bot_min_z = std::min(bot_min_z, v.pz);
+            bot_max_z = std::max(bot_max_z, v.pz);
+        }
+    }
+    EXPECT_TRUE(top_min_x <= -0.499f && top_max_x >= 0.499f);
+    EXPECT_TRUE(top_min_z <= -0.499f && top_max_z >= 0.499f);
+    EXPECT_TRUE(bot_min_x >= -0.45f && bot_max_x <= 0.45f);
+    EXPECT_TRUE(bot_min_z >= -0.44f && bot_max_z <= 0.44f);
+
+    // 3. Faceted armor mesh (10-sided sculpted torso/armor with front ridge)
+    const std::vector<MeshVertex> armor = build_faceted_armor_mesh();
+    verify_mesh(armor, 0.65f, 0.501f, 0.65f, 0.0f, 0.0f);
+
+    // 4. Geodesic hex shield mesh (exact 80-triangle subdivided icosahedron on unit sphere)
+    const std::vector<MeshVertex> shield = build_hex_shield_mesh();
+    EXPECT_EQ(shield.size(), static_cast<std::size_t>(80u * 3u));
+    verify_mesh(shield, 1.02f, 1.02f, 1.02f, 0.98f, 1.02f);
 }
 
 int main() {
