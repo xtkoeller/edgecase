@@ -13,6 +13,7 @@
 #include "app/updater.hpp"
 #include "app/user_paths.hpp"
 #include "app/version.hpp"
+#include "app/vfx.hpp"
 #include "net/udp_socket.hpp"
 #include "sim/input.hpp"
 #include "sim/sim.hpp"
@@ -202,6 +203,7 @@ int main(int argc, char** argv) {
 
     SessionController session{};
     ArenaCamera camera{};
+    VfxSystem vfx{};
 
     if (smoke_test_frames == 0) {
         SimRules startup_rules = session.rules();
@@ -233,11 +235,16 @@ int main(int argc, char** argv) {
     GameState prev_render_state = session.state();
 
     float smooth_fps = 60.0f;
+    double anim_time_accum = 0.0;
     uint32_t render_tick = 0u;
     int rendered_frames = 0;
     bool running = true;
     bool user_requested_quit = false;
     bool had_gl_error = false;
+    bool prev_in_preview = session.is_move_preview_active();
+    uint8_t prev_stage_id = session.state().stage.stage_id;
+    SessionMode prev_session_mode = session.mode();
+    uint32_t prev_vfx_sim_frame = session.state().frame;
 
     while (running) {
         const uint64_t now = SDL_GetPerformanceCounter();
@@ -317,6 +324,7 @@ int main(int argc, char** argv) {
                                     session.mode(), session.player_count(), session.starting_stocks());
                                 prev_render_state = session.state();
                                 sim_accum = 0.0;
+                                vfx.clear();
                             }
                             break;
                         default:
@@ -362,6 +370,8 @@ int main(int argc, char** argv) {
             prev_render_state = session.state();
             session.advance_live_tick(live_inputs, ui.dummy_cfg, 1u);
             audio.on_state_step(prev_render_state, session.state());
+            vfx.on_state_step(prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
+            vfx.tick(static_cast<float>(kFixedDt));
         } else if (session.mode() == SessionMode::OnlineMatch) {
             // Sub-frame UDP polling + symmetric GGPO clock-drift pacing
             session.poll_online_network();
@@ -380,6 +390,8 @@ int main(int argc, char** argv) {
                 ui.online.waiting_for_peers = (step_res == edgecase::net::StepStatus::WaitingForPeers);
                 if (step_res == edgecase::net::StepStatus::Advanced) {
                     audio.on_state_step(prev_render_state, session.state());
+                    vfx.on_state_step(
+                        prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
                 }
                 sim_accum -= paced_dt;
                 ++ticks;
@@ -395,6 +407,8 @@ int main(int argc, char** argv) {
                     prev_render_state = session.state();
                     session.advance_live_tick(live_inputs, ui.dummy_cfg, 1u);
                     audio.on_state_step(prev_render_state, session.state());
+                    vfx.on_state_step(
+                        prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
                     sim_accum -= kFixedDt;
                     ++ticks;
                 }
@@ -448,14 +462,37 @@ int main(int argc, char** argv) {
         if (req_step_back && !session.is_move_preview_active()) {
             session.set_paused(true);
             (void)session.step_back_one_frame();
+            vfx.clear();
         }
         if (req_step_fwd && !session.is_move_preview_active()) {
             session.set_paused(true);
-            (void)session.step_one_frame(live_inputs, ui.dummy_cfg, 1u);
+            const GameState prev_step = session.state();
+            if (session.step_one_frame(live_inputs, ui.dummy_cfg, 1u)) {
+                audio.on_state_step(prev_step, session.state());
+                vfx.on_state_step(prev_step, session.state(), session.rules(), ui.highlights.player_color_slots);
+                vfx.tick(static_cast<float>(kFixedDt));
+            }
         }
 
         // Snap render history cleanly whenever paused, previewing, stepped, scrubbed, or reset via UI
         const bool in_preview = session.is_move_preview_active();
+        const bool stage_changed = (session.state().stage.stage_id != prev_stage_id);
+        const bool mode_changed = (session.mode() != prev_session_mode);
+        const bool frame_rewound = (session.state().frame < prev_vfx_sim_frame);
+        if (should_clear_vfx_on_transition(
+                in_preview, prev_in_preview, req_step_back, stage_changed, mode_changed, frame_rewound)) {
+            vfx.clear();
+        }
+        prev_in_preview = in_preview;
+        prev_stage_id = session.state().stage.stage_id;
+        prev_session_mode = session.mode();
+        prev_vfx_sim_frame = session.state().frame;
+
+        if (smoke_test_frames == 0 && !session.is_paused() && !in_preview) {
+            vfx.tick(static_cast<float>(frame_dt));
+        }
+        anim_time_accum += (smoke_test_frames > 0) ? kFixedDt : frame_dt;
+
         const bool ui_mutated_state =
             (session.state().frame != frame_before_ui) ||
             (checksum(session.state()) != chk_before_ui);
@@ -493,7 +530,9 @@ int main(int argc, char** argv) {
                 : 1.0f;
         renderer.render(
             final_prev, final_curr, interp_alpha,
-            session.rules(), camera, vp_w, vp_h, ui.overlays, render_tick, ui.highlights);
+            session.rules(), camera, vp_w, vp_h, ui.overlays, render_tick, ui.highlights,
+            (!final_in_preview && ui.vfx_enabled) ? &vfx : nullptr,
+            static_cast<float>(anim_time_accum));
 
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

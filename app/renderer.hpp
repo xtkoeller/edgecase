@@ -12,6 +12,8 @@
 
 namespace edgecase::app {
 
+class VfxSystem;
+
 struct RenderOverlays {
     bool show_hitboxes{false};
     bool show_hurtboxes{false};
@@ -118,6 +120,32 @@ struct StageVisualTheme {
 
 [[nodiscard]] StageVisualTheme stage_visual_theme_for(sim::StageId id) noexcept;
 
+enum class BackdropShape : uint8_t {
+    ChamferBox = 0,
+    FacetedArmor = 1,
+    Taper = 2,
+    Octa = 3,
+    Ring = 4,
+};
+
+struct BackdropElement {
+    BackdropShape shape{BackdropShape::ChamferBox};
+    Vec3f pos{};
+    Vec3f scale{1.0f, 1.0f, 1.0f};
+    float rot_x{0.0f};
+    float rot_y{0.0f};
+    float rot_z{0.0f};
+    std::array<float, 3> base_color{0.10f, 0.14f, 0.20f};
+    std::array<float, 3> rim_color{0.22f, 0.62f, 0.86f};
+    float alpha{1.0f};
+    float emissive{0.10f};
+    float fog_weight{0.72f};
+};
+
+[[nodiscard]] std::vector<BackdropElement> compute_stage_backdrop_elements(
+    sim::StageId id,
+    float anim_time_sec);
+
 enum class HeadAccessory : uint8_t {
     Crest = 0,
     SweptFin = 1,
@@ -189,7 +217,9 @@ public:
         int viewport_h,
         const RenderOverlays& overlays,
         uint32_t render_tick,
-        const EditorVisualHighlights& highlights = {});
+        const EditorVisualHighlights& highlights = {},
+        const VfxSystem* vfx = nullptr,
+        float anim_time_sec = 0.0f);
 
     void render(
         const sim::GameState& prev_state,
@@ -201,7 +231,9 @@ public:
         int viewport_h,
         const RenderOverlays& overlays,
         uint32_t render_tick,
-        const EditorVisualHighlights& highlights = {});
+        const EditorVisualHighlights& highlights = {},
+        const VfxSystem* vfx = nullptr,
+        float anim_time_sec = 0.0f);
 
 private:
     struct Mesh {
@@ -269,6 +301,9 @@ private:
     void flush_lines(
         const std::vector<LineVertex>& lines,
         const Mat4& vp);
+    void flush_colored_tris(
+        const std::vector<LineVertex>& tris,
+        const Mat4& vp);
 
     uint32_t solid_prog_{0};
     uint32_t line_prog_{0};
@@ -300,7 +335,10 @@ private:
 
     std::vector<SolidDraw> opaque_solids_{};
     std::vector<SolidDraw> alpha_solids_{};
+    std::vector<SolidDraw> additive_solids_{};
     std::vector<LineVertex> opaque_lines_{};
+    std::vector<LineVertex> additive_lines_{};
+    std::vector<LineVertex> additive_tris_{};
     std::vector<LineVertex> overlay_lines_{};
 };
 

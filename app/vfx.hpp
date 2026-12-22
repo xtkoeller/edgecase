@@ -10,6 +10,22 @@
 
 namespace edgecase::app {
 
+inline constexpr bool kDefaultVfxEnabled = true;
+
+[[nodiscard]] constexpr bool should_clear_vfx_on_transition(
+    bool in_preview,
+    bool prev_in_preview,
+    bool req_step_back,
+    bool stage_changed,
+    bool mode_changed,
+    bool frame_rewound) noexcept {
+    return (in_preview && !prev_in_preview) ||
+           req_step_back ||
+           stage_changed ||
+           mode_changed ||
+           frame_rewound;
+}
+
 struct VfxParticle {
     Vec3f pos{};
     Vec3f vel{};

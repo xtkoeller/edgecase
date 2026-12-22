@@ -2247,6 +2247,66 @@ EDGECASE_TEST(test_vfx_system_triggers_shield_filter_ko_edges_trails_and_caps) {
     }
 }
 
+EDGECASE_TEST(test_backdrop_depth_separation_and_vfx_ui_default) {
+    // 1. Default VFX preference is enabled & lifecycle transition guard covers preview/F4/stage/mode/rewind
+    EXPECT_TRUE(kDefaultVfxEnabled);
+    EXPECT_TRUE(!should_clear_vfx_on_transition(false, false, false, false, false, false));
+    EXPECT_TRUE(should_clear_vfx_on_transition(true, false, false, false, false, false));
+    EXPECT_TRUE(should_clear_vfx_on_transition(false, false, true, false, false, false));
+    EXPECT_TRUE(should_clear_vfx_on_transition(false, false, false, true, false, false));
+    EXPECT_TRUE(should_clear_vfx_on_transition(false, false, false, false, true, false));
+    EXPECT_TRUE(should_clear_vfx_on_transition(false, false, false, false, false, true));
+
+    // 2. All 5 StageBackdropStyle stages produce non-empty, finite, deep (z <= -12), fog-blended moving backdrops
+    const std::array<StageId, 5> stages = {
+        StageId::Arena,
+        StageId::Dreamscape,
+        StageId::FinalGrid,
+        StageId::Spire,
+        StageId::Custom1,
+    };
+    for (StageId sid : stages) {
+        const std::vector<BackdropElement> at0 = compute_stage_backdrop_elements(sid, 0.0f);
+        const std::vector<BackdropElement> at1 = compute_stage_backdrop_elements(sid, 1.5f);
+        const std::vector<BackdropElement> at_nan =
+            compute_stage_backdrop_elements(sid, std::numeric_limits<float>::quiet_NaN());
+
+        EXPECT_TRUE(!at0.empty());
+        EXPECT_EQ(at0.size(), at1.size());
+        EXPECT_EQ(at0.size(), at_nan.size());
+
+        bool moved = false;
+        for (std::size_t k = 0; k < at0.size(); ++k) {
+            const BackdropElement& e0 = at0[k];
+            const BackdropElement& e1 = at1[k];
+            const BackdropElement& en = at_nan[k];
+
+            EXPECT_TRUE(std::isfinite(e0.pos.x) && std::isfinite(e0.pos.y) && std::isfinite(e0.pos.z));
+            EXPECT_TRUE(std::isfinite(e0.scale.x) && std::isfinite(e0.scale.y) && std::isfinite(e0.scale.z));
+            EXPECT_TRUE(std::isfinite(e0.rot_x) && std::isfinite(e0.rot_y) && std::isfinite(e0.rot_z));
+            EXPECT_TRUE(std::isfinite(en.pos.x) && std::isfinite(en.pos.y) && std::isfinite(en.pos.z));
+
+            // Strict depth & atmospheric separation behind the active z in [-2, +2] combat plane
+            EXPECT_TRUE(e0.pos.z <= -12.0f);
+            EXPECT_TRUE(e1.pos.z <= -12.0f);
+            EXPECT_TRUE(e0.fog_weight >= 0.50f && e0.fog_weight <= 0.90f);
+
+            const float delta =
+                std::fabs(e1.pos.x - e0.pos.x) +
+                std::fabs(e1.pos.y - e0.pos.y) +
+                std::fabs(e1.pos.z - e0.pos.z) +
+                std::fabs(e1.rot_x - e0.rot_x) +
+                std::fabs(e1.rot_y - e0.rot_y) +
+                std::fabs(e1.rot_z - e0.rot_z) +
+                std::fabs(e1.emissive - e0.emissive);
+            if (delta > 0.005f) {
+                moved = true;
+            }
+        }
+        EXPECT_TRUE(moved);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

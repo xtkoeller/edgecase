@@ -2,6 +2,7 @@
 
 #include "app/anim_gizmo.hpp"
 #include "app/gl_loader.hpp"
+#include "app/vfx.hpp"
 #include "sim/anim.hpp"
 #include "sim/character.hpp"
 #include "sim/moves.hpp"
@@ -95,6 +96,50 @@ constexpr float kTwoPi = 6.28318530717958647692f;
     out.m[13] = pos.y;
     out.m[14] = pos.z;
     return out;
+}
+
+[[nodiscard]] Mat4 make_euler_trs(Vec3f pos, Vec3f rot_rad, Vec3f scale) noexcept {
+    const float cx = std::cos(rot_rad.x), sx = std::sin(rot_rad.x);
+    const float cy = std::cos(rot_rad.y), sy = std::sin(rot_rad.y);
+    const float cz = std::cos(rot_rad.z), sz = std::sin(rot_rad.z);
+
+    // R = Rz * Ry * Rx (column vectors in column-major Mat4)
+    const float r00 = cy * cz;
+    const float r10 = cy * sz;
+    const float r20 = -sy;
+
+    const float r01 = sx * sy * cz - cx * sz;
+    const float r11 = sx * sy * sz + cx * cz;
+    const float r21 = sx * cy;
+
+    const float r02 = cx * sy * cz + sx * sz;
+    const float r12 = cx * sy * sz - sx * cz;
+    const float r22 = cx * cy;
+
+    Mat4 out = Mat4::identity();
+    out.m[0] = r00 * scale.x;
+    out.m[1] = r10 * scale.x;
+    out.m[2] = r20 * scale.x;
+
+    out.m[4] = r01 * scale.y;
+    out.m[5] = r11 * scale.y;
+    out.m[6] = r21 * scale.y;
+
+    out.m[8] = r02 * scale.z;
+    out.m[9] = r12 * scale.z;
+    out.m[10] = r22 * scale.z;
+
+    out.m[12] = pos.x;
+    out.m[13] = pos.y;
+    out.m[14] = pos.z;
+    return out;
+}
+
+void build_orthonormal_basis(Vec3f normal, Vec3f& out_u, Vec3f& out_v) noexcept {
+    const Vec3f n = norm_v(normal);
+    const Vec3f ref = (std::fabs(n.y) < 0.9f) ? Vec3f{0.0f, 1.0f, 0.0f} : Vec3f{1.0f, 0.0f, 0.0f};
+    out_u = norm_v(cross_v(ref, n));
+    out_v = cross_v(n, out_u);
 }
 
 // Oriented transform aligning local +Y with segment (a -> b) and scaling X/Z by (rx, rz).
@@ -704,6 +749,162 @@ StageVisualTheme stage_visual_theme_for(sim::StageId id) noexcept {
     }
 }
 
+std::vector<BackdropElement> compute_stage_backdrop_elements(
+    sim::StageId id,
+    float anim_time_sec) {
+    const float t = std::isfinite(anim_time_sec) ? anim_time_sec : 0.0f;
+    const StageVisualTheme theme = stage_visual_theme_for(id);
+    std::vector<BackdropElement> out;
+    out.reserve(16u);
+
+    const std::array<float, 3> deep_base = {
+        theme.deck_base[0] * 0.70f,
+        theme.deck_base[1] * 0.70f,
+        theme.deck_base[2] * 0.70f,
+    };
+
+    switch (theme.backdrop_style) {
+        case StageBackdropStyle::ForgeStruts: {
+            // Counter-rotating distant reactor rings + chamfered industrial monoliths + slow-rising ember motes
+            out.push_back(BackdropElement{
+                BackdropShape::Ring, Vec3f{0.0f, 3.5f, -18.5f}, Vec3f{13.5f, 13.5f, 1.0f},
+                0.28f, t * 0.14f, t * 0.09f,
+                deep_base, theme.deck_rim, 0.36f, 0.28f, 0.72f});
+            out.push_back(BackdropElement{
+                BackdropShape::Ring, Vec3f{0.0f, 3.5f, -22.5f}, Vec3f{19.5f, 19.5f, 1.0f},
+                -0.22f, -t * 0.10f, -t * 0.07f,
+                deep_base, theme.deck_trim, 0.28f, 0.22f, 0.76f});
+
+            for (int k = 0; k < 4; ++k) {
+                const float x = (k < 2) ? (-21.0f + static_cast<float>(k) * 10.5f)
+                                        : (10.5f + static_cast<float>(k - 2) * 10.5f);
+                const float pulse = 0.18f + 0.14f * (0.5f + 0.5f * std::sin(t * 0.9f + static_cast<float>(k) * 1.4f));
+                out.push_back(BackdropElement{
+                    BackdropShape::ChamferBox,
+                    Vec3f{x, -1.0f + std::sin(t * 0.25f + static_cast<float>(k)) * 0.35f, -20.5f - static_cast<float>(k % 2) * 3.0f},
+                    Vec3f{2.6f, 24.0f, 2.6f},
+                    0.0f, 0.35f * (k % 2 == 0 ? 1.0f : -1.0f), 0.0f,
+                    deep_base, theme.deck_rim, 1.0f, pulse, 0.74f});
+            }
+
+            for (int m = 0; m < 6; ++m) {
+                const float phase = static_cast<float>(m) * 4.7f;
+                const float cycle = std::fmod(std::fabs(t * 1.15f + phase), 26.0f);
+                const float mx = -22.0f + static_cast<float>(m) * 8.8f + std::sin(t * 0.45f + phase) * 1.6f;
+                const float my = -10.0f + cycle;
+                const float mz = -15.5f - static_cast<float>(m % 3) * 2.4f;
+                out.push_back(BackdropElement{
+                    BackdropShape::Octa, Vec3f{mx, my, mz}, Vec3f{0.34f, 0.46f, 0.34f},
+                    t * 0.4f, t * 0.7f + phase, 0.0f,
+                    theme.deck_rim, theme.deck_trim, 1.0f, 0.58f, 0.68f});
+            }
+            break;
+        }
+        case StageBackdropStyle::FloatingIsle: {
+            // Distant floating crystalline monoliths bobbing out-of-phase + drifting tilted orbital rings
+            for (int k = 0; k < 5; ++k) {
+                const float phase = static_cast<float>(k) * 1.35f;
+                const float x = -22.0f + static_cast<float>(k) * 11.0f;
+                const float base_y = (k % 2 == 0) ? 4.5f : -2.5f;
+                const float bob = std::sin(t * 0.55f + phase) * 1.15f;
+                const float z = -16.0f - static_cast<float>(k % 3) * 3.2f;
+                out.push_back(BackdropElement{
+                    (k % 2 == 0) ? BackdropShape::Taper : BackdropShape::Octa,
+                    Vec3f{x, base_y + bob, z},
+                    (k % 2 == 0) ? Vec3f{2.4f, 6.2f, 2.4f} : Vec3f{1.8f, 3.4f, 1.8f},
+                    0.08f * std::sin(t * 0.35f + phase), t * 0.20f + phase, 0.0f,
+                    deep_base, theme.deck_rim, 1.0f, 0.24f, 0.72f});
+            }
+            out.push_back(BackdropElement{
+                BackdropShape::Ring, Vec3f{0.0f, 2.0f, -19.0f}, Vec3f{16.5f, 16.5f, 1.0f},
+                1.18f + 0.06f * std::sin(t * 0.35f), t * 0.12f, 0.16f,
+                deep_base, theme.deck_rim, 0.34f, 0.26f, 0.72f});
+            out.push_back(BackdropElement{
+                BackdropShape::Ring, Vec3f{0.0f, 6.5f, -23.5f}, Vec3f{21.0f, 21.0f, 1.0f},
+                1.28f, -t * 0.09f, -0.14f,
+                deep_base, theme.deck_trim, 0.26f, 0.20f, 0.76f});
+            break;
+        }
+        case StageBackdropStyle::SynthFins: {
+            // Receding synth horizon rings + slowly pulsing violet perimeter light pylons
+            for (int r = 0; r < 3; ++r) {
+                const float rf = static_cast<float>(r);
+                out.push_back(BackdropElement{
+                    BackdropShape::Ring,
+                    Vec3f{0.0f, 3.0f + rf * 1.2f, -15.5f - rf * 4.2f},
+                    Vec3f{12.5f + rf * 5.2f, 12.5f + rf * 5.2f, 1.0f},
+                    0.18f * std::sin(t * 0.30f + rf), (r % 2 == 0 ? 1.0f : -1.0f) * t * (0.14f - rf * 0.02f), 0.0f,
+                    deep_base, (r == 1) ? theme.deck_trim : theme.deck_rim, 0.34f, 0.30f, 0.70f + rf * 0.04f});
+            }
+            for (int k = 0; k < 4; ++k) {
+                const float side = (k < 2) ? -1.0f : 1.0f;
+                const float dist = (k % 2 == 0) ? 14.5f : 24.5f;
+                const float pulse = 0.20f + 0.24f * (0.5f + 0.5f * std::sin(t * 1.05f + static_cast<float>(k) * 1.6f));
+                out.push_back(BackdropElement{
+                    BackdropShape::ChamferBox,
+                    Vec3f{side * dist, 1.0f, -18.0f - static_cast<float>(k % 2) * 4.5f},
+                    Vec3f{1.6f, 22.0f, 1.6f},
+                    0.0f, side * 0.42f, 0.0f,
+                    deep_base, theme.plat_rim, 1.0f, pulse, 0.73f});
+            }
+            break;
+        }
+        case StageBackdropStyle::CitadelPillars: {
+            // Towering silhouette obelisks + slow upward-climbing gold energy conduit bands
+            const std::array<float, 4> xs = {-22.0f, -9.5f, 9.5f, 22.0f};
+            for (int k = 0; k < 4; ++k) {
+                const float z = -18.0f - static_cast<float>(k % 2) * 4.5f;
+                out.push_back(BackdropElement{
+                    BackdropShape::FacetedArmor,
+                    Vec3f{xs[static_cast<std::size_t>(k)], 0.0f, z},
+                    Vec3f{3.4f, 28.0f, 3.4f},
+                    0.0f, 0.20f * static_cast<float>(k), 0.0f,
+                    deep_base, theme.deck_rim, 1.0f, 0.10f, 0.74f});
+
+                const float climb = std::fmod(std::fabs(t * 1.45f + static_cast<float>(k) * 5.5f), 24.0f) - 10.0f;
+                out.push_back(BackdropElement{
+                    BackdropShape::ChamferBox,
+                    Vec3f{xs[static_cast<std::size_t>(k)], climb, z + 0.2f},
+                    Vec3f{4.2f, 0.55f, 4.2f},
+                    0.0f, t * 0.25f + static_cast<float>(k), 0.0f,
+                    theme.deck_rim, theme.deck_trim, 1.0f, 0.52f, 0.68f});
+            }
+            break;
+        }
+        case StageBackdropStyle::BlueprintGrid:
+        default: {
+            // Clean slowly rotating drafting rings + subtle sweeping cyan scanline beam
+            out.push_back(BackdropElement{
+                BackdropShape::Ring, Vec3f{0.0f, 3.0f, -16.5f}, Vec3f{13.0f, 13.0f, 1.0f},
+                0.15f, t * 0.16f, t * 0.08f,
+                deep_base, theme.deck_rim, 0.34f, 0.25f, 0.72f});
+            out.push_back(BackdropElement{
+                BackdropShape::Ring, Vec3f{0.0f, 3.0f, -21.5f}, Vec3f{18.5f, 18.5f, 1.0f},
+                -0.18f, -t * 0.11f, 0.0f,
+                deep_base, theme.deck_trim, 0.26f, 0.20f, 0.76f});
+
+            const float scan_y = 3.0f + std::sin(t * 0.48f) * 11.0f;
+            out.push_back(BackdropElement{
+                BackdropShape::ChamferBox,
+                Vec3f{0.0f, scan_y, -15.0f},
+                Vec3f{48.0f, 0.22f, 0.22f},
+                0.0f, 0.0f, 0.0f,
+                theme.deck_rim, theme.deck_trim, 1.0f, 0.46f, 0.70f});
+
+            for (float side : {-1.0f, 1.0f}) {
+                out.push_back(BackdropElement{
+                    BackdropShape::ChamferBox,
+                    Vec3f{side * 22.0f, 2.0f, -22.0f},
+                    Vec3f{1.8f, 24.0f, 1.8f},
+                    0.0f, side * 0.3f, 0.0f,
+                    deep_base, theme.deck_rim, 1.0f, 0.14f, 0.75f});
+            }
+            break;
+        }
+    }
+    return out;
+}
+
 FighterSilhouetteSpec fighter_silhouette_for(sim::AnimStyle style) noexcept {
     FighterSilhouetteSpec s{};
     switch (style) {
@@ -1297,6 +1498,31 @@ void TelemetryRenderer::flush_lines(const std::vector<LineVertex>& lines, const 
     gl::BindVertexArray(0);
 }
 
+void TelemetryRenderer::flush_colored_tris(const std::vector<LineVertex>& tris, const Mat4& vp) {
+    if (tris.empty() || line_prog_ == 0u) {
+        return;
+    }
+    gl::UseProgram(line_prog_);
+    gl::UniformMatrix4fv(u_line_vp_, 1, GL_FALSE, vp.m.data());
+    gl::BindVertexArray(line_vao_);
+    gl::BindBuffer(GL_ARRAY_BUFFER, line_vbo_);
+    if (tris.size() > line_vbo_capacity_) {
+        line_vbo_capacity_ = tris.size() * 2u;
+        gl::BufferData(
+            GL_ARRAY_BUFFER,
+            static_cast<GLsizeiptr>(line_vbo_capacity_ * sizeof(LineVertex)),
+            nullptr,
+            GL_DYNAMIC_DRAW);
+    }
+    gl::BufferSubData(
+        GL_ARRAY_BUFFER,
+        0,
+        static_cast<GLsizeiptr>(tris.size() * sizeof(LineVertex)),
+        tris.data());
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(tris.size()));
+    gl::BindVertexArray(0);
+}
+
 void TelemetryRenderer::render(
     const sim::GameState& state,
     const sim::SimRules& rules,
@@ -1305,8 +1531,10 @@ void TelemetryRenderer::render(
     int viewport_h,
     const RenderOverlays& overlays,
     uint32_t render_tick,
-    const EditorVisualHighlights& highlights) {
-    render(state, state, 1.0f, rules, camera, viewport_w, viewport_h, overlays, render_tick, highlights);
+    const EditorVisualHighlights& highlights,
+    const VfxSystem* vfx,
+    float anim_time_sec) {
+    render(state, state, 1.0f, rules, camera, viewport_w, viewport_h, overlays, render_tick, highlights, vfx, anim_time_sec);
 }
 
 void TelemetryRenderer::render(
@@ -1319,11 +1547,14 @@ void TelemetryRenderer::render(
     int viewport_h,
     const RenderOverlays& overlays,
     uint32_t render_tick,
-    const EditorVisualHighlights& highlights) {
+    const EditorVisualHighlights& highlights,
+    const VfxSystem* vfx,
+    float anim_time_sec) {
     if (viewport_w <= 0 || viewport_h <= 0 || solid_prog_ == 0u) {
         return;
     }
 
+    const float anim_t = std::isfinite(anim_time_sec) ? anim_time_sec : 0.0f;
     const sim::StageId stage_id = static_cast<sim::StageId>(state.stage.stage_id);
     const StageVisualTheme theme = stage_visual_theme_for(stage_id);
 
@@ -1333,7 +1564,10 @@ void TelemetryRenderer::render(
 
     opaque_solids_.clear();
     alpha_solids_.clear();
+    additive_solids_.clear();
     opaque_lines_.clear();
+    additive_lines_.clear();
+    additive_tris_.clear();
     overlay_lines_.clear();
 
     const sim::StageDef& stage = rules.stage(stage_id);
@@ -1346,23 +1580,60 @@ void TelemetryRenderer::render(
     const float by0 = to_f(stage.blast_y_min);
     const float by1 = to_f(stage.blast_y_max);
 
-    // 1. Stage-themed background grid & ambiance at z = -6.0
-    for (int gx = -40; gx <= 40; gx += 2) {
+    // 1. Deep-depth subtle animated backdrop architecture (z in [-26, -14], fog_weight ~ 0.72)
+    {
+        const std::vector<BackdropElement> bg = compute_stage_backdrop_elements(stage_id, anim_t);
+        for (const BackdropElement& el : bg) {
+            if (el.shape == BackdropShape::Ring) {
+                const Mat4 rm = make_euler_trs(Vec3f{}, Vec3f{el.rot_x, el.rot_y, el.rot_z}, Vec3f{1.0f, 1.0f, 1.0f});
+                const Vec3f u_ax{rm.m[0], rm.m[1], rm.m[2]};
+                const Vec3f v_ax{rm.m[4], rm.m[5], rm.m[6]};
+                const float al = el.alpha * (1.0f - el.fog_weight * 0.45f);
+                push_ring_3d(opaque_lines_, el.pos, u_ax, v_ax, el.scale.x, 40,
+                             el.rim_color[0], el.rim_color[1], el.rim_color[2], al);
+                push_ring_3d(opaque_lines_, el.pos, u_ax, v_ax, el.scale.x * 0.97f, 40,
+                             el.rim_color[0], el.rim_color[1], el.rim_color[2], al * 0.55f);
+            } else {
+                const Mesh* mesh = &chamfer_box_;
+                if (el.shape == BackdropShape::FacetedArmor) {
+                    mesh = &faceted_armor_;
+                } else if (el.shape == BackdropShape::Taper) {
+                    mesh = &unit_taper_;
+                } else if (el.shape == BackdropShape::Octa) {
+                    mesh = &unit_octa_;
+                }
+                opaque_solids_.push_back(SolidDraw{
+                    mesh,
+                    make_euler_trs(el.pos, Vec3f{el.rot_x, el.rot_y, el.rot_z}, el.scale),
+                    el.base_color,
+                    el.rim_color,
+                    1.0f,
+                    0.45f,
+                    el.emissive,
+                    el.fog_weight,
+                });
+            }
+        }
+    }
+
+    // 1b. Stage-themed background grid pushed back to z = -8.5 with gentle major-line breathing pulse
+    const float grid_pulse = 0.85f + 0.15f * std::sin(anim_t * 1.25f);
+    for (int gx = -42; gx <= 42; gx += 2) {
         const bool major = (gx % 8 == 0);
-        const float al = major ? 0.28f : 0.11f;
+        const float al = major ? (0.24f * grid_pulse) : 0.085f;
         push_line(
             opaque_lines_,
-            Vec3f{static_cast<float>(gx), -22.0f, -6.0f},
-            Vec3f{static_cast<float>(gx), 32.0f, -6.0f},
+            Vec3f{static_cast<float>(gx), -24.0f, -8.5f},
+            Vec3f{static_cast<float>(gx), 34.0f, -8.5f},
             theme.grid_color[0], theme.grid_color[1], theme.grid_color[2], al);
     }
-    for (int gy = -22; gy <= 32; gy += 2) {
+    for (int gy = -24; gy <= 34; gy += 2) {
         const bool major = (gy % 8 == 0);
-        const float al = major ? 0.28f : 0.11f;
+        const float al = major ? (0.24f * grid_pulse) : 0.085f;
         push_line(
             opaque_lines_,
-            Vec3f{-40.0f, static_cast<float>(gy), -6.0f},
-            Vec3f{40.0f, static_cast<float>(gy), -6.0f},
+            Vec3f{-42.0f, static_cast<float>(gy), -8.5f},
+            Vec3f{42.0f, static_cast<float>(gy), -8.5f},
             theme.grid_color[0], theme.grid_color[1], theme.grid_color[2], al);
     }
 
@@ -2039,11 +2310,18 @@ void TelemetryRenderer::render(
             });
         }
 
-        // Shield bubble when shielding
+        // Animated faceted geodesic energy shield with breathing, low-HP jitter & counter-rotating 3D bands
         if (f.action_state == sim::ActionState::Shield) {
             const float hp_ratio = std::clamp(to_f(f.shield_hp) / to_f(sim::kShieldMaxHp), 0.0f, 1.0f);
-            const float rad = 0.30f + 0.78f * hp_ratio;
-            const Vec3f chest_p = bone_pos(sim::BoneId::Chest);
+            const float breathe = 1.0f + 0.015f * std::sin(anim_t * 5.4f + static_cast<float>(i) * 1.7f);
+            const float rad = (0.30f + 0.78f * hp_ratio) * breathe;
+            const float low_amp = (hp_ratio < 0.25f) ? ((0.25f - hp_ratio) / 0.25f) * 0.045f : 0.0f;
+            const Vec3f sh_jitter{
+                std::sin(anim_t * 53.0f + static_cast<float>(i)) * low_amp,
+                std::cos(anim_t * 61.0f + static_cast<float>(i)) * low_amp,
+                0.0f,
+            };
+            const Vec3f chest_p = add(bone_pos(sim::BoneId::Chest), sh_jitter);
             const float red_mix = 1.0f - hp_ratio;
             const std::array<float, 3> sh_col = {
                 acc[0] * hp_ratio + 0.95f * red_mix,
@@ -2051,13 +2329,34 @@ void TelemetryRenderer::render(
                 acc[2] * hp_ratio + 0.22f * red_mix,
             };
             alpha_solids_.push_back(SolidDraw{
-                &unit_sphere_,
-                make_trs(chest_p, Vec3f{rad, rad, rad}),
+                &hex_shield_,
+                make_euler_trs(chest_p, Vec3f{anim_t * 0.35f, anim_t * 0.78f, 0.0f}, Vec3f{rad, rad, rad}),
                 sh_col,
                 {1.0f, 1.0f, 1.0f},
-                0.30f,
+                0.32f,
+                0.90f,
+                0.24f + 0.28f * red_mix,
             });
-            push_circle_xy(opaque_lines_, chest_p.x, chest_p.y, 0.1f, rad, 24, sh_col[0], sh_col[1], sh_col[2], 0.85f);
+            // Two counter-rotating tilted 3D wireframe energy bands
+            const Mat4 band1 = make_euler_trs(
+                Vec3f{}, Vec3f{0.58f, anim_t * 1.65f, 0.32f}, Vec3f{1.0f, 1.0f, 1.0f});
+            const Mat4 band2 = make_euler_trs(
+                Vec3f{}, Vec3f{-0.64f, -anim_t * 1.35f, -0.45f}, Vec3f{1.0f, 1.0f, 1.0f});
+            push_ring_3d(
+                additive_lines_, chest_p,
+                Vec3f{band1.m[0], band1.m[1], band1.m[2]},
+                Vec3f{band1.m[4], band1.m[5], band1.m[6]},
+                rad * 1.03f, 28, sh_col[0], sh_col[1], sh_col[2], 0.85f);
+            push_ring_3d(
+                additive_lines_, chest_p,
+                Vec3f{band2.m[0], band2.m[1], band2.m[2]},
+                Vec3f{band2.m[4], band2.m[5], band2.m[6]},
+                rad * 1.06f, 28,
+                std::min(1.0f, sh_col[0] + 0.25f),
+                std::min(1.0f, sh_col[1] + 0.25f),
+                std::min(1.0f, sh_col[2] + 0.25f),
+                0.68f);
+            push_circle_xy(opaque_lines_, chest_p.x, chest_p.y, 0.08f, rad, 24, sh_col[0], sh_col[1], sh_col[2], 0.45f);
         }
 
         // ShieldBreak dizzy ring orbiting above Head
@@ -2362,6 +2661,183 @@ void TelemetryRenderer::render(
         }
     }
 
+    // 6. Client-Only VFX (Particles, Expanding 3D Shockwave Rings, KO Flares, Active Attack Limb Trails)
+    if (vfx != nullptr) {
+        // 6a. Particles (understated bevel dust puffs + luminous elongated impact sparks)
+        for (const VfxParticle& p : vfx->particles()) {
+            if (!p.active || p.lifetime <= 0.0001f) {
+                continue;
+            }
+            const float u = std::clamp(p.age / p.lifetime, 0.0f, 1.0f);
+            const float fade = (1.0f - u) * (1.0f - u);
+            if (p.additive) {
+                const float spd = len_v(p.vel);
+                if (p.streak && spd > 0.18f) {
+                    const float streak_len = std::clamp(spd * 0.042f, 0.12f, 0.72f) * (0.35f + 0.65f * (1.0f - u));
+                    const Vec3f dir = scale_v(p.vel, 1.0f / spd);
+                    const Vec3f tail = sub(p.pos, scale_v(dir, streak_len));
+                    const float r = std::max(0.018f, p.size * 0.36f * (0.4f + 0.6f * (1.0f - u)));
+                    additive_solids_.push_back(SolidDraw{
+                        &unit_octa_,
+                        make_segment_mat(tail, p.pos, r, r),
+                        p.color,
+                        {1.0f, 1.0f, 1.0f},
+                        fade * 0.92f,
+                        0.85f,
+                        1.0f,
+                    });
+                    push_line(additive_lines_, tail, p.pos, p.color[0], p.color[1], p.color[2], fade * 0.95f);
+                } else {
+                    const float s = std::max(0.02f, p.size * (0.45f + 0.55f * (1.0f - u)));
+                    additive_solids_.push_back(SolidDraw{
+                        &unit_octa_,
+                        make_trs(p.pos, Vec3f{s, s, s}),
+                        p.color,
+                        {1.0f, 1.0f, 1.0f},
+                        fade * 0.85f,
+                        0.85f,
+                        0.95f,
+                    });
+                }
+            } else {
+                const float s = std::max(0.02f, p.size * (0.85f + 0.60f * u));
+                alpha_solids_.push_back(SolidDraw{
+                    &chamfer_box_,
+                    make_euler_trs(p.pos, Vec3f{u * 1.4f, u * 2.1f, 0.0f}, Vec3f{s, s * 0.75f, s}),
+                    p.color,
+                    theme.deck_trim,
+                    fade * 0.48f,
+                    0.35f,
+                    0.06f,
+                });
+            }
+        }
+
+        // 6b. Expanding 3D Shockwave & Holo Rings
+        for (const VfxRing& r : vfx->rings()) {
+            if (!r.active || r.lifetime <= 0.0001f) {
+                continue;
+            }
+            const float u = std::clamp(r.age / r.lifetime, 0.0f, 1.0f);
+            const float ease = 1.0f - (1.0f - u) * (1.0f - u);
+            const float rad = r.start_radius + (r.end_radius - r.start_radius) * ease;
+            const float al = (1.0f - u) * (1.0f - u);
+            Vec3f u_ax{}, v_ax{};
+            build_orthonormal_basis(r.normal, u_ax, v_ax);
+            auto& line_dst = r.additive ? additive_lines_ : opaque_lines_;
+            push_ring_3d(line_dst, r.pos, u_ax, v_ax, rad, 24, r.color[0], r.color[1], r.color[2], al * 0.92f);
+            push_ring_3d(line_dst, r.pos, u_ax, v_ax, rad * 0.90f, 24, r.color[0], r.color[1], r.color[2], al * 0.45f);
+
+            if (r.additive && rad > 0.05f) {
+                constexpr int kRingSegs = 20;
+                const float r_in = rad * 0.84f;
+                for (int s = 0; s < kRingSegs; ++s) {
+                    const float a0 = (static_cast<float>(s) / static_cast<float>(kRingSegs)) * kTwoPi;
+                    const float a1 = (static_cast<float>(s + 1) / static_cast<float>(kRingSegs)) * kTwoPi;
+                    const Vec3f d0 = add(scale_v(u_ax, std::cos(a0)), scale_v(v_ax, std::sin(a0)));
+                    const Vec3f d1 = add(scale_v(u_ax, std::cos(a1)), scale_v(v_ax, std::sin(a1)));
+                    const Vec3f o0 = add(r.pos, scale_v(d0, rad));
+                    const Vec3f o1 = add(r.pos, scale_v(d1, rad));
+                    const Vec3f i0 = add(r.pos, scale_v(d0, r_in));
+                    const Vec3f i1 = add(r.pos, scale_v(d1, r_in));
+                    const LineVertex vo0{o0.x, o0.y, o0.z, r.color[0], r.color[1], r.color[2], al * 0.40f};
+                    const LineVertex vo1{o1.x, o1.y, o1.z, r.color[0], r.color[1], r.color[2], al * 0.40f};
+                    const LineVertex vi0{i0.x, i0.y, i0.z, r.color[0], r.color[1], r.color[2], 0.0f};
+                    const LineVertex vi1{i1.x, i1.y, i1.z, r.color[0], r.color[1], r.color[2], 0.0f};
+                    additive_tris_.push_back(vi0);
+                    additive_tris_.push_back(vo0);
+                    additive_tris_.push_back(vo1);
+                    additive_tris_.push_back(vi0);
+                    additive_tris_.push_back(vo1);
+                    additive_tris_.push_back(vi1);
+                }
+            }
+        }
+
+        // 6c. Dramatic KO Blast-Zone Energy Flares
+        for (const VfxKoFlare& kf : vfx->ko_flares()) {
+            if (!kf.active || kf.lifetime <= 0.0001f) {
+                continue;
+            }
+            const float u = std::clamp(kf.age / kf.lifetime, 0.0f, 1.0f);
+            const float fade = std::pow(1.0f - u, 1.55f);
+            const float punch = 0.45f + 0.55f * (1.0f - std::pow(1.0f - u, 3.0f));
+            const float cur_len = kf.length * punch;
+            const float cur_w = kf.width * (1.15f - 0.65f * u);
+            const Vec3f d = norm_v(kf.dir);
+            const Vec3f tan_v{-d.y, d.x, 0.0f};
+            const Vec3f tip = add(kf.origin, scale_v(d, cur_len));
+
+            auto emit_beam = [&](float half_w, float tip_w, float cr, float cg, float cb, float alpha_base) {
+                const Vec3f b0 = add(kf.origin, scale_v(tan_v, -half_w));
+                const Vec3f b1 = add(kf.origin, scale_v(tan_v, half_w));
+                const Vec3f t0 = add(tip, scale_v(tan_v, -tip_w));
+                const Vec3f t1 = add(tip, scale_v(tan_v, tip_w));
+                const LineVertex vb0{b0.x, b0.y, b0.z, cr, cg, cb, alpha_base};
+                const LineVertex vb1{b1.x, b1.y, b1.z, cr, cg, cb, alpha_base};
+                const LineVertex vt0{t0.x, t0.y, t0.z, cr, cg, cb, 0.0f};
+                const LineVertex vt1{t1.x, t1.y, t1.z, cr, cg, cb, 0.0f};
+                additive_tris_.push_back(vb0);
+                additive_tris_.push_back(vb1);
+                additive_tris_.push_back(vt1);
+                additive_tris_.push_back(vb0);
+                additive_tris_.push_back(vt1);
+                additive_tris_.push_back(vt0);
+            };
+
+            emit_beam(cur_w * 0.55f, cur_w * 0.14f, kf.color[0], kf.color[1], kf.color[2], fade * 0.72f);
+            emit_beam(cur_w * 0.22f, cur_w * 0.04f, 1.0f, 0.98f, 0.94f, fade * 0.90f);
+            push_line(additive_lines_, kf.origin, tip, 1.0f, 0.98f, 0.94f, fade * 0.95f);
+        }
+
+        // 6d. Sleek Tapered Active-Attack Limb Trails
+        for (const VfxFighterTrail& tr : vfx->trails()) {
+            if (tr.count < 2u || tr.max_age <= 0.0001f) {
+                continue;
+            }
+            for (std::size_t k = 0; k + 1u < tr.count && k + 1u < VfxFighterTrail::kCapacity; ++k) {
+                const VfxTrailPoint& pt0 = tr.points[k];
+                const VfxTrailPoint& pt1 = tr.points[k + 1u];
+                if (!pt0.active || !pt1.active) {
+                    continue;
+                }
+                const float f0 = std::clamp(1.0f - pt0.age / tr.max_age, 0.0f, 1.0f);
+                const float f1 = std::clamp(1.0f - pt1.age / tr.max_age, 0.0f, 1.0f);
+                const Vec3f seg = sub(pt1.pos, pt0.pos);
+                const float seg_len = std::hypot(seg.x, seg.y);
+                const Vec3f perp = (seg_len > 1e-4f)
+                    ? Vec3f{-seg.y / seg_len, seg.x / seg_len, 0.0f}
+                    : Vec3f{0.0f, 1.0f, 0.0f};
+                const float w0 = 0.02f + 0.13f * f0;
+                const float w1 = 0.02f + 0.13f * f1;
+                const Vec3f a0 = add(pt0.pos, scale_v(perp, w0));
+                const Vec3f b0 = add(pt0.pos, scale_v(perp, -w0));
+                const Vec3f a1 = add(pt1.pos, scale_v(perp, w1));
+                const Vec3f b1 = add(pt1.pos, scale_v(perp, -w1));
+
+                const float al0 = f0 * f0 * 0.50f;
+                const float al1 = f1 * f1 * 0.50f;
+                const LineVertex va0{a0.x, a0.y, a0.z, tr.color[0], tr.color[1], tr.color[2], al0};
+                const LineVertex vb0{b0.x, b0.y, b0.z, tr.color[0], tr.color[1], tr.color[2], al0};
+                const LineVertex va1{a1.x, a1.y, a1.z, tr.color[0], tr.color[1], tr.color[2], al1};
+                const LineVertex vb1{b1.x, b1.y, b1.z, tr.color[0], tr.color[1], tr.color[2], al1};
+                additive_tris_.push_back(va0);
+                additive_tris_.push_back(vb0);
+                additive_tris_.push_back(vb1);
+                additive_tris_.push_back(va0);
+                additive_tris_.push_back(vb1);
+                additive_tris_.push_back(va1);
+
+                push_line(
+                    additive_lines_, pt0.pos, pt1.pos,
+                    std::min(1.0f, tr.color[0] + 0.35f),
+                    std::min(1.0f, tr.color[1] + 0.35f),
+                    std::min(1.0f, tr.color[2] + 0.35f),
+                    f1 * 0.85f);
+            }
+        }
+    }
+
     const Mat4 vp = camera.view_proj(viewport_w, viewport_h);
     const Vec3f cam_pos = camera.eye();
 
@@ -2377,8 +2853,17 @@ void TelemetryRenderer::render(
     glDepthMask(GL_FALSE);
     flush_lines(opaque_lines_, vp);
 
-    // Pass 3: Translucent 3D solids (platforms, shields, hitboxes, hurtboxes)
+    // Pass 3: Translucent 3D solids (platforms, geodesic shields, dust puffs, hitboxes, hurtboxes)
     draw_solid_list(alpha_solids_, vp, cam_pos, theme.clear_color);
+
+    // Pass 3b: Additive luminous VFX (sparks, shockwave halos, KO flares, shield bands, limb trails)
+    if (!additive_solids_.empty() || !additive_tris_.empty() || !additive_lines_.empty()) {
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        draw_solid_list(additive_solids_, vp, cam_pos, theme.clear_color);
+        flush_colored_tris(additive_tris_, vp);
+        flush_lines(additive_lines_, vp);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
 
     // Pass 4: Always-on-top debug wireframes (hitboxes, hurtboxes, bones, ECB, vectors, blast zones)
     glDisable(GL_DEPTH_TEST);

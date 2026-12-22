@@ -18,6 +18,7 @@
 #include "app/session_controller.hpp"
 #include "app/ui_theme.hpp"
 #include "app/updater.hpp"
+#include "app/vfx.hpp"
 
 #include <string>
 #include <vector>
@@ -28,6 +29,7 @@ struct LabUiState {
     bool show_lab_drawer{true};
     bool vsync_enabled{true};
     bool render_interpolation{true};
+    bool vfx_enabled{kDefaultVfxEnabled};
     bool audio_muted{false};
     float audio_volume{0.65f};
     int selected_controls_player{0};

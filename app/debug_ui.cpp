@@ -553,6 +553,7 @@ bool draw_match_hud_and_lab_ui(
                     vsync_changed = true;
                 }
                 ImGui::Checkbox("Smooth Interp (120Hz+)", &ui.render_interpolation);
+                ImGui::Checkbox("Visual FX (Particles & Trails)", &ui.vfx_enabled);
                 if (ImGui::Checkbox("Mute Audio", &ui.audio_muted)) {
                     audio.set_muted(ui.audio_muted);
                 }
@@ -748,6 +749,7 @@ bool draw_match_hud_and_lab_ui(
                     vsync_changed = true;
                 }
                 ImGui::Checkbox("Smooth Interp (120Hz+)", &ui.render_interpolation);
+                ImGui::Checkbox("Visual FX (Particles & Trails)", &ui.vfx_enabled);
                 if (ImGui::Checkbox("Mute Audio", &ui.audio_muted)) {
                     audio.set_muted(ui.audio_muted);
                 }
