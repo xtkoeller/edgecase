@@ -201,7 +201,7 @@ int main(int argc, char** argv) {
     }
 
     SessionController session{};
-    SmashCamera camera{};
+    ArenaCamera camera{};
 
     if (smoke_test_frames == 0) {
         SimRules startup_rules = session.rules();

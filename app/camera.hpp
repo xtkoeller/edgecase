@@ -42,7 +42,7 @@ struct CameraConfig {
     float orbit_distance{5.6f};
 };
 
-class SmashCamera {
+class ArenaCamera {
 public:
     void set_config(const CameraConfig& cfg) noexcept { cfg_ = cfg; }
     [[nodiscard]] const CameraConfig& config() const noexcept { return cfg_; }

@@ -73,8 +73,8 @@ struct FighterState {
     int8_t grab_partner{-1};
     uint8_t drop_through_timer{0};
     uint8_t fast_falling{0};
-    uint8_t smash_tap_x{0};
-    uint8_t smash_tap_y{0};
+    uint8_t flick_tap_x{0};
+    uint8_t flick_tap_y{0};
     uint8_t helpless{0};
     // Bit 7 (0x80): L-cancel active in Landing; bits 0..6 (0x7F): Shield tap window (0..10f).
     uint8_t tech_window{0};

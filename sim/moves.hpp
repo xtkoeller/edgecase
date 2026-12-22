@@ -15,9 +15,9 @@ enum class MoveId : uint16_t {
     ForwardTilt = 2,
     UpTilt = 3,
     DownTilt = 4,
-    ForwardSmash = 5,
-    UpSmash = 6,
-    DownSmash = 7,
+    ForwardStrong = 5,
+    UpStrong = 6,
+    DownStrong = 7,
     NeutralAir = 8,
     ForwardAir = 9,
     BackAir = 10,
@@ -140,10 +140,10 @@ namespace detail {
             degrees_to_bam(72), 0, 0, 0};
     }
 
-    // 5. ForwardSmash (primary horizontal KO)
+    // 5. ForwardStrong (primary horizontal KO)
     {
-        auto& m = defs[static_cast<std::size_t>(MoveId::ForwardSmash)];
-        m.id = MoveId::ForwardSmash;
+        auto& m = defs[static_cast<std::size_t>(MoveId::ForwardStrong)];
+        m.id = MoveId::ForwardStrong;
         m.total_frames = 38;
         m.hitbox_count = 1;
         m.hitboxes[0] = HitboxDef{
@@ -153,10 +153,10 @@ namespace detail {
             degrees_to_bam(36), 0, 0, 0};
     }
 
-    // 6. UpSmash (primary vertical KO)
+    // 6. UpStrong (primary vertical KO)
     {
-        auto& m = defs[static_cast<std::size_t>(MoveId::UpSmash)];
-        m.id = MoveId::UpSmash;
+        auto& m = defs[static_cast<std::size_t>(MoveId::UpStrong)];
+        m.id = MoveId::UpStrong;
         m.total_frames = 38;
         m.hitbox_count = 1;
         m.hitboxes[0] = HitboxDef{
@@ -166,10 +166,10 @@ namespace detail {
             degrees_to_bam(86), 0, 0, 0};
     }
 
-    // 7. DownSmash (front & back sweep)
+    // 7. DownStrong (front & back sweep)
     {
-        auto& m = defs[static_cast<std::size_t>(MoveId::DownSmash)];
-        m.id = MoveId::DownSmash;
+        auto& m = defs[static_cast<std::size_t>(MoveId::DownStrong)];
+        m.id = MoveId::DownStrong;
         m.total_frames = 36;
         m.hitbox_count = 2;
         m.hitboxes[0] = HitboxDef{

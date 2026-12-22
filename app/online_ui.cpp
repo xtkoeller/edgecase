@@ -753,7 +753,7 @@ void draw_online_overlay_and_results(
         return;
     }
 
-    // 2. Battle.net Server Browser, Auth, Leaderboard, Profile & Pre-Match Lobby Modal
+    // 2. Online Server Browser, Auth, Leaderboard, Profile & Pre-Match Lobby Modal
     if (!ui.online.modal_open || session.mode() == SessionMode::OnlineMatch) {
         return;
     }
@@ -781,7 +781,7 @@ void draw_online_overlay_and_results(
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
 
-    if (ImGui::Begin("##EdgecaseBattleNetModal", nullptr, mflags)) {
+    if (ImGui::Begin("##EdgecaseOnlineModal", nullptr, mflags)) {
         auto& oc = ui.online.client;
         const net::OnlineClientState cstate = oc.state();
         const uint64_t def_rules_chk = sim::checksum_rules(sim::SimRules::defaults());
@@ -1435,7 +1435,7 @@ void draw_online_overlay_and_results(
                 ui.online.status_banner_msg.clear();
             }
         } else {
-            // ---- VIEW B: BATTLE.NET BROWSER TABS (Open Games | Leaderboard | Profile & History) ----
+            // ---- VIEW B: ONLINE BROWSER TABS (Open Games | Leaderboard | Profile & History) ----
             const bool in_browser = (cstate == net::OnlineClientState::InBrowser);
 
             if (ui::toggle_pill("Open Games", ui.online.browser_tab == 0, false)) {

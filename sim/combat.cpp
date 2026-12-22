@@ -77,7 +77,7 @@ struct PendingHit {
 
 }  // namespace
 
-Fixed32 compute_smash64_knockback(
+Fixed32 compute_knockback(
     Fixed32 post_hit_percent,
     Fixed32 damage,
     Fixed32 weight_factor,
@@ -334,7 +334,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             continue;
         }
 
-        // Case C: Normal / Throw hit -> Smash 64 damage, KB, hitlag, hitstun.
+        // Case C: Normal / Throw hit -> apply damage, knockback, hitlag, and hitstun.
         const bool crouch_cancel =
             def_f.action_state == ActionState::Crouch &&
             def_f.grounded != 0u &&
@@ -343,7 +343,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
 
         def_f.damage = clamp(def_f.damage + hb.damage, Fixed32::zero(), Fixed32::from_int(999));
         const CharacterDef& def_char = rules.character(def_f.character_id);
-        const Fixed32 kb = compute_smash64_knockback(
+        const Fixed32 kb = compute_knockback(
             def_f.damage, hb.damage, def_char.weight_factor,
             hb.kb_scaling, hb.kb_base, ratio);
 

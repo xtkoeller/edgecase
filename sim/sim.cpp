@@ -75,8 +75,8 @@ GameState init_game_state(
         f.grab_partner = -1;
         f.drop_through_timer = 0u;
         f.fast_falling = 0u;
-        f.smash_tap_x = 0u;
-        f.smash_tap_y = 0u;
+        f.flick_tap_x = 0u;
+        f.flick_tap_y = 0u;
         f.helpless = 0u;
         f.tech_window = 0u;
     }

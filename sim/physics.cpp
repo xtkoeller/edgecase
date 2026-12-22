@@ -55,18 +55,18 @@ void inc_state_frame(FighterState& f) noexcept {
     }
 }
 
-void update_smash_taps(FighterState& f, Fixed32 sx, Fixed32 sy) noexcept {
+void update_flick_taps(FighterState& f, Fixed32 sx, Fixed32 sy) noexcept {
     const Fixed32 tap_deadzone = Fixed32::from_ratio(25, 100);
     if (abs(sx) < tap_deadzone) {
-        f.smash_tap_x = 0u;
-    } else if (f.smash_tap_x < 255u) {
-        ++f.smash_tap_x;
+        f.flick_tap_x = 0u;
+    } else if (f.flick_tap_x < 255u) {
+        ++f.flick_tap_x;
     }
 
     if (abs(sy) < tap_deadzone) {
-        f.smash_tap_y = 0u;
-    } else if (f.smash_tap_y < 255u) {
-        ++f.smash_tap_y;
+        f.flick_tap_y = 0u;
+    } else if (f.flick_tap_y < 255u) {
+        ++f.flick_tap_y;
     }
 }
 
@@ -79,28 +79,28 @@ bool wants_tap_jump(const FighterState& f, const PlayerInput& in, Fixed32 sy, co
         return false;
     }
     const Fixed32 prev_sy = f.prev_input.stick_y_fixed();
-    return sy >= phys.smash_stick_threshold && prev_sy < phys.smash_stick_threshold &&
-           f.smash_tap_y >= 1u && f.smash_tap_y <= 3u;
+    return sy >= phys.strong_stick_threshold && prev_sy < phys.strong_stick_threshold &&
+           f.flick_tap_y >= 1u && f.flick_tap_y <= 3u;
 }
 
 MoveId select_ground_attack(FighterState& f, Fixed32 sx, Fixed32 sy, const PhysicsTuning& phys) noexcept {
     const Fixed32 dir_thresh = Fixed32::from_ratio(25, 100);
     if (abs(sx) >= abs(sy) && abs(sx) >= dir_thresh) {
         f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
-        if (abs(sx) >= phys.smash_stick_threshold && f.smash_tap_x <= phys.smash_tap_window) {
-            return MoveId::ForwardSmash;
+        if (abs(sx) >= phys.strong_stick_threshold && f.flick_tap_x <= phys.strong_tap_window) {
+            return MoveId::ForwardStrong;
         }
         return MoveId::ForwardTilt;
     }
     if (sy >= dir_thresh) {
-        if (sy >= phys.smash_stick_threshold && f.smash_tap_y <= phys.smash_tap_window) {
-            return MoveId::UpSmash;
+        if (sy >= phys.strong_stick_threshold && f.flick_tap_y <= phys.strong_tap_window) {
+            return MoveId::UpStrong;
         }
         return MoveId::UpTilt;
     }
     if (sy <= -dir_thresh) {
-        if (sy <= -phys.smash_stick_threshold && f.smash_tap_y <= phys.smash_tap_window) {
-            return MoveId::DownSmash;
+        if (sy <= -phys.strong_stick_threshold && f.flick_tap_y <= phys.strong_tap_window) {
+            return MoveId::DownStrong;
         }
         return MoveId::DownTilt;
     }
@@ -717,7 +717,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
         const Fixed32 sx = in.stick_x_fixed();
         const Fixed32 sy = in.stick_y_fixed();
 
-        update_smash_taps(f, sx, sy);
+        update_flick_taps(f, sx, sy);
 
         if (f.invuln_frames > 0u) {
             --f.invuln_frames;
@@ -816,7 +816,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 } else if (jump_pressed || tap_jump) {
                     set_state(f, ActionState::Jumpsquat);
                 } else if (is_on_passthrough_platform(f, stage) &&
-                           sy <= -phys.smash_stick_threshold && f.smash_tap_y >= 1u && f.smash_tap_y <= 4u) {
+                           sy <= -phys.strong_stick_threshold && f.flick_tap_y >= 1u && f.flick_tap_y <= 4u) {
                     f.drop_through_timer = 10u;
                     f.grounded = 0u;
                     f.pos.y -= Fixed32::from_ratio(5, 100);
@@ -858,9 +858,9 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
 
             case ActionState::Jumpsquat: {
                 apply_ground_friction(f, def);
-                // Smash 64 Jumpsquat jump-cancel into UpSmash or UpSpecial
+                // Jumpsquat jump-cancel into UpStrong or UpSpecial
                 if (attack_pressed && sy >= Fixed32::from_ratio(50, 100)) {
-                    start_move(f, ActionState::Attack, MoveId::UpSmash);
+                    start_move(f, ActionState::Attack, MoveId::UpStrong);
                     break;
                 }
                 if (special_pressed && sy >= Fixed32::from_ratio(50, 100)) {
@@ -871,7 +871,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 if (f.state_frame >= def.jumpsquat_frames) {
                     const bool full_hop =
                         in.has_button(InputButton::Jump) ||
-                        (in.has_button(InputButton::TapJumpEnabled) && sy >= phys.smash_stick_threshold);
+                        (in.has_button(InputButton::TapJumpEnabled) && sy >= phys.strong_stick_threshold);
                     f.vel.y = full_hop ? def.full_hop_vel : def.short_hop_vel;
                     if (abs(sx) >= phys.stick_deadzone) {
                         f.vel.x = sx * def.air_speed;
@@ -921,7 +921,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     set_state(f, ActionState::Jump);
                 } else {
                     if (f.vel.y < Fixed32::zero() && f.fast_falling == 0u &&
-                        sy <= -phys.smash_stick_threshold && f.smash_tap_y >= 1u && f.smash_tap_y <= 4u) {
+                        sy <= -phys.strong_stick_threshold && f.flick_tap_y >= 1u && f.flick_tap_y <= 4u) {
                         f.fast_falling = 1u;
                         f.vel.y = -def.fast_fall_speed;
                     }
@@ -997,12 +997,12 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 } else if (jump_pressed || tap_jump) {
                     set_state(f, ActionState::Jumpsquat);
                     break;
-                } else if (sy <= -phys.smash_stick_threshold &&
-                           f.smash_tap_y >= 1u && f.smash_tap_y <= 4u) {
+                } else if (sy <= -phys.strong_stick_threshold &&
+                           f.flick_tap_y >= 1u && f.flick_tap_y <= 4u) {
                     set_state(f, ActionState::SpotDodge);
                     break;
-                } else if (abs(sx) >= phys.smash_stick_threshold &&
-                           f.smash_tap_x >= 1u && f.smash_tap_x <= 4u) {
+                } else if (abs(sx) >= phys.strong_stick_threshold &&
+                           f.flick_tap_x >= 1u && f.flick_tap_x <= 4u) {
                     f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
                     set_state(f, ActionState::Roll);
                     break;

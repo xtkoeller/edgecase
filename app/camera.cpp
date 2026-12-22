@@ -92,7 +92,7 @@ Mat4 Mat4::look_at(Vec3f eye, Vec3f target, Vec3f up) noexcept {
     return out;
 }
 
-void SmashCamera::update(const sim::GameState& state, const sim::StageDef& stage, float dt_sec) noexcept {
+void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage, float dt_sec) noexcept {
     if (cfg_.orbit_mode) {
         const float pitch = std::clamp(cfg_.orbit_pitch_rad, -1.25f, 1.25f);
         const float dist = std::clamp(cfg_.orbit_distance, 2.2f, 20.0f);
@@ -176,22 +176,22 @@ void SmashCamera::update(const sim::GameState& state, const sim::StageDef& stage
     target_.z = 0.0f;
 }
 
-Mat4 SmashCamera::view_matrix() const noexcept {
+Mat4 ArenaCamera::view_matrix() const noexcept {
     return Mat4::look_at(eye_, target_, Vec3f{0.0f, 1.0f, 0.0f});
 }
 
-Mat4 SmashCamera::proj_matrix(int viewport_w, int viewport_h) const noexcept {
+Mat4 ArenaCamera::proj_matrix(int viewport_w, int viewport_h) const noexcept {
     const float aspect = (viewport_w > 0 && viewport_h > 0)
                              ? (static_cast<float>(viewport_w) / static_cast<float>(viewport_h))
                              : (16.0f / 9.0f);
     return Mat4::perspective(kFovYRad, aspect, 0.5f, 220.0f);
 }
 
-Mat4 SmashCamera::view_proj(int viewport_w, int viewport_h) const noexcept {
+Mat4 ArenaCamera::view_proj(int viewport_w, int viewport_h) const noexcept {
     return Mat4::mul(proj_matrix(viewport_w, viewport_h), view_matrix());
 }
 
-void SmashCamera::screen_point_to_ray(
+void ArenaCamera::screen_point_to_ray(
     float mouse_x, float mouse_y,
     int viewport_w, int viewport_h,
     Vec3f& out_origin, Vec3f& out_dir) const noexcept {
@@ -216,7 +216,7 @@ void SmashCamera::screen_point_to_ray(
     });
 }
 
-bool SmashCamera::world_to_screen(
+bool ArenaCamera::world_to_screen(
     Vec3f world_p,
     int viewport_w, int viewport_h,
     float& out_sx, float& out_sy) const noexcept {

@@ -454,9 +454,9 @@ const char* move_id_key_name(sim::MoveId id) noexcept {
         case sim::MoveId::ForwardTilt: return "ForwardTilt";
         case sim::MoveId::UpTilt: return "UpTilt";
         case sim::MoveId::DownTilt: return "DownTilt";
-        case sim::MoveId::ForwardSmash: return "ForwardSmash";
-        case sim::MoveId::UpSmash: return "UpSmash";
-        case sim::MoveId::DownSmash: return "DownSmash";
+        case sim::MoveId::ForwardStrong: return "ForwardStrong";
+        case sim::MoveId::UpStrong: return "UpStrong";
+        case sim::MoveId::DownStrong: return "DownStrong";
         case sim::MoveId::NeutralAir: return "NeutralAir";
         case sim::MoveId::ForwardAir: return "ForwardAir";
         case sim::MoveId::BackAir: return "BackAir";

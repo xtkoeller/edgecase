@@ -81,7 +81,7 @@ EDGECASE_TEST(test_protocol_roundtrip_and_bounds) {
         in.req_id = 11u;
         RoomSummary rs{};
         rs.room_id = 100u;
-        rs.room_name = "Friday Night Smash";
+        rs.room_name = "Friday Night Arena";
         rs.host_name = "Kyle";
         rs.stage_id = 2u;
         rs.stocks = 4u;
@@ -467,7 +467,7 @@ EDGECASE_TEST(test_server_lobby_lifecycle_rules_mismatch_and_host_migration) {
     }
 
     // Host creates a passworded room
-    c0.create_room("Bros Arena", "smash64", 1u, 4u, 6u, 2u, now_ms);
+    c0.create_room("Bros Arena", "arena64", 1u, 4u, 6u, 2u, now_ms);
     EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
         return c0.state() == OnlineClientState::InLobby && c0.current_room().room_id != 0u;
     }));
@@ -491,7 +491,7 @@ EDGECASE_TEST(test_server_lobby_lifecycle_rules_mismatch_and_host_migration) {
 
     // Mismatched rules checksum rejected even with right password
     c2.clear_last_error();
-    c2.join_room(room_id, "smash64", now_ms);
+    c2.join_room(room_id, "arena64", now_ms);
     EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
         return c2.last_error_code() == ErrorCode::RulesMismatch;
     }));
@@ -499,7 +499,7 @@ EDGECASE_TEST(test_server_lobby_lifecycle_rules_mismatch_and_host_migration) {
 
     // Guest joins with valid password & rules -> gets distinct color slot
     c1.clear_last_error();
-    c1.join_room(room_id, "smash64", now_ms);
+    c1.join_room(room_id, "arena64", now_ms);
     EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
         return c1.state() == OnlineClientState::InLobby && c0.current_room().members.size() == 2u;
     }));

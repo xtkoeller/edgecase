@@ -1,7 +1,7 @@
 # Hosting the Edgecase Online Lobby & Relay Server
 
 `edgecase_server` is a tiny, zero-dependency C++20 single-port UDP server (`7777/udp`) that powers:
-- The **Battle.net Server Browser** (live open games list, Ranked/Casual rooms, passwords, ruleset hash checks)
+- The **Online Server Browser** (live open games list, Ranked/Casual rooms, passwords, ruleset hash checks)
 - **Persistent Accounts, ELO & Match History** (challenge-response SHA-256/PBKDF2 accounts, pairwise 2–6P ELO starting at `1000`, global leaderboard, and `500`-match history ring saved atomically to `--data-dir`)
 - **Pre-Match Lobbies** (character/color picks, Ready checks, ELO badges, lobby chat, automatic host migration)
 - **Built-in 2–6P UDP Relay** (zero friend IP addresses shared, 100% connect rate behind home routers & CGNAT, ~20 KB/s per 6-player match)
@@ -22,7 +22,7 @@ It compiles headless with `-DEDGECASE_BUILD_APP=OFF` (no SDL3, OpenGL, or ImGui 
    d:\EDGECASE\build\Release\edgecase_app.exe --name Alex --server 127.0.0.1:7777
    d:\EDGECASE\build\Release\edgecase_app.exe --name Mike --server 127.0.0.1:7777
    ```
-3. Click **Play Online (Battle.net)**, register accounts (or connect as Guest), create a Ranked or Casual room on Window 1, join from Window 2, Ready Up, and Start Match!
+3. Click **Play Online**, register accounts (or connect as Guest), create a Ranked or Casual room on Window 1, join from Window 2, Ready Up, and Start Match!
 
 ---
 

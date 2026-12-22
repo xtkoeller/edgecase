@@ -55,7 +55,7 @@ float max_abs_sample(const std::array<float, 1024>& buf) noexcept {
 
 }  // namespace
 
-EDGECASE_TEST(test_smash_camera_framing_clamping_and_zero_viewport) {
+EDGECASE_TEST(test_arena_camera_framing_clamping_and_zero_viewport) {
     const SimRules rules = SimRules::defaults();
     const StageDef& stage = rules.stage(StageId::Arena);
     const std::array<CharacterId, kMaxPlayers> roster = {
@@ -67,7 +67,7 @@ EDGECASE_TEST(test_smash_camera_framing_clamping_and_zero_viewport) {
     close_s.fighters[0].pos = Vec2{Fixed32::from_int(-1), Fixed32::zero()};
     close_s.fighters[1].pos = Vec2{Fixed32::from_int(1), Fixed32::zero()};
 
-    SmashCamera cam_close{};
+    ArenaCamera cam_close{};
     for (int i = 0; i < 60; ++i) {
         cam_close.update(close_s, stage, 1.0f / 60.0f);
     }
@@ -76,7 +76,7 @@ EDGECASE_TEST(test_smash_camera_framing_clamping_and_zero_viewport) {
     wide_s.fighters[0].pos = Vec2{Fixed32::from_int(-14), Fixed32::zero()};
     wide_s.fighters[1].pos = Vec2{Fixed32::from_int(14), Fixed32::from_int(8)};
 
-    SmashCamera cam_wide{};
+    ArenaCamera cam_wide{};
     for (int i = 0; i < 60; ++i) {
         cam_wide.update(wide_s, stage, 1.0f / 60.0f);
     }
@@ -89,7 +89,7 @@ EDGECASE_TEST(test_smash_camera_framing_clamping_and_zero_viewport) {
     GameState extreme_s = close_s;
     extreme_s.fighters[0].pos = Vec2{Fixed32::from_int(-31), Fixed32::from_int(-17)};
     extreme_s.fighters[1].pos = Vec2{Fixed32::from_int(31), Fixed32::from_int(27)};
-    SmashCamera cam_ext{};
+    ArenaCamera cam_ext{};
     for (int i = 0; i < 60; ++i) {
         cam_ext.update(extreme_s, stage, 1.0f / 60.0f);
     }
@@ -832,31 +832,35 @@ EDGECASE_TEST(test_review_fixes_content_io_empty_cross_type_and_canonical_roundt
 
 EDGECASE_TEST(test_content_io_character_animations_bezier_roundtrip_and_cpp_export) {
     // 1. Round-trip CharacterDef + custom Move & State animations with Bezier curves -> bit-exact checksum_rules!
+    EXPECT_EQ(std::string(move_id_key_name(MoveId::ForwardStrong)), std::string("ForwardStrong"));
+    EXPECT_EQ(std::string(move_id_key_name(MoveId::UpStrong)), std::string("UpStrong"));
+    EXPECT_EQ(std::string(move_id_key_name(MoveId::DownStrong)), std::string("DownStrong"));
+
     auto orig_bank = std::make_unique<AnimBank>();
     auto rt_bank = std::make_unique<AnimBank>();
 
-    AnimClip fsmash = get_builtin_clip(AnimStyle::Balanced, ActionState::Attack, MoveId::ForwardSmash);
-    fsmash.keyframe_count = 5u;
-    fsmash.keyframes[0].ease_out = EaseCurve::anticipate();
-    fsmash.keyframes[1].ease_out = EaseCurve::ease_out();
-    fsmash.keyframes[2].ease_out = EaseCurve::overshoot();
-    fsmash.keyframes[3].frame = 26u;
-    fsmash.keyframes[3].ease_out = EaseCurve::ease_in_out();
-    fsmash.keyframes[3].key_count = 2u;
-    fsmash.keyframes[3].keys[0] = BoneKey{BoneId::Pelvis, Vec3{Fixed32::from_ratio(12, 100), Fixed32::from_ratio(-8, 100), Fixed32::zero()}, 0u, degrees_to_bam(15), 0u};
-    fsmash.keyframes[3].keys[1] = BoneKey{BoneId::ShoulderR, Vec3::zero(), degrees_to_bam(10), degrees_to_bam(-20), degrees_to_bam(105)};
-    fsmash.keyframes[4].frame = 37u;
-    fsmash.keyframes[4].key_count = 1u;
-    fsmash.keyframes[4].keys[0] = BoneKey{BoneId::ShoulderR, Vec3::zero(), 0u, 0u, degrees_to_bam(12)};
-    sanitize_anim_clip(fsmash);
+    AnimClip fstrong = get_builtin_clip(AnimStyle::Balanced, ActionState::Attack, MoveId::ForwardStrong);
+    fstrong.keyframe_count = 5u;
+    fstrong.keyframes[0].ease_out = EaseCurve::anticipate();
+    fstrong.keyframes[1].ease_out = EaseCurve::ease_out();
+    fstrong.keyframes[2].ease_out = EaseCurve::overshoot();
+    fstrong.keyframes[3].frame = 26u;
+    fstrong.keyframes[3].ease_out = EaseCurve::ease_in_out();
+    fstrong.keyframes[3].key_count = 2u;
+    fstrong.keyframes[3].keys[0] = BoneKey{BoneId::Pelvis, Vec3{Fixed32::from_ratio(12, 100), Fixed32::from_ratio(-8, 100), Fixed32::zero()}, 0u, degrees_to_bam(15), 0u};
+    fstrong.keyframes[3].keys[1] = BoneKey{BoneId::ShoulderR, Vec3::zero(), degrees_to_bam(10), degrees_to_bam(-20), degrees_to_bam(105)};
+    fstrong.keyframes[4].frame = 37u;
+    fstrong.keyframes[4].key_count = 1u;
+    fstrong.keyframes[4].keys[0] = BoneKey{BoneId::ShoulderR, Vec3::zero(), 0u, 0u, degrees_to_bam(12)};
+    sanitize_anim_clip(fstrong);
 
     AnimClip run_clip = get_builtin_clip(AnimStyle::Balanced, ActionState::Run, MoveId::None);
     run_clip.keyframes[0].ease_out = EaseCurve::ease_in_out();
     sanitize_anim_clip(run_clip);
 
     CharacterAnimOverrides& orig_anims = orig_bank->characters[0];
-    orig_anims.moves[static_cast<std::size_t>(MoveId::ForwardSmash)].has_override = 1u;
-    orig_anims.moves[static_cast<std::size_t>(MoveId::ForwardSmash)].clip = fsmash;
+    orig_anims.moves[static_cast<std::size_t>(MoveId::ForwardStrong)].has_override = 1u;
+    orig_anims.moves[static_cast<std::size_t>(MoveId::ForwardStrong)].clip = fstrong;
     orig_anims.states[static_cast<std::size_t>(EditableAnimState::Run)].has_override = 1u;
     orig_anims.states[static_cast<std::size_t>(EditableAnimState::Run)].clip = run_clip;
 
@@ -870,7 +874,7 @@ EDGECASE_TEST(test_content_io_character_animations_bezier_roundtrip_and_cpp_expo
     int out_slot = -1;
     EXPECT_TRUE(deserialize_character_json(json_text, out_name, r_rt.characters[0], out_slot, &rt_bank->characters[0]));
     EXPECT_EQ(out_slot, 0);
-    EXPECT_EQ(rt_bank->characters[0].moves[static_cast<std::size_t>(MoveId::ForwardSmash)].has_override, static_cast<uint8_t>(1));
+    EXPECT_EQ(rt_bank->characters[0].moves[static_cast<std::size_t>(MoveId::ForwardStrong)].has_override, static_cast<uint8_t>(1));
     EXPECT_EQ(rt_bank->characters[0].states[static_cast<std::size_t>(EditableAnimState::Run)].has_override, static_cast<uint8_t>(1));
     EXPECT_EQ(checksum_rules(r_orig), checksum_rules(r_rt));
 
@@ -962,7 +966,7 @@ EDGECASE_TEST(test_content_io_character_animations_bezier_roundtrip_and_cpp_expo
         autoload_custom_content(tmp_root, loaded_r, meta, loaded_bank.get());
 
         EXPECT_EQ(meta.character_names[0], std::string("VanguardTuned"));
-        EXPECT_EQ(loaded_bank->characters[0].moves[static_cast<std::size_t>(MoveId::ForwardSmash)].has_override, static_cast<uint8_t>(1));
+        EXPECT_EQ(loaded_bank->characters[0].moves[static_cast<std::size_t>(MoveId::ForwardStrong)].has_override, static_cast<uint8_t>(1));
         EXPECT_EQ(meta.character_names[5], std::string("CustomAnim"));
         EXPECT_EQ(loaded_bank->characters[5].states[static_cast<std::size_t>(EditableAnimState::Run)].has_override, static_cast<uint8_t>(1));
         EXPECT_EQ(std::string(editable_anim_state_name(EditableAnimState::Run)), std::string("Run"));
@@ -971,13 +975,13 @@ EDGECASE_TEST(test_content_io_character_animations_bezier_roundtrip_and_cpp_expo
     }
 
     // 5. C++ clip export snippet formatting
-    const std::string cpp = format_anim_clip_cpp("ForwardSmash", fsmash);
+    const std::string cpp = format_anim_clip_cpp("ForwardStrong", fstrong);
     EXPECT_TRUE(cpp.find("AnimKeyframe") != std::string::npos);
     EXPECT_TRUE(cpp.find("bk(") != std::string::npos);
     EXPECT_TRUE(cpp.find("EaseCurve") != std::string::npos);
 }
 
-EDGECASE_TEST(test_smash_camera_orbit_and_ray_projection_roundtrip) {
+EDGECASE_TEST(test_arena_camera_orbit_and_ray_projection_roundtrip) {
     const SimRules rules = SimRules::defaults();
     const StageDef& stage = rules.stage(StageId::Arena);
     const std::array<CharacterId, kMaxPlayers> roster = {
@@ -986,7 +990,7 @@ EDGECASE_TEST(test_smash_camera_orbit_and_ray_projection_roundtrip) {
     };
     const GameState s = init_game_state(1u, 2u, roster, 0u, rules);
 
-    SmashCamera cam{};
+    ArenaCamera cam{};
     CameraConfig cfg{};
     cfg.orbit_mode = true;
     cfg.orbit_target = Vec3f{0.0f, 1.0f, 0.0f};

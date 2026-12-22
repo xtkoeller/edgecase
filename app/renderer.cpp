@@ -1086,7 +1086,7 @@ void TelemetryRenderer::flush_lines(const std::vector<LineVertex>& lines, const 
 void TelemetryRenderer::render(
     const sim::GameState& state,
     const sim::SimRules& rules,
-    const SmashCamera& camera,
+    const ArenaCamera& camera,
     int viewport_w,
     int viewport_h,
     const RenderOverlays& overlays,
@@ -1100,7 +1100,7 @@ void TelemetryRenderer::render(
     const sim::GameState& state,
     float interp_alpha,
     const sim::SimRules& rules,
-    const SmashCamera& camera,
+    const ArenaCamera& camera,
     int viewport_w,
     int viewport_h,
     const RenderOverlays& overlays,

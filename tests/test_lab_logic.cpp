@@ -433,11 +433,11 @@ EDGECASE_TEST(test_multislot_stage_roster_persistence_and_move_preview_isolation
     EXPECT_TRUE(!ctrl.is_paused());
 
     // Enter Move Preview -> isolated preview_state_, zero mutation to live state/history/peers!
-    ctrl.begin_move_preview(CharacterId::Blitz, MoveId::UpSmash, 10u);
+    ctrl.begin_move_preview(CharacterId::Blitz, MoveId::UpStrong, 10u);
     EXPECT_TRUE(ctrl.is_move_preview_active());
     EXPECT_EQ(static_cast<int>(ctrl.preview_state().fighters[0].character_id), static_cast<int>(CharacterId::Blitz));
     EXPECT_EQ(ctrl.preview_state().fighters[0].state_frame, static_cast<uint16_t>(10u));
-    EXPECT_EQ(ctrl.preview_state().fighters[0].active_move_id, static_cast<uint16_t>(MoveId::UpSmash));
+    EXPECT_EQ(ctrl.preview_state().fighters[0].active_move_id, static_cast<uint16_t>(MoveId::UpStrong));
     EXPECT_EQ(ctrl.preview_state().fighters[0].action_state, ActionState::Attack);
 
     // Calling advance_live_tick during Move Preview must NOT step live match or touch history/peers
@@ -483,18 +483,18 @@ EDGECASE_TEST(test_anim_bank_preview_isolation_cloning_and_rollback_sync) {
     ctrl.set_rules(SimRules::defaults());
     EXPECT_TRUE(ctrl.rules().anim_bank == &ctrl.anim_bank());
 
-    // Set custom ForwardSmash override on Base, clone to Custom1 -> Custom1 inherits override identically
-    AnimClip custom_fs = get_builtin_clip(AnimStyle::Balanced, ActionState::Attack, MoveId::ForwardSmash);
+    // Set custom ForwardStrong override on Base, clone to Custom1 -> Custom1 inherits override identically
+    AnimClip custom_fs = get_builtin_clip(AnimStyle::Balanced, ActionState::Attack, MoveId::ForwardStrong);
     custom_fs.keyframes[0].ease_out = EaseCurve::anticipate();
-    ctrl.set_character_move_anim(CharacterId::Base, MoveId::ForwardSmash, custom_fs);
+    ctrl.set_character_move_anim(CharacterId::Base, MoveId::ForwardStrong, custom_fs);
     EXPECT_EQ(
-        ctrl.anim_bank().characters[0].moves[static_cast<std::size_t>(MoveId::ForwardSmash)].has_override,
+        ctrl.anim_bank().characters[0].moves[static_cast<std::size_t>(MoveId::ForwardStrong)].has_override,
         static_cast<uint8_t>(1));
 
     ctrl.clone_character_anims(CharacterId::Base, CharacterId::Custom1);
     const auto& c1_slot = ctrl.anim_bank()
         .characters[static_cast<std::size_t>(CharacterId::Custom1)]
-        .moves[static_cast<std::size_t>(MoveId::ForwardSmash)];
+        .moves[static_cast<std::size_t>(MoveId::ForwardStrong)];
     EXPECT_EQ(c1_slot.has_override, static_cast<uint8_t>(1));
     EXPECT_EQ(c1_slot.clip.keyframes[0].ease_out, EaseCurve::anticipate());
 
@@ -547,9 +547,9 @@ EDGECASE_TEST(test_anim_bank_preview_isolation_cloning_and_rollback_sync) {
     }
     EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
 
-    ctrl.clear_character_move_anim(CharacterId::Base, MoveId::ForwardSmash);
+    ctrl.clear_character_move_anim(CharacterId::Base, MoveId::ForwardStrong);
     EXPECT_EQ(
-        ctrl.anim_bank().characters[0].moves[static_cast<std::size_t>(MoveId::ForwardSmash)].has_override,
+        ctrl.anim_bank().characters[0].moves[static_cast<std::size_t>(MoveId::ForwardStrong)].has_override,
         static_cast<uint8_t>(0));
 }
 

@@ -115,7 +115,7 @@ namespace detail {
 
     // ---- Archetype signature flagship pose overrides ----
     if (style == AnimStyle::Rushdown && move == MoveId::ForwardAir) {
-        // Striker: Knee of Justice (aerial coil -> driving knee forward, arms swept back!)
+        // Striker: Driving Knee Strike (aerial coil -> driving knee forward, arms swept back!)
         c.keyframe_count = 4;
         c.keyframes[0] = AnimKeyframe{0, {
             bk(BoneId::Spine, 0, 0, 0, 0, 0, 14),
@@ -188,7 +188,7 @@ namespace detail {
         return c;
     }
 
-    if (style == AnimStyle::Heavy && move == MoveId::ForwardSmash) {
+    if (style == AnimStyle::Heavy && move == MoveId::ForwardStrong) {
         // Titan: Two-Handed Giant Haymaker Slam!
         c.keyframe_count = 4;
         c.keyframes[0] = AnimKeyframe{0, {
@@ -264,7 +264,7 @@ namespace detail {
     }
 
     if (style == AnimStyle::Spacie && move == MoveId::DownSpecial) {
-        // Blitz: Low crouched Shine reflector pulse!
+        // Blitz: Low crouched Reflector pulse!
         c.keyframe_count = 3;
         c.keyframes[0] = AnimKeyframe{0, {
             bk(BoneId::Pelvis, 0, -30, 0, 0, 0, 0),
@@ -1431,7 +1431,7 @@ namespace detail {
             }, 3, kEaseSmooth};
             break;
 
-        case MoveId::ForwardSmash:
+        case MoveId::ForwardStrong:
             // Deep coiled haymaker windup -> explosive full-body lunge cross -> follow-through
             c.keyframe_count = 5;
             c.keyframes[0] = AnimKeyframe{0, {
@@ -1490,7 +1490,7 @@ namespace detail {
             }, 7, kEaseSmooth};
             break;
 
-        case MoveId::UpSmash:
+        case MoveId::UpStrong:
             // Deep spring crouch -> soaring upward burst
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
@@ -1529,7 +1529,7 @@ namespace detail {
             }, 3, kEaseSmooth};
             break;
 
-        case MoveId::DownSmash:
+        case MoveId::DownStrong:
             // Coiled crouch -> explosive split sweep
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
@@ -1567,7 +1567,7 @@ namespace detail {
             break;
 
         case MoveId::NeutralAir:
-            // Classic Smash 64 sex-kick (tucked coil -> lingering flying kick!)
+            // Lingering tucked aerial flying kick!
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
                 bk(BoneId::Spine, 0, 0, 0, 0, 0, 14),
@@ -1791,7 +1791,7 @@ namespace detail {
             break;
 
         case MoveId::SideSpecial:
-            // Explosive forward lunge strike (Cape Sweep / Raptor Boost / Phantasm / Hammer)
+            // Explosive forward lunge strike (Deflect Sweep / Power Rush / Flash Dash / Hammer)
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
                 bk(BoneId::Pelvis, -8, -14, 0, 0, 0, 0),
@@ -1829,7 +1829,7 @@ namespace detail {
             break;
 
         case MoveId::UpSpecial:
-            // Classic Shoryuken / Super Jump Punch rising uppercut!
+            // Rising aerial spiral uppercut!
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
                 bk(BoneId::Pelvis, 0, -18, 0, 0, 0, 0),

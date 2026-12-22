@@ -42,7 +42,7 @@ struct LabUiState {
     // Milestone 2.2c: Embedded UI typography & theme handles
     ui::UiThemeFonts fonts{};
 
-    // Milestone 3.1: Battle.net Online UI & Live UDP Client
+    // Milestone 3.1: Online Lobby UI & Live UDP Client
     OnlineUiState online{};
 
     // Milestone 3.3: Cross-Platform Verified Auto-Updater

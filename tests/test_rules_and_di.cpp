@@ -258,7 +258,7 @@ EDGECASE_TEST(test_trajectory_di_angle_floor_guard_and_symmetry) {
     EXPECT_TRUE(di_up.y > Fixed32::from_ratio(25, 100));
     EXPECT_NEAR_RAW(di_up.length().raw, speed.raw, 32);
 
-    // Pure Smash 64 mode (di_max_angle = 0) produces zero rotation.
+    // Pure zero-DI mode (di_max_angle = 0) produces zero rotation.
     SimRules s64 = rules;
     s64.physics.di_max_angle = 0u;
     const Vec2 no_di = exit_hitlag_with_di(kb_right, 0u, 0, 127, s64);
@@ -298,7 +298,7 @@ EDGECASE_TEST(test_trajectory_di_angle_floor_guard_and_symmetry) {
 EDGECASE_TEST(test_deferred_polish_kb_overflow_priority_shieldstun_and_anim_clips) {
     // 1. int64_t intermediate prevents overflow for extreme 999% x 40% damage KB.
     // Exact: (((999/10 + 999*40/20) * 1.4) + 18) * 1.0 + 20 = ((99.9 + 1998) * 1.4 + 18) + 20 = 2975.06
-    const Fixed32 big_kb = compute_smash64_knockback(
+    const Fixed32 big_kb = compute_knockback(
         Fixed32::from_int(999), Fixed32::from_int(40), Fixed32::one(),
         Fixed32::one(), Fixed32::from_int(20), Fixed32::one());
     EXPECT_TRUE(big_kb > Fixed32::from_int(2900));
@@ -438,7 +438,7 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     const CharacterDef& zephyr = rules.character(CharacterId::Zephyr);
     const CharacterDef& titan = rules.character(CharacterId::Titan);
 
-    // 2. Distinct Smash 64-inspired archetype physics & kits
+    // 2. Distinct archetype physics & combat kits
     EXPECT_TRUE(striker.run_speed > base.run_speed);
     EXPECT_EQ(striker.moves[static_cast<std::size_t>(MoveId::DownSpecial)].boost_mode,
               MoveBoostMode::LungeNoHelpless);
@@ -604,8 +604,8 @@ EDGECASE_TEST(test_saucy_combat_and_jump_animations_articulation) {
         return false;
     };
 
-    // 1. Jab & ForwardSmash: full-body punch articulation (elbow flex delta >= 35 deg, torso twist, knee bend)
-    for (MoveId punch_move : {MoveId::Jab, MoveId::ForwardSmash}) {
+    // 1. Jab & ForwardStrong: full-body punch articulation (elbow flex delta >= 35 deg, torso twist, knee bend)
+    for (MoveId punch_move : {MoveId::Jab, MoveId::ForwardStrong}) {
         const uint16_t max_f = (punch_move == MoveId::Jab) ? 16u : 38u;
         int32_t min_er = 100000, max_er = -100000;
         bool saw_twist = false;
@@ -673,9 +673,9 @@ EDGECASE_TEST(test_saucy_combat_and_jump_animations_articulation) {
     const SkeletonLocalPose rush_fair = sample_local_pose(AnimStyle::Rushdown, ActionState::Attack, MoveId::ForwardAir, 10u);
     EXPECT_TRUE(pose_differs(bal_fair, rush_fair));
 
-    const SkeletonLocalPose bal_fsmash = sample_local_pose(AnimStyle::Balanced, ActionState::Attack, MoveId::ForwardSmash, 12u);
-    const SkeletonLocalPose heavy_fsmash = sample_local_pose(AnimStyle::Heavy, ActionState::Attack, MoveId::ForwardSmash, 12u);
-    EXPECT_TRUE(pose_differs(bal_fsmash, heavy_fsmash));
+    const SkeletonLocalPose bal_fstrong = sample_local_pose(AnimStyle::Balanced, ActionState::Attack, MoveId::ForwardStrong, 12u);
+    const SkeletonLocalPose heavy_fstrong = sample_local_pose(AnimStyle::Heavy, ActionState::Attack, MoveId::ForwardStrong, 12u);
+    EXPECT_TRUE(pose_differs(bal_fstrong, heavy_fstrong));
 }
 
 EDGECASE_TEST(test_review_fix_canonical_checksum_rules_inactive_slots) {
@@ -870,11 +870,11 @@ EDGECASE_TEST(test_anim_bank_bezier_easing_sanitization_and_hitbox_sync) {
         bank->characters[0].states[static_cast<std::size_t>(EditableAnimState::Run)].has_override = 1u;
         bank->characters[0].states[static_cast<std::size_t>(EditableAnimState::Run)].clip = run_clip;
 
-        AnimClip fsmash = get_builtin_clip(AnimStyle::Balanced, ActionState::Attack, MoveId::ForwardSmash);
-        fsmash.keyframes[0].ease_out = EaseCurve::overshoot();
-        sanitize_anim_clip(fsmash);
-        bank->characters[0].moves[static_cast<std::size_t>(MoveId::ForwardSmash)].has_override = 1u;
-        bank->characters[0].moves[static_cast<std::size_t>(MoveId::ForwardSmash)].clip = fsmash;
+        AnimClip fstrong = get_builtin_clip(AnimStyle::Balanced, ActionState::Attack, MoveId::ForwardStrong);
+        fstrong.keyframes[0].ease_out = EaseCurve::overshoot();
+        sanitize_anim_clip(fstrong);
+        bank->characters[0].moves[static_cast<std::size_t>(MoveId::ForwardStrong)].has_override = 1u;
+        bank->characters[0].moves[static_cast<std::size_t>(MoveId::ForwardStrong)].clip = fstrong;
 
         SimRules r = SimRules::defaults();
         r.anim_bank = bank.get();

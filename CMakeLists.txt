@@ -51,7 +51,7 @@ if(WIN32)
     target_link_libraries(edgecase_net PRIVATE ws2_32 bcrypt)
 endif()
 
-# Headless Battle.net lobby & UDP relay server (builds even with EDGECASE_BUILD_APP=OFF)
+# Headless online lobby & UDP relay server (builds even with EDGECASE_BUILD_APP=OFF)
 add_executable(edgecase_server
     server/main.cpp
 )
@@ -109,7 +109,7 @@ add_test(NAME online_tests COMMAND edgecase_online_tests)
 option(EDGECASE_BUILD_APP "Build SDL3 + OpenGL + Dear ImGui desktop app" ON)
 option(EDGECASE_BUILD_STUDIO "Include Content Studio & Animation Editor in edgecase_app" ON)
 set(EDGECASE_APP_VERSION "${PROJECT_VERSION}" CACHE STRING "Semantic version string (major.minor.patch)")
-set(EDGECASE_DEFAULT_SERVER "127.0.0.1:7777" CACHE STRING "Default Battle.net lobby/relay server address (host:port)")
+set(EDGECASE_DEFAULT_SERVER "127.0.0.1:7777" CACHE STRING "Default online lobby/relay server address (host:port)")
 set(EDGECASE_UPDATE_MANIFEST_URL "https://github.com/xtkoeller/edgecase/releases/latest/download/manifest.json" CACHE STRING "Default HTTPS release manifest URL")
 
 if(EDGECASE_BUILD_APP)

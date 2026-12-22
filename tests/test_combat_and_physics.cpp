@@ -103,7 +103,7 @@ EDGECASE_TEST(test_anim_angle_lerp_and_bone_poses) {
         crouch_pose.bones[static_cast<std::size_t>(BoneId::Head)].pos.y;
     EXPECT_TRUE(head_drop >= Fixed32::from_ratio(30, 100));
 
-    // Jab and ForwardSmash extend HandR forward (+X > 0.30 when facing +1)
+    // Jab and ForwardStrong extend HandR forward (+X > 0.30 when facing +1)
     f.action_state = ActionState::Attack;
     f.active_move_id = static_cast<uint16_t>(MoveId::Jab);
     f.state_frame = 4;
@@ -111,10 +111,10 @@ EDGECASE_TEST(test_anim_angle_lerp_and_bone_poses) {
     EXPECT_TRUE(jab_pose.bones[static_cast<std::size_t>(BoneId::HandR)].pos.x >
                 Fixed32::from_ratio(30, 100));
 
-    f.active_move_id = static_cast<uint16_t>(MoveId::ForwardSmash);
+    f.active_move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
     f.state_frame = 12;
-    const SkeletonWorldPose fsmash_pose = sample_fighter_pose(f);
-    EXPECT_TRUE(fsmash_pose.bones[static_cast<std::size_t>(BoneId::HandR)].pos.x >
+    const SkeletonWorldPose fstrong_pose = sample_fighter_pose(f);
+    EXPECT_TRUE(fstrong_pose.bones[static_cast<std::size_t>(BoneId::HandR)].pos.x >
                 Fixed32::from_ratio(30, 100));
 
     // BackAir active frame extends FootL backward (-X < -0.25 when facing +1)
@@ -264,17 +264,17 @@ EDGECASE_TEST(test_tap_jump_per_player_and_jumpsquat_cancel) {
     EXPECT_EQ(gp.fighters[0].grounded, static_cast<uint8_t>(0));
     EXPECT_EQ(gp.fighters[0].action_state, ActionState::Jump);
 
-    // Jumpsquat cancel into UpSmash
-    GameState jc_usmash = make_test_match(1);
-    jc_usmash.fighters[0].pos = Vec2::zero();
-    step_frame(jc_usmash, tap_up);
-    EXPECT_EQ(jc_usmash.fighters[0].action_state, ActionState::Jumpsquat);
+    // Jumpsquat cancel into UpStrong
+    GameState jc_ustrong = make_test_match(1);
+    jc_ustrong.fighters[0].pos = Vec2::zero();
+    step_frame(jc_ustrong, tap_up);
+    EXPECT_EQ(jc_ustrong.fighters[0].action_state, ActionState::Jumpsquat);
     FrameInputs cancel_atk = tap_up;
     cancel_atk.players[0].buttons =
         static_cast<uint16_t>(InputButton::TapJumpEnabled | InputButton::Attack);
-    step_frame(jc_usmash, cancel_atk);
-    EXPECT_EQ(jc_usmash.fighters[0].action_state, ActionState::Attack);
-    EXPECT_EQ(jc_usmash.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::UpSmash));
+    step_frame(jc_ustrong, cancel_atk);
+    EXPECT_EQ(jc_ustrong.fighters[0].action_state, ActionState::Attack);
+    EXPECT_EQ(jc_ustrong.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::UpStrong));
 
     // Jumpsquat cancel into UpSpecial
     GameState jc_upb = make_test_match(1);
@@ -480,7 +480,7 @@ EDGECASE_TEST(test_blast_zones_stocks_and_respawn) {
     EXPECT_EQ(inf.fighters[0].action_state, ActionState::Respawn);
 }
 
-EDGECASE_TEST(test_all_ground_tilts_smashes_and_jab) {
+EDGECASE_TEST(test_all_ground_tilts_strongs_and_jab) {
     auto run_ground_attack = [](int8_t sx, int8_t sy, int hold_frames) -> MoveId {
         GameState s = make_test_match(1);
         s.fighters[0].pos = Vec2::zero();
@@ -506,10 +506,10 @@ EDGECASE_TEST(test_all_ground_tilts_smashes_and_jab) {
     EXPECT_EQ(run_ground_attack(0, 127, 8), MoveId::UpTilt);
     EXPECT_EQ(run_ground_attack(0, -127, 8), MoveId::DownTilt);
 
-    // Fresh tap (hold_frames = 0 -> smash_tap == 1 <= 5) triggers Smashes
-    EXPECT_EQ(run_ground_attack(127, 0, 0), MoveId::ForwardSmash);
-    EXPECT_EQ(run_ground_attack(0, 127, 0), MoveId::UpSmash);
-    EXPECT_EQ(run_ground_attack(0, -127, 0), MoveId::DownSmash);
+    // Fresh tap (hold_frames = 0 -> flick_tap == 1 <= 5) triggers Strong attacks
+    EXPECT_EQ(run_ground_attack(127, 0, 0), MoveId::ForwardStrong);
+    EXPECT_EQ(run_ground_attack(0, 127, 0), MoveId::UpStrong);
+    EXPECT_EQ(run_ground_attack(0, -127, 0), MoveId::DownStrong);
 }
 
 EDGECASE_TEST(test_all_aerials_and_landing_lag) {
@@ -702,9 +702,9 @@ EDGECASE_TEST(test_shield_drain_regen_roll_and_grab_input) {
     EXPECT_EQ(g2.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::Grab));
 }
 
-EDGECASE_TEST(test_smash64_knockback_crouch_cancel_hitlag_and_linear_decay) {
-    // 1. Exact Smash 64 KB formula & hitstun check
-    const Fixed32 kb = compute_smash64_knockback(
+EDGECASE_TEST(test_knockback_crouch_cancel_hitlag_and_linear_decay) {
+    // 1. Exact KB formula & hitstun check
+    const Fixed32 kb = compute_knockback(
         Fixed32::from_int(100), Fixed32::from_int(16), Fixed32::one(),
         Fixed32::from_ratio(108, 100), Fixed32::from_int(32), Fixed32::one());
     // (((10 + 80) * 1.4 + 18) * 1.08 + 32) = (144 * 1.08 + 32) = 187.52
@@ -766,33 +766,33 @@ EDGECASE_TEST(test_smash64_knockback_crouch_cancel_hitlag_and_linear_decay) {
     }
     EXPECT_EQ(idle_hit.fighters[1].knockback_vel, Vec2::zero());
 
-    // 4. ForwardSmash at 110% from center KOs defender past blast_x_max
+    // 4. ForwardStrong at 110% from center KOs defender past blast_x_max
     GameState fko = make_test_match(2, 3);
     fko.fighters[0].pos = Vec2::zero();
     fko.fighters[0].facing = 1;
     fko.fighters[1].pos = Vec2{Fixed32::from_ratio(90, 100), Fixed32::zero()};
     fko.fighters[1].facing = -1;
     fko.fighters[1].damage = Fixed32::from_int(110);
-    FrameInputs fsmash{};
-    fsmash.players[0].stick_x = 127;
-    fsmash.players[0].buttons = InputButton::Attack;
-    step_frame(fko, fsmash);
+    FrameInputs fstrong{};
+    fstrong.players[0].stick_x = 127;
+    fstrong.players[0].buttons = InputButton::Attack;
+    step_frame(fko, fstrong);
     for (int f = 0; f < 160 && fko.fighters[1].stocks == 3u; ++f) {
         step_frame(fko, FrameInputs{});
     }
     EXPECT_EQ(fko.fighters[1].stocks, static_cast<uint8_t>(2));
 
-    // 5. UpSmash at 135% KOs defender past blast_y_max
+    // 5. UpStrong at 135% KOs defender past blast_y_max
     GameState uko = make_test_match(2, 3);
     uko.fighters[0].pos = Vec2::zero();
     uko.fighters[0].facing = 1;
     uko.fighters[1].pos = Vec2{Fixed32::from_ratio(45, 100), Fixed32::zero()};
     uko.fighters[1].facing = -1;
     uko.fighters[1].damage = Fixed32::from_int(135);
-    FrameInputs usmash{};
-    usmash.players[0].stick_y = 127;
-    usmash.players[0].buttons = InputButton::Attack;
-    step_frame(uko, usmash);
+    FrameInputs ustrong{};
+    ustrong.players[0].stick_y = 127;
+    ustrong.players[0].buttons = InputButton::Attack;
+    step_frame(uko, ustrong);
     for (int f = 0; f < 160 && uko.fighters[1].stocks == 3u; ++f) {
         step_frame(uko, FrameInputs{});
     }
@@ -861,7 +861,7 @@ EDGECASE_TEST(test_bone_hitboxes_backair_meteor_and_projectile_hit) {
 }
 
 EDGECASE_TEST(test_shield_block_shieldbreak_and_grab_beats_shield) {
-    // 1. ForwardSmash vs Shield deals 0% damage, drains shield_hp, applies shieldstun & pushback
+    // 1. ForwardStrong vs Shield deals 0% damage, drains shield_hp, applies shieldstun & pushback
     GameState sh = make_test_match(2);
     sh.fighters[0].pos = Vec2::zero();
     sh.fighters[0].facing = 1;
@@ -870,11 +870,11 @@ EDGECASE_TEST(test_shield_block_shieldbreak_and_grab_beats_shield) {
     sh.fighters[1].action_state = ActionState::Shield;
     sh.fighters[1].shield_hp = kShieldMaxHp;
 
-    FrameInputs fsmash_and_sh{};
-    fsmash_and_sh.players[0].stick_x = 127;
-    fsmash_and_sh.players[0].buttons = InputButton::Attack;
-    fsmash_and_sh.players[1].buttons = InputButton::Shield;
-    step_frame(sh, fsmash_and_sh);
+    FrameInputs fstrong_and_sh{};
+    fstrong_and_sh.players[0].stick_x = 127;
+    fstrong_and_sh.players[0].buttons = InputButton::Attack;
+    fstrong_and_sh.players[1].buttons = InputButton::Shield;
+    step_frame(sh, fstrong_and_sh);
 
     FrameInputs hold_sh{};
     hold_sh.players[1].buttons = InputButton::Shield;
@@ -894,7 +894,7 @@ EDGECASE_TEST(test_shield_block_shieldbreak_and_grab_beats_shield) {
     brk.fighters[1].facing = -1;
     brk.fighters[1].action_state = ActionState::Shield;
     brk.fighters[1].shield_hp = Fixed32::from_int(10);
-    step_frame(brk, fsmash_and_sh);
+    step_frame(brk, fstrong_and_sh);
     for (int f = 0; f < 16 && brk.fighters[1].action_state != ActionState::ShieldBreak; ++f) {
         step_frame(brk, hold_sh);
     }
@@ -969,17 +969,17 @@ EDGECASE_TEST(test_shield_block_shieldbreak_and_grab_beats_shield) {
 }
 
 EDGECASE_TEST(test_hit_once_mask_and_simultaneous_trade_symmetry) {
-    // Review Focus #2: multi-frame ForwardSmash hits P1 once, while still hitting P2 on a later active frame
+    // Review Focus #2: multi-frame ForwardStrong hits P1 once, while still hitting P2 on a later active frame
     GameState mask_s = make_test_match(3);
     mask_s.fighters[0].pos = Vec2::zero();
     mask_s.fighters[0].facing = 1;
     mask_s.fighters[1].pos = Vec2{Fixed32::from_ratio(85, 100), Fixed32::zero()};
     mask_s.fighters[2].pos = Vec2{Fixed32::from_int(5), Fixed32::zero()};
 
-    FrameInputs fsmash{};
-    fsmash.players[0].stick_x = 127;
-    fsmash.players[0].buttons = InputButton::Attack;
-    step_frame(mask_s, fsmash);
+    FrameInputs fstrong{};
+    fstrong.players[0].stick_x = 127;
+    fstrong.players[0].buttons = InputButton::Attack;
+    step_frame(mask_s, fstrong);
 
     // Step until P1 is hit on active frame 11
     for (int f = 0; f < 15 && mask_s.fighters[1].damage == Fixed32::zero(); ++f) {
@@ -1137,21 +1137,21 @@ EDGECASE_TEST(test_six_player_combat_determinism_and_frame_budget) {
 }
 
 EDGECASE_TEST(test_review_fixes_asymmetric_trade_stage_clip_and_edge_cases) {
-    // Fix #1: Asymmetric same-frame trade (Jab hl=4 vs ForwardSmash hl=8) must be slot-order independent.
-    auto run_asym_trade = [](bool smash_in_slot_0) -> std::array<uint16_t, 2> {
+    // Fix #1: Asymmetric same-frame trade (Jab hl=4 vs ForwardStrong hl=8) must be slot-order independent.
+    auto run_asym_trade = [](bool strong_in_slot_0) -> std::array<uint16_t, 2> {
         GameState s = make_test_match(2);
-        const std::size_t smash_slot = smash_in_slot_0 ? 0u : 1u;
-        const std::size_t jab_slot = smash_in_slot_0 ? 1u : 0u;
-        s.fighters[smash_slot].pos = Vec2{Fixed32::from_ratio(-45, 100), Fixed32::zero()};
-        s.fighters[smash_slot].facing = 1;
+        const std::size_t strong_slot = strong_in_slot_0 ? 0u : 1u;
+        const std::size_t jab_slot = strong_in_slot_0 ? 1u : 0u;
+        s.fighters[strong_slot].pos = Vec2{Fixed32::from_ratio(-45, 100), Fixed32::zero()};
+        s.fighters[strong_slot].facing = 1;
         s.fighters[jab_slot].pos = Vec2{Fixed32::from_ratio(45, 100), Fixed32::zero()};
         s.fighters[jab_slot].facing = -1;
 
-        // ForwardSmash activates on frame 11; Jab activates on frame 3.
-        // Start ForwardSmash on tick 0, then start Jab 8 ticks later so both connect on the exact same tick!
+        // ForwardStrong activates on frame 11; Jab activates on frame 3.
+        // Start ForwardStrong on tick 0, then start Jab 8 ticks later so both connect on the exact same tick!
         FrameInputs f0{};
-        f0.players[smash_slot].stick_x = 127;
-        f0.players[smash_slot].buttons = InputButton::Attack;
+        f0.players[strong_slot].stick_x = 127;
+        f0.players[strong_slot].buttons = InputButton::Attack;
         step_frame(s, f0);
         for (int f = 1; f < 8; ++f) {
             step_frame(s, FrameInputs{});
@@ -1163,8 +1163,8 @@ EDGECASE_TEST(test_review_fixes_asymmetric_trade_stage_clip_and_edge_cases) {
             step_frame(s, FrameInputs{});
         }
         EXPECT_EQ(s.fighters[jab_slot].damage, Fixed32::from_int(16));
-        EXPECT_EQ(s.fighters[smash_slot].damage, Fixed32::from_int(4));
-        return {s.fighters[smash_slot].hitlag_frames, s.fighters[jab_slot].hitlag_frames};
+        EXPECT_EQ(s.fighters[strong_slot].damage, Fixed32::from_int(4));
+        return {s.fighters[strong_slot].hitlag_frames, s.fighters[jab_slot].hitlag_frames};
     };
     const auto order_ab = run_asym_trade(true);
     const auto order_ba = run_asym_trade(false);
@@ -1252,7 +1252,7 @@ EDGECASE_TEST(test_review_fixes_asymmetric_trade_stage_clip_and_edge_cases) {
     rl.fighters[1].facing = 1;
     FrameInputs ledge_hit{};
     ledge_hit.players[1].stick_y = -127;
-    ledge_hit.players[1].buttons = InputButton::Attack;  // DownSmash hits near ledge
+    ledge_hit.players[1].buttons = InputButton::Attack;  // DownStrong hits near ledge
     step_frame(rl, ledge_hit);
     for (int f = 0; f < 14 && rl.stage.ledge_occupant[1] != -1; ++f) {
         step_frame(rl, FrameInputs{});
@@ -1275,7 +1275,7 @@ EDGECASE_TEST(test_review_fixes_asymmetric_trade_stage_clip_and_edge_cases) {
     EXPECT_TRUE(ko_grab.fighters[1].action_state != ActionState::Grabbed);
 
     // Non-trade left/right knockback mirror symmetry (facing +1 vs facing -1).
-    auto run_single_fsmash = [](int8_t dir) -> Vec2 {
+    auto run_single_fstrong = [](int8_t dir) -> Vec2 {
         GameState s = make_test_match(2);
         s.fighters[0].pos = Vec2::zero();
         s.fighters[0].facing = dir;
@@ -1290,14 +1290,14 @@ EDGECASE_TEST(test_review_fixes_asymmetric_trade_stage_clip_and_edge_cases) {
         }
         return s.fighters[1].knockback_vel;
     };
-    const Vec2 kb_r = run_single_fsmash(1);
-    const Vec2 kb_l = run_single_fsmash(-1);
+    const Vec2 kb_r = run_single_fstrong(1);
+    const Vec2 kb_l = run_single_fstrong(-1);
     EXPECT_TRUE(kb_r.x > Fixed32::zero());
     EXPECT_EQ(kb_l.x, -kb_r.x);
     EXPECT_EQ(kb_l.y, kb_r.y);
 }
 
-EDGECASE_TEST(test_modernized_smash_mechanics_air_dodge_spot_dodge_oos_throws_lcancel_tech) {
+EDGECASE_TEST(test_modernized_platform_mechanics_air_dodge_spot_dodge_oos_throws_lcancel_tech) {
     // 1. Directional Air Dodge + Wavedash (Review Focus #2)
     {
         GameState s = make_test_match(1);
@@ -1312,7 +1312,7 @@ EDGECASE_TEST(test_modernized_smash_mechanics_air_dodge_spot_dodge_oos_throws_lc
         }
         EXPECT_EQ(s.fighters[0].action_state, ActionState::Jump);
 
-        // Press Shield + shallow down-right diagonal (classic Melee wavedash angle)
+        // Press Shield + shallow down-right diagonal (low-angle wavedash vector)
         FrameInputs wd{};
         wd.players[0].stick_x = 120;
         wd.players[0].stick_y = -45;

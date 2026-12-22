@@ -10,10 +10,10 @@
 namespace edgecase::sim {
 
 enum class StageId : uint8_t {
-    Arena = 0,       // Classic Battlefield tri-platform
-    Dreamscape = 1,  // Dream Land 64-inspired wide high-ceiling tri-plat
-    FinalGrid = 2,   // Final Destination-style flat competitive deck
-    Spire = 3,       // Hyrule/Congo-inspired asymmetric 4-platform arena
+    Arena = 0,       // Classic symmetric tri-platform arena
+    Dreamscape = 1,  // Wide high-ceiling tri-platform sky stage
+    FinalGrid = 2,   // Flat competitive grid deck
+    Spire = 3,       // Asymmetric 4-platform vertical citadel
     Custom1 = 4,
     Custom2 = 5,
     Custom3 = 6,

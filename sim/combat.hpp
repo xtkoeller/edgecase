@@ -6,7 +6,7 @@
 
 namespace edgecase::sim {
 
-[[nodiscard]] Fixed32 compute_smash64_knockback(
+[[nodiscard]] Fixed32 compute_knockback(
     Fixed32 post_hit_percent,
     Fixed32 damage,
     Fixed32 weight_factor,

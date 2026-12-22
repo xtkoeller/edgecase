@@ -57,7 +57,7 @@ sim::PlayerInput DummyDriver::compute_input(
     last_seen_frame_ = state.frame;
 
     // During Hitlag: emit 1 neutral entry tick, then snap to DI direction on subsequent Hitlag ticks
-    // so both Smash 64 Hitlag SDI (fresh tap edge) and Trajectory DI (held on Hitlag exit) trigger cleanly.
+    // so both Hitlag SDI (fresh tap edge) and Trajectory DI (held on Hitlag exit) trigger cleanly.
     if (f.action_state == sim::ActionState::Hitlag) {
         const bool first_hitlag_tick = !was_in_hitlag_;
         was_in_hitlag_ = true;

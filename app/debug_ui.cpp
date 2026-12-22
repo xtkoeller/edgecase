@@ -85,9 +85,9 @@ namespace {
         case sim::MoveId::ForwardTilt: return "FTilt";
         case sim::MoveId::UpTilt: return "UTilt";
         case sim::MoveId::DownTilt: return "DTilt";
-        case sim::MoveId::ForwardSmash: return "FSmash";
-        case sim::MoveId::UpSmash: return "USmash";
-        case sim::MoveId::DownSmash: return "DSmash";
+        case sim::MoveId::ForwardStrong: return "FStrong";
+        case sim::MoveId::UpStrong: return "UStrong";
+        case sim::MoveId::DownStrong: return "DStrong";
         case sim::MoveId::NeutralAir: return "NAir";
         case sim::MoveId::ForwardAir: return "FAir";
         case sim::MoveId::BackAir: return "BAir";
@@ -599,7 +599,7 @@ bool draw_match_hud_and_lab_ui(
         // ---- Section 1: Session, Stage, Roster & Inputs ----
         if (ImGui::CollapsingHeader("Session & Inputs", ImGuiTreeNodeFlags_DefaultOpen)) {
             if (ui::begin_card("##SessionRosterCard", "MATCH & ROSTER", &ui.fonts)) {
-                if (ui::primary_button("Play Online (Battle.net)", ImVec2(-1.0f, 30.0f))) {
+                if (ui::primary_button("Play Online", ImVec2(-1.0f, 30.0f))) {
                     exit_move_preview(session, ui);
                     ui.online.modal_open = true;
                 }
@@ -1803,7 +1803,7 @@ bool draw_match_hud_and_lab_ui(
                         changed = true;
                     }
                     bool ad_hlp = (edited.physics.air_dodge_helpless != 0u);
-                    if (ImGui::Checkbox("Air Dodge Helpless (Melee)", &ad_hlp)) {
+                    if (ImGui::Checkbox("Air Dodge Helpless", &ad_hlp)) {
                         edited.physics.air_dodge_helpless = ad_hlp ? 1u : 0u;
                         changed = true;
                     }

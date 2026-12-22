@@ -79,7 +79,7 @@ You can build and test a standalone Player Client `.zip` locally anytime (reusin
 
 Useful CLI flags on `edgecase_app`:
 - `--version`: Print version and platform key and exit.
-- `--server <host:port>`: Override the Battle.net server for this session.
+- `--server <host:port>`: Override the online lobby server for this session.
 - `--name <name>`: Override guest name for this session.
 - `--update-manifest-url <https://...>`: Override the release manifest URL.
 - `--no-update-check`: Skip the automatic startup update check.

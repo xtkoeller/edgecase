@@ -180,7 +180,7 @@ public:
     void render(
         const sim::GameState& state,
         const sim::SimRules& rules,
-        const SmashCamera& camera,
+        const ArenaCamera& camera,
         int viewport_w,
         int viewport_h,
         const RenderOverlays& overlays,
@@ -192,7 +192,7 @@ public:
         const sim::GameState& curr_state,
         float interp_alpha,
         const sim::SimRules& rules,
-        const SmashCamera& camera,
+        const ArenaCamera& camera,
         int viewport_w,
         int viewport_h,
         const RenderOverlays& overlays,

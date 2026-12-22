@@ -1,7 +1,9 @@
 #include "sim/character.hpp"
+#include "sim/combat.hpp"
 #include "sim/fixed.hpp"
 #include "sim/input.hpp"
 #include "sim/rng.hpp"
+#include "sim/rules.hpp"
 #include "sim/sim.hpp"
 #include "sim/skeleton.hpp"
 #include "sim/state.hpp"
@@ -86,7 +88,7 @@ EDGECASE_TEST(test_fixed32_rounding_and_sqrt) {
     EXPECT_EQ(sqrt_fixed(Fixed32::from_int(100)), Fixed32::from_int(10));
 }
 
-EDGECASE_TEST(test_fixed32_smash64_knockback_no_overflow) {
+EDGECASE_TEST(test_fixed32_knockback_no_overflow) {
     // KB = (((((p/10 + p*d/20) * w * 1.4) + 18) * s + b) * r)
     const Fixed32 p = Fixed32::from_int(999);
     const Fixed32 d = Fixed32::from_int(25);
@@ -95,11 +97,13 @@ EDGECASE_TEST(test_fixed32_smash64_knockback_no_overflow) {
     const Fixed32 b = Fixed32::from_int(30);
     const Fixed32 r = Fixed32::one();
 
-    const Fixed32 term1 = (p / Fixed32::from_int(10)) + ((p * d) / Fixed32::from_int(20));
-    const Fixed32 kb = (((term1 * w * Fixed32::from_ratio(14, 10)) + Fixed32::from_int(18)) * s + b) * r;
+    const Fixed32 kb = compute_knockback(p, d, w, s, b, r);
     EXPECT_TRUE(kb < Fixed32::max_val());
     EXPECT_TRUE(kb > Fixed32::from_int(1900));
     EXPECT_TRUE(kb < Fixed32::from_int(1940));
+    EXPECT_EQ(static_cast<uint8_t>(MoveId::ForwardStrong), static_cast<uint8_t>(5));
+    EXPECT_EQ(kStrongStickThreshold, Fixed32::from_ratio(75, 100));
+    EXPECT_EQ(kStrongTapWindow, static_cast<uint8_t>(5));
 
     const int32_t hitstun = floor_int(Fixed32::from_ratio(533, 1000) * kb);
     EXPECT_TRUE(hitstun > 1000);

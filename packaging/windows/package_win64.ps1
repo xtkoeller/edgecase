@@ -81,7 +81,7 @@ How to Play:
 2. Double-click edgecase_app.exe.
    Note: Because indie builds are unsigned, Windows SmartScreen may show a
    one-time warning. Click "More info" -> "Run anyway".
-3. Press ESC (or click Play Online) to open Battle.net, sign in or register
+3. Press ESC (or click Play Online) to open the Online Browser, sign in or register
    your account, browse open games, and play 2-6P rollback matches!
 
 Controls & Settings:

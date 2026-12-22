@@ -11,11 +11,11 @@
 namespace edgecase::sim {
 
 enum class CharacterId : uint8_t {
-    Base = 0,     // Vanguard (Mario-style Balanced All-Rounder)
-    Striker = 1,  // Striker  (Falcon-style Fastfaller Rushdown)
-    Blitz = 2,    // Blitz    (Fox-style 3f-Jumpsquat Glass Cannon)
-    Zephyr = 3,   // Zephyr   (Kirby-style 5-Jump Floaty)
-    Titan = 4,    // Titan    (DK-style Heavyweight Bruiser)
+    Base = 0,     // Vanguard (Balanced All-Rounder)
+    Striker = 1,  // Striker  (Fastfaller Rushdown)
+    Blitz = 2,    // Blitz    (3f-Jumpsquat Glass Cannon)
+    Zephyr = 3,   // Zephyr   (5-Jump Aerial Acrobat)
+    Titan = 4,    // Titan    (Heavyweight Bruiser)
     Custom1 = 5,
     Custom2 = 6,
     Custom3 = 7,
@@ -39,7 +39,7 @@ struct HurtboxDef {
     Fixed32 radius{};
 };
 
-// Read-only fighter archetype definition (Smash 64 FTAttributes + MoveSet equivalent).
+// Read-only fighter archetype definition (attributes, hurtboxes, rig & moveset).
 // Never mutated during simulation and never copied into rollback snapshots.
 struct CharacterDef {
     Fixed32 weight_factor{};
@@ -88,7 +88,7 @@ namespace detail {
     using F = Fixed32;
     CharacterDef def{};
 
-    // Balanced Smash 64 Mario-style all-rounder (exact M1.1-M2.1 defaults).
+    // Balanced cyber-martial all-rounder (baseline defaults).
     def.weight_factor = F::from_ratio(100, 100);
     def.gravity = F::from_ratio(28, 1000);
     def.max_fall_speed = F::from_ratio(45, 100);
@@ -165,7 +165,7 @@ namespace detail {
     using F = Fixed32;
     CharacterDef def = make_base_character_def();
 
-    // Captain Falcon-inspired tall fastfaller rushdown
+    // Tall high-velocity fastfaller rushdown archetype
     def.weight_factor = F::from_ratio(94, 100);
     def.gravity = F::from_ratio(38, 1000);
     def.max_fall_speed = F::from_ratio(56, 100);
@@ -211,7 +211,7 @@ namespace detail {
     def.rest_offsets[static_cast<std::size_t>(BoneId::KneeR)] = Vec3{F::zero(), F::from_ratio(-47, 100), F::zero()};
     def.rest_offsets[static_cast<std::size_t>(BoneId::FootR)] = Vec3{F::zero(), F::from_ratio(-47, 100), F::zero()};
 
-    // Signature moves: Knee FAir, Stomp DAir, Power Punch NSpecial, Raptor Boost SideB, Falcon Kick DownB
+    // Signature moves: Knee FAir, Stomp DAir, Power Punch NSpecial, Power Rush SideB, Dive Kick DownB
     {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardAir)];
         m.total_frames = 34;
@@ -235,7 +235,7 @@ namespace detail {
             degrees_to_bam(270), 0, 0, 0};
     }
     {
-        auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardSmash)];
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardStrong)];
         m.total_frames = 42;
         m.hitbox_count = 1;
         m.hitboxes[0] = HitboxDef{
@@ -261,7 +261,7 @@ namespace detail {
             degrees_to_bam(36), 0, 0, 0};
     }
     {
-        // Raptor Boost lunging vertical launcher
+        // Power Rush lunging vertical launcher
         auto& m = def.moves[static_cast<std::size_t>(MoveId::SideSpecial)];
         m.total_frames = 34;
         m.boost_mode = MoveBoostMode::LungeNoHelpless;
@@ -283,7 +283,7 @@ namespace detail {
         m.boost_vel_y = F::from_ratio(78, 100);
     }
     {
-        // Falcon-Kick-style lunging dive kick
+        // High-speed lunging dive kick
         auto& m = def.moves[static_cast<std::size_t>(MoveId::DownSpecial)];
         m.total_frames = 34;
         m.boost_mode = MoveBoostMode::LungeNoHelpless;
@@ -310,7 +310,7 @@ namespace detail {
     using F = Fixed32;
     CharacterDef def = make_base_character_def();
 
-    // Fox-inspired 3f-jumpsquat glass-cannon spacie
+    // Agile 3f-jumpsquat glass-cannon striker archetype
     def.weight_factor = F::from_ratio(118, 100);
     def.gravity = F::from_ratio(42, 1000);
     def.max_fall_speed = F::from_ratio(58, 100);
@@ -356,7 +356,7 @@ namespace detail {
     def.rest_offsets[static_cast<std::size_t>(BoneId::KneeR)] = Vec3{F::zero(), F::from_ratio(-38, 100), F::zero()};
     def.rest_offsets[static_cast<std::size_t>(BoneId::FootR)] = Vec3{F::zero(), F::from_ratio(-37, 100), F::zero()};
 
-    // Signature moves: 2f Jab, lethal UpSmash, crisp BAir, Blaster Laser, Phantasm SideB, Frame-2 Shine DownB
+    // Signature moves: 2f Jab, lethal UpStrong, crisp BAir, Blaster Laser, Flash Dash SideB, Frame-2 Reflector DownB
     {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::Jab)];
         m.total_frames = 13;
@@ -364,7 +364,7 @@ namespace detail {
         m.hitboxes[0].end_frame = 4;
     }
     {
-        auto& m = def.moves[static_cast<std::size_t>(MoveId::UpSmash)];
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::UpStrong)];
         m.total_frames = 36;
         m.hitboxes[0].start_frame = 7;
         m.hitboxes[0].end_frame = 12;
@@ -400,7 +400,7 @@ namespace detail {
         pm.hitboxes[0].kb_scaling = F::from_ratio(10, 100);
     }
     {
-        // Phantasm horizontal flash dash
+        // Flash Dash horizontal burst
         auto& m = def.moves[static_cast<std::size_t>(MoveId::SideSpecial)];
         m.total_frames = 28;
         m.boost_mode = MoveBoostMode::LungeNoHelpless;
@@ -422,7 +422,7 @@ namespace detail {
         m.boost_vel_y = F::from_ratio(80, 100);
     }
     {
-        // Frame-2 Reflector Pulse (Shine)
+        // Frame-2 Reflector Pulse
         auto& m = def.moves[static_cast<std::size_t>(MoveId::DownSpecial)];
         m.total_frames = 16;
         m.hitbox_count = 1;
@@ -439,7 +439,7 @@ namespace detail {
     using F = Fixed32;
     CharacterDef def = make_base_character_def();
 
-    // Kirby-inspired compact 5-jump floaty
+    // Compact 5-jump aerial acrobat archetype
     def.weight_factor = F::from_ratio(114, 100);
     def.gravity = F::from_ratio(18, 1000);
     def.max_fall_speed = F::from_ratio(34, 100);
@@ -548,7 +548,7 @@ namespace detail {
     using F = Fixed32;
     CharacterDef def = make_base_character_def();
 
-    // DK-inspired towering heavyweight bruiser
+    // Towering heavyweight juggernaut bruiser archetype
     def.weight_factor = F::from_ratio(76, 100);
     def.gravity = F::from_ratio(30, 1000);
     def.max_fall_speed = F::from_ratio(49, 100);
@@ -607,14 +607,14 @@ namespace detail {
     def.hurtboxes[5].radius = F::from_ratio(23, 100);
     def.hurtboxes[6].radius = F::from_ratio(23, 100);
 
-    // Signature moves: Giant Haymaker FSmash, Heavy Shockwave NSpecial, Headbutt SideB, Spinning Lariat UpB, Hand Slap DownB
+    // Signature moves: Giant Haymaker FStrong, Heavy Shockwave NSpecial, Headbutt SideB, Spinning Lariat UpB, Hand Slap DownB
     {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardTilt)];
         m.hitboxes[0].radius = F::from_ratio(50, 100);
         m.hitboxes[0].damage = F::from_int(12);
     }
     {
-        auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardSmash)];
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardStrong)];
         m.total_frames = 44;
         m.hitboxes[0].start_frame = 15;
         m.hitboxes[0].end_frame = 19;

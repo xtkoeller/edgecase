@@ -12,8 +12,8 @@
 
 namespace edgecase::sim {
 
-// World-scaled 1:5 from Smash 64 internal units (0.03 / 5 = 0.006, 0.051 / 5 = 0.0102)
-// so decay frames (0.588 * KB) preserve Smash 64's exact ratio against hitstun (0.533 * KB).
+// World-scaled 1:5 knockback velocity & linear decay (0.006 / 0.0102)
+// so decay frames (0.588 * KB) align cleanly against hitstun (0.533 * KB).
 inline constexpr Fixed32 kKbToVelScale = Fixed32::from_ratio(6, 1000);
 inline constexpr Fixed32 kLaunchDecayPerFrame = Fixed32::from_ratio(51, 5000);
 inline constexpr Fixed32 kTumbleKbThreshold = Fixed32::from_int(55);
@@ -27,8 +27,8 @@ inline constexpr Fixed32 kShieldDrainPerFrame = Fixed32::from_ratio(12, 100);
 inline constexpr Fixed32 kShieldRegenPerFrame = Fixed32::from_ratio(8, 100);
 
 inline constexpr Fixed32 kStickDeadzone = Fixed32::from_ratio(20, 100);
-inline constexpr Fixed32 kSmashStickThreshold = Fixed32::from_ratio(75, 100);
-inline constexpr uint8_t kSmashTapWindow = 5u;
+inline constexpr Fixed32 kStrongStickThreshold = Fixed32::from_ratio(75, 100);
+inline constexpr uint8_t kStrongTapWindow = 5u;
 
 struct PhysicsTuning {
     Fixed32 kb_to_vel_scale{kKbToVelScale};
@@ -44,8 +44,8 @@ struct PhysicsTuning {
     Fixed32 shield_drain_per_frame{kShieldDrainPerFrame};
     Fixed32 shield_regen_per_frame{kShieldRegenPerFrame};
     Fixed32 stick_deadzone{kStickDeadzone};
-    Fixed32 smash_stick_threshold{kSmashStickThreshold};
-    uint8_t smash_tap_window{kSmashTapWindow};
+    Fixed32 strong_stick_threshold{kStrongStickThreshold};
+    uint8_t strong_tap_window{kStrongTapWindow};
     uint8_t air_dodge_enabled{1};
     uint8_t air_dodge_helpless{1};
     uint8_t l_cancel_enabled{1};
@@ -340,8 +340,8 @@ constexpr void fnv1a_mix_vec3(uint64_t& hash, Vec3 v) noexcept {
     detail::fnv1a_mix_fixed(h, p.shield_drain_per_frame);
     detail::fnv1a_mix_fixed(h, p.shield_regen_per_frame);
     detail::fnv1a_mix_fixed(h, p.stick_deadzone);
-    detail::fnv1a_mix_fixed(h, p.smash_stick_threshold);
-    detail::fnv1a_mix_u64(h, p.smash_tap_window);
+    detail::fnv1a_mix_fixed(h, p.strong_stick_threshold);
+    detail::fnv1a_mix_u64(h, p.strong_tap_window);
     detail::fnv1a_mix_u64(h, p.air_dodge_enabled);
     detail::fnv1a_mix_u64(h, p.air_dodge_helpless);
     detail::fnv1a_mix_u64(h, p.l_cancel_enabled);

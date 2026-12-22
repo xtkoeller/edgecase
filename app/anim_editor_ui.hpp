@@ -88,7 +88,7 @@ void tick_anim_studio_playback(
 void handle_anim_viewport_input(
     SessionController& session,
     LabUiState& ui,
-    const SmashCamera& camera,
+    const ArenaCamera& camera,
     int vp_w,
     int vp_h);
 
