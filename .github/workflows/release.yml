@@ -60,6 +60,7 @@ jobs:
           if [[ -z "${NOTES}" ]]; then
             NOTES="$(git log -1 --pretty=%s)"
           fi
+          NOTES="$(printf '%s' "${NOTES}" | tr '\r\n\t' '   ' | tr -s ' ' | sed 's/^ //; s/ $//')"
           MANIFEST="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/manifest.json"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -154,7 +155,7 @@ jobs:
             --protocol-version "${{ needs.prepare.outputs.protocol_version }}" \
             --repo "${GITHUB_REPOSITORY}" \
             --tag "${{ needs.prepare.outputs.tag }}" \
-            --notes "${NOTES}" \
+            --notes="${NOTES}" \
             --win-zip "release_assets/Edgecase-${VER}-windows-x64.zip" \
             --linux-appimage "release_assets/Edgecase-${VER}-linux-x64.AppImage" \
             --linux-server "release_assets/Edgecase-server-${VER}-linux-x64.tar.gz" \

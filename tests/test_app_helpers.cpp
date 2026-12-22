@@ -1828,6 +1828,36 @@ EDGECASE_TEST(test_updater_manifest_validation_crypto_and_policy) {
         EXPECT_EQ(
             detect_update_apply_mode(false, "linux-x64", "/tmp/mount/usr/bin/edgecase_app", "/home/u/Edgecase.AppImage", false, &reason),
             UpdateApplyMode::ManualDownloadOnly);
+
+        // Read-only install directories MUST fall back to ManualDownloadOnly on both Windows & Linux
+        EXPECT_EQ(
+            detect_update_apply_mode(false, "windows-x64", "C:/Program Files/Edgecase/edgecase_app.exe", "", false, &reason, false),
+            UpdateApplyMode::ManualDownloadOnly);
+        EXPECT_TRUE(reason.find("read-only") != std::string::npos || reason.find("writable") != std::string::npos);
+
+        EXPECT_EQ(
+            detect_update_apply_mode(false, "linux-x64", "/tmp/mount/usr/bin/edgecase_app", "/opt/Edgecase.AppImage", true, &reason, false),
+            UpdateApplyMode::ManualDownloadOnly);
+
+        // Directory writability probe returns true for writable temp dir and false for non-existent path
+        const std::filesystem::path probe_dir =
+            std::filesystem::temp_directory_path() / "edgecase_test_writable_probe_3_3";
+        std::error_code probe_ec{};
+        std::filesystem::remove_all(probe_dir, probe_ec);
+        EXPECT_TRUE(!is_directory_writable(probe_dir.string()));
+        std::filesystem::create_directories(probe_dir, probe_ec);
+        EXPECT_TRUE(is_directory_writable(probe_dir.string()));
+        std::filesystem::remove_all(probe_dir, probe_ec);
+
+        // HTTPS-to-HTTP redirect downgrade protection MUST be enabled
+        EXPECT_TRUE(updater_blocks_https_downgrade_redirects());
+
+        // Update restart gate: never relaunch on user quit or while in OnlineMatch
+        EXPECT_TRUE(should_apply_update_restart(true, false, false));
+        EXPECT_TRUE(!should_apply_update_restart(false, false, false));
+        EXPECT_TRUE(!should_apply_update_restart(true, true, false));
+        EXPECT_TRUE(!should_apply_update_restart(true, false, true));
+        EXPECT_TRUE(!should_apply_update_restart(true, true, true));
     }
 }
 

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -23,8 +24,9 @@
 #include <windows.h>
 #include <winhttp.h>
 #elif defined(__linux__)
-#include <csignal>
+#include <cerrno>
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -126,6 +128,54 @@ namespace {
     return full;
 }
 
+constexpr DWORD kWinHttpRedirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+
+struct WinHttpAbortSlots {
+    std::mutex* mutex{nullptr};
+    void** session_slot{nullptr};
+    void** request_slot{nullptr};
+};
+
+// Ensures WinHttpCloseHandle is invoked at most once even when cancel_and_join() aborts concurrently.
+struct ScopedAbortableWinHttpHandle {
+    std::mutex* mutex{nullptr};
+    void** slot{nullptr};
+    HINTERNET h{nullptr};
+
+    ScopedAbortableWinHttpHandle() = default;
+    ScopedAbortableWinHttpHandle(std::mutex* m, void** s, HINTERNET handle) noexcept
+        : mutex(m), slot(s), h(handle) {
+        if (mutex != nullptr && slot != nullptr && h != nullptr) {
+            std::lock_guard<std::mutex> lk(*mutex);
+            *slot = h;
+        }
+    }
+    ~ScopedAbortableWinHttpHandle() {
+        close_once();
+    }
+    void close_once() noexcept {
+        if (h == nullptr) {
+            return;
+        }
+        HINTERNET to_close = nullptr;
+        if (mutex != nullptr && slot != nullptr) {
+            std::lock_guard<std::mutex> lk(*mutex);
+            if (*slot == h) {
+                *slot = nullptr;
+                to_close = h;
+            }
+        } else {
+            to_close = h;
+        }
+        h = nullptr;
+        if (to_close != nullptr) {
+            WinHttpCloseHandle(to_close);
+        }
+    }
+    ScopedAbortableWinHttpHandle(const ScopedAbortableWinHttpHandle&) = delete;
+    ScopedAbortableWinHttpHandle& operator=(const ScopedAbortableWinHttpHandle&) = delete;
+};
+
 struct WinHttpHandle {
     HINTERNET h{nullptr};
     WinHttpHandle() = default;
@@ -143,8 +193,13 @@ struct WinHttpHandle {
     const std::string& url,
     uint64_t max_bytes,
     const std::atomic<bool>& cancel,
+    WinHttpAbortSlots abort_slots,
     const std::function<bool(const uint8_t*, std::size_t, uint64_t)>& sink,
     std::string& out_error) {
+    if (cancel.load(std::memory_order_acquire)) {
+        out_error = "Update cancelled.";
+        return false;
+    }
     const std::wstring wurl = utf8_to_wide(url);
     URL_COMPONENTS uc{};
     uc.dwStructSize = sizeof(uc);
@@ -168,12 +223,15 @@ struct WinHttpHandle {
     }
 
     const std::wstring ua = L"Edgecase-Updater/" + utf8_to_wide(current_app_version());
-    WinHttpHandle session(WinHttpOpen(
-        ua.c_str(),
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-        WINHTTP_NO_PROXY_NAME,
-        WINHTTP_NO_PROXY_BYPASS,
-        0u));
+    ScopedAbortableWinHttpHandle session(
+        abort_slots.mutex,
+        abort_slots.session_slot,
+        WinHttpOpen(
+            ua.c_str(),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            WINHTTP_NO_PROXY_NAME,
+            WINHTTP_NO_PROXY_BYPASS,
+            0u));
     if (session.h == nullptr) {
         out_error = "Failed to initialize WinHTTP.";
         return false;
@@ -183,7 +241,9 @@ struct WinHttpHandle {
     const std::wstring host(uc.lpszHostName, uc.dwHostNameLength);
     WinHttpHandle connect(WinHttpConnect(session.h, host.c_str(), uc.nPort, 0u));
     if (connect.h == nullptr) {
-        out_error = "Failed to connect to update server.";
+        out_error = cancel.load(std::memory_order_acquire)
+                        ? "Update cancelled."
+                        : "Failed to connect to update server.";
         return false;
     }
 
@@ -196,20 +256,32 @@ struct WinHttpHandle {
     }
 
     const DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0u;
-    WinHttpHandle request(WinHttpOpenRequest(
-        connect.h, L"GET", target.c_str(), nullptr,
-        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags));
+    ScopedAbortableWinHttpHandle request(
+        abort_slots.mutex,
+        abort_slots.request_slot,
+        WinHttpOpenRequest(
+            connect.h, L"GET", target.c_str(), nullptr,
+            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags));
     if (request.h == nullptr) {
-        out_error = "Failed to create HTTP request.";
+        out_error = cancel.load(std::memory_order_acquire)
+                        ? "Update cancelled."
+                        : "Failed to create HTTP request.";
         return false;
     }
 
-    DWORD redir = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    // Disallow HTTPS -> HTTP redirect downgrades while still allowing HTTPS -> HTTPS CDN redirects.
+    DWORD redir = kWinHttpRedirectPolicy;
     WinHttpSetOption(request.h, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof(redir));
 
+    if (cancel.load(std::memory_order_acquire)) {
+        out_error = "Update cancelled.";
+        return false;
+    }
     if (!WinHttpSendRequest(request.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0u, WINHTTP_NO_REQUEST_DATA, 0u, 0u, 0u) ||
         !WinHttpReceiveResponse(request.h, nullptr)) {
-        out_error = "Unable to reach update server.";
+        out_error = cancel.load(std::memory_order_acquire)
+                        ? "Update cancelled."
+                        : "Unable to reach update server.";
         return false;
     }
 
@@ -370,6 +442,7 @@ struct WinHttpHandle {
         "  if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { break }\n"
         "  Start-Sleep -Milliseconds 100\n"
         "}\n"
+        "$workDir = Split-Path -Parent $TargetExe\n"
         "$backup = \"$TargetExe.old\"\n"
         "if (Test-Path -LiteralPath $backup) {\n"
         "  Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue\n"
@@ -383,9 +456,12 @@ struct WinHttpHandle {
         "  if ($moved -and (Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $TargetExe)) {\n"
         "    Move-Item -LiteralPath $backup -Destination $TargetExe -Force -ErrorAction SilentlyContinue\n"
         "  }\n"
+        "  if (Test-Path -LiteralPath $TargetExe) {\n"
+        "    Start-Process -FilePath $TargetExe -WorkingDirectory $workDir\n"
+        "  }\n"
         "  exit 1\n"
         "}\n"
-        "Start-Process -FilePath $TargetExe\n";
+        "Start-Process -FilePath $TargetExe -WorkingDirectory $workDir\n";
 
     std::ofstream ofs(script_path, std::ios::binary | std::ios::trunc);
     if (!ofs.is_open()) {
@@ -427,6 +503,31 @@ struct WinHttpHandle {
     return false;
 }
 
+void kill_and_reap_linux_child(pid_t pid) noexcept {
+    if (pid <= 0) {
+        return;
+    }
+    ::kill(pid, SIGTERM);
+    int status = 0;
+    for (int i = 0; i < 20; ++i) {
+        const pid_t r = ::waitpid(pid, &status, WNOHANG);
+        if (r == pid) {
+            return;
+        }
+        if (r < 0 && errno != EINTR) {
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    ::kill(pid, SIGKILL);
+    for (;;) {
+        const pid_t r = ::waitpid(pid, &status, 0);
+        if (r == pid || (r < 0 && errno != EINTR)) {
+            break;
+        }
+    }
+}
+
 [[nodiscard]] bool linux_curl_download(
     const std::string& url,
     const std::string& out_path,
@@ -457,6 +558,8 @@ struct WinHttpHandle {
             "-fsSL",
             "--proto",
             proto_arg,
+            "--proto-redir",
+            proto_arg,
             "--max-redirs",
             "5",
             "--connect-timeout",
@@ -481,8 +584,7 @@ struct WinHttpHandle {
     int status = 0;
     for (;;) {
         if (cancel.load(std::memory_order_relaxed)) {
-            ::kill(pid, SIGTERM);
-            ::waitpid(pid, &status, 0);
+            kill_and_reap_linux_child(pid);
             out_error = "Update cancelled.";
             return false;
         }
@@ -491,13 +593,22 @@ struct WinHttpHandle {
             break;
         }
         if (r < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            kill_and_reap_linux_child(pid);
             out_error = "Lost connection to curl helper.";
             return false;
         }
-        if (progress_cb) {
-            std::error_code sz_ec{};
-            const uint64_t sz = std::filesystem::file_size(out_path, sz_ec);
-            if (!sz_ec) {
+        std::error_code sz_ec{};
+        const uint64_t sz = std::filesystem::file_size(out_path, sz_ec);
+        if (!sz_ec) {
+            if (sz > max_bytes) {
+                kill_and_reap_linux_child(pid);
+                out_error = "Update download exceeded maximum size limit.";
+                return false;
+            }
+            if (progress_cb) {
                 progress_cb(sz);
             }
         }
@@ -776,13 +887,63 @@ bool verify_executable_magic(const std::string& path, std::string_view platform_
     return false;
 }
 
+bool is_directory_writable(std::string_view dir_path) {
+    if (dir_path.empty()) {
+        return false;
+    }
+    std::error_code ec{};
+    const std::filesystem::path dir(dir_path);
+    if (!std::filesystem::exists(dir, ec) || ec || !std::filesystem::is_directory(dir, ec) || ec) {
+        return false;
+    }
+#if defined(_WIN32)
+    const unsigned long pid = static_cast<unsigned long>(GetCurrentProcessId());
+#elif defined(__linux__)
+    const unsigned long pid = static_cast<unsigned long>(::getpid());
+#else
+    const unsigned long pid = 0ul;
+#endif
+    const std::filesystem::path probe = dir / (".edgecase_write_probe_" + std::to_string(pid) + ".tmp");
+    {
+        std::ofstream ofs(probe, std::ios::binary | std::ios::trunc);
+        if (!ofs.is_open()) {
+            return false;
+        }
+        ofs.put('1');
+        ofs.flush();
+        if (!ofs) {
+            ofs.close();
+            std::filesystem::remove(probe, ec);
+            return false;
+        }
+    }
+    std::filesystem::remove(probe, ec);
+    return true;
+}
+
+bool updater_blocks_https_downgrade_redirects() noexcept {
+#if defined(_WIN32)
+    return kWinHttpRedirectPolicy == WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+#else
+    return true;
+#endif
+}
+
+bool should_apply_update_restart(
+    bool request_update_restart,
+    bool user_requested_quit,
+    bool in_online_match) noexcept {
+    return request_update_restart && !user_requested_quit && !in_online_match;
+}
+
 UpdateApplyMode detect_update_apply_mode(
     bool studio_enabled,
     std::string_view platform_key,
     std::string_view current_exe_path,
     std::string_view appimage_env,
     bool linux_curl_available,
-    std::string* out_reason) {
+    std::string* out_reason,
+    bool install_dir_writable) {
     auto set_reason = [&](std::string_view r) {
         if (out_reason != nullptr) {
             *out_reason = std::string(r);
@@ -799,6 +960,10 @@ UpdateApplyMode detect_update_apply_mode(
             set_reason("Executable path unavailable for automatic replace.");
             return UpdateApplyMode::ManualDownloadOnly;
         }
+        if (!install_dir_writable) {
+            set_reason("Install folder is read-only — download manually or move Edgecase to a writable folder.");
+            return UpdateApplyMode::ManualDownloadOnly;
+        }
         set_reason("");
         return UpdateApplyMode::SelfReplace;
     }
@@ -810,6 +975,10 @@ UpdateApplyMode detect_update_apply_mode(
         }
         if (!linux_curl_available) {
             set_reason("Install curl for one-click AppImage updates, or download manually.");
+            return UpdateApplyMode::ManualDownloadOnly;
+        }
+        if (!install_dir_writable) {
+            set_reason("AppImage folder is read-only — download manually or move Edgecase to a writable folder.");
             return UpdateApplyMode::ManualDownloadOnly;
         }
         set_reason("");
@@ -872,9 +1041,15 @@ void AutoUpdater::configure(
     current_exe_path_ = std::move(current_exe_path);
     appimage_path_.clear();
     bool has_curl = false;
-#if defined(__linux__)
+    bool install_writable = false;
+#if defined(_WIN32)
+    if (!current_exe_path_.empty()) {
+        install_writable = is_directory_writable(std::filesystem::path(current_exe_path_).parent_path().string());
+    }
+#elif defined(__linux__)
     if (const char* ai = std::getenv("APPIMAGE"); ai != nullptr && ai[0] != '\0') {
         appimage_path_ = ai;
+        install_writable = is_directory_writable(std::filesystem::path(appimage_path_).parent_path().string());
     }
     has_curl = is_linux_curl_available();
 #endif
@@ -885,7 +1060,8 @@ void AutoUpdater::configure(
         current_exe_path_,
         appimage_path_,
         has_curl,
-        &status_.apply_mode_reason);
+        &status_.apply_mode_reason,
+        install_writable);
     configured_ = true;
 }
 
@@ -954,19 +1130,25 @@ void AutoUpdater::run_check_worker(std::string url, bool manual_request) {
         url,
         kMaxUpdateManifestBytes,
         cancel_,
+        WinHttpAbortSlots{&abort_mutex_, &active_http_session_, &active_http_request_},
         [&](const uint8_t* data, std::size_t len, uint64_t) -> bool {
             body.append(reinterpret_cast<const char*>(data), len);
             return true;
         },
         err);
 #elif defined(__linux__)
+    std::string updates_dir_local;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        updates_dir_local = updates_dir_;
+    }
     if (!is_linux_curl_available()) {
         err = "curl is not installed (cannot fetch update manifest automatically).";
         fetched = false;
     } else {
         std::error_code dir_ec{};
-        std::filesystem::create_directories(updates_dir_, dir_ec);
-        const std::string tmp_manifest = (std::filesystem::path(updates_dir_) / "manifest.json.part").string();
+        std::filesystem::create_directories(updates_dir_local, dir_ec);
+        const std::string tmp_manifest = (std::filesystem::path(updates_dir_local) / "manifest.json.part").string();
         if (linux_curl_download(url, tmp_manifest, kMaxUpdateManifestBytes, 20, cancel_, nullptr, err)) {
             std::ifstream ifs(tmp_manifest, std::ios::binary);
             if (ifs.is_open()) {
@@ -1058,6 +1240,7 @@ void AutoUpdater::run_download_worker(UpdateManifestInfo target_manifest) {
             art.url,
             kMaxUpdateArtifactBytes,
             cancel_,
+            WinHttpAbortSlots{&abort_mutex_, &active_http_session_, &active_http_request_},
             [&](const uint8_t* data, std::size_t len, uint64_t total) -> bool {
                 ofs.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(len));
                 if (!ofs) {
@@ -1251,7 +1434,7 @@ bool AutoUpdater::launch_staged_update_and_prepare_restart(std::string& out_erro
             nullptr,
             nullptr,
             FALSE,
-            CREATE_NO_WINDOW | DETACHED_PROCESS,
+            CREATE_NO_WINDOW,
             nullptr,
             nullptr,
             &si,
@@ -1291,6 +1474,25 @@ UpdateStatusSnapshot AutoUpdater::snapshot() const {
 
 void AutoUpdater::cancel_and_join() {
     cancel_.store(true, std::memory_order_release);
+#if defined(_WIN32)
+    {
+        HINTERNET req_to_close = nullptr;
+        HINTERNET ses_to_close = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(abort_mutex_);
+            req_to_close = static_cast<HINTERNET>(active_http_request_);
+            active_http_request_ = nullptr;
+            ses_to_close = static_cast<HINTERNET>(active_http_session_);
+            active_http_session_ = nullptr;
+        }
+        if (req_to_close != nullptr) {
+            WinHttpCloseHandle(req_to_close);
+        }
+        if (ses_to_close != nullptr) {
+            WinHttpCloseHandle(ses_to_close);
+        }
+    }
+#endif
     if (worker_.joinable()) {
         worker_.join();
     }

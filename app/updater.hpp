@@ -88,13 +88,23 @@ struct UpdateStatusSnapshot {
     const std::string& path,
     std::string_view platform_key);
 
+[[nodiscard]] bool is_directory_writable(std::string_view dir_path);
+
+[[nodiscard]] bool updater_blocks_https_downgrade_redirects() noexcept;
+
+[[nodiscard]] bool should_apply_update_restart(
+    bool request_update_restart,
+    bool user_requested_quit,
+    bool in_online_match) noexcept;
+
 [[nodiscard]] UpdateApplyMode detect_update_apply_mode(
     bool studio_enabled,
     std::string_view platform_key,
     std::string_view current_exe_path,
     std::string_view appimage_env,
     bool linux_curl_available,
-    std::string* out_reason = nullptr);
+    std::string* out_reason = nullptr,
+    bool install_dir_writable = true);
 
 [[nodiscard]] std::string current_executable_path();
 
@@ -129,6 +139,11 @@ private:
     void run_download_worker(UpdateManifestInfo target_manifest);
 
     mutable std::mutex mutex_{};
+#if defined(_WIN32)
+    mutable std::mutex abort_mutex_{};
+    void* active_http_session_{nullptr};
+    void* active_http_request_{nullptr};
+#endif
     std::thread worker_{};
     std::atomic<bool> cancel_{false};
     std::atomic<bool> worker_running_{false};

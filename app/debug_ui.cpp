@@ -783,13 +783,22 @@ bool draw_match_hud_and_lab_ui(
                 ImGui::EndDisabled();
                 if (upd.phase == UpdaterPhase::UpdateAvailable) {
                     ImGui::SameLine(0.0f, 6.0f);
+                    const bool in_online_match = (session.mode() == SessionMode::OnlineMatch);
                     if (upd.apply_mode == UpdateApplyMode::SelfReplace && upd.manifest.has_platform_artifact) {
+                        ImGui::BeginDisabled(in_online_match);
                         if (ui::primary_button("Update & Restart", ImVec2(0.0f, 0.0f), true)) {
                             ui.updater.start_download_and_stage();
+                        }
+                        ImGui::EndDisabled();
+                        if (in_online_match && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                            ImGui::SetTooltip("Finish the online match before updating.");
                         }
                     } else if (!upd.manifest.release_url.empty()) {
                         if (ui::primary_button("Download Update", ImVec2(0.0f, 0.0f), true)) {
                             (void)SDL_OpenURL(upd.manifest.release_url.c_str());
+                        }
+                        if (!upd.apply_mode_reason.empty() && ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("%s", upd.apply_mode_reason.c_str());
                         }
                     }
                     ImGui::TextColored(
@@ -806,7 +815,11 @@ bool draw_match_hud_and_lab_ui(
                 } else if (upd.phase == UpdaterPhase::Verifying || upd.phase == UpdaterPhase::Staging) {
                     ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "Verifying SHA-256 & staging...");
                 } else if (upd.phase == UpdaterPhase::ReadyToRestart) {
-                    ui.request_update_restart = true;
+                    if (session.mode() == SessionMode::OnlineMatch) {
+                        ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "Update ready — restarts after match.");
+                    } else {
+                        ui.request_update_restart = true;
+                    }
                 } else if (upd.phase == UpdaterPhase::UpToDate && upd.manual_check) {
                     ImGui::SameLine(0.0f, 8.0f);
                     ImGui::TextColored(ui::to_imvec4(ui::kStatusSuccess), "Up to date");

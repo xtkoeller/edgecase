@@ -215,7 +215,7 @@ Lives in `edgecase_app_core` (links `winhttp` on `WIN32`; zero extra libs on Lin
 #### Platform HTTPS Implementation Details
 - **Windows (`_WIN32`):**
   - Links `winhttp` alongside `ws2_32` and `bcrypt`.
-  - Uses `WinHttpOpen` (`WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY`), `WinHttpCrackUrl`, `WINHTTP_FLAG_SECURE` + `WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS`, 10s connect / 30s receive timeouts, 64 KB read chunks updating `bytes_downloaded_` while checking `cancel_` on every chunk.
+  - Uses `WinHttpOpen` (`WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY`), `WinHttpCrackUrl`, `WINHTTP_FLAG_SECURE` + `WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP`, 10s connect / 30s receive timeouts, abortable active handle on shutdown, and 64 KB read chunks updating `bytes_downloaded_` while checking `cancel_` on every chunk.
   - Enforces hard cap (`256 KB` for `manifest.json`, `kMaxUpdateArtifactBytes` for release artifacts) and HTTP `200` status code before trusting bytes.
 - **Linux (`__linux__`):**
   - Checks `curl` availability once via `PATH` search (`access(..., X_OK)` — no shell).

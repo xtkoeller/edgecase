@@ -236,6 +236,7 @@ int main(int argc, char** argv) {
     uint32_t render_tick = 0u;
     int rendered_frames = 0;
     bool running = true;
+    bool user_requested_quit = false;
     bool had_gl_error = false;
 
     while (running) {
@@ -262,6 +263,7 @@ int main(int argc, char** argv) {
             input.handle_event(ev);
 
             if (ev.type == SDL_EVENT_QUIT) {
+                user_requested_quit = true;
                 running = false;
             } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
                 const bool typing = ImGui::GetIO().WantTextInput;
@@ -435,7 +437,10 @@ int main(int argc, char** argv) {
                 ui.online.config_dirty = false;
                 (void)save_online_config_file(user_paths.online_json, ui.online.config);
             }
-            if (ui.request_update_restart && session.mode() != SessionMode::OnlineMatch) {
+            if (should_apply_update_restart(
+                    ui.request_update_restart,
+                    user_requested_quit,
+                    session.mode() == SessionMode::OnlineMatch)) {
                 running = false;
             }
         }
@@ -526,7 +531,11 @@ int main(int argc, char** argv) {
     }
 
     std::string linux_relaunch_path{};
-    if (smoke_test_frames == 0 && ui.request_update_restart) {
+    if (smoke_test_frames == 0 &&
+        should_apply_update_restart(
+            ui.request_update_restart,
+            user_requested_quit,
+            session.mode() == SessionMode::OnlineMatch)) {
         std::string upd_err{};
         if (ui.updater.launch_staged_update_and_prepare_restart(upd_err)) {
             linux_relaunch_path = ui.updater.pending_linux_exec_path();
