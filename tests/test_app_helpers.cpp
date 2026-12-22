@@ -2394,6 +2394,150 @@ EDGECASE_TEST(test_pass_4_2_review_fixes_backdrop_z_extent_neutral_tech_and_fram
     }
 }
 
+EDGECASE_TEST(test_grounded_foot_ik_plants_idle_feet_flat_and_prevents_ground_sinking) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, 5> chars = {
+        CharacterId::Base,
+        CharacterId::Striker,
+        CharacterId::Blitz,
+        CharacterId::Zephyr,
+        CharacterId::Titan,
+    };
+
+    auto det3 = [](const std::array<float, 9>& m) -> float {
+        return m[0] * (m[4] * m[8] - m[5] * m[7])
+             - m[1] * (m[3] * m[8] - m[5] * m[6])
+             + m[2] * (m[3] * m[7] - m[4] * m[6]);
+    };
+    auto dist3 = [](Vec3f a, Vec3f b) -> float {
+        const float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    };
+    auto to_f = [](Fixed32 f) -> float { return static_cast<float>(f.raw) / 65536.0f; };
+
+    const std::size_t pelvis_i = static_cast<std::size_t>(BoneId::Pelvis);
+    const std::size_t hip_l_i = static_cast<std::size_t>(BoneId::HipL);
+    const std::size_t knee_l_i = static_cast<std::size_t>(BoneId::KneeL);
+    const std::size_t foot_l_i = static_cast<std::size_t>(BoneId::FootL);
+    const std::size_t hip_r_i = static_cast<std::size_t>(BoneId::HipR);
+    const std::size_t knee_r_i = static_cast<std::size_t>(BoneId::KneeR);
+    const std::size_t foot_r_i = static_cast<std::size_t>(BoneId::FootR);
+
+    // 1. All 5 characters in grounded Idle (both facings & elevated platform): feet locked flat on floor_y,
+    //    exact bone lengths preserved, level boot soles, zero foot slide, and active breathing bob!
+    for (CharacterId cid : chars) {
+        const CharacterDef& def = rules.character(cid);
+        const float l1_l = std::sqrt(
+            to_f(def.rest_offsets[knee_l_i].x) * to_f(def.rest_offsets[knee_l_i].x) +
+            to_f(def.rest_offsets[knee_l_i].y) * to_f(def.rest_offsets[knee_l_i].y) +
+            to_f(def.rest_offsets[knee_l_i].z) * to_f(def.rest_offsets[knee_l_i].z));
+        const float l2_l = std::sqrt(
+            to_f(def.rest_offsets[foot_l_i].x) * to_f(def.rest_offsets[foot_l_i].x) +
+            to_f(def.rest_offsets[foot_l_i].y) * to_f(def.rest_offsets[foot_l_i].y) +
+            to_f(def.rest_offsets[foot_l_i].z) * to_f(def.rest_offsets[foot_l_i].z));
+
+        for (int8_t facing : {static_cast<int8_t>(1), static_cast<int8_t>(-1)}) {
+            const float floor_y = (facing > 0) ? 0.0f : 3.5f;
+            FighterState f0{};
+            f0.active = 1u;
+            f0.grounded = 1u;
+            f0.character_id = cid;
+            f0.facing = facing;
+            f0.action_state = ActionState::Idle;
+            f0.pos = Vec2{Fixed32::from_int(2), Fixed32::from_ratio(static_cast<int>(floor_y * 100.0f), 100)};
+            f0.state_frame = 0u;
+
+            const RenderSkeletonPose p0 = interpolate_fighter_pose(f0, f0, rules, 1.0f, 0u);
+            float min_pelv_y = 1e9f;
+            float max_pelv_y = -1e9f;
+
+            for (uint16_t frame = 0u; frame <= 72u; frame = static_cast<uint16_t>(frame + 3u)) {
+                FighterState pf = f0;
+                pf.state_frame = frame;
+                FighterState cf = f0;
+                cf.state_frame = static_cast<uint16_t>(frame + 1u);
+
+                const RenderSkeletonPose p = interpolate_fighter_pose(pf, cf, rules, 0.5f, 0u);
+                min_pelv_y = std::min(min_pelv_y, p.bones[pelvis_i].pos.y);
+                max_pelv_y = std::max(max_pelv_y, p.bones[pelvis_i].pos.y);
+
+                // Feet pinned strictly flush on floor_y (neither floating nor sunk underground)
+                EXPECT_TRUE(std::fabs(p.bones[foot_l_i].pos.y - floor_y) < 0.002f);
+                EXPECT_TRUE(std::fabs(p.bones[foot_r_i].pos.y - floor_y) < 0.002f);
+
+                // Zero foot horizontal sliding across the idle breathing loop
+                EXPECT_TRUE(std::fabs(p.bones[foot_l_i].pos.x - p0.bones[foot_l_i].pos.x) < 0.005f);
+                EXPECT_TRUE(std::fabs(p.bones[foot_r_i].pos.x - p0.bones[foot_r_i].pos.x) < 0.005f);
+
+                // Boots leveled flat on the floor (local +Y = world +Y, so toe never clips floor)
+                EXPECT_TRUE(p.bones[foot_l_i].rot[4] >= 0.999f);
+                EXPECT_TRUE(p.bones[foot_r_i].rot[4] >= 0.999f);
+
+                // Exact thigh & shin bone lengths preserved (zero stretchy legs)
+                EXPECT_TRUE(std::fabs(dist3(p.bones[hip_l_i].pos, p.bones[knee_l_i].pos) - l1_l) < 0.005f);
+                EXPECT_TRUE(std::fabs(dist3(p.bones[knee_l_i].pos, p.bones[foot_l_i].pos) - l2_l) < 0.005f);
+                EXPECT_TRUE(std::fabs(dist3(p.bones[hip_r_i].pos, p.bones[knee_r_i].pos) - l1_l) < 0.005f);
+                EXPECT_TRUE(std::fabs(dist3(p.bones[knee_r_i].pos, p.bones[foot_r_i].pos) - l2_l) < 0.005f);
+
+                // Knees bend forward in facing direction, never hyperextending backward
+                const float mid_l_x = 0.5f * (p.bones[hip_l_i].pos.x + p.bones[foot_l_i].pos.x);
+                const float mid_r_x = 0.5f * (p.bones[hip_r_i].pos.x + p.bones[foot_r_i].pos.x);
+                EXPECT_TRUE((p.bones[knee_l_i].pos.x - mid_l_x) * static_cast<float>(facing) >= -0.01f);
+                EXPECT_TRUE((p.bones[knee_r_i].pos.x - mid_r_x) * static_cast<float>(facing) >= -0.01f);
+
+                // All 19 bone rotation matrices stay strictly right-handed orthonormal (det == +1)
+                for (std::size_t b = 0; b < kBoneCount; ++b) {
+                    EXPECT_TRUE(std::fabs(det3(p.bones[b].rot) - 1.0f) < 0.01f);
+                }
+            }
+
+            // Breathing bounce still visibly animates Pelvis on every archetype (including Zephyr!)
+            EXPECT_TRUE((max_pelv_y - min_pelv_y) >= 0.02f);
+        }
+    }
+
+    // 2. Grounded Crouch, Shield, Landing, and DownTilt never push feet below floor_y
+    for (CharacterId cid : chars) {
+        for (ActionState st : {ActionState::Crouch, ActionState::Shield, ActionState::Landing}) {
+            FighterState f{};
+            f.active = 1u;
+            f.grounded = 1u;
+            f.character_id = cid;
+            f.facing = 1;
+            f.action_state = st;
+            f.state_frame = 0u;
+            const RenderSkeletonPose p = interpolate_fighter_pose(f, f, rules, 1.0f, 0u);
+            EXPECT_TRUE(std::fabs(p.bones[foot_l_i].pos.y) < 0.002f);
+            EXPECT_TRUE(std::fabs(p.bones[foot_r_i].pos.y) < 0.002f);
+        }
+        FighterState dt{};
+        dt.active = 1u;
+        dt.grounded = 1u;
+        dt.character_id = cid;
+        dt.facing = 1;
+        dt.action_state = ActionState::Attack;
+        dt.active_move_id = static_cast<uint16_t>(MoveId::DownTilt);
+        dt.state_frame = 5u;
+        const RenderSkeletonPose pdt = interpolate_fighter_pose(dt, dt, rules, 1.0f, 0u);
+        EXPECT_TRUE(pdt.bones[foot_l_i].pos.y >= -0.002f);
+        EXPECT_TRUE(pdt.bones[foot_r_i].pos.y >= -0.002f);
+    }
+
+    // 3. Airborne Jump does NOT pin feet to root_pos.y (feet tuck freely in midair)
+    {
+        FighterState air{};
+        air.active = 1u;
+        air.grounded = 0u;
+        air.character_id = CharacterId::Striker;
+        air.facing = 1;
+        air.action_state = ActionState::Jump;
+        air.pos = Vec2{Fixed32::zero(), Fixed32::from_int(4)};
+        air.state_frame = 9u;
+        const RenderSkeletonPose pa = interpolate_fighter_pose(air, air, rules, 1.0f, 0u);
+        EXPECT_TRUE(pa.bones[foot_r_i].pos.y > 4.15f);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

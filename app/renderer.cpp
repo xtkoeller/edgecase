@@ -182,6 +182,216 @@ void build_orthonormal_basis(Vec3f normal, Vec3f& out_u, Vec3f& out_v) noexcept 
     };
 }
 
+[[nodiscard]] std::array<float, 9> make_orthonormal_rot(Vec3f x_hint, Vec3f y_axis) noexcept {
+    const Vec3f y = norm_v(y_axis);
+    Vec3f x = sub(x_hint, scale_v(y, dot_v(x_hint, y)));
+    if (len_v(x) < 1e-4f) {
+        const Vec3f fb = (std::fabs(y.x) < 0.9f) ? Vec3f{1.0f, 0.0f, 0.0f} : Vec3f{0.0f, 0.0f, 1.0f};
+        x = sub(fb, scale_v(y, dot_v(fb, y)));
+    }
+    x = norm_v(x);
+    const Vec3f z = cross_v(x, y);
+    return {
+        x.x, y.x, z.x,
+        x.y, y.y, z.y,
+        x.z, y.z, z.z,
+    };
+}
+
+[[nodiscard]] bool is_two_foot_planted_state(sim::ActionState st) noexcept {
+    switch (st) {
+        case sim::ActionState::Idle:
+        case sim::ActionState::Crouch:
+        case sim::ActionState::Jumpsquat:
+        case sim::ActionState::Landing:
+        case sim::ActionState::Shield:
+        case sim::ActionState::ShieldBreak:
+        case sim::ActionState::GrabHold:
+        case sim::ActionState::SpotDodge:
+            return true;
+        default:
+            return false;
+    }
+}
+
+void apply_grounded_foot_ik(
+    RenderSkeletonPose& pose,
+    const sim::FighterState& curr,
+    const sim::SimRules& rules) noexcept {
+    if (curr.active == 0u || curr.grounded == 0u ||
+        curr.action_state == sim::ActionState::Inactive ||
+        curr.action_state == sim::ActionState::LedgeHang ||
+        curr.action_state == sim::ActionState::LedgeDrop ||
+        curr.action_state == sim::ActionState::Respawn) {
+        return;
+    }
+
+    const sim::CharacterDef& def = rules.character(curr.character_id);
+    const float floor_y = pose.root_pos.y;
+
+    constexpr std::size_t kPelvis = static_cast<std::size_t>(sim::BoneId::Pelvis);
+    constexpr std::size_t kHipL = static_cast<std::size_t>(sim::BoneId::HipL);
+    constexpr std::size_t kKneeL = static_cast<std::size_t>(sim::BoneId::KneeL);
+    constexpr std::size_t kFootL = static_cast<std::size_t>(sim::BoneId::FootL);
+    constexpr std::size_t kHipR = static_cast<std::size_t>(sim::BoneId::HipR);
+    constexpr std::size_t kKneeR = static_cast<std::size_t>(sim::BoneId::KneeR);
+    constexpr std::size_t kFootR = static_cast<std::size_t>(sim::BoneId::FootR);
+
+    const float l1_l = len_v(to_v3(def.rest_offsets[kKneeL]));
+    const float l2_l = len_v(to_v3(def.rest_offsets[kFootL]));
+    const float l1_r = len_v(to_v3(def.rest_offsets[kKneeR]));
+    const float l2_r = len_v(to_v3(def.rest_offsets[kFootR]));
+    if (l1_l < 0.05f || l2_l < 0.05f || l1_r < 0.05f || l2_r < 0.05f) {
+        return;
+    }
+
+    const float face_x = (curr.facing < 0) ? -1.0f : 1.0f;
+    const auto& pelv_rot = pose.bones[kPelvis].rot;
+    Vec3f pole_fwd{pelv_rot[0], 0.0f, pelv_rot[6]};
+    if (len_v(pole_fwd) < 1e-4f || pole_fwd.x * face_x < 0.25f) {
+        pole_fwd = Vec3f{face_x, 0.0f, 0.0f};
+    } else {
+        pole_fwd = norm_v(pole_fwd);
+    }
+
+    const bool is_idle = (curr.action_state == sim::ActionState::Idle);
+    const bool two_foot = is_two_foot_planted_state(curr.action_state);
+
+    Vec3f target_l{pose.bones[kFootL].pos.x, floor_y, pose.bones[kFootL].pos.z};
+    Vec3f target_r{pose.bones[kFootR].pos.x, floor_y, pose.bones[kFootR].pos.z};
+    float upper_y_drop = 0.0f;
+
+    if (is_idle) {
+        // Pivot Idle breathing from fixed frame-0 planted foot anchors on floor_y (zero foot slide/lift/sink)
+        sim::FighterState anchor_f = curr;
+        anchor_f.state_frame = 0u;
+        const sim::SkeletonWorldPose anchor_pose = sim::sample_fighter_pose(anchor_f, rules, 0u);
+        const float anchor_rx = to_f(anchor_f.pos.x);
+        const float anchor_ry = to_f(anchor_f.pos.y);
+
+        const float dx_l = to_f(anchor_pose.bones[kFootL].pos.x) - anchor_rx;
+        const float dz_l = to_f(anchor_pose.bones[kFootL].pos.z);
+        const float dx_r = to_f(anchor_pose.bones[kFootR].pos.x) - anchor_rx;
+        const float dz_r = to_f(anchor_pose.bones[kFootR].pos.z);
+
+        target_l = Vec3f{pose.root_pos.x + dx_l, floor_y, dz_l};
+        target_r = Vec3f{pose.root_pos.x + dx_r, floor_y, dz_r};
+
+        // Ensure peak breathing frame stays within straight-leg reach while preserving full vertical bounce
+        const sim::AnimClip clip = sim::resolve_fighter_clip(
+            curr.character_id, sim::ActionState::Idle, sim::MoveId::None, rules);
+        const std::size_t kf_count = std::min<std::size_t>(clip.keyframe_count, sim::kMaxKeyframesPerClip);
+        const float reach_l = (l1_l + l2_l) * 0.985f;
+        const float reach_r = (l1_r + l2_r) * 0.985f;
+        for (std::size_t k = 0; k < kf_count; ++k) {
+            anchor_f.state_frame = clip.keyframes[k].frame;
+            const sim::SkeletonWorldPose kp = sim::sample_fighter_pose(anchor_f, rules, 0u);
+
+            const float hly = to_f(kp.bones[kHipL].pos.y) - anchor_ry;
+            const float hlx = to_f(kp.bones[kHipL].pos.x) - anchor_rx;
+            const float hlz = to_f(kp.bones[kHipL].pos.z);
+            const float horiz_l_sq = (dx_l - hlx) * (dx_l - hlx) + (dz_l - hlz) * (dz_l - hlz);
+            const float max_hly = std::sqrt(std::max(0.01f, reach_l * reach_l - horiz_l_sq));
+            if (hly > max_hly) {
+                upper_y_drop = std::max(upper_y_drop, hly - max_hly);
+            }
+
+            const float hry = to_f(kp.bones[kHipR].pos.y) - anchor_ry;
+            const float hrx = to_f(kp.bones[kHipR].pos.x) - anchor_rx;
+            const float hrz = to_f(kp.bones[kHipR].pos.z);
+            const float horiz_r_sq = (dx_r - hrx) * (dx_r - hrx) + (dz_r - hrz) * (dz_r - hrz);
+            const float max_hry = std::sqrt(std::max(0.01f, reach_r * reach_r - horiz_r_sq));
+            if (hry > max_hry) {
+                upper_y_drop = std::max(upper_y_drop, hry - max_hry);
+            }
+        }
+    } else if (two_foot) {
+        const float max_hly = (l1_l + l2_l) * 0.985f;
+        const float max_hry = (l1_r + l2_r) * 0.985f;
+        const float hly = pose.bones[kHipL].pos.y - floor_y;
+        const float hry = pose.bones[kHipR].pos.y - floor_y;
+        if (hly > max_hly) {
+            upper_y_drop = std::max(upper_y_drop, hly - max_hly);
+        }
+        if (hry > max_hry) {
+            upper_y_drop = std::max(upper_y_drop, hry - max_hry);
+        }
+    }
+
+    if (upper_y_drop > 0.0f) {
+        for (std::size_t b = 1; b < sim::kBoneCount; ++b) {
+            pose.bones[b].pos.y -= upper_y_drop;
+        }
+    }
+
+    auto solve_leg = [&](std::size_t hip_i, std::size_t knee_i, std::size_t foot_i,
+                         float l1, float l2, Vec3f target) {
+        const Vec3f hip_p = pose.bones[hip_i].pos;
+        Vec3f diff = sub(target, hip_p);
+        const float max_reach = (l1 + l2) * 0.996f;
+        const float min_reach = std::fabs(l1 - l2) + 0.02f;
+
+        float d = len_v(diff);
+        if (d > max_reach && std::fabs(diff.y) < max_reach) {
+            const float max_horiz = std::sqrt(std::max(0.0f, max_reach * max_reach - diff.y * diff.y));
+            const float cur_horiz = std::hypot(diff.x, diff.z);
+            if (cur_horiz > 1e-4f) {
+                const float sc = max_horiz / cur_horiz;
+                diff.x *= sc;
+                diff.z *= sc;
+                d = len_v(diff);
+            }
+        }
+        if (d < 1e-4f) {
+            return;
+        }
+        const float d_c = std::clamp(d, min_reach, max_reach);
+        const Vec3f dir = scale_v(diff, 1.0f / d);
+
+        Vec3f bend = sub(pole_fwd, scale_v(dir, dot_v(pole_fwd, dir)));
+        if (len_v(bend) < 1e-4f) {
+            const Vec3f fb{face_x, 0.0f, 0.0f};
+            bend = sub(fb, scale_v(dir, dot_v(fb, dir)));
+            if (len_v(bend) < 1e-4f) {
+                bend = Vec3f{0.0f, 0.0f, 1.0f};
+            }
+        }
+        bend = norm_v(bend);
+
+        const float cos_a = std::clamp(
+            (l1 * l1 + d_c * d_c - l2 * l2) / (2.0f * l1 * d_c), -1.0f, 1.0f);
+        const float sin_a = std::sqrt(std::max(0.0f, 1.0f - cos_a * cos_a));
+
+        const Vec3f new_knee = add(add(hip_p, scale_v(dir, l1 * cos_a)), scale_v(bend, l1 * sin_a));
+        const Vec3f new_foot = add(hip_p, scale_v(dir, d_c));
+
+        pose.bones[knee_i].pos = new_knee;
+        pose.bones[foot_i].pos = new_foot;
+
+        const Vec3f shin_up = norm_v(sub(new_knee, new_foot));
+        pose.bones[knee_i].rot = make_orthonormal_rot(bend, shin_up);
+        pose.bones[foot_i].rot = make_orthonormal_rot(pole_fwd, Vec3f{0.0f, 1.0f, 0.0f});
+    };
+
+    if (two_foot) {
+        solve_leg(kHipL, kKneeL, kFootL, l1_l, l2_l, target_l);
+        solve_leg(kHipR, kKneeR, kFootR, l1_r, l2_r, target_r);
+    } else {
+        // Non-planted grounded actions (Walk, Run, Attacks): never let a foot sink below floor_y,
+        // and level soles that are resting on the ground without touching raised kicking/striding feet.
+        if (pose.bones[kFootL].pos.y < floor_y) {
+            solve_leg(kHipL, kKneeL, kFootL, l1_l, l2_l, target_l);
+        } else if (pose.bones[kFootL].pos.y <= floor_y + 0.025f) {
+            pose.bones[kFootL].rot = make_orthonormal_rot(pole_fwd, Vec3f{0.0f, 1.0f, 0.0f});
+        }
+        if (pose.bones[kFootR].pos.y < floor_y) {
+            solve_leg(kHipR, kKneeR, kFootR, l1_r, l2_r, target_r);
+        } else if (pose.bones[kFootR].pos.y <= floor_y + 0.025f) {
+            pose.bones[kFootR].rot = make_orthonormal_rot(pole_fwd, Vec3f{0.0f, 1.0f, 0.0f});
+        }
+    }
+}
+
 [[nodiscard]] std::array<float, 9> interpolate_rot3(
     const sim::Mat3x3& a,
     const sim::Mat3x3& b,
@@ -1126,7 +1336,9 @@ RenderSkeletonPose interpolate_fighter_pose(
 
     const sim::SkeletonWorldPose curr_pose = sim::sample_fighter_pose(curr, rules, idle_phase_offset);
     if (teleport_guard) {
-        return to_render_pose(curr_pose, curr_root, true);
+        RenderSkeletonPose out = to_render_pose(curr_pose, curr_root, true);
+        apply_grounded_foot_ik(out, curr, rules);
+        return out;
     }
 
     const sim::SkeletonWorldPose prev_pose = sim::sample_fighter_pose(prev, rules, idle_phase_offset);
@@ -1142,6 +1354,7 @@ RenderSkeletonPose interpolate_fighter_pose(
             out.bones[b].rot = interpolate_rot3(prev_pose.bones[b].rot, curr_pose.bones[b].rot, a);
         }
     }
+    apply_grounded_foot_ik(out, curr, rules);
     return out;
 }
 
