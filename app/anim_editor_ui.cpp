@@ -1170,25 +1170,17 @@ void draw_anim_editor_bottom_timeline(
     }
 
     ImGui::SameLine(0.0f, 12.0f);
-    if (!ae.undo.can_undo()) {
-        ImGui::BeginDisabled();
-    }
+    ImGui::BeginDisabled(!ae.undo.can_undo());
     if (ui::ghost_button("Undo", ImVec2(0.0f, 0.0f), true)) {
         perform_undo(session, ui);
     }
-    if (!ae.undo.can_undo()) {
-        ImGui::EndDisabled();
-    }
+    ImGui::EndDisabled();
     ImGui::SameLine(0.0f, 4.0f);
-    if (!ae.undo.can_redo()) {
-        ImGui::BeginDisabled();
-    }
+    ImGui::BeginDisabled(!ae.undo.can_redo());
     if (ui::ghost_button("Redo", ImVec2(0.0f, 0.0f), true)) {
         perform_redo(session, ui);
     }
-    if (!ae.undo.can_redo()) {
-        ImGui::EndDisabled();
-    }
+    ImGui::EndDisabled();
 
     ImGui::Separator();
 

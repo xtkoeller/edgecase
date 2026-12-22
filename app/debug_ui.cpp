@@ -255,9 +255,13 @@ bool draw_match_hud_and_lab_ui(
     const float disp_h = io.DisplaySize.y;
     constexpr float kDrawerW = 376.0f;
 
-    // 1. Top-Left Minimal Obsidian Telemetry Pill (always visible)
+    // 1. Top-Left Minimal Obsidian Telemetry Pill (always visible; constrained left of open drawer)
     {
+        const float max_strip_w = ui.show_lab_drawer
+                                      ? std::max(320.0f, disp_w - kDrawerW - 24.0f)
+                                      : std::max(320.0f, disp_w - 24.0f);
         ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(max_strip_w, disp_h));
         ImGui::SetNextWindowBgAlpha(0.90f);
         const ImGuiWindowFlags flags =
             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
@@ -289,32 +293,37 @@ bool draw_match_hud_and_lab_ui(
                     static_cast<unsigned long long>(chk));
             }
 
-            if (session.is_move_preview_active()) {
-                ImGui::SameLine(0.0f, 8.0f);
+            // Optional Row 2 for status & netplay badges so they never clip behind the 376px drawer at 1280x720
+            const bool has_mode_badge = session.is_move_preview_active() || session.is_paused();
+            const bool has_net_badge = session.rollback_config().enabled;
+            if (has_mode_badge || has_net_badge) {
+                if (session.is_move_preview_active()) {
 #if EDGECASE_ENABLE_STUDIO
-                const char* plbl = ui.anim_editor.active ? "ANIM STUDIO (F2 EXIT)" : "MOVE PREVIEW (F2 EXIT)";
+                    const char* plbl = ui.anim_editor.active ? "ANIM STUDIO (F2 EXIT)" : "MOVE PREVIEW (F2 EXIT)";
 #else
-                const char* plbl = "PREVIEW (F2 EXIT)";
+                    const char* plbl = "PREVIEW (F2 EXIT)";
 #endif
-                ui::badge_pill(plbl, ui::kAccentAmber, ui::kBgVoid, &ui.fonts);
-            } else if (session.is_paused()) {
-                ImGui::SameLine(0.0f, 8.0f);
-                ui::badge_pill("PAUSED", ui::kAccentAmber, ui::kBgVoid, &ui.fonts);
-            }
+                    ui::badge_pill(plbl, ui::kAccentAmber, ui::kBgVoid, &ui.fonts);
+                } else if (session.is_paused()) {
+                    ui::badge_pill("PAUSED", ui::kAccentAmber, ui::kBgVoid, &ui.fonts);
+                }
 
-            if (session.rollback_config().enabled) {
-                const auto rstats = session.rollback_stats();
-                ImGui::SameLine(0.0f, 8.0f);
-                char net_txt[64]{};
-                std::snprintf(
-                    net_txt, sizeof(net_txt),
-                    "NET %ums RB:%llu DSYNC:%llu",
-                    session.rollback_config().ping_rtt_ms,
-                    static_cast<unsigned long long>(rstats.rollback_count),
-                    static_cast<unsigned long long>(rstats.desync_count));
-                const ui::UiColor nbg = (rstats.desync_count == 0u) ? ui::rgba_hex(0x13261Bu) : ui::kDangerBg;
-                const ui::UiColor nfg = (rstats.desync_count == 0u) ? ui::kStatusSuccess : ui::kStatusDanger;
-                ui::badge_pill(net_txt, nbg, nfg, &ui.fonts, true);
+                if (has_net_badge) {
+                    if (has_mode_badge) {
+                        ImGui::SameLine(0.0f, 8.0f);
+                    }
+                    const auto rstats = session.rollback_stats();
+                    char net_txt[64]{};
+                    std::snprintf(
+                        net_txt, sizeof(net_txt),
+                        "NET %ums RB:%llu DSYNC:%llu",
+                        session.rollback_config().ping_rtt_ms,
+                        static_cast<unsigned long long>(rstats.rollback_count),
+                        static_cast<unsigned long long>(rstats.desync_count));
+                    const ui::UiColor nbg = (rstats.desync_count == 0u) ? ui::rgba_hex(0x13261Bu) : ui::kDangerBg;
+                    const ui::UiColor nfg = (rstats.desync_count == 0u) ? ui::kStatusSuccess : ui::kDangerText;
+                    ui::badge_pill(net_txt, nbg, nfg, &ui.fonts, true);
+                }
             }
 
 #if EDGECASE_ENABLE_STUDIO
@@ -373,9 +382,9 @@ bool draw_match_hud_and_lab_ui(
                 std::snprintf(dmg_buf, sizeof(dmg_buf), "%.0f%%", static_cast<double>(dmg));
 
                 // Top row: Player + Character label (left) & oversized Display 28px Damage % (right)
-                ImGui::SetCursorPosY(9.0f);
+                ImGui::SetCursorPosY(7.0f);
                 {
-                    ui::ScopedFont name_f(hud.compact ? ui.fonts.body : ui.fonts.heading);
+                    ui::ScopedFont name_f((hud.compact || is_dummy) ? ui.fonts.body : ui.fonts.heading);
                     if (is_dummy) {
                         ImGui::TextColored(ui::to_imvec4(acc_col), "P%u DUMMY", static_cast<unsigned>(i + 1u));
                     } else if (hud.compact) {
@@ -389,25 +398,27 @@ bool draw_match_hud_and_lab_ui(
                     }
                 }
 
-                // Draw bold Display 28px damage % anchored cleanly top-right
+                // Draw bold Display 28px damage % anchored cleanly top-right below name row
                 {
                     ui::ScopedFont disp_f(ui.fonts.display);
                     const ImVec2 dsz = ImGui::CalcTextSize(dmg_buf);
                     const float rx = win_pos.x + hud.card_w - dsz.x - (hud.compact ? 8.0f : 10.0f);
-                    const float ry = win_pos.y + 24.0f;
+                    const float ry = win_pos.y + 26.0f;
                     dl->AddText(ImVec2(rx, ry), ImGui::ColorConvertFloat4ToU32(damage_color(dmg)), dmg_buf);
                 }
 
                 // Bottom-left: Vector circle stock pips OR Training Lab state readout
-                ImGui::SetCursorPosY(hud.card_h - 32.0f);
+                ImGui::SetCursorPosY(hud.card_h - 30.0f);
                 if (f.active == 0u) {
-                    ui::badge_pill("OUT", ui::kDangerBg, ui::kStatusDanger, &ui.fonts, true);
+                    ui::badge_pill("OUT", ui::kDangerBg, ui::kDangerText, &ui.fonts, true);
                 } else if (session.starting_stocks() == 0u) {
                     ui::ScopedFont mf(ui.fonts.mono);
                     if (is_dummy) {
                         ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "%.7s", action_state_name(f.action_state));
+                    } else if (hud.compact) {
+                        ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "INF %.7s", action_state_name(f.action_state));
                     } else {
-                        ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "INF %s", action_state_name(f.action_state));
+                        ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "INF %.11s", action_state_name(f.action_state));
                     }
                 } else {
                     const int s_cnt = std::max<int>(0, static_cast<int>(f.stocks));

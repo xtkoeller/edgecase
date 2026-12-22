@@ -2,7 +2,7 @@
 
 Canonical visual language for Edgecase across the **Animation Studio**, **Content Studio**, **Player Client (`EDGECASE_BUILD_STUDIO=OFF`)**, **Match HUD**, and upcoming **Phase 3 Online Lobbies / Server Browser / Leaderboard**.
 
-All hex tokens live in one source of truth ([ui_theme_tokens.hpp](file:///d:/EDGECASE/app/ui_theme_tokens.hpp)) and are enforced by WCAG contrast tests in [test_app_helpers.cpp](file:///d:/EDGECASE/tests/test_app_helpers.cpp).
+All hex tokens live in one source of truth ([ui_theme_tokens.hpp](../app/ui_theme_tokens.hpp)) and are enforced by WCAG contrast tests in [test_app_helpers.cpp](../tests/test_app_helpers.cpp).
 
 ---
 
@@ -43,8 +43,9 @@ All hex tokens live in one source of truth ([ui_theme_tokens.hpp](file:///d:/EDG
 | `kAccentOrangeActive` | `#EA580C` | **5.50:1** w/ `kBgVoid` text | Pressed primary buttons |
 | `kAccentAmber` | `#FACC15` | **12.78:1** w/ `kBgVoid` text | Selected keyframe diamond, selected 2D/3D bone, `50–99%` damage, preview/pause badge |
 | `kStatusSuccess` | `#22C55E` | **7.42:1** on Card | Save confirmation banner, `0` desyncs net pill |
-| `kStatusDanger` | `#F25050` | **4.86:1** on Card | Destructive actions (`Reset`, `-Key`, `- Remove`), `>= 100%` damage, desync alert |
-| `kDangerBg` / `Hover` | `#34171A` / `#521E23` | Muted crimson fill | Idle & hovered fill for destructive buttons |
+| `kStatusDanger` | `#F25050` | **4.86:1** on Card | Destructive borders, `>= 100%` HUD damage, error banner accent |
+| `kDangerText` | `#FCA5A5` | **8.68 / 7.28 / 5.95:1** | Legible rose-red text on `kDangerBg` / `Hover` / `Active` (all >= AA) |
+| `kDangerBg` / `Hover` / `Active` | `#34171A` / `#521E23` / `#6B232A` | Deep crimson ramp | Idle, hovered, and pressed fills for `ui::danger_button` |
 | `kAxisX` / `Y` / `Z` | `#F25050` / `#22C55E` / `#3B82F6` | 3D gizmo parity | Inline `X` / `Y` / `Z` chips on bone rotation & offset rows |
 | `kOnionPrev` / `Next` | `#22D3EE` / `#F472B6` | 3D ghost parity | Previous/next keyframe onion skin & Bezier tangent handles |
 
@@ -56,9 +57,9 @@ Fonts are compressed and embedded at build time from `imgui-src/misc/fonts/` (ze
 
 | Slot (`UiThemeFonts`) | Typeface | Base Size | Usage |
 |---|---|---|---|
-| `body` (default) | `Roboto-Medium` | `15.0 px` | Buttons, combos, sliders, checkboxes, inspector controls |
-| `heading` | `Roboto-Medium` | `17.0 px` | Card headers, drawer section titles, fighter card names |
-| `mono` | `Cousine-Regular` | `13.5 px` | Frame counters (`F 12 / 30`), checksums, degrees/offsets, ruler ticks, Bezier `P1/P2` |
+| `body` (default) | `Roboto-Medium` | `15.0 px` | Buttons, combos, sliders, checkboxes, inspector controls, uppercase `begin_card` headers |
+| `heading` | `Roboto-Medium` | `17.0 px` | Drawer section titles, non-compact fighter card names |
+| `mono` | `Cousine-Regular` | `14.0 px` | Frame counters (`F 12 / 30`), checksums, degrees/offsets, ruler ticks, Bezier `P1/P2` |
 | `display` | `Roboto-Medium` | `28.0 px` | Match HUD fighter damage `%` readout |
 
 ---
@@ -77,12 +78,12 @@ Fonts are compressed and embedded at build time from `imgui-src/misc/fonts/` (ze
 
 Always use these primitives when building new screens (including Phase 3 Server Browser, Lobbies, Account/Profile cards, and Leaderboards):
 
-- **`ui::begin_card(id, title, &ui.fonts)` / `ui::end_card()`:** Auto-resizing `#1A1D22` card with subtle border and optional uppercase muted header.
+- **`ui::begin_card(id, title, &ui.fonts)` / `ui::end_card()`:** Auto-resizing `#1A1D22` card with subtle border and optional uppercase `kTextSecondary` (`#B0B7C3`) header accented by a 3px Signal Orange bar.
 - **`ui::primary_button(...)`:** Solid Signal Orange (`#FA7A1E`) with dark `#0B0C0E` text — reserve for the 1–2 primary commitments per card (`Save`, `Create Lobby`, `Join Match`, `Enter Animation Studio`).
-- **Standard `ImGui::Button` / `SmallButton`:** Neutral graphite (`#20242C` → `#2B303B` hover) — default secondary action (`Clone`, `Load`, `Play This Stage`, `Copy`, `Paste`).
+- **Standard `ImGui::Button` / `SmallButton`:** Neutral graphite (`#21252E` → `#2D3340` hover → `#383F4F` active) — default secondary action (`Clone`, `Load`, `Play This Stage`, `Copy`, `Paste`).
 - **`ui::ghost_button(...)`:** Subtle transparent framed button — low-priority utility (`Refresh`, `Copy C++`, `Clear`, `Exit (F2)`).
-- **`ui::danger_button(...)`:** Muted crimson surface + crimson text — destructive or irreversible actions (`Reset`, `-Key`, `- Remove`, `Leave Match`).
+- **`ui::danger_button(...)`:** Deep crimson surface (`#34171A` → `#521E23` hover → `#6B232A` active) + legible rose-red `#FCA5A5` text — destructive or irreversible actions (`Reset`, `-Key`, `- Remove`, `Leave Match`).
 - **`ui::toggle_pill(label, active)`:** Binary/segmented selector (`Moves` / `Core States`, `0.25x / 0.5x / 1x`, `3/4 / Side 2D / Front`, `Play / Pause`, `Onion / Hitboxes / Dummy`).
 - **`ui::badge_pill(text, bg, fg)`:** Inline status tag (`EDGECASE`, `ANIM STUDIO`, `PAUSED`, `NET 80ms`, `HOST`).
 - **`ui::axis_drag_float(...)`:** Color-coded `X`/`Y`/`Z` chip paired with a recessed `Mono` `DragFloat`.
-- **`ui::status_banner(msg)`:** Left-bordered feedback bar (Emerald for success, Crimson if message contains `"Failed"`).
+- **`ui::status_banner(msg)`:** Left-bordered feedback bar (Emerald for success, Crimson if message contains `"Failed"` or `"Error"`).

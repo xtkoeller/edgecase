@@ -139,7 +139,7 @@ void apply_edgecase_theme(UiThemeFonts& out_fonts, float pixel_density) noexcept
 
     out_fonts.body = load_roboto(15.0f);
     out_fonts.heading = load_roboto(17.0f);
-    out_fonts.mono = load_cousine(13.5f);
+    out_fonts.mono = load_cousine(14.0f);
     out_fonts.display = load_roboto(28.0f);
 
     if (out_fonts.body == nullptr) {
@@ -171,16 +171,16 @@ bool begin_card(const char* id, const char* title, const UiThemeFonts* fonts) {
         ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
 
     if (open && title != nullptr && title[0] != '\0') {
-        const ImVec2 p = ImGui::GetCursorScreenPos();
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        const float line_h = ImGui::GetTextLineHeight();
-        dl->AddRectFilled(
-            ImVec2(p.x, p.y + 1.0f),
-            ImVec2(p.x + 3.0f, p.y + line_h - 1.0f),
-            to_col32(kAccentOrange), 1.5f);
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 9.0f);
         {
             ScopedFont f(fonts != nullptr ? fonts->body : nullptr);
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float line_h = ImGui::GetTextLineHeight();
+            dl->AddRectFilled(
+                ImVec2(p.x, p.y + 1.0f),
+                ImVec2(p.x + 3.0f, p.y + line_h - 1.0f),
+                to_col32(kAccentOrange), 1.5f);
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 9.0f);
             ImGui::TextColored(to_imvec4(kTextSecondary), "%s", title);
         }
         const ImVec2 sep_p = ImGui::GetCursorScreenPos();
@@ -222,8 +222,8 @@ bool primary_button(const char* label, ImVec2 size, bool small) {
 bool danger_button(const char* label, ImVec2 size, bool small) {
     ImGui::PushStyleColor(ImGuiCol_Button, to_imvec4(kDangerBg));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, to_imvec4(kDangerBgHover));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, to_imvec4(kStatusDanger));
-    ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(kStatusDanger));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, to_imvec4(kDangerBgActive));
+    ImGui::PushStyleColor(ImGuiCol_Text, to_imvec4(kDangerText));
     ImGui::PushStyleColor(ImGuiCol_Border, to_imvec4(kStatusDanger.with_alpha(0.55f)));
     const bool pressed = small ? ImGui::SmallButton(label) : ImGui::Button(label, size);
     ImGui::PopStyleColor(5);

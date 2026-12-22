@@ -1179,11 +1179,17 @@ EDGECASE_TEST(test_ui_theme_tokens_wcag_contrast_and_hud_card_layout) {
     EXPECT_TRUE(wcag_contrast_ratio(kBgVoid, kAccentAmber) >= 7.0f);
     EXPECT_TRUE(wcag_contrast_ratio(kBgVoid, kAccentOrangeActive) >= 4.5f);
 
-    // 4. Semantic accents & status colors stay legible on elevated cards
+    // 4. Semantic accents & status colors stay legible on elevated cards and danger buttons
     EXPECT_TRUE(wcag_contrast_ratio(kStatusSuccess, kBgCard) >= 4.5f);
     EXPECT_TRUE(wcag_contrast_ratio(kStatusDanger, kBgCard) >= 4.5f);
     EXPECT_TRUE(wcag_contrast_ratio(kAccentOrange, kBgCard) >= 6.0f);
     EXPECT_TRUE(wcag_contrast_ratio(kAccentAmber, kBgCard) >= 6.0f);
+    EXPECT_TRUE(wcag_contrast_ratio(kDangerText, kDangerBg) >= 7.0f);
+    EXPECT_TRUE(wcag_contrast_ratio(kDangerText, kDangerBgHover) >= 7.0f);
+    EXPECT_TRUE(wcag_contrast_ratio(kDangerText, kDangerBgActive) >= 4.5f);
+    EXPECT_TRUE(wcag_contrast_ratio(kBgVoid, kAxisX) >= 4.5f);
+    EXPECT_TRUE(wcag_contrast_ratio(kBgVoid, kAxisY) >= 4.5f);
+    EXPECT_TRUE(wcag_contrast_ratio(kBgVoid, kAxisZ) >= 4.5f);
 
     // 5. Responsive HUD card layout (Review Focus #2: zero 6P overlap behind 376px drawer at 1280x720)
     const HudCardLayout lay2 = compute_hud_card_layout(2, 1280.0f, 720.0f, true, 376.0f);

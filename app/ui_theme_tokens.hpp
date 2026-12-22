@@ -48,10 +48,12 @@ inline constexpr UiColor kAccentOrangeActive = rgba_hex(0xEA580Cu); // #EA580C 5
 inline constexpr UiColor kAccentAmber = rgba_hex(0xFACC15u);        // #FACC15 12.78:1 AAA w/ kBgVoid text
 
 // ---- Semantic Utility Tokens ----
-inline constexpr UiColor kStatusSuccess = rgba_hex(0x22C55Eu); // #22C55E 7.42:1 on Card
-inline constexpr UiColor kStatusDanger = rgba_hex(0xF25050u);  // #F25050 4.86:1 on Card
-inline constexpr UiColor kDangerBg = rgba_hex(0x34171Au);      // #34171A Muted crimson button surface
-inline constexpr UiColor kDangerBgHover = rgba_hex(0x521E23u); // #521E23 Hovered crimson button surface
+inline constexpr UiColor kStatusSuccess = rgba_hex(0x22C55Eu);  // #22C55E 7.42:1 on Card
+inline constexpr UiColor kStatusDanger = rgba_hex(0xF25050u);   // #F25050 4.86:1 on Card
+inline constexpr UiColor kDangerBg = rgba_hex(0x34171Au);       // #34171A Muted crimson button surface
+inline constexpr UiColor kDangerBgHover = rgba_hex(0x521E23u);  // #521E23 Hovered crimson button surface
+inline constexpr UiColor kDangerBgActive = rgba_hex(0x6B232Au); // #6B232A Pressed crimson button surface
+inline constexpr UiColor kDangerText = rgba_hex(0xFCA5A5u);     // #FCA5A5 8.68/7.28/5.95:1 on DangerBg/Hover/Active
 
 // ---- 3D Gizmo Axis & Onion-Skin Parity Tokens ----
 inline constexpr UiColor kAxisX = rgba_hex(0xF25050u);     // Red = RotX / OffsetX
