@@ -88,6 +88,67 @@ struct MeshVertex {
 [[nodiscard]] std::vector<MeshVertex> build_unit_prism_mesh();
 [[nodiscard]] std::vector<MeshVertex> build_unit_sphere_mesh();
 [[nodiscard]] std::vector<MeshVertex> build_unit_octa_mesh();
+[[nodiscard]] std::vector<MeshVertex> build_unit_taper_mesh();
+
+enum class StageBackdropStyle : uint8_t {
+    ForgeStruts = 0,
+    FloatingIsle = 1,
+    SynthFins = 2,
+    CitadelPillars = 3,
+    BlueprintGrid = 4,
+};
+
+struct StageVisualTheme {
+    std::array<float, 3> clear_color{0.043f, 0.047f, 0.055f};
+    std::array<float, 3> grid_color{0.20f, 0.22f, 0.26f};
+    std::array<float, 3> deck_base{0.10f, 0.145f, 0.205f};
+    std::array<float, 3> deck_rim{0.20f, 0.38f, 0.52f};
+    std::array<float, 3> deck_trim{0.70f, 0.84f, 0.94f};
+    std::array<float, 3> plat_base{0.12f, 0.30f, 0.44f};
+    std::array<float, 3> plat_rim{0.25f, 0.78f, 0.96f};
+    std::array<float, 3> plat_rail{0.28f, 0.82f, 0.98f};
+    std::array<float, 3> ledge_default{0.13f, 0.83f, 0.93f};
+    StageBackdropStyle backdrop_style{StageBackdropStyle::BlueprintGrid};
+};
+
+[[nodiscard]] StageVisualTheme stage_visual_theme_for(sim::StageId id) noexcept;
+
+enum class HeadAccessory : uint8_t {
+    Crest = 0,
+    SweptFin = 1,
+    TwinEars = 2,
+    RoundBody = 3,
+    HeavyHorns = 4,
+};
+
+struct FighterSilhouetteSpec {
+    float torso_rx{0.28f};
+    float torso_rz{0.33f};
+    float chest_rx{0.36f};
+    float chest_rz{0.46f};
+    float upper_arm_r{0.13f};
+    float forearm_r{0.12f};
+    float hand_scale{0.13f};
+    bool hand_boxy{false};
+    float thigh_r{0.15f};
+    float shin_r{0.13f};
+    float foot_len{0.28f};
+    float foot_h{0.11f};
+    float foot_w{0.16f};
+    bool foot_round{false};
+    float head_sx{0.33f};
+    float head_sy{0.33f};
+    float head_sz{0.31f};
+    float visor_w{0.26f};
+    float visor_h{0.09f};
+    float shoulder_pad_scale{0.17f};
+    bool knee_guard{false};
+    bool has_tail{false};
+    bool round_core{false};
+    HeadAccessory accessory{HeadAccessory::Crest};
+};
+
+[[nodiscard]] FighterSilhouetteSpec fighter_silhouette_for(sim::AnimStyle style) noexcept;
 
 [[nodiscard]] std::array<float, 4> player_accent_color(std::size_t slot) noexcept;
 
@@ -201,6 +262,7 @@ private:
     Mesh unit_prism_{};
     Mesh unit_sphere_{};
     Mesh unit_octa_{};
+    Mesh unit_taper_{};
 
     uint32_t line_vao_{0};
     uint32_t line_vbo_{0};

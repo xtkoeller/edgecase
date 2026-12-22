@@ -234,6 +234,7 @@ EDGECASE_TEST(test_procedural_mesh_outward_winding_and_normals) {
     check_mesh_outward(build_unit_prism_mesh());
     check_mesh_outward(build_unit_sphere_mesh());
     check_mesh_outward(build_unit_octa_mesh());
+    check_mesh_outward(build_unit_taper_mesh());
 }
 
 EDGECASE_TEST(test_gamepad_slot_table_non_compacting_unplug_and_6_slots) {
@@ -1337,6 +1338,90 @@ EDGECASE_TEST(test_online_auth_form_draft_and_browser_tab_auto_fetch) {
         consume_browser_tab_auto_fetch(2, true, lb_fetched, prof_fetched, true, "GuestGuy", "Bob", target),
         BrowserAutoFetch::Profile);
     EXPECT_EQ(target, std::string("Bob"));
+}
+
+EDGECASE_TEST(test_fighter_silhouettes_and_stage_visual_themes) {
+    using namespace edgecase::app;
+    using namespace edgecase::sim;
+
+    // 1. All 5 AnimStyle silhouettes are finite, positive, and visually distinct
+    const FighterSilhouetteSpec s_bal = fighter_silhouette_for(AnimStyle::Balanced);
+    const FighterSilhouetteSpec s_rush = fighter_silhouette_for(AnimStyle::Rushdown);
+    const FighterSilhouetteSpec s_spac = fighter_silhouette_for(AnimStyle::Spacie);
+    const FighterSilhouetteSpec s_flt = fighter_silhouette_for(AnimStyle::Floaty);
+    const FighterSilhouetteSpec s_hvy = fighter_silhouette_for(AnimStyle::Heavy);
+
+    for (const FighterSilhouetteSpec& s : {s_bal, s_rush, s_spac, s_flt, s_hvy}) {
+        EXPECT_TRUE(std::isfinite(s.torso_rx) && s.torso_rx > 0.05f);
+        EXPECT_TRUE(std::isfinite(s.chest_rx) && s.chest_rx > 0.05f);
+        EXPECT_TRUE(std::isfinite(s.upper_arm_r) && s.upper_arm_r > 0.03f);
+        EXPECT_TRUE(std::isfinite(s.forearm_r) && s.forearm_r > 0.03f);
+        EXPECT_TRUE(std::isfinite(s.hand_scale) && s.hand_scale > 0.05f);
+        EXPECT_TRUE(std::isfinite(s.foot_len) && s.foot_len > 0.10f);
+        EXPECT_TRUE(std::isfinite(s.head_sx) && s.head_sx > 0.10f);
+    }
+
+    // Titan (Heavy): largest chest, forearms, blocky giant fists, and shoulder pauldrons
+    EXPECT_TRUE(s_hvy.hand_boxy);
+    EXPECT_EQ(s_hvy.accessory, HeadAccessory::HeavyHorns);
+    EXPECT_TRUE(s_hvy.chest_rx > s_bal.chest_rx * 1.25f);
+    EXPECT_TRUE(s_hvy.forearm_r > s_bal.forearm_r * 1.30f);
+    EXPECT_TRUE(s_hvy.hand_scale > s_bal.hand_scale * 1.45f);
+    EXPECT_TRUE(s_hvy.shoulder_pad_scale > s_bal.shoulder_pad_scale * 1.30f);
+
+    // Zephyr (Floaty): plump round core, stubby arms, oversized round shoes
+    EXPECT_TRUE(s_flt.round_core);
+    EXPECT_TRUE(s_flt.foot_round);
+    EXPECT_EQ(s_flt.accessory, HeadAccessory::RoundBody);
+    EXPECT_TRUE(s_flt.upper_arm_r < s_bal.upper_arm_r);
+    EXPECT_TRUE(s_flt.foot_len > s_bal.foot_len * 1.15f);
+    EXPECT_TRUE((s_flt.foot_len / s_flt.upper_arm_r) > (s_bal.foot_len / s_bal.upper_arm_r) * 1.3f);
+
+    // Striker (Rushdown): sleek aerodynamic knee/shin greaves + swept helmet fin
+    EXPECT_TRUE(s_rush.knee_guard);
+    EXPECT_EQ(s_rush.accessory, HeadAccessory::SweptFin);
+
+    // Blitz (Spacie): twin ears + back tail
+    EXPECT_TRUE(s_spac.has_tail);
+    EXPECT_EQ(s_spac.accessory, HeadAccessory::TwinEars);
+
+    // Vanguard (Balanced): crested helmet, balanced proportions
+    EXPECT_EQ(s_bal.accessory, HeadAccessory::Crest);
+    EXPECT_TRUE(!s_bal.round_core);
+
+    // Out-of-range AnimStyle falls back cleanly to Balanced
+    const FighterSilhouetteSpec s_oor = fighter_silhouette_for(static_cast<AnimStyle>(99));
+    EXPECT_EQ(s_oor.accessory, HeadAccessory::Crest);
+
+    // 2. Stage visual themes: 4 built-in stages have distinct backdrop styles & palettes; Custom1..4 -> BlueprintGrid
+    const StageVisualTheme t_arena = stage_visual_theme_for(StageId::Arena);
+    const StageVisualTheme t_dream = stage_visual_theme_for(StageId::Dreamscape);
+    const StageVisualTheme t_final = stage_visual_theme_for(StageId::FinalGrid);
+    const StageVisualTheme t_spire = stage_visual_theme_for(StageId::Spire);
+    const StageVisualTheme t_cust1 = stage_visual_theme_for(StageId::Custom1);
+    const StageVisualTheme t_cust4 = stage_visual_theme_for(StageId::Custom4);
+    const StageVisualTheme t_oor = stage_visual_theme_for(static_cast<StageId>(99));
+
+    EXPECT_EQ(t_arena.backdrop_style, StageBackdropStyle::ForgeStruts);
+    EXPECT_EQ(t_dream.backdrop_style, StageBackdropStyle::FloatingIsle);
+    EXPECT_EQ(t_final.backdrop_style, StageBackdropStyle::SynthFins);
+    EXPECT_EQ(t_spire.backdrop_style, StageBackdropStyle::CitadelPillars);
+    EXPECT_EQ(t_cust1.backdrop_style, StageBackdropStyle::BlueprintGrid);
+    EXPECT_EQ(t_cust4.backdrop_style, StageBackdropStyle::BlueprintGrid);
+    EXPECT_EQ(t_oor.backdrop_style, StageBackdropStyle::BlueprintGrid);
+
+    auto color_dist = [](const std::array<float, 3>& a, const std::array<float, 3>& b) -> float {
+        return std::fabs(a[0] - b[0]) + std::fabs(a[1] - b[1]) + std::fabs(a[2] - b[2]);
+    };
+    const std::array<StageVisualTheme, 4> builtins = {t_arena, t_dream, t_final, t_spire};
+    for (std::size_t i = 0; i < builtins.size(); ++i) {
+        for (std::size_t j = i + 1u; j < builtins.size(); ++j) {
+            EXPECT_TRUE(builtins[i].backdrop_style != builtins[j].backdrop_style);
+            EXPECT_TRUE(
+                color_dist(builtins[i].deck_rim, builtins[j].deck_rim) > 0.25f ||
+                color_dist(builtins[i].plat_rim, builtins[j].plat_rim) > 0.25f);
+        }
+    }
 }
 
 int main() {
