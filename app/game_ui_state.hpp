@@ -1,0 +1,138 @@
+#pragma once
+
+#include "app/ui_theme_tokens.hpp"
+#include "app/voice_synth.hpp"
+#include "net/online_client.hpp"
+#include "sim/state.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace edgecase::app {
+
+enum class FrontEndScreen : uint8_t {
+    Title = 0,
+    LocalSetup = 1,
+    Online = 2,
+    Settings = 3,
+    InMatch = 4,
+};
+
+enum class OnlineEscapeAction : uint8_t {
+    None = 0,
+    CloseToTitleKeepConnection = 1,
+    DisconnectAndCloseToTitle = 2,
+    CloseToTitleWipePassword = 3,
+};
+
+struct FrontEndState {
+    FrontEndScreen screen{FrontEndScreen::Title};
+    FrontEndScreen settings_return_screen{FrontEndScreen::Title};
+    bool pause_menu_open{false};
+    bool show_perf_telemetry{false};
+    bool show_server_editor{false};
+    bool request_quit{false};
+    std::array<uint8_t, sim::kMaxPlayers> local_color_slots{0u, 1u, 2u, 3u, 4u, 5u};
+};
+
+[[nodiscard]] bool is_frontend_blocking_gameplay(
+    const FrontEndState& fe,
+    bool online_modal_open) noexcept;
+
+void open_settings(FrontEndState& fe) noexcept;
+void close_settings(FrontEndState& fe) noexcept;
+void enter_online_screen(FrontEndState& fe, bool& online_modal_open) noexcept;
+void leave_online_screen(FrontEndState& fe, bool& online_modal_open) noexcept;
+[[nodiscard]] OnlineEscapeAction evaluate_online_escape(net::OnlineClientState state) noexcept;
+
+[[nodiscard]] std::size_t resolve_projectile_color_slot(
+    int8_t owner,
+    const std::array<uint8_t, sim::kMaxPlayers>& color_slots) noexcept;
+
+void sanitize_local_color_slots(std::array<uint8_t, sim::kMaxPlayers>& slots) noexcept;
+
+struct ChamferVec2 {
+    float x{0.0f};
+    float y{0.0f};
+};
+
+struct ChamferPoly {
+    std::array<ChamferVec2, 8> pts{};
+    int count{0};
+};
+
+[[nodiscard]] ChamferPoly compute_chamfer_polygon(
+    float x0,
+    float y0,
+    float x1,
+    float y1,
+    float cut_tl,
+    float cut_tr,
+    float cut_br,
+    float cut_bl) noexcept;
+
+struct HudFighterVisual {
+    float hit_flash{0.0f};
+    float ko_flash{0.0f};
+    float pop_amount{0.0f};
+    float shake_x{0.0f};
+    float shake_y{0.0f};
+};
+
+class HudImpactTracker {
+public:
+    HudImpactTracker() noexcept = default;
+
+    void reset() noexcept;
+    void observe(const sim::GameState& state, uint8_t player_count) noexcept;
+    void tick(float dt) noexcept;
+    [[nodiscard]] HudFighterVisual visual(std::size_t slot) const noexcept;
+
+private:
+    struct SlotState {
+        float prev_damage{0.0f};
+        uint8_t prev_stocks{0u};
+        uint8_t prev_active{0u};
+        uint8_t prev_respawn{0u};
+        bool initialized{false};
+        float hit_flash{0.0f};
+        float ko_flash{0.0f};
+        float pop_amount{0.0f};
+        float shake_amp{0.0f};
+        float shake_phase{0.0f};
+    };
+
+    bool has_last_frame_{false};
+    uint32_t last_frame_{0u};
+    std::array<SlotState, sim::kMaxPlayers> slots_{};
+};
+
+struct CalloutSplashSample {
+    bool active{false};
+    const char* text{""};
+    ui::UiColor accent{};
+    float alpha{0.0f};
+    float text_scale{1.0f};
+    float ribbon_expand{0.0f};
+    float slide_x{0.0f};
+};
+
+class CalloutSplashState {
+public:
+    CalloutSplashState() noexcept = default;
+
+    void trigger(AnnouncerCue cue) noexcept;
+    void clear() noexcept;
+    void tick(float dt) noexcept;
+    [[nodiscard]] bool is_active() const noexcept { return active_; }
+    [[nodiscard]] CalloutSplashSample sample() const noexcept;
+
+private:
+    bool active_{false};
+    AnnouncerCue cue_{AnnouncerCue::Fight};
+    float elapsed_{0.0f};
+    float duration_{1.05f};
+};
+
+}  // namespace edgecase::app

@@ -1,0 +1,360 @@
+#include "app/game_ui_state.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace edgecase::app {
+
+namespace {
+
+[[nodiscard]] float sanitize_finite(float v, float fallback = 0.0f) noexcept {
+    return std::isfinite(v) ? v : fallback;
+}
+
+[[nodiscard]] float fixed_to_float(sim::Fixed32 f) noexcept {
+    return static_cast<float>(f.raw) / 65536.0f;
+}
+
+[[nodiscard]] float callout_duration_for_cue(AnnouncerCue cue) noexcept {
+    switch (cue) {
+        case AnnouncerCue::Fight: return 1.05f;
+        case AnnouncerCue::KO: return 1.15f;
+        case AnnouncerCue::FinalTwo: return 1.45f;
+        case AnnouncerCue::LastStock: return 1.45f;
+        case AnnouncerCue::Game: return 1.65f;
+    }
+    return 1.10f;
+}
+
+[[nodiscard]] ui::UiColor callout_accent_for_cue(AnnouncerCue cue) noexcept {
+    switch (cue) {
+        case AnnouncerCue::Fight: return ui::kAccentOrange;
+        case AnnouncerCue::KO: return ui::kStatusDanger;
+        case AnnouncerCue::FinalTwo: return ui::kAccentAmber;
+        case AnnouncerCue::LastStock: return ui::kAccentAmber;
+        case AnnouncerCue::Game: return ui::kAccentOrange;
+    }
+    return ui::kAccentOrange;
+}
+
+}  // namespace
+
+bool is_frontend_blocking_gameplay(
+    const FrontEndState& fe,
+    bool online_modal_open) noexcept {
+    return (fe.screen != FrontEndScreen::InMatch) || fe.pause_menu_open || online_modal_open;
+}
+
+void open_settings(FrontEndState& fe) noexcept {
+    if (fe.screen != FrontEndScreen::Settings) {
+        fe.settings_return_screen = fe.screen;
+    }
+    fe.screen = FrontEndScreen::Settings;
+}
+
+void close_settings(FrontEndState& fe) noexcept {
+    fe.screen = fe.settings_return_screen;
+}
+
+void enter_online_screen(FrontEndState& fe, bool& online_modal_open) noexcept {
+    fe.screen = FrontEndScreen::Online;
+    fe.pause_menu_open = false;
+    online_modal_open = true;
+}
+
+void leave_online_screen(FrontEndState& fe, bool& online_modal_open) noexcept {
+    online_modal_open = false;
+    fe.screen = FrontEndScreen::Title;
+}
+
+OnlineEscapeAction evaluate_online_escape(net::OnlineClientState state) noexcept {
+    switch (state) {
+        case net::OnlineClientState::Disconnected:
+            return OnlineEscapeAction::CloseToTitleWipePassword;
+        case net::OnlineClientState::Connecting:
+            return OnlineEscapeAction::DisconnectAndCloseToTitle;
+        case net::OnlineClientState::InBrowser:
+            return OnlineEscapeAction::CloseToTitleKeepConnection;
+        case net::OnlineClientState::InLobby:
+            return OnlineEscapeAction::None;
+    }
+    return OnlineEscapeAction::CloseToTitleWipePassword;
+}
+
+std::size_t resolve_projectile_color_slot(
+    int8_t owner,
+    const std::array<uint8_t, sim::kMaxPlayers>& color_slots) noexcept {
+    const std::size_t idx =
+        (owner >= 0 && static_cast<std::size_t>(owner) < sim::kMaxPlayers)
+            ? static_cast<std::size_t>(owner)
+            : 0u;
+    return static_cast<std::size_t>(color_slots[idx]) % sim::kMaxPlayers;
+}
+
+void sanitize_local_color_slots(std::array<uint8_t, sim::kMaxPlayers>& slots) noexcept {
+    for (uint8_t& c : slots) {
+        c = static_cast<uint8_t>(c % sim::kMaxPlayers);
+    }
+}
+
+ChamferPoly compute_chamfer_polygon(
+    float x0,
+    float y0,
+    float x1,
+    float y1,
+    float cut_tl,
+    float cut_tr,
+    float cut_br,
+    float cut_bl) noexcept {
+    const float sx0 = sanitize_finite(x0, 0.0f);
+    const float sy0 = sanitize_finite(y0, 0.0f);
+    const float sx1 = sanitize_finite(x1, sx0);
+    const float sy1 = sanitize_finite(y1, sy0);
+
+    if (sx1 <= sx0 || sy1 <= sy0) {
+        ChamferPoly deg{};
+        deg.pts[0] = ChamferVec2{sx0, sy0};
+        deg.pts[1] = ChamferVec2{sx0, sy0};
+        deg.pts[2] = ChamferVec2{sx0, sy0};
+        deg.pts[3] = ChamferVec2{sx0, sy0};
+        deg.count = 4;
+        return deg;
+    }
+
+    const float left = sx0;
+    const float right = sx1;
+    const float top = sy0;
+    const float bottom = sy1;
+
+    const float w = right - left;
+    const float h = bottom - top;
+    const float max_cut = 0.45f * std::min(w, h);
+
+    auto clamp_cut = [&](float c) noexcept -> float {
+        if (!std::isfinite(c) || c <= 0.0f || max_cut <= 1e-4f) {
+            return 0.0f;
+        }
+        return std::min(c, max_cut);
+    };
+
+    const float tl = clamp_cut(cut_tl);
+    const float tr = clamp_cut(cut_tr);
+    const float br = clamp_cut(cut_br);
+    const float bl = clamp_cut(cut_bl);
+
+    ChamferPoly poly{};
+    auto push = [&](float px, float py) noexcept {
+        if (poly.count < 8) {
+            poly.pts[static_cast<std::size_t>(poly.count++)] = ChamferVec2{px, py};
+        }
+    };
+
+    // Clockwise order in screen coordinates (Y grows downward)
+    if (tl > 0.0f) {
+        push(left + tl, top);
+    } else {
+        push(left, top);
+    }
+    if (tr > 0.0f) {
+        push(right - tr, top);
+        push(right, top + tr);
+    } else {
+        push(right, top);
+    }
+    if (br > 0.0f) {
+        push(right, bottom - br);
+        push(right - br, bottom);
+    } else {
+        push(right, bottom);
+    }
+    if (bl > 0.0f) {
+        push(left + bl, bottom);
+        push(left, bottom - bl);
+    } else {
+        push(left, bottom);
+    }
+    if (tl > 0.0f) {
+        push(left, top + tl);
+    }
+
+    return poly;
+}
+
+void HudImpactTracker::reset() noexcept {
+    has_last_frame_ = false;
+    last_frame_ = 0u;
+    slots_ = {};
+}
+
+void HudImpactTracker::observe(const sim::GameState& state, uint8_t player_count) noexcept {
+    const bool reset_baselines =
+        !has_last_frame_ ||
+        (state.frame == 0u && last_frame_ > 0u) ||
+        (state.frame < last_frame_);
+
+    has_last_frame_ = true;
+    last_frame_ = state.frame;
+
+    const std::size_t count = std::min<std::size_t>(player_count, sim::kMaxPlayers);
+    for (std::size_t i = 0u; i < count; ++i) {
+        const sim::FighterState& f = state.fighters[i];
+        SlotState& s = slots_[i];
+        const float dmg = fixed_to_float(f.damage);
+        const uint8_t active = (f.active != 0u && f.action_state != sim::ActionState::Inactive) ? 1u : 0u;
+        const uint8_t in_respawn = (f.action_state == sim::ActionState::Respawn) ? 1u : 0u;
+
+        if (reset_baselines || !s.initialized) {
+            s.prev_damage = dmg;
+            s.prev_stocks = f.stocks;
+            s.prev_active = active;
+            s.prev_respawn = in_respawn;
+            s.initialized = true;
+            if (reset_baselines) {
+                s.hit_flash = 0.0f;
+                s.ko_flash = 0.0f;
+                s.pop_amount = 0.0f;
+                s.shake_amp = 0.0f;
+            }
+            continue;
+        }
+
+        const float dmg_delta = dmg - s.prev_damage;
+        if (dmg_delta > 0.05f) {
+            const float intensity = std::clamp(0.30f + dmg_delta * 0.045f, 0.30f, 1.0f);
+            s.hit_flash = std::max(s.hit_flash, intensity);
+            s.pop_amount = std::max(s.pop_amount, intensity);
+            s.shake_amp = std::max(s.shake_amp, 3.0f + intensity * 8.5f);
+        }
+
+        const bool lost_stock =
+            (s.prev_active != 0u && active == 0u) ||
+            (s.prev_active != 0u && f.stocks < s.prev_stocks) ||
+            (in_respawn != 0u && s.prev_respawn == 0u);
+        if (lost_stock) {
+            s.ko_flash = 1.0f;
+            s.shake_amp = std::max(s.shake_amp, 12.0f);
+            s.pop_amount = std::max(s.pop_amount, 0.75f);
+        }
+
+        s.prev_damage = dmg;
+        s.prev_stocks = f.stocks;
+        s.prev_active = active;
+        s.prev_respawn = in_respawn;
+    }
+
+    for (std::size_t i = count; i < sim::kMaxPlayers; ++i) {
+        slots_[i] = SlotState{};
+    }
+}
+
+void HudImpactTracker::tick(float dt) noexcept {
+    if (!std::isfinite(dt) || dt <= 0.0f) {
+        return;
+    }
+    const float clamped_dt = std::min(dt, 0.10f);
+    const float hit_decay = std::exp(-clamped_dt * 9.5f);
+    const float ko_decay = std::exp(-clamped_dt * 5.0f);
+    const float pop_decay = std::exp(-clamped_dt * 8.5f);
+    const float shake_decay = std::exp(-clamped_dt * 11.0f);
+
+    for (SlotState& s : slots_) {
+        s.hit_flash *= hit_decay;
+        s.ko_flash *= ko_decay;
+        s.pop_amount *= pop_decay;
+        s.shake_amp *= shake_decay;
+
+        if (s.hit_flash < 0.002f) s.hit_flash = 0.0f;
+        if (s.ko_flash < 0.002f) s.ko_flash = 0.0f;
+        if (s.pop_amount < 0.002f) s.pop_amount = 0.0f;
+        if (s.shake_amp < 0.05f) s.shake_amp = 0.0f;
+
+        if (s.shake_amp > 0.0f) {
+            s.shake_phase += clamped_dt * 56.0f;
+            if (s.shake_phase > 6283.0f) {
+                s.shake_phase -= 6283.0f;
+            }
+        }
+    }
+}
+
+HudFighterVisual HudImpactTracker::visual(std::size_t slot) const noexcept {
+    if (slot >= sim::kMaxPlayers) {
+        return HudFighterVisual{};
+    }
+    const SlotState& s = slots_[slot];
+    HudFighterVisual out{};
+    out.hit_flash = s.hit_flash;
+    out.ko_flash = s.ko_flash;
+    out.pop_amount = s.pop_amount;
+    if (s.shake_amp > 0.0f) {
+        out.shake_x = std::sin(s.shake_phase) * s.shake_amp;
+        out.shake_y = std::cos(s.shake_phase * 1.37f) * s.shake_amp * 0.55f;
+    }
+    return out;
+}
+
+void CalloutSplashState::trigger(AnnouncerCue cue) noexcept {
+    active_ = true;
+    cue_ = cue;
+    elapsed_ = 0.0f;
+    duration_ = callout_duration_for_cue(cue);
+}
+
+void CalloutSplashState::clear() noexcept {
+    active_ = false;
+    elapsed_ = 0.0f;
+}
+
+void CalloutSplashState::tick(float dt) noexcept {
+    if (!active_ || !std::isfinite(dt) || dt <= 0.0f) {
+        return;
+    }
+    elapsed_ += std::min(dt, 0.10f);
+    if (elapsed_ >= duration_) {
+        active_ = false;
+        elapsed_ = duration_;
+    }
+}
+
+CalloutSplashSample CalloutSplashState::sample() const noexcept {
+    CalloutSplashSample out{};
+    if (!active_ || duration_ <= 0.0f) {
+        return out;
+    }
+
+    const float u = std::clamp(elapsed_ / duration_, 0.0f, 1.0f);
+    out.active = true;
+    out.text = announcer_cue_label(cue_);
+    out.accent = callout_accent_for_cue(cue_);
+
+    constexpr float kInEnd = 0.13f;
+    constexpr float kHoldEnd = 0.78f;
+
+    if (u < kInEnd) {
+        const float t = u / kInEnd;
+        const float inv = 1.0f - t;
+        const float ease_out = 1.0f - inv * inv * inv;
+        out.alpha = std::clamp(t * 2.4f, 0.0f, 1.0f);
+        // Overshoot slam: 1.85 -> 0.96 -> 1.00
+        out.text_scale = 1.85f - 0.89f * ease_out + 0.04f * std::sin(t * 3.14159265f);
+        out.ribbon_expand = ease_out;
+        out.slide_x = (1.0f - ease_out) * -36.0f;
+    } else if (u < kHoldEnd) {
+        const float t = (u - kInEnd) / (kHoldEnd - kInEnd);
+        out.alpha = 1.0f;
+        out.text_scale = 0.99f + 0.055f * t;
+        out.ribbon_expand = 1.0f;
+        out.slide_x = 0.0f;
+    } else {
+        const float t = (u - kHoldEnd) / (1.0f - kHoldEnd);
+        const float ease_in = t * t;
+        out.alpha = std::clamp(1.0f - t, 0.0f, 1.0f);
+        out.text_scale = 1.045f + 0.22f * ease_in;
+        out.ribbon_expand = 1.0f - 0.25f * ease_in;
+        out.slide_x = 42.0f * ease_in;
+    }
+
+    return out;
+}
+
+}  // namespace edgecase::app

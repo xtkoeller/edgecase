@@ -1,6 +1,7 @@
 #include "app/renderer.hpp"
 
 #include "app/anim_gizmo.hpp"
+#include "app/game_ui_state.hpp"
 #include "app/gl_loader.hpp"
 #include "app/vfx.hpp"
 #include "sim/anim.hpp"
@@ -2840,8 +2841,8 @@ void TelemetryRenderer::render(
         if (proj.active == 0u) {
             continue;
         }
-        const std::size_t owner = proj.owner >= 0 ? static_cast<std::size_t>(proj.owner) : 0u;
-        const auto acc = player_accent_color(owner);
+        const auto acc = player_accent_color(
+            resolve_projectile_color_slot(proj.owner, highlights.player_color_slots));
         const Vec3f pp = interpolate_projectile_pos(prev_state.projectiles[p], proj, interp_alpha);
         const Vec3f sim_pp{to_f(proj.pos.x), to_f(proj.pos.y), 0.0f};
         const float spin = static_cast<float>(render_tick) * 0.18f;

@@ -7,6 +7,7 @@
 #include "app/camera.hpp"
 #include "app/content_io.hpp"
 #include "app/controls_config.hpp"
+#include "app/game_ui_state.hpp"
 #include "app/input_driver.hpp"
 #include "app/renderer.hpp"
 #include "app/online_config.hpp"
@@ -3436,6 +3437,246 @@ EDGECASE_TEST(test_robot_announcer_smooth_non_clipping_formant_headroom) {
         EXPECT_TRUE(crest >= 2.6f);
         EXPECT_TRUE(hf_ratio < 0.28f);
         EXPECT_TRUE(vs.is_active());
+    }
+}
+
+EDGECASE_TEST(test_frontend_state_transitions_and_online_escape_policy) {
+    FrontEndState fe{};
+    bool online_modal = false;
+    EXPECT_EQ(fe.screen, FrontEndScreen::Title);
+    EXPECT_TRUE(!fe.show_perf_telemetry);
+    EXPECT_TRUE(is_frontend_blocking_gameplay(fe, online_modal));
+
+    // Opening Settings from Title (including redundant double-open) preserves Title return screen
+    open_settings(fe);
+    EXPECT_EQ(fe.screen, FrontEndScreen::Settings);
+    EXPECT_EQ(fe.settings_return_screen, FrontEndScreen::Title);
+    open_settings(fe);
+    EXPECT_EQ(fe.settings_return_screen, FrontEndScreen::Title);
+    close_settings(fe);
+    EXPECT_EQ(fe.screen, FrontEndScreen::Title);
+
+    // Opening Settings from paused InMatch preserves both InMatch and pause_menu_open
+    fe.screen = FrontEndScreen::InMatch;
+    fe.pause_menu_open = false;
+    EXPECT_TRUE(!is_frontend_blocking_gameplay(fe, false));
+    EXPECT_TRUE(is_frontend_blocking_gameplay(fe, true));
+    fe.pause_menu_open = true;
+    EXPECT_TRUE(is_frontend_blocking_gameplay(fe, false));
+    open_settings(fe);
+    EXPECT_EQ(fe.screen, FrontEndScreen::Settings);
+    EXPECT_EQ(fe.settings_return_screen, FrontEndScreen::InMatch);
+    EXPECT_TRUE(fe.pause_menu_open);
+    close_settings(fe);
+    EXPECT_EQ(fe.screen, FrontEndScreen::InMatch);
+    EXPECT_TRUE(fe.pause_menu_open);
+
+    // Online screen transitions sync online_modal_open and clear pause
+    enter_online_screen(fe, online_modal);
+    EXPECT_EQ(fe.screen, FrontEndScreen::Online);
+    EXPECT_TRUE(online_modal);
+    EXPECT_TRUE(!fe.pause_menu_open);
+    leave_online_screen(fe, online_modal);
+    EXPECT_EQ(fe.screen, FrontEndScreen::Title);
+    EXPECT_TRUE(!online_modal);
+
+    // Online Escape policy across all 4 client states
+    EXPECT_EQ(evaluate_online_escape(edgecase::net::OnlineClientState::Disconnected),
+              OnlineEscapeAction::CloseToTitleWipePassword);
+    EXPECT_EQ(evaluate_online_escape(edgecase::net::OnlineClientState::Connecting),
+              OnlineEscapeAction::DisconnectAndCloseToTitle);
+    EXPECT_EQ(evaluate_online_escape(edgecase::net::OnlineClientState::InBrowser),
+              OnlineEscapeAction::CloseToTitleKeepConnection);
+    EXPECT_EQ(evaluate_online_escape(edgecase::net::OnlineClientState::InLobby),
+              OnlineEscapeAction::None);
+}
+
+EDGECASE_TEST(test_chamfer_polygon_clamping_and_edge_cases) {
+    auto signed_area_2x = [](const ChamferPoly& poly) -> float {
+        float acc = 0.0f;
+        for (int i = 0; i < poly.count; ++i) {
+            const ChamferVec2 a = poly.pts[static_cast<std::size_t>(i)];
+            const ChamferVec2 b = poly.pts[static_cast<std::size_t>((i + 1) % poly.count)];
+            acc += (a.x * b.y - b.x * a.y);
+        }
+        return acc;
+    };
+
+    // Diagonal asymmetric chamfer (TL + BR cut = 6 vertices)
+    const ChamferPoly diag = compute_chamfer_polygon(10.0f, 20.0f, 210.0f, 80.0f, 12.0f, 0.0f, 12.0f, 0.0f);
+    EXPECT_EQ(diag.count, 6);
+    EXPECT_TRUE(signed_area_2x(diag) > 0.0f);
+    for (int i = 0; i < diag.count; ++i) {
+        const auto p = diag.pts[static_cast<std::size_t>(i)];
+        EXPECT_TRUE(std::isfinite(p.x) && std::isfinite(p.y));
+        EXPECT_TRUE(p.x >= 9.99f && p.x <= 210.01f);
+        EXPECT_TRUE(p.y >= 19.99f && p.y <= 80.01f);
+    }
+
+    // Zero cuts -> 4 vertices
+    const ChamferPoly rect = compute_chamfer_polygon(0.0f, 0.0f, 100.0f, 40.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    EXPECT_EQ(rect.count, 4);
+    EXPECT_TRUE(signed_area_2x(rect) > 0.0f);
+
+    // Oversized cuts clamp safely to <= 0.45 * min(w, h)
+    const ChamferPoly clamped = compute_chamfer_polygon(0.0f, 0.0f, 20.0f, 10.0f, 999.0f, 999.0f, 999.0f, 999.0f);
+    EXPECT_EQ(clamped.count, 8);
+    EXPECT_TRUE(signed_area_2x(clamped) > 0.0f);
+    EXPECT_TRUE(clamped.pts[0].x <= 4.51f && clamped.pts[0].x >= 4.49f);
+
+    // Degenerate / inverted / NaN / negative inputs remain finite and safe
+    const float nan_v = std::numeric_limits<float>::quiet_NaN();
+    const ChamferPoly bad = compute_chamfer_polygon(50.0f, 50.0f, 10.0f, 10.0f, -5.0f, nan_v, 100.0f, -2.0f);
+    EXPECT_EQ(bad.count, 4);
+    for (int i = 0; i < bad.count; ++i) {
+        EXPECT_TRUE(std::isfinite(bad.pts[static_cast<std::size_t>(i)].x));
+        EXPECT_TRUE(std::isfinite(bad.pts[static_cast<std::size_t>(i)].y));
+    }
+}
+
+EDGECASE_TEST(test_hud_impact_tracker_pop_shake_ko_and_rewind_safety) {
+    HudImpactTracker tracker{};
+    GameState st{};
+    st.frame = 10u;
+    st.fighters[0].active = 1u;
+    st.fighters[0].action_state = ActionState::Idle;
+    st.fighters[0].stocks = 4u;
+    st.fighters[0].damage = Fixed32::from_int(25);
+    st.fighters[1].active = 1u;
+    st.fighters[1].action_state = ActionState::Idle;
+    st.fighters[1].stocks = 4u;
+    st.fighters[1].damage = Fixed32::from_int(0);
+
+    // Initial observation must never trigger false flash/shake
+    tracker.observe(st, 2u);
+    {
+        const HudFighterVisual v0 = tracker.visual(0u);
+        EXPECT_TRUE(v0.hit_flash == 0.0f && v0.ko_flash == 0.0f && v0.pop_amount == 0.0f);
+        EXPECT_TRUE(v0.shake_x == 0.0f && v0.shake_y == 0.0f);
+    }
+
+    // Damage jump 25% -> 42% triggers flash, pop, and shake
+    st.frame = 11u;
+    st.fighters[0].damage = Fixed32::from_int(42);
+    tracker.observe(st, 2u);
+    tracker.tick(0.016f);
+    {
+        const HudFighterVisual v0 = tracker.visual(0u);
+        EXPECT_TRUE(v0.hit_flash > 0.5f);
+        EXPECT_TRUE(v0.pop_amount > 0.5f);
+        EXPECT_TRUE(std::fabs(v0.shake_x) > 0.5f || std::fabs(v0.shake_y) > 0.5f);
+    }
+
+    // Stock loss triggers full KO flash & strong shake
+    st.frame = 12u;
+    st.fighters[0].stocks = 3u;
+    tracker.observe(st, 2u);
+    EXPECT_TRUE(tracker.visual(0u).ko_flash >= 0.99f);
+
+    // Decay over 1.2s settles back to near zero; bad dt values preserve finiteness
+    for (int i = 0; i < 12; ++i) {
+        tracker.tick(0.10f);
+    }
+    tracker.tick(-1.0f);
+    tracker.tick(std::numeric_limits<float>::quiet_NaN());
+    {
+        const HudFighterVisual v0 = tracker.visual(0u);
+        EXPECT_TRUE(std::isfinite(v0.hit_flash) && v0.hit_flash < 0.01f);
+        EXPECT_TRUE(std::isfinite(v0.ko_flash) && v0.ko_flash < 0.01f);
+        EXPECT_TRUE(std::isfinite(v0.pop_amount) && v0.pop_amount < 0.01f);
+        EXPECT_TRUE(std::isfinite(v0.shake_x) && std::fabs(v0.shake_x) < 0.05f);
+        EXPECT_TRUE(std::isfinite(v0.shake_y) && std::fabs(v0.shake_y) < 0.05f);
+    }
+
+    // Frame rewind (rollback / scrub) or match reset (frame == 0) must not emit false flash
+    st.frame = 5u;
+    st.fighters[0].damage = Fixed32::from_int(95);
+    st.fighters[0].stocks = 1u;
+    tracker.observe(st, 2u);
+    EXPECT_TRUE(tracker.visual(0u).hit_flash < 0.01f);
+    EXPECT_TRUE(tracker.visual(0u).ko_flash < 0.01f);
+
+    st.frame = 0u;
+    st.fighters[0].damage = Fixed32::from_int(120);
+    tracker.observe(st, 2u);
+    EXPECT_TRUE(tracker.visual(0u).hit_flash < 0.01f);
+}
+
+EDGECASE_TEST(test_callout_splash_timeline_labels_and_motion) {
+    CalloutSplashState splash{};
+    EXPECT_TRUE(!splash.is_active());
+    EXPECT_TRUE(!splash.sample().active);
+
+    const std::array<std::pair<AnnouncerCue, const char*>, 5> kCases = {{
+        {AnnouncerCue::Fight, "FIGHT!"},
+        {AnnouncerCue::KO, "K.O.!"},
+        {AnnouncerCue::FinalTwo, "FINAL TWO!"},
+        {AnnouncerCue::LastStock, "LAST LIFE!"},
+        {AnnouncerCue::Game, "GAME!"},
+    }};
+    for (const auto& [cue, expected_lbl] : kCases) {
+        splash.trigger(cue);
+        EXPECT_TRUE(splash.is_active());
+        const CalloutSplashSample s0 = splash.sample();
+        EXPECT_TRUE(s0.active);
+        EXPECT_EQ(std::string(s0.text), std::string(expected_lbl));
+    }
+
+    // Fight slam-in -> hold -> fade-out -> inactive
+    splash.trigger(AnnouncerCue::Fight);
+    const CalloutSplashSample start = splash.sample();
+    EXPECT_TRUE(start.text_scale > 1.25f);
+
+    for (int i = 0; i < 5; ++i) {
+        splash.tick(0.09f);  // 0.45s elapsed (mid-hold)
+    }
+    const CalloutSplashSample hold = splash.sample();
+    EXPECT_TRUE(hold.active);
+    EXPECT_TRUE(hold.alpha >= 0.99f);
+    EXPECT_TRUE(hold.text_scale >= 0.98f && hold.text_scale <= 1.08f);
+    EXPECT_TRUE(hold.ribbon_expand >= 0.99f);
+
+    // Bad dt must be ignored safely
+    splash.tick(-0.5f);
+    splash.tick(std::numeric_limits<float>::quiet_NaN());
+    EXPECT_TRUE(std::isfinite(splash.sample().alpha));
+
+    // Advance into tail fade (~0.98s of 1.05s)
+    for (int i = 0; i < 6; ++i) {
+        splash.tick(0.09f);  // 0.99s elapsed
+    }
+    EXPECT_TRUE(splash.is_active());
+    EXPECT_TRUE(splash.sample().alpha < 0.5f);
+
+    // Past duration -> inactive
+    splash.tick(0.10f);
+    splash.tick(0.10f);
+    EXPECT_TRUE(!splash.is_active());
+    EXPECT_TRUE(!splash.sample().active);
+
+    // Clear immediately cancels active splash
+    splash.trigger(AnnouncerCue::Game);
+    EXPECT_TRUE(splash.is_active());
+    splash.clear();
+    EXPECT_TRUE(!splash.is_active());
+}
+
+EDGECASE_TEST(test_projectile_color_slot_resolution_and_sanitization) {
+    const std::array<uint8_t, kMaxPlayers> custom_slots{3u, 5u, 1u, 0u, 2u, 4u};
+    EXPECT_EQ(resolve_projectile_color_slot(0, custom_slots), 3u);
+    EXPECT_EQ(resolve_projectile_color_slot(1, custom_slots), 5u);
+    EXPECT_EQ(resolve_projectile_color_slot(5, custom_slots), 4u);
+
+    // Negative / out-of-range owner falls back safely to slot 0
+    EXPECT_EQ(resolve_projectile_color_slot(-1, custom_slots), 3u);
+    EXPECT_EQ(resolve_projectile_color_slot(99, custom_slots), 3u);
+
+    // Corrupted slot values modulo cleanly into [0, kMaxPlayers - 1]
+    std::array<uint8_t, kMaxPlayers> dirty{255u, 12u, 7u, 6u, 100u, 200u};
+    EXPECT_EQ(resolve_projectile_color_slot(0, dirty), static_cast<std::size_t>(255u % kMaxPlayers));
+    sanitize_local_color_slots(dirty);
+    for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+        EXPECT_TRUE(dirty[i] < kMaxPlayers);
     }
 }
 

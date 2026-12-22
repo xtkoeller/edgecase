@@ -172,6 +172,7 @@ if(EDGECASE_BUILD_APP)
         app/vfx.cpp
         app/controls_config.cpp
         app/content_io.cpp
+        app/game_ui_state.cpp
         app/online_config.cpp
         app/user_paths.cpp
         app/updater.cpp
