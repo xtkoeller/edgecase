@@ -1,0 +1,570 @@
+#include "app/vfx.hpp"
+
+#include "app/renderer.hpp"
+#include "sim/anim.hpp"
+#include "sim/moves.hpp"
+#include "sim/skeleton.hpp"
+#include "sim/stage.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace edgecase::app {
+
+namespace {
+
+constexpr float kTwoPi = 6.28318530717958647692f;
+
+[[nodiscard]] float to_f(sim::Fixed32 f) noexcept {
+    return static_cast<float>(f.raw) / 65536.0f;
+}
+
+[[nodiscard]] Vec3f to_v3(sim::Vec3 v) noexcept {
+    return Vec3f{to_f(v.x), to_f(v.y), to_f(v.z)};
+}
+
+}  // namespace
+
+void VfxSystem::clear() noexcept {
+    particles_ = {};
+    rings_ = {};
+    ko_flares_ = {};
+    trails_ = {};
+    rng_state_ = 0x6C8E9CF5u;
+    particle_cursor_ = 0u;
+    ring_cursor_ = 0u;
+    flare_cursor_ = 0u;
+}
+
+float VfxSystem::next_unit() noexcept {
+    uint32_t x = rng_state_;
+    x ^= (x << 13);
+    x ^= (x >> 17);
+    x ^= (x << 5);
+    rng_state_ = (x != 0u) ? x : 0x6C8E9CF5u;
+    return static_cast<float>(rng_state_ & 0x00FFFFFFu) / 16777216.0f;
+}
+
+float VfxSystem::next_signed() noexcept {
+    return next_unit() * 2.0f - 1.0f;
+}
+
+VfxParticle& VfxSystem::alloc_particle() noexcept {
+    for (std::size_t n = 0; n < kMaxParticles; ++n) {
+        const std::size_t idx = (particle_cursor_ + n) % kMaxParticles;
+        if (!particles_[idx].active) {
+            particle_cursor_ = (idx + 1u) % kMaxParticles;
+            return particles_[idx];
+        }
+    }
+    std::size_t oldest = particle_cursor_;
+    float best_ratio = -1.0f;
+    for (std::size_t n = 0; n < kMaxParticles; ++n) {
+        const std::size_t idx = (particle_cursor_ + n) % kMaxParticles;
+        const float denom = std::max(0.001f, particles_[idx].lifetime);
+        const float ratio = particles_[idx].age / denom;
+        if (ratio > best_ratio) {
+            best_ratio = ratio;
+            oldest = idx;
+        }
+    }
+    particle_cursor_ = (oldest + 1u) % kMaxParticles;
+    return particles_[oldest];
+}
+
+VfxRing& VfxSystem::alloc_ring() noexcept {
+    for (std::size_t n = 0; n < kMaxRings; ++n) {
+        const std::size_t idx = (ring_cursor_ + n) % kMaxRings;
+        if (!rings_[idx].active) {
+            ring_cursor_ = (idx + 1u) % kMaxRings;
+            return rings_[idx];
+        }
+    }
+    std::size_t oldest = ring_cursor_;
+    float best_ratio = -1.0f;
+    for (std::size_t n = 0; n < kMaxRings; ++n) {
+        const std::size_t idx = (ring_cursor_ + n) % kMaxRings;
+        const float denom = std::max(0.001f, rings_[idx].lifetime);
+        const float ratio = rings_[idx].age / denom;
+        if (ratio > best_ratio) {
+            best_ratio = ratio;
+            oldest = idx;
+        }
+    }
+    ring_cursor_ = (oldest + 1u) % kMaxRings;
+    return rings_[oldest];
+}
+
+VfxKoFlare& VfxSystem::alloc_ko_flare() noexcept {
+    for (std::size_t n = 0; n < kMaxKoFlares; ++n) {
+        const std::size_t idx = (flare_cursor_ + n) % kMaxKoFlares;
+        if (!ko_flares_[idx].active) {
+            flare_cursor_ = (idx + 1u) % kMaxKoFlares;
+            return ko_flares_[idx];
+        }
+    }
+    std::size_t oldest = flare_cursor_;
+    float best_ratio = -1.0f;
+    for (std::size_t n = 0; n < kMaxKoFlares; ++n) {
+        const std::size_t idx = (flare_cursor_ + n) % kMaxKoFlares;
+        const float denom = std::max(0.001f, ko_flares_[idx].lifetime);
+        const float ratio = ko_flares_[idx].age / denom;
+        if (ratio > best_ratio) {
+            best_ratio = ratio;
+            oldest = idx;
+        }
+    }
+    flare_cursor_ = (oldest + 1u) % kMaxKoFlares;
+    return ko_flares_[oldest];
+}
+
+void VfxSystem::spawn_particle(const VfxParticle& p) noexcept {
+    VfxParticle& slot = alloc_particle();
+    slot = p;
+    slot.active = true;
+    slot.age = 0.0f;
+    if (slot.lifetime <= 0.001f) {
+        slot.lifetime = 0.20f;
+    }
+}
+
+void VfxSystem::spawn_ring(const VfxRing& r) noexcept {
+    VfxRing& slot = alloc_ring();
+    slot = r;
+    slot.active = true;
+    slot.age = 0.0f;
+    if (slot.lifetime <= 0.001f) {
+        slot.lifetime = 0.20f;
+    }
+}
+
+void VfxSystem::spawn_ko_flare(const VfxKoFlare& f) noexcept {
+    VfxKoFlare& slot = alloc_ko_flare();
+    slot = f;
+    slot.active = true;
+    slot.age = 0.0f;
+    if (slot.lifetime <= 0.001f) {
+        slot.lifetime = 0.45f;
+    }
+}
+
+void VfxSystem::clear_trail(std::size_t slot) noexcept {
+    if (slot >= sim::kMaxPlayers) {
+        return;
+    }
+    trails_[slot].count = 0u;
+    for (auto& pt : trails_[slot].points) {
+        pt.active = false;
+        pt.age = 0.0f;
+    }
+}
+
+void VfxSystem::push_trail_point(
+    std::size_t slot,
+    Vec3f pos,
+    std::array<float, 3> color,
+    uint16_t move_id,
+    int8_t facing) noexcept {
+    if (slot >= sim::kMaxPlayers) {
+        return;
+    }
+    VfxFighterTrail& tr = trails_[slot];
+    if (tr.last_move_id != move_id || tr.last_facing != facing) {
+        clear_trail(slot);
+    }
+    tr.color = color;
+    tr.last_move_id = move_id;
+    tr.last_facing = facing;
+    if (tr.count >= kMaxTrailPoints) {
+        for (std::size_t k = 1; k < kMaxTrailPoints; ++k) {
+            tr.points[k - 1u] = tr.points[k];
+        }
+        tr.count = kMaxTrailPoints - 1u;
+    }
+    tr.points[tr.count] = VfxTrailPoint{pos, 0.0f, true};
+    ++tr.count;
+}
+
+void VfxSystem::on_state_step(
+    const sim::GameState& prev,
+    const sim::GameState& curr,
+    const sim::SimRules& rules,
+    const std::array<uint8_t, sim::kMaxPlayers>& color_slots) noexcept {
+    if (prev.stage.stage_id != curr.stage.stage_id) {
+        clear();
+        return;
+    }
+
+    const sim::StageId stage_id = static_cast<sim::StageId>(curr.stage.stage_id);
+    const sim::StageDef& stage = rules.stage(stage_id);
+    const StageVisualTheme theme = stage_visual_theme_for(stage_id);
+    const std::array<float, 3> dust_col = {
+        0.34f + theme.deck_trim[0] * 0.34f,
+        0.36f + theme.deck_trim[1] * 0.34f,
+        0.40f + theme.deck_trim[2] * 0.34f,
+    };
+
+    const float bx0 = to_f(stage.blast_x_min);
+    const float bx1 = to_f(stage.blast_x_max);
+    const float by0 = to_f(stage.blast_y_min);
+    const float by1 = to_f(stage.blast_y_max);
+
+    for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
+        const sim::FighterState& pf = prev.fighters[i];
+        const sim::FighterState& cf = curr.fighters[i];
+        const auto acc4 = player_accent_color(color_slots[i]);
+        const std::array<float, 3> acc = {acc4[0], acc4[1], acc4[2]};
+        const std::array<float, 3> bright_acc = {
+            std::min(1.0f, acc[0] + 0.35f),
+            std::min(1.0f, acc[1] + 0.35f),
+            std::min(1.0f, acc[2] + 0.35f),
+        };
+
+        // 1. KO Blast-Zone Flare (handles both Final-Stock Inactive & Non-Final-Stock Respawn)
+        const bool ko_triggered =
+            (pf.active != 0u && cf.active == 0u) ||
+            (pf.active != 0u && cf.stocks < pf.stocks) ||
+            (cf.action_state == sim::ActionState::Respawn && pf.action_state != sim::ActionState::Respawn);
+        if (ko_triggered) {
+            clear_trail(i);
+            const sim::Vec2 ko_ref =
+                (cf.active == 0u)
+                    ? cf.pos
+                    : sim::Vec2{
+                          pf.pos.x + pf.vel.x + pf.knockback_vel.x,
+                          pf.pos.y + pf.vel.y + pf.knockback_vel.y};
+            const float rx = to_f(ko_ref.x);
+            const float ry = to_f(ko_ref.y);
+
+            const float d_left = rx - bx0;
+            const float d_right = bx1 - rx;
+            const float d_bot = ry - by0;
+            const float d_top = by1 - ry;
+
+            Vec3f origin{};
+            Vec3f dir{};
+            if (d_left <= d_right && d_left <= d_bot && d_left <= d_top) {
+                origin = Vec3f{bx0, std::clamp(ry, by0 + 1.0f, by1 - 1.0f), 0.0f};
+                dir = Vec3f{1.0f, 0.0f, 0.0f};
+            } else if (d_right <= d_bot && d_right <= d_top) {
+                origin = Vec3f{bx1, std::clamp(ry, by0 + 1.0f, by1 - 1.0f), 0.0f};
+                dir = Vec3f{-1.0f, 0.0f, 0.0f};
+            } else if (d_bot <= d_top) {
+                origin = Vec3f{std::clamp(rx, bx0 + 1.0f, bx1 - 1.0f), by0, 0.0f};
+                dir = Vec3f{0.0f, 1.0f, 0.0f};
+            } else {
+                origin = Vec3f{std::clamp(rx, bx0 + 1.0f, bx1 - 1.0f), by1, 0.0f};
+                dir = Vec3f{0.0f, -1.0f, 0.0f};
+            }
+
+            spawn_ko_flare(VfxKoFlare{origin, dir, acc, 15.5f, 2.5f, 0.0f, 0.45f, true});
+            spawn_ring(VfxRing{origin, Vec3f{0.0f, 0.0f, 1.0f}, bright_acc, 0.7f, 5.2f, 0.0f, 0.42f, true, true});
+            for (int s = 0; s < 14; ++s) {
+                const float spread = next_signed() * 0.65f;
+                const float spd = 12.0f + next_unit() * 14.0f;
+                const Vec3f tan_v{-dir.y, dir.x, 0.0f};
+                const Vec3f vel{
+                    (dir.x + tan_v.x * spread) * spd,
+                    (dir.y + tan_v.y * spread) * spd,
+                    next_signed() * 3.5f,
+                };
+                spawn_particle(VfxParticle{
+                    origin, vel, (s % 3 == 0) ? std::array<float, 3>{1.0f, 0.96f, 0.88f} : bright_acc,
+                    0.16f + next_unit() * 0.12f, 0.0f, 0.34f + next_unit() * 0.14f, 0.0f, true, true, true});
+            }
+        }
+
+        if (cf.active == 0u || cf.action_state == sim::ActionState::Inactive) {
+            clear_trail(i);
+            continue;
+        }
+
+        const Vec3f p_foot{to_f(pf.pos.x), to_f(pf.pos.y), 0.0f};
+        const Vec3f c_foot{to_f(cf.pos.x), to_f(cf.pos.y), 0.0f};
+        const Vec3f c_chest{c_foot.x, c_foot.y + 0.95f, 0.0f};
+        const float dx = c_foot.x - p_foot.x;
+        const float dy = c_foot.y - p_foot.y;
+        const bool teleported =
+            (pf.active == 0u) ||
+            (pf.character_id != cf.character_id) ||
+            (cf.action_state == sim::ActionState::Respawn) ||
+            (dx * dx + dy * dy > 2.5f * 2.5f);
+        if (teleported) {
+            clear_trail(i);
+        }
+        if (pf.active == 0u) {
+            continue;
+        }
+
+        // 2. Footwork dust (understated neutral/stage tint) & midair / dodge rings
+        if (pf.grounded != 0u && cf.grounded == 0u && cf.action_state == sim::ActionState::Jump) {
+            for (int k = 0; k < 4; ++k) {
+                const float side = (k % 2 == 0) ? -1.0f : 1.0f;
+                const Vec3f vel{side * (1.2f + next_unit() * 1.6f), 0.55f + next_unit() * 0.9f, next_signed() * 0.6f};
+                spawn_particle(VfxParticle{
+                    Vec3f{c_foot.x + side * 0.15f, c_foot.y + 0.06f, next_signed() * 0.12f},
+                    vel, dust_col, 0.085f + next_unit() * 0.04f, 0.0f, 0.24f, -2.0f, false, false, true});
+            }
+        } else if (pf.grounded == 0u && cf.grounded == 0u && cf.jumps_remaining < pf.jumps_remaining) {
+            // Midair double-jump horizontal expanding holo-ring
+            spawn_ring(VfxRing{
+                Vec3f{c_foot.x, c_foot.y + 0.05f, 0.0f},
+                Vec3f{0.0f, 1.0f, 0.0f},
+                bright_acc, 0.22f, 1.10f, 0.0f, 0.24f, true, true});
+            for (int k = 0; k < 3; ++k) {
+                const float a = (static_cast<float>(k) / 3.0f) * kTwoPi + next_unit() * 0.6f;
+                spawn_particle(VfxParticle{
+                    c_foot, Vec3f{std::cos(a) * 2.4f, -0.6f, std::sin(a) * 2.0f},
+                    bright_acc, 0.07f, 0.0f, 0.18f, 0.0f, true, true, true});
+            }
+        }
+
+        if (pf.grounded == 0u && cf.grounded != 0u) {
+            // Landing lateral dust puffs
+            for (int k = 0; k < 5; ++k) {
+                const float side = (k < 2) ? -1.0f : ((k < 4) ? 1.0f : next_signed());
+                const Vec3f vel{side * (1.8f + next_unit() * 2.0f), 0.35f + next_unit() * 0.85f, next_signed() * 0.7f};
+                spawn_particle(VfxParticle{
+                    Vec3f{c_foot.x + side * 0.18f, c_foot.y + 0.05f, next_signed() * 0.15f},
+                    vel, dust_col, 0.09f + next_unit() * 0.045f, 0.0f, 0.26f, -2.2f, false, false, true});
+            }
+            // Wavedash or L-cancel landing spark flourish
+            const bool l_canceled = (cf.tech_window & 0x80u) != 0u;
+            const bool wavedashed = (pf.action_state == sim::ActionState::AirDodge);
+            if (l_canceled || wavedashed) {
+                for (int k = 0; k < 4; ++k) {
+                    const float side = (k % 2 == 0) ? -1.0f : 1.0f;
+                    spawn_particle(VfxParticle{
+                        Vec3f{c_foot.x, c_foot.y + 0.08f, 0.0f},
+                        Vec3f{side * (3.2f + next_unit() * 2.4f), 0.8f + next_unit() * 1.4f, next_signed() * 1.0f},
+                        bright_acc, 0.075f, 0.0f, 0.20f, 0.0f, true, true, true});
+                }
+            }
+        }
+
+        if (cf.grounded != 0u && cf.action_state == sim::ActionState::Run && pf.action_state != sim::ActionState::Run) {
+            const float back = -static_cast<float>(cf.facing);
+            for (int k = 0; k < 3; ++k) {
+                spawn_particle(VfxParticle{
+                    Vec3f{c_foot.x + back * 0.20f, c_foot.y + 0.06f, next_signed() * 0.12f},
+                    Vec3f{back * (1.8f + next_unit() * 1.4f), 0.45f + next_unit() * 0.75f, next_signed() * 0.4f},
+                    dust_col, 0.08f + next_unit() * 0.03f, 0.0f, 0.22f, -1.8f, false, false, true});
+            }
+        }
+
+        const bool entered_dodge =
+            (cf.action_state == sim::ActionState::AirDodge && pf.action_state != sim::ActionState::AirDodge) ||
+            (cf.action_state == sim::ActionState::SpotDodge && pf.action_state != sim::ActionState::SpotDodge) ||
+            (cf.action_state == sim::ActionState::Roll && pf.action_state != sim::ActionState::Roll);
+        if (entered_dodge) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, bright_acc, 0.28f, 1.15f, 0.0f, 0.20f, true, true});
+            for (int k = 0; k < 4; ++k) {
+                const float a = (static_cast<float>(k) / 4.0f) * kTwoPi + next_unit() * 0.4f;
+                spawn_particle(VfxParticle{
+                    c_chest, Vec3f{std::cos(a) * 4.2f, std::sin(a) * 4.2f, next_signed() * 1.2f},
+                    bright_acc, 0.075f, 0.0f, 0.18f, 0.0f, true, true, true});
+            }
+        }
+
+        // 3. Shield block ripple (filtered against passive per-frame drain!) & ShieldBreak shatter
+        if (cf.action_state == sim::ActionState::ShieldBreak && pf.action_state != sim::ActionState::ShieldBreak) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.72f, 0.18f}, 0.35f, 2.05f, 0.0f, 0.34f, true, true});
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.96f, 0.85f}, 0.18f, 1.30f, 0.0f, 0.26f, true, true});
+            for (int k = 0; k < 14; ++k) {
+                const float a = (static_cast<float>(k) / 14.0f) * kTwoPi + next_signed() * 0.2f;
+                const float spd = 4.8f + next_unit() * 5.5f;
+                const std::array<float, 3> shard_col =
+                    (k % 2 == 0) ? std::array<float, 3>{1.0f, 0.78f, 0.22f}
+                                 : std::array<float, 3>{1.0f, 0.96f, 0.90f};
+                spawn_particle(VfxParticle{
+                    c_chest, Vec3f{std::cos(a) * spd, std::sin(a) * spd, next_signed() * 2.5f},
+                    shard_col, 0.11f + next_unit() * 0.06f, 0.0f, 0.30f + next_unit() * 0.12f, 0.0f, true, true, true});
+            }
+        } else if (cf.action_state == sim::ActionState::Shield && pf.action_state == sim::ActionState::Shield) {
+            const sim::Fixed32 hp_drop = pf.shield_hp - cf.shield_hp;
+            const sim::Fixed32 block_threshold = rules.physics.shield_drain_per_frame + sim::Fixed32::from_ratio(5, 100);
+            const bool blocked = (cf.shieldstun_frames > pf.shieldstun_frames) || (hp_drop > block_threshold);
+            if (blocked) {
+                const std::array<float, 3> sh_ripple = {
+                    std::min(1.0f, acc[0] * 0.6f + 0.45f),
+                    std::min(1.0f, acc[1] * 0.6f + 0.45f),
+                    std::min(1.0f, acc[2] * 0.6f + 0.45f),
+                };
+                spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, sh_ripple, 0.38f, 1.38f, 0.0f, 0.22f, true, true});
+                for (int k = 0; k < 6; ++k) {
+                    const float a = (static_cast<float>(k) / 6.0f) * kTwoPi + next_signed() * 0.25f;
+                    const float spd = 4.2f + next_unit() * 3.8f;
+                    spawn_particle(VfxParticle{
+                        c_chest, Vec3f{std::cos(a) * spd, std::sin(a) * spd, next_signed() * 1.8f},
+                        {0.82f, 0.96f, 1.0f}, 0.085f + next_unit() * 0.03f, 0.0f, 0.20f, 0.0f, true, true, true});
+                }
+            }
+        }
+
+        // 4. Hit impact sparks & damage/knockback-scaled shockwave rings
+        if (cf.damage > pf.damage) {
+            const float dmg_delta = to_f(cf.damage - pf.damage);
+            const float kbx = to_f(cf.knockback_vel.x);
+            const float kby = to_f(cf.knockback_vel.y);
+            const float kb_mag = std::hypot(kbx, kby);
+            const bool heavy = (dmg_delta >= 12.0f) || (kb_mag >= 0.85f);
+            const int spark_count = std::clamp(static_cast<int>(6.0f + dmg_delta * 0.45f), 6, 12);
+
+            const float base_ang = (kb_mag > 0.05f) ? std::atan2(kby, kbx) : 0.0f;
+            const std::array<float, 3> spark_hot = heavy
+                ? std::array<float, 3>{1.0f, 0.52f, 0.14f}
+                : std::array<float, 3>{1.0f, 0.82f, 0.28f};
+
+            for (int s = 0; s < spark_count; ++s) {
+                const float ang = (kb_mag > 0.05f)
+                    ? (base_ang + next_signed() * 1.35f)
+                    : ((static_cast<float>(s) / static_cast<float>(spark_count)) * kTwoPi + next_signed() * 0.25f);
+                const float spd = (heavy ? 7.2f : 4.6f) + next_unit() * (heavy ? 7.0f : 4.2f);
+                const std::array<float, 3> col =
+                    (s % 3 == 0) ? std::array<float, 3>{1.0f, 0.98f, 0.92f} : spark_hot;
+                spawn_particle(VfxParticle{
+                    c_chest,
+                    Vec3f{std::cos(ang) * spd, std::sin(ang) * spd, next_signed() * 2.4f},
+                    col,
+                    (heavy ? 0.115f : 0.085f) + next_unit() * 0.04f,
+                    0.0f,
+                    (heavy ? 0.26f : 0.18f) + next_unit() * 0.08f,
+                    0.0f, true, true, true});
+            }
+
+            spawn_ring(VfxRing{
+                c_chest, Vec3f{0.0f, 0.0f, 1.0f}, spark_hot,
+                0.24f, heavy ? 1.95f : 1.15f, 0.0f, heavy ? 0.26f : 0.18f, true, true});
+            if (heavy) {
+                spawn_ring(VfxRing{
+                    c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.97f, 0.90f},
+                    0.12f, 1.25f, 0.0f, 0.22f, true, true});
+            }
+        }
+
+        // 5. Active-hitbox-only melee limb trails
+        const bool attacking =
+            (cf.action_state == sim::ActionState::Attack) ||
+            (cf.action_state == sim::ActionState::LedgeAttack);
+        if (attacking) {
+            const sim::MoveDef& move = rules.move(cf.character_id, static_cast<sim::MoveId>(cf.active_move_id));
+            for (uint8_t h = 0u; h < move.hitbox_count && h < sim::kMaxHitboxesPerMove; ++h) {
+                const sim::HitboxDef& hb = move.hitboxes[h];
+                if (hb.is_grab != 0u) {
+                    continue;
+                }
+                if (cf.state_frame >= hb.start_frame && cf.state_frame <= hb.end_frame) {
+                    const uint16_t phase_off = static_cast<uint16_t>(i * sim::kIdleSlotPhaseStep);
+                    const sim::SkeletonWorldPose pose = sim::sample_fighter_pose(cf, rules, phase_off);
+                    const Vec3f tip = to_v3(sim::bone_world_point(pose, hb.bone, hb.local_offset));
+                    if (pf.action_state != cf.action_state) {
+                        clear_trail(i);
+                    }
+                    push_trail_point(i, tip, acc, cf.active_move_id, cf.facing);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+void VfxSystem::tick(float dt_sec) noexcept {
+    if (!std::isfinite(dt_sec) || dt_sec <= 0.0f) {
+        return;
+    }
+    const float dt = std::min(dt_sec, 0.05f);
+
+    for (VfxParticle& p : particles_) {
+        if (!p.active) {
+            continue;
+        }
+        p.age += dt;
+        if (p.age >= p.lifetime) {
+            p.active = false;
+            continue;
+        }
+        p.vel.y += p.gravity * dt;
+        const float drag = std::max(0.0f, 1.0f - (p.streak ? 4.2f : 5.5f) * dt);
+        p.vel.x *= drag;
+        p.vel.y *= drag;
+        p.vel.z *= drag;
+        p.pos.x += p.vel.x * dt;
+        p.pos.y += p.vel.y * dt;
+        p.pos.z += p.vel.z * dt;
+    }
+
+    for (VfxRing& r : rings_) {
+        if (!r.active) {
+            continue;
+        }
+        r.age += dt;
+        if (r.age >= r.lifetime) {
+            r.active = false;
+        }
+    }
+
+    for (VfxKoFlare& kf : ko_flares_) {
+        if (!kf.active) {
+            continue;
+        }
+        kf.age += dt;
+        if (kf.age >= kf.lifetime) {
+            kf.active = false;
+        }
+    }
+
+    for (VfxFighterTrail& tr : trails_) {
+        std::size_t write = 0u;
+        for (std::size_t read = 0u; read < tr.count && read < kMaxTrailPoints; ++read) {
+            VfxTrailPoint pt = tr.points[read];
+            pt.age += dt;
+            if (pt.active && pt.age < tr.max_age) {
+                tr.points[write++] = pt;
+            }
+        }
+        for (std::size_t k = write; k < kMaxTrailPoints; ++k) {
+            tr.points[k].active = false;
+            tr.points[k].age = 0.0f;
+        }
+        tr.count = write;
+    }
+}
+
+std::size_t VfxSystem::active_particle_count() const noexcept {
+    std::size_t n = 0u;
+    for (const VfxParticle& p : particles_) {
+        if (p.active) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+std::size_t VfxSystem::active_ring_count() const noexcept {
+    std::size_t n = 0u;
+    for (const VfxRing& r : rings_) {
+        if (r.active) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+std::size_t VfxSystem::active_ko_flare_count() const noexcept {
+    std::size_t n = 0u;
+    for (const VfxKoFlare& kf : ko_flares_) {
+        if (kf.active) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+std::size_t VfxSystem::active_trail_point_count(std::size_t slot) const noexcept {
+    if (slot >= sim::kMaxPlayers) {
+        return 0u;
+    }
+    return trails_[slot].count;
+}
+
+}  // namespace edgecase::app

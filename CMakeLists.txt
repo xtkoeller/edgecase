@@ -165,6 +165,7 @@ if(EDGECASE_BUILD_APP)
         app/camera.cpp
         app/audio.cpp
         app/renderer.cpp
+        app/vfx.cpp
         app/controls_config.cpp
         app/content_io.cpp
         app/online_config.cpp

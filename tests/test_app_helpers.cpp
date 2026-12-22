@@ -10,6 +10,7 @@
 #include "app/updater.hpp"
 #include "app/user_paths.hpp"
 #include "app/version.hpp"
+#include "app/vfx.hpp"
 #include "sim/anim.hpp"
 #include "sim/anim_bank.hpp"
 #include "sim/fixed.hpp"
@@ -1969,6 +1970,281 @@ EDGECASE_TEST(test_stylized_cyber_meshes_normals_bounds_and_flat_slab_top) {
     const std::vector<MeshVertex> shield = build_hex_shield_mesh();
     EXPECT_EQ(shield.size(), static_cast<std::size_t>(80u * 3u));
     verify_mesh(shield, 1.02f, 1.02f, 1.02f, 0.98f, 1.02f);
+}
+
+EDGECASE_TEST(test_vfx_system_triggers_shield_filter_ko_edges_trails_and_caps) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const std::array<uint8_t, kMaxPlayers> colors = {0u, 1u, 2u, 3u, 4u, 5u};
+    const GameState base = init_game_state(1u, 2u, roster, 4u, rules);
+
+    // 1. Footwork dust & midair / dodge rings
+    {
+        VfxSystem vfx{};
+        GameState prev = base;
+        prev.fighters[0].grounded = 1u;
+        prev.fighters[0].action_state = ActionState::Jumpsquat;
+        GameState curr = prev;
+        curr.fighters[0].grounded = 0u;
+        curr.fighters[0].action_state = ActionState::Jump;
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_TRUE(vfx.active_particle_count() >= 3u);
+
+        vfx.clear();
+        prev = base;
+        prev.fighters[0].grounded = 0u;
+        prev.fighters[0].action_state = ActionState::Fall;
+        curr = prev;
+        curr.fighters[0].grounded = 1u;
+        curr.fighters[0].action_state = ActionState::Landing;
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_TRUE(vfx.active_particle_count() >= 3u);
+
+        // Midair jump spawns expanding horizontal ring
+        vfx.clear();
+        prev = base;
+        prev.fighters[0].grounded = 0u;
+        prev.fighters[0].action_state = ActionState::Fall;
+        prev.fighters[0].jumps_remaining = 1u;
+        curr = prev;
+        curr.fighters[0].action_state = ActionState::Jump;
+        curr.fighters[0].jumps_remaining = 0u;
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_TRUE(vfx.active_ring_count() >= 1u);
+        bool found_horiz_ring = false;
+        for (const VfxRing& r : vfx.rings()) {
+            if (r.active && std::fabs(r.normal.y) > 0.8f) {
+                found_horiz_ring = true;
+            }
+        }
+        EXPECT_TRUE(found_horiz_ring);
+
+        // AirDodge & SpotDodge spawn burst ring
+        for (ActionState dodge_st : {ActionState::AirDodge, ActionState::SpotDodge}) {
+            vfx.clear();
+            prev = base;
+            curr = prev;
+            curr.fighters[0].action_state = dodge_st;
+            vfx.on_state_step(prev, curr, rules, colors);
+            EXPECT_TRUE(vfx.active_ring_count() >= 1u);
+        }
+    }
+
+    // 2. Shield passive-drain filter & ShieldBreak shatter
+    {
+        VfxSystem vfx{};
+        GameState prev = base;
+        prev.fighters[1].action_state = ActionState::Shield;
+        prev.fighters[1].shield_hp = Fixed32::from_int(40);
+        prev.fighters[1].shieldstun_frames = 0u;
+
+        // Passive drain per frame MUST spawn 0 rings and 0 sparks
+        GameState passive_curr = prev;
+        passive_curr.fighters[1].shield_hp = prev.fighters[1].shield_hp - rules.physics.shield_drain_per_frame;
+        vfx.on_state_step(prev, passive_curr, rules, colors);
+        EXPECT_EQ(vfx.active_ring_count(), static_cast<std::size_t>(0));
+        EXPECT_EQ(vfx.active_particle_count(), static_cast<std::size_t>(0));
+
+        // True block via shieldstun rise spawns ripple ring + sparks
+        GameState block_stun = prev;
+        block_stun.fighters[1].shieldstun_frames = 6u;
+        vfx.on_state_step(prev, block_stun, rules, colors);
+        EXPECT_TRUE(vfx.active_ring_count() >= 1u);
+        EXPECT_TRUE(vfx.active_particle_count() >= 4u);
+
+        // True block via shield_hp drop exceeding passive drain + 0.05
+        vfx.clear();
+        GameState block_hp = prev;
+        block_hp.fighters[1].shield_hp = prev.fighters[1].shield_hp - Fixed32::from_int(4);
+        vfx.on_state_step(prev, block_hp, rules, colors);
+        EXPECT_TRUE(vfx.active_ring_count() >= 1u);
+        EXPECT_TRUE(vfx.active_particle_count() >= 4u);
+
+        // ShieldBreak spawns >= 10 shatter sparks + >= 2 rings
+        vfx.clear();
+        GameState broken = prev;
+        broken.fighters[1].action_state = ActionState::ShieldBreak;
+        broken.fighters[1].shield_hp = Fixed32::zero();
+        vfx.on_state_step(prev, broken, rules, colors);
+        EXPECT_TRUE(vfx.active_particle_count() >= 10u);
+        EXPECT_TRUE(vfx.active_ring_count() >= 2u);
+    }
+
+    // 3. Light vs Heavy hit spark & ring scaling
+    {
+        VfxSystem light_vfx{};
+        GameState prev = base;
+        GameState light_curr = prev;
+        light_curr.fighters[1].damage = prev.fighters[1].damage + Fixed32::from_int(4);
+        light_curr.fighters[1].action_state = ActionState::Hitlag;
+        light_curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(30, 100), Fixed32::from_ratio(15, 100)};
+        light_vfx.on_state_step(prev, light_curr, rules, colors);
+        const std::size_t light_sparks = light_vfx.active_particle_count();
+        EXPECT_TRUE(light_sparks >= 5u);
+        EXPECT_EQ(light_vfx.active_ring_count(), static_cast<std::size_t>(1));
+
+        VfxSystem heavy_vfx{};
+        GameState heavy_curr = prev;
+        heavy_curr.fighters[1].damage = prev.fighters[1].damage + Fixed32::from_int(16);
+        heavy_curr.fighters[1].action_state = ActionState::Hitlag;
+        heavy_curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(120, 100), Fixed32::from_ratio(60, 100)};
+        heavy_vfx.on_state_step(prev, heavy_curr, rules, colors);
+        EXPECT_TRUE(heavy_vfx.active_particle_count() > light_sparks);
+        EXPECT_EQ(heavy_vfx.active_ring_count(), static_cast<std::size_t>(2));
+    }
+
+    // 4. KO blast-zone flare edge selection (both Final-Stock Inactive & Non-Final-Stock Respawn)
+    {
+        const StageDef& st = rules.stage(static_cast<StageId>(base.stage.stage_id));
+        const float bx_max = static_cast<float>(st.blast_x_max.raw) / 65536.0f;
+        const float bx_min = static_cast<float>(st.blast_x_min.raw) / 65536.0f;
+
+        // 4a. Final-stock KO: curr.active == 0, curr.pos = (+33, 4) past right blast wall
+        VfxSystem vfx{};
+        GameState prev = base;
+        prev.fighters[1].stocks = 1u;
+        prev.fighters[1].pos = Vec2{Fixed32::from_int(31), Fixed32::from_int(4)};
+        GameState curr = prev;
+        curr.fighters[1].active = 0u;
+        curr.fighters[1].stocks = 0u;
+        curr.fighters[1].action_state = ActionState::Inactive;
+        curr.fighters[1].pos = Vec2{Fixed32::from_int(33), Fixed32::from_int(4)};
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_EQ(vfx.active_ko_flare_count(), static_cast<std::size_t>(1));
+        bool verified_right = false;
+        for (const VfxKoFlare& kf : vfx.ko_flares()) {
+            if (kf.active) {
+                EXPECT_TRUE(std::fabs(kf.origin.x - bx_max) < 0.05f);
+                EXPECT_TRUE(kf.dir.x < -0.5f);
+                verified_right = true;
+            }
+        }
+        EXPECT_TRUE(verified_right);
+
+        // 4b. Non-final-stock KO: curr teleported to Respawn (0, 10), prev crossed left wall
+        vfx.clear();
+        prev = base;
+        prev.fighters[1].stocks = 3u;
+        prev.fighters[1].pos = Vec2{Fixed32::from_ratio(-315, 10), Fixed32::from_int(2)};
+        prev.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(-12, 10), Fixed32::zero()};
+        curr = prev;
+        curr.fighters[1].stocks = 2u;
+        curr.fighters[1].action_state = ActionState::Respawn;
+        curr.fighters[1].pos = Vec2{Fixed32::zero(), Fixed32::from_int(10)};
+        curr.fighters[1].vel = Vec2{};
+        curr.fighters[1].knockback_vel = Vec2{};
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_EQ(vfx.active_ko_flare_count(), static_cast<std::size_t>(1));
+        bool verified_left = false;
+        for (const VfxKoFlare& kf : vfx.ko_flares()) {
+            if (kf.active) {
+                EXPECT_TRUE(std::fabs(kf.origin.x - bx_min) < 0.05f);
+                EXPECT_TRUE(kf.dir.x > 0.5f);
+                verified_left = true;
+            }
+        }
+        EXPECT_TRUE(verified_left);
+    }
+
+    // 5. Active-hitbox-only limb trails, fadeout, and teleport/clear wipe
+    {
+        VfxSystem vfx{};
+        GameState prev = base;
+        GameState curr = base;
+
+        // Idle & Run produce 0 trail points
+        curr.fighters[0].action_state = ActionState::Idle;
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_EQ(vfx.active_trail_point_count(0u), static_cast<std::size_t>(0));
+
+        curr.fighters[0].action_state = ActionState::Run;
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_EQ(vfx.active_trail_point_count(0u), static_cast<std::size_t>(0));
+
+        // Jab startup (frame 1) & recovery (frame 10) produce 0 trail points
+        curr.fighters[0].action_state = ActionState::Attack;
+        curr.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::Jab);
+        curr.fighters[0].state_frame = 1u;
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_EQ(vfx.active_trail_point_count(0u), static_cast<std::size_t>(0));
+
+        curr.fighters[0].state_frame = 10u;
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_EQ(vfx.active_trail_point_count(0u), static_cast<std::size_t>(0));
+
+        // Jab active frames (3..5) record >= 2 trail points
+        for (uint16_t f = 3u; f <= 5u; ++f) {
+            prev = curr;
+            curr.fighters[0].state_frame = f;
+            vfx.on_state_step(prev, curr, rules, colors);
+            vfx.tick(1.0f / 60.0f);
+        }
+        EXPECT_TRUE(vfx.active_trail_point_count(0u) >= 2u);
+
+        // Advancing 0.20s in steps fades trails back to 0
+        for (int i = 0; i < 6; ++i) {
+            vfx.tick(0.04f);
+        }
+        EXPECT_EQ(vfx.active_trail_point_count(0u), static_cast<std::size_t>(0));
+
+        // Respawn/teleport immediately wipes trails
+        curr.fighters[0].state_frame = 3u;
+        vfx.on_state_step(prev, curr, rules, colors);
+        curr.fighters[0].state_frame = 4u;
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_TRUE(vfx.active_trail_point_count(0u) >= 2u);
+        prev = curr;
+        curr.fighters[0].action_state = ActionState::Respawn;
+        curr.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(10)};
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_EQ(vfx.active_trail_point_count(0u), static_cast<std::size_t>(0));
+    }
+
+    // 6. Pool overflow caps & hostile dt safety (NaN / negative / huge dt)
+    {
+        VfxSystem vfx{};
+        GameState prev = base;
+        GameState curr = base;
+        for (int i = 0; i < 500; ++i) {
+            prev = curr;
+            curr.fighters[1].damage = prev.fighters[1].damage + Fixed32::from_int(16);
+            curr.fighters[1].action_state = ActionState::Hitlag;
+            curr.fighters[1].knockback_vel = Vec2{Fixed32::from_int(1), Fixed32::from_ratio(50, 100)};
+            if (i % 50 == 0) {
+                curr.fighters[1].stocks = static_cast<uint8_t>(std::max(0, static_cast<int>(prev.fighters[1].stocks) - 1));
+                curr.fighters[1].action_state = ActionState::Respawn;
+            }
+            vfx.on_state_step(prev, curr, rules, colors);
+        }
+        EXPECT_TRUE(vfx.active_particle_count() <= VfxSystem::kMaxParticles);
+        EXPECT_TRUE(vfx.active_ring_count() <= VfxSystem::kMaxRings);
+        EXPECT_TRUE(vfx.active_ko_flare_count() <= VfxSystem::kMaxKoFlares);
+
+        vfx.tick(std::numeric_limits<float>::quiet_NaN());
+        vfx.tick(-1.0f);
+        vfx.tick(99.0f);
+        for (const VfxParticle& p : vfx.particles()) {
+            if (!p.active) continue;
+            EXPECT_TRUE(std::isfinite(p.pos.x) && std::isfinite(p.pos.y) && std::isfinite(p.pos.z));
+            EXPECT_TRUE(std::isfinite(p.vel.x) && std::isfinite(p.vel.y) && std::isfinite(p.vel.z));
+            EXPECT_TRUE(std::isfinite(p.age) && p.age >= 0.0f && p.age < p.lifetime);
+        }
+        for (const VfxRing& r : vfx.rings()) {
+            if (!r.active) continue;
+            EXPECT_TRUE(std::isfinite(r.pos.x) && std::isfinite(r.pos.y) && std::isfinite(r.age));
+        }
+        for (const VfxKoFlare& kf : vfx.ko_flares()) {
+            if (!kf.active) continue;
+            EXPECT_TRUE(std::isfinite(kf.origin.x) && std::isfinite(kf.origin.y) && std::isfinite(kf.age));
+        }
+        vfx.clear();
+        EXPECT_EQ(vfx.active_particle_count(), static_cast<std::size_t>(0));
+        EXPECT_EQ(vfx.active_ring_count(), static_cast<std::size_t>(0));
+        EXPECT_EQ(vfx.active_ko_flare_count(), static_cast<std::size_t>(0));
+    }
 }
 
 int main() {
