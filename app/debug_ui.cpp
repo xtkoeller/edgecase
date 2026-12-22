@@ -643,6 +643,9 @@ bool draw_match_hud_and_lab_ui(
                     exit_move_preview(session, ui);
                     session.set_stage(static_cast<sim::StageId>(active_st));
                     session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
+#if EDGECASE_ENABLE_STUDIO
+                    ui.studio_stage_slot = active_st;
+#endif
                 }
 
                 // Per-Player Character Pickers (P1..P6, including P2 Dummy!)
@@ -770,9 +773,16 @@ bool draw_match_hud_and_lab_ui(
 
                     if (ui::begin_card("##StageTargetCard", "STAGE TARGET & FILES", &ui.fonts)) {
                         ImGui::SetNextItemWidth(195.0f);
-                        combo_stage_slot("Stage Slot", ui.studio_stage_slot, ui.content_meta);
+                        const bool stage_slot_changed =
+                            combo_stage_slot("Stage Slot", ui.studio_stage_slot, ui.content_meta);
                         const std::size_t cur_sidx = static_cast<std::size_t>(
                             std::clamp(ui.studio_stage_slot, 0, static_cast<int>(sim::kStageCount) - 1));
+                        if (stage_slot_changed && session.mode() != SessionMode::OnlineMatch) {
+                            exit_move_preview(session, ui);
+                            ui.studio_platform_idx = 0;
+                            session.set_stage(static_cast<sim::StageId>(cur_sidx));
+                            session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
+                        }
                         sim::StageDef& cur_st = edited.stages[cur_sidx];
 
                         char sname_buf[64]{};
@@ -813,7 +823,7 @@ bool draw_match_hud_and_lab_ui(
                             }
                         }
                         ImGui::SameLine();
-                        if (ImGui::SmallButton("Play This Stage")) {
+                        if (ImGui::SmallButton("Reload Stage") && session.mode() != SessionMode::OnlineMatch) {
                             exit_move_preview(session, ui);
                             session.set_stage(static_cast<sim::StageId>(cur_sidx));
                             session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
