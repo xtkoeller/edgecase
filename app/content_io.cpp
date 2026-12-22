@@ -7,7 +7,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -178,6 +180,120 @@ void read_vec3_array(const nlohmann::json& arr, sim::Vec3& dst) noexcept {
         }
     }
     return std::nullopt;
+}
+
+[[nodiscard]] std::optional<sim::EditableAnimState> parse_editable_anim_state(const std::string& name) noexcept {
+    for (std::size_t i = 0u; i < sim::kEditableAnimStateCount; ++i) {
+        const auto st = static_cast<sim::EditableAnimState>(i);
+        if (name == editable_anim_state_name(st)) {
+            return st;
+        }
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] nlohmann::json serialize_anim_clip_json(const sim::AnimClip& clip) {
+    nlohmann::json kfs = nlohmann::json::array();
+    const std::size_t kfc = std::min<std::size_t>(clip.keyframe_count, sim::kMaxKeyframesPerClip);
+    for (std::size_t i = 0; i < kfc; ++i) {
+        const sim::AnimKeyframe& kf = clip.keyframes[i];
+        nlohmann::json bones_obj = nlohmann::json::object();
+        const std::size_t kc = std::min<std::size_t>(kf.key_count, sim::kMaxKeysPerKeyframe);
+        for (std::size_t k = 0; k < kc; ++k) {
+            const sim::BoneKey& bk = kf.keys[k];
+            bones_obj[bone_id_name(bk.bone)] = nlohmann::json{
+                {"offset", vec3_to_json_array(bk.offset)},
+                {"rot", nlohmann::json::array({
+                    bam_to_degrees(bk.rx),
+                    bam_to_degrees(bk.ry),
+                    bam_to_degrees(bk.rz),
+                })},
+            };
+        }
+        kfs.push_back(nlohmann::json{
+            {"frame", static_cast<int>(kf.frame)},
+            {"ease", nlohmann::json::array({
+                static_cast<int>(kf.ease_out.p1x),
+                static_cast<int>(kf.ease_out.p1y),
+                static_cast<int>(kf.ease_out.p2x),
+                static_cast<int>(kf.ease_out.p2y),
+            })},
+            {"bones", std::move(bones_obj)},
+        });
+    }
+    return nlohmann::json{
+        {"loop", clip.loop != 0u},
+        {"keyframes", std::move(kfs)},
+    };
+}
+
+[[nodiscard]] bool deserialize_anim_clip_json(const nlohmann::json& cobj, sim::AnimClip& out_clip) noexcept {
+    if (!cobj.is_object()) {
+        return false;
+    }
+    const auto kfit = cobj.find("keyframes");
+    if (kfit == cobj.end() || !kfit->is_array() || kfit->empty()) {
+        return false;
+    }
+
+    sim::AnimClip clip{};
+    read_bool_u8_field(cobj, "loop", clip.loop);
+
+    const std::size_t kfc = std::min<std::size_t>(kfit->size(), sim::kMaxKeyframesPerClip);
+    clip.keyframe_count = static_cast<uint8_t>(kfc);
+    for (std::size_t i = 0; i < kfc; ++i) {
+        const auto& kf_json = (*kfit)[i];
+        if (!kf_json.is_object()) {
+            continue;
+        }
+        sim::AnimKeyframe& kf = clip.keyframes[i];
+        read_u16_field(kf_json, "frame", kf.frame);
+
+        if (const auto eit = kf_json.find("ease"); eit != kf_json.end() && eit->is_array() && eit->size() >= 4u) {
+            auto read_i16 = [](const nlohmann::json& v, int16_t fallback) -> int16_t {
+                if (!v.is_number()) return fallback;
+                const double d = v.get<double>();
+                if (!std::isfinite(d)) return fallback;
+                return static_cast<int16_t>(std::clamp<int64_t>(static_cast<int64_t>(std::llround(d)), -10000, 10000));
+            };
+            kf.ease_out.p1x = read_i16((*eit)[0], kf.ease_out.p1x);
+            kf.ease_out.p1y = read_i16((*eit)[1], kf.ease_out.p1y);
+            kf.ease_out.p2x = read_i16((*eit)[2], kf.ease_out.p2x);
+            kf.ease_out.p2y = read_i16((*eit)[3], kf.ease_out.p2y);
+        }
+
+        if (const auto bit = kf_json.find("bones"); bit != kf_json.end() && bit->is_object()) {
+            uint8_t kcnt = 0u;
+            for (auto bi = bit->begin(); bi != bit->end() && kcnt < sim::kMaxKeysPerKeyframe; ++bi) {
+                const auto bone = parse_bone_id(bi.key());
+                if (!bone.has_value() || !bi.value().is_object()) {
+                    continue;
+                }
+                sim::BoneKey bk{};
+                bk.bone = *bone;
+                if (const auto oit = bi.value().find("offset"); oit != bi.value().end()) {
+                    read_vec3_array(*oit, bk.offset);
+                }
+                if (const auto rit = bi.value().find("rot"); rit != bi.value().end() && rit->is_array() && rit->size() >= 3u) {
+                    if ((*rit)[0].is_number()) {
+                        bk.rx = degrees_to_bam_double((*rit)[0].get<double>(), 0u);
+                    }
+                    if ((*rit)[1].is_number()) {
+                        bk.ry = degrees_to_bam_double((*rit)[1].get<double>(), 0u);
+                    }
+                    if ((*rit)[2].is_number()) {
+                        bk.rz = degrees_to_bam_double((*rit)[2].get<double>(), 0u);
+                    }
+                }
+                kf.keys[kcnt++] = bk;
+            }
+            kf.key_count = kcnt;
+        }
+    }
+
+    sim::sanitize_anim_clip(clip);
+    out_clip = clip;
+    return true;
 }
 
 [[nodiscard]] bool read_bounded_text_file(const std::filesystem::path& path, std::string& out_text) {
@@ -358,6 +474,27 @@ const char* move_id_key_name(sim::MoveId id) noexcept {
         case sim::MoveId::Count: break;
     }
     return "None";
+}
+
+const char* editable_anim_state_name(sim::EditableAnimState state) noexcept {
+    switch (state) {
+        case sim::EditableAnimState::Idle: return "Idle";
+        case sim::EditableAnimState::Walk: return "Walk";
+        case sim::EditableAnimState::Run: return "Run";
+        case sim::EditableAnimState::Jumpsquat: return "Jumpsquat";
+        case sim::EditableAnimState::Jump: return "Jump";
+        case sim::EditableAnimState::Fall: return "Fall";
+        case sim::EditableAnimState::Landing: return "Landing";
+        case sim::EditableAnimState::Crouch: return "Crouch";
+        case sim::EditableAnimState::Shield: return "Shield";
+        case sim::EditableAnimState::Roll: return "Roll";
+        case sim::EditableAnimState::SpotDodge: return "SpotDodge";
+        case sim::EditableAnimState::AirDodge: return "AirDodge";
+        case sim::EditableAnimState::Hitstun: return "Hitstun";
+        case sim::EditableAnimState::LedgeHang: return "LedgeHang";
+        case sim::EditableAnimState::Count: break;
+    }
+    return "Idle";
 }
 
 std::string sanitize_content_slug(const std::string& name) {
@@ -547,7 +684,8 @@ bool deserialize_stage_json(
 std::string serialize_character_json(
     const std::string& name,
     const sim::CharacterDef& ch,
-    int preferred_slot) {
+    int preferred_slot,
+    const sim::CharacterAnimOverrides* anims) {
     nlohmann::json root;
     root["version"] = 1;
     root["kind"] = "character";
@@ -640,6 +778,33 @@ std::string serialize_character_json(
     }
     root["moves"] = std::move(moves_obj);
 
+    if (anims != nullptr) {
+        nlohmann::json anim_moves = nlohmann::json::object();
+        for (std::size_t idx = 1u; idx < sim::kMoveCount; ++idx) {
+            if (anims->moves[idx].has_override != 0u) {
+                anim_moves[move_id_key_name(static_cast<sim::MoveId>(idx))] =
+                    serialize_anim_clip_json(anims->moves[idx].clip);
+            }
+        }
+        nlohmann::json anim_states = nlohmann::json::object();
+        for (std::size_t idx = 0u; idx < sim::kEditableAnimStateCount; ++idx) {
+            if (anims->states[idx].has_override != 0u) {
+                anim_states[editable_anim_state_name(static_cast<sim::EditableAnimState>(idx))] =
+                    serialize_anim_clip_json(anims->states[idx].clip);
+            }
+        }
+        if (!anim_moves.empty() || !anim_states.empty()) {
+            nlohmann::json anims_root = nlohmann::json::object();
+            if (!anim_moves.empty()) {
+                anims_root["moves"] = std::move(anim_moves);
+            }
+            if (!anim_states.empty()) {
+                anims_root["states"] = std::move(anim_states);
+            }
+            root["animations"] = std::move(anims_root);
+        }
+    }
+
     return root.dump(2);
 }
 
@@ -647,10 +812,14 @@ bool deserialize_character_json(
     const std::string& json_text,
     std::string& out_name,
     sim::CharacterDef& out_ch,
-    int& out_preferred_slot) {
+    int& out_preferred_slot,
+    sim::CharacterAnimOverrides* out_anims) {
     out_name = "Custom Fighter";
     out_ch = sim::get_character_def(sim::CharacterId::Base);
     out_preferred_slot = -1;
+    if (out_anims != nullptr) {
+        *out_anims = sim::CharacterAnimOverrides{};
+    }
 
     try {
         const nlohmann::json root = nlohmann::json::parse(json_text, nullptr, false);
@@ -803,6 +972,39 @@ bool deserialize_character_json(
             }
         }
 
+        if (out_anims != nullptr) {
+            if (const auto ait = root.find("animations"); ait != root.end() && ait->is_object()) {
+                if (const auto mit = ait->find("moves"); mit != ait->end() && mit->is_object()) {
+                    for (auto it = mit->begin(); it != mit->end(); ++it) {
+                        const auto mid = parse_move_id(it.key());
+                        if (!mid.has_value()) {
+                            continue;
+                        }
+                        sim::AnimClip parsed{};
+                        if (deserialize_anim_clip_json(it.value(), parsed)) {
+                            auto& slot = out_anims->moves[static_cast<std::size_t>(*mid)];
+                            slot.has_override = 1u;
+                            slot.clip = parsed;
+                        }
+                    }
+                }
+                if (const auto sit = ait->find("states"); sit != ait->end() && sit->is_object()) {
+                    for (auto it = sit->begin(); it != sit->end(); ++it) {
+                        const auto st = parse_editable_anim_state(it.key());
+                        if (!st.has_value()) {
+                            continue;
+                        }
+                        sim::AnimClip parsed{};
+                        if (deserialize_anim_clip_json(it.value(), parsed)) {
+                            auto& slot = out_anims->states[static_cast<std::size_t>(*st)];
+                            slot.has_override = 1u;
+                            slot.clip = parsed;
+                        }
+                    }
+                }
+            }
+        }
+
         sim::sanitize_character_def(result);
         out_name = std::move(parsed_name);
         out_ch = result;
@@ -812,6 +1014,9 @@ bool deserialize_character_json(
         out_name = "Custom Fighter";
         out_ch = sim::get_character_def(sim::CharacterId::Base);
         out_preferred_slot = -1;
+        if (out_anims != nullptr) {
+            *out_anims = sim::CharacterAnimOverrides{};
+        }
         return false;
     }
 }
@@ -855,10 +1060,11 @@ bool save_character_file(
     const std::string& name,
     const sim::CharacterDef& ch,
     int preferred_slot,
-    std::string* out_path) {
+    std::string* out_path,
+    const sim::CharacterAnimOverrides* anims) {
     const std::string slug = sanitize_content_slug(name);
     const std::filesystem::path file_path = std::filesystem::path(dir) / (slug + ".json");
-    const std::string text = serialize_character_json(name, ch, preferred_slot);
+    const std::string text = serialize_character_json(name, ch, preferred_slot, anims);
     if (!write_text_file_atomic(file_path, text)) {
         return false;
     }
@@ -872,16 +1078,20 @@ bool load_character_file(
     const std::string& path,
     std::string& out_name,
     sim::CharacterDef& out_ch,
-    int& out_preferred_slot) {
+    int& out_preferred_slot,
+    sim::CharacterAnimOverrides* out_anims) {
     out_name = "Custom Fighter";
     out_ch = sim::get_character_def(sim::CharacterId::Base);
     out_preferred_slot = -1;
+    if (out_anims != nullptr) {
+        *out_anims = sim::CharacterAnimOverrides{};
+    }
 
     std::string text;
     if (!read_bounded_text_file(std::filesystem::path(path), text)) {
         return false;
     }
-    return deserialize_character_json(text, out_name, out_ch, out_preferred_slot);
+    return deserialize_character_json(text, out_name, out_ch, out_preferred_slot, out_anims);
 }
 
 std::vector<std::string> list_json_files(const std::string& dir) {
@@ -910,10 +1120,11 @@ std::vector<std::string> list_json_files(const std::string& dir) {
 void autoload_custom_content(
     const std::string& data_root,
     sim::SimRules& rules,
-    ContentMetadata& meta) {
+    ContentMetadata& meta,
+    sim::AnimBank* anim_bank) {
     const std::filesystem::path root(data_root);
 
-    // 1. Auto-load stages strictly into custom slots [4..7] (never overwriting built-ins 0..3).
+    // 1. Auto-load stages: Pass 1 honors explicit preferred_slot [0..7]; Pass 2 spills unslotted into [4..7].
     {
         struct LoadedStage {
             std::string name;
@@ -935,7 +1146,7 @@ void autoload_custom_content(
 
         std::array<bool, sim::kStageCount> used{};
         for (auto& item : loaded) {
-            if (item.preferred_slot >= static_cast<int>(kFirstCustomStageSlot) &&
+            if (item.preferred_slot >= 0 &&
                 item.preferred_slot < static_cast<int>(sim::kStageCount)) {
                 const std::size_t slot = static_cast<std::size_t>(item.preferred_slot);
                 if (!used[slot]) {
@@ -962,11 +1173,12 @@ void autoload_custom_content(
         }
     }
 
-    // 2. Auto-load characters strictly into custom slots [5..7] (never overwriting built-ins 0..4).
+    // 2. Auto-load characters (+ animations): Pass 1 honors explicit preferred_slot [0..7]; Pass 2 spills into [5..7].
     {
         struct LoadedChar {
             std::string name;
             sim::CharacterDef def{};
+            std::unique_ptr<sim::CharacterAnimOverrides> anims{};
             int preferred_slot{-1};
             bool placed{false};
         };
@@ -977,19 +1189,26 @@ void autoload_custom_content(
         loaded.reserve(files.size());
         for (const std::string& fname : files) {
             LoadedChar item{};
-            if (load_character_file((chars_dir / fname).string(), item.name, item.def, item.preferred_slot)) {
+            if (anim_bank != nullptr) {
+                item.anims = std::make_unique<sim::CharacterAnimOverrides>();
+            }
+            if (load_character_file(
+                    (chars_dir / fname).string(), item.name, item.def, item.preferred_slot, item.anims.get())) {
                 loaded.push_back(std::move(item));
             }
         }
 
         std::array<bool, sim::kCharacterCount> used{};
         for (auto& item : loaded) {
-            if (item.preferred_slot >= static_cast<int>(kFirstCustomCharacterSlot) &&
+            if (item.preferred_slot >= 0 &&
                 item.preferred_slot < static_cast<int>(sim::kCharacterCount)) {
                 const std::size_t slot = static_cast<std::size_t>(item.preferred_slot);
                 if (!used[slot]) {
                     rules.characters[slot] = item.def;
                     meta.character_names[slot] = item.name;
+                    if (anim_bank != nullptr && item.anims != nullptr) {
+                        anim_bank->characters[slot] = *item.anims;
+                    }
                     used[slot] = true;
                     item.placed = true;
                 }
@@ -1003,6 +1222,9 @@ void autoload_custom_content(
                 if (!used[slot]) {
                     rules.characters[slot] = item.def;
                     meta.character_names[slot] = item.name;
+                    if (anim_bank != nullptr && item.anims != nullptr) {
+                        anim_bank->characters[slot] = *item.anims;
+                    }
                     used[slot] = true;
                     item.placed = true;
                     break;
@@ -1010,6 +1232,38 @@ void autoload_custom_content(
             }
         }
     }
+}
+
+std::string format_anim_clip_cpp(
+    const std::string& label,
+    const sim::AnimClip& clip) {
+    std::ostringstream os;
+    const std::size_t kfc = std::min<std::size_t>(clip.keyframe_count, sim::kMaxKeyframesPerClip);
+    os << "// Clip: " << label << "\n";
+    os << "c.loop = " << (clip.loop != 0u ? 1 : 0) << ";\n";
+    os << "c.keyframe_count = " << kfc << ";\n";
+    for (std::size_t i = 0; i < kfc; ++i) {
+        const sim::AnimKeyframe& kf = clip.keyframes[i];
+        const std::size_t kc = std::min<std::size_t>(kf.key_count, sim::kMaxKeysPerKeyframe);
+        os << "c.keyframes[" << i << "] = AnimKeyframe{" << kf.frame << ", {\n";
+        for (std::size_t k = 0; k < kc; ++k) {
+            const sim::BoneKey& b = kf.keys[k];
+            const int ox_cm = static_cast<int>(std::llround((static_cast<double>(b.offset.x.raw) / 65536.0) * 100.0));
+            const int oy_cm = static_cast<int>(std::llround((static_cast<double>(b.offset.y.raw) / 65536.0) * 100.0));
+            const int oz_cm = static_cast<int>(std::llround((static_cast<double>(b.offset.z.raw) / 65536.0) * 100.0));
+            auto signed_deg = [](sim::Angle16 a) -> int {
+                const int16_t s = static_cast<int16_t>(a);
+                return static_cast<int>(std::llround(static_cast<double>(s) * 360.0 / 65536.0));
+            };
+            os << "    bk(BoneId::" << bone_id_name(b.bone) << ", "
+               << ox_cm << ", " << oy_cm << ", " << oz_cm << ", "
+               << signed_deg(b.rx) << ", " << signed_deg(b.ry) << ", " << signed_deg(b.rz) << "),\n";
+        }
+        os << "}, " << kc << ", EaseCurve{"
+           << kf.ease_out.p1x << ", " << kf.ease_out.p1y << ", "
+           << kf.ease_out.p2x << ", " << kf.ease_out.p2y << "}};\n";
+    }
+    return os.str();
 }
 
 }  // namespace edgecase::app

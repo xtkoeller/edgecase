@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sim/anim_bank.hpp"
 #include "sim/character.hpp"
 #include "sim/moves.hpp"
 #include "sim/rules.hpp"
@@ -23,6 +24,7 @@ struct ContentMetadata {
 [[nodiscard]] const char* anim_style_name(sim::AnimStyle style) noexcept;
 [[nodiscard]] const char* move_boost_mode_name(sim::MoveBoostMode mode) noexcept;
 [[nodiscard]] const char* move_id_key_name(sim::MoveId id) noexcept;
+[[nodiscard]] const char* editable_anim_state_name(sim::EditableAnimState state) noexcept;
 
 [[nodiscard]] std::string sanitize_content_slug(const std::string& name);
 
@@ -40,13 +42,15 @@ struct ContentMetadata {
 [[nodiscard]] std::string serialize_character_json(
     const std::string& name,
     const sim::CharacterDef& ch,
-    int preferred_slot = -1);
+    int preferred_slot = -1,
+    const sim::CharacterAnimOverrides* anims = nullptr);
 
 [[nodiscard]] bool deserialize_character_json(
     const std::string& json_text,
     std::string& out_name,
     sim::CharacterDef& out_ch,
-    int& out_preferred_slot);
+    int& out_preferred_slot,
+    sim::CharacterAnimOverrides* out_anims = nullptr);
 
 [[nodiscard]] bool save_stage_file(
     const std::string& dir,
@@ -66,19 +70,26 @@ struct ContentMetadata {
     const std::string& name,
     const sim::CharacterDef& ch,
     int preferred_slot = -1,
-    std::string* out_path = nullptr);
+    std::string* out_path = nullptr,
+    const sim::CharacterAnimOverrides* anims = nullptr);
 
 [[nodiscard]] bool load_character_file(
     const std::string& path,
     std::string& out_name,
     sim::CharacterDef& out_ch,
-    int& out_preferred_slot);
+    int& out_preferred_slot,
+    sim::CharacterAnimOverrides* out_anims = nullptr);
 
 [[nodiscard]] std::vector<std::string> list_json_files(const std::string& dir);
 
 void autoload_custom_content(
     const std::string& data_root,
     sim::SimRules& rules,
-    ContentMetadata& meta);
+    ContentMetadata& meta,
+    sim::AnimBank* anim_bank = nullptr);
+
+[[nodiscard]] std::string format_anim_clip_cpp(
+    const std::string& label,
+    const sim::AnimClip& clip);
 
 }  // namespace edgecase::app
