@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/controls_config.hpp"
+#include "app/rumble.hpp"
 #include "sim/input.hpp"
 #include "sim/input_map.hpp"
 
@@ -70,6 +71,12 @@ public:
 
     [[nodiscard]] sim::FrameInputs poll_frame_inputs(bool suppress_keyboard);
     [[nodiscard]] bool consume_start_pressed() noexcept;
+
+    void apply_rumble_events(
+        const RumbleFrameEvents& events,
+        SessionMode mode,
+        uint8_t local_online_slot) noexcept;
+    void stop_all_rumble() noexcept;
 
     [[nodiscard]] std::array<PlayerInputSlot, sim::kMaxPlayers>& slots() noexcept { return slots_; }
     [[nodiscard]] const std::array<PlayerInputSlot, sim::kMaxPlayers>& slots() const noexcept { return slots_; }

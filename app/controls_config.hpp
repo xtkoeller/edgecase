@@ -31,6 +31,7 @@ struct PlayerControlProfile {
 
 struct ControlsConfig {
     std::array<PlayerControlProfile, sim::kMaxPlayers> profiles{};
+    bool rumble_enabled{true};
 
     [[nodiscard]] static ControlsConfig defaults() noexcept;
 };

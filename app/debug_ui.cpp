@@ -365,6 +365,7 @@ void draw_version_update_block(SessionController& session, LabUiState& ui, const
 
 void draw_display_and_version_block(
     SessionController& session,
+    InputDriver& input,
     FeelAudio& audio,
     LabUiState& ui,
     bool& vsync_changed) {
@@ -375,6 +376,12 @@ void draw_display_and_version_block(
     ImGui::Checkbox("Smooth Interp (120Hz+)", &ui.render_interpolation);
     ImGui::Checkbox("Visual FX (Particles & Trails)", &ui.vfx_enabled);
     ImGui::SameLine(0.0f, 14.0f);
+    if (ImGui::Checkbox("Controller Rumble", &input.controls_mut().rumble_enabled)) {
+        input.mark_controls_dirty();
+        if (!input.controls().rumble_enabled) {
+            input.stop_all_rumble();
+        }
+    }
     ImGui::Checkbox("Show Perf Telemetry", &ui.frontend.show_perf_telemetry);
     draw_online_disp_audio_separator();
     draw_audio_controls_block(audio, ui);
@@ -994,6 +1001,12 @@ bool draw_match_hud_and_lab_ui(
                 }
                 ImGui::Checkbox("Smooth Interp (120Hz+)", &ui.render_interpolation);
                 ImGui::Checkbox("Visual FX (Particles & Trails)", &ui.vfx_enabled);
+                if (ImGui::Checkbox("Controller Rumble", &input.controls_mut().rumble_enabled)) {
+                    input.mark_controls_dirty();
+                    if (!input.controls().rumble_enabled) {
+                        input.stop_all_rumble();
+                    }
+                }
                 ImGui::Checkbox("Show Perf Telemetry", &ui.frontend.show_perf_telemetry);
                 draw_online_disp_audio_separator();
                 draw_audio_controls_block(audio, ui);
@@ -1203,6 +1216,12 @@ bool draw_match_hud_and_lab_ui(
                 }
                 ImGui::Checkbox("Smooth Interp (120Hz+)", &ui.render_interpolation);
                 ImGui::Checkbox("Visual FX (Particles & Trails)", &ui.vfx_enabled);
+                if (ImGui::Checkbox("Controller Rumble", &input.controls_mut().rumble_enabled)) {
+                    input.mark_controls_dirty();
+                    if (!input.controls().rumble_enabled) {
+                        input.stop_all_rumble();
+                    }
+                }
                 ImGui::Checkbox("Show Perf Telemetry", &ui.frontend.show_perf_telemetry);
                 draw_online_disp_audio_separator();
                 draw_audio_controls_block(audio, ui);

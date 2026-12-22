@@ -375,6 +375,7 @@ uint16_t find_fresh_bindable_gamepad_button(uint16_t prev_mask, uint16_t curr_ma
 std::string serialize_controls_json(const ControlsConfig& cfg) {
     nlohmann::json root;
     root["version"] = 1;
+    root["rumble_enabled"] = cfg.rumble_enabled;
     nlohmann::json players = nlohmann::json::array();
 
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
@@ -429,6 +430,10 @@ bool deserialize_controls_json(const std::string& json_text, ControlsConfig& out
         }
 
         ControlsConfig result = ControlsConfig::defaults();
+        const auto rit = root.find("rumble_enabled");
+        if (rit != root.end() && rit->is_boolean()) {
+            result.rumble_enabled = rit->get<bool>();
+        }
         const auto pit = root.find("players");
         if (pit != root.end() && pit->is_array()) {
             const std::size_t n = std::min<std::size_t>(pit->size(), sim::kMaxPlayers);

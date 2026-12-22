@@ -10,6 +10,7 @@
 #include "app/game_ui_state.hpp"
 #include "app/input_driver.hpp"
 #include "app/renderer.hpp"
+#include "app/rumble.hpp"
 #include "app/online_config.hpp"
 #include "app/session_controller.hpp"
 #include "app/ui_theme_tokens.hpp"
@@ -4155,6 +4156,158 @@ EDGECASE_TEST(test_offscreen_indicator_clamping_hud_and_drawer_clearance) {
             0u, 0u, -100.0f, 20.0f, true, 10.0f, 0.0f, 0.0f);
         EXPECT_TRUE(!zero_vp.visible);
     }
+}
+
+EDGECASE_TEST(test_rumble_pulses_thresholds_melee_confirm_online_isolation_and_disable) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    GameState base = init_game_state(1u, 2u, roster, 4u, rules);
+    base.frame = 40u;
+
+    // 1. Light hit (5% dmg, 0.30 kb) -> zero rumble for both defender and attacker
+    {
+        GameState prev = base;
+        prev.fighters[0].action_state = ActionState::Attack;
+        GameState curr = prev;
+        curr.frame = 41u;
+        curr.fighters[1].damage = prev.fighters[1].damage + Fixed32::from_int(5);
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(30, 100), Fixed32::zero()};
+        curr.fighters[0].hitlag_frames = 3u;
+        const RumbleFrameEvents ev = compute_rumble_pulses(
+            prev, curr, rules, SessionMode::LocalVersus, 0u, true);
+        EXPECT_EQ(ev.pulses[0].duration_ms, 0u);
+        EXPECT_EQ(ev.pulses[1].duration_ms, 0u);
+    }
+
+    // 2. Heavy melee hit (15% dmg, 1.0 kb on P1; P0 stays in Attack with hitlag_frames 0 -> 6)
+    {
+        GameState prev = base;
+        prev.fighters[0].action_state = ActionState::Attack;
+        prev.fighters[0].hitlag_frames = 0u;
+        GameState curr = prev;
+        curr.frame = 41u;
+        curr.fighters[0].hitlag_frames = 6u;
+        curr.fighters[1].action_state = ActionState::Hitlag;
+        curr.fighters[1].hitlag_frames = 6u;
+        curr.fighters[1].damage = prev.fighters[1].damage + Fixed32::from_int(15);
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_int(1), Fixed32::zero()};
+
+        const RumbleFrameEvents ev = compute_rumble_pulses(
+            prev, curr, rules, SessionMode::LocalVersus, 0u, true);
+        EXPECT_TRUE(ev.pulses[1].low_freq >= 20000u);
+        EXPECT_TRUE(ev.pulses[1].duration_ms >= 65u && ev.pulses[1].duration_ms <= 120u);
+        EXPECT_TRUE(ev.pulses[0].low_freq >= 7000u && ev.pulses[0].low_freq <= 18000u);
+        EXPECT_TRUE(ev.pulses[0].high_freq >= 14000u);
+        EXPECT_TRUE(ev.pulses[0].duration_ms >= 55u && ev.pulses[0].duration_ms <= 85u);
+    }
+
+    // 3. Shield Break on P1 + melee attacker P0 hitlag_frames 0 -> 6
+    {
+        GameState prev = base;
+        prev.fighters[0].action_state = ActionState::Attack;
+        prev.fighters[0].hitlag_frames = 0u;
+        prev.fighters[1].action_state = ActionState::Shield;
+        GameState curr = prev;
+        curr.frame = 41u;
+        curr.fighters[0].hitlag_frames = 6u;
+        curr.fighters[1].action_state = ActionState::ShieldBreak;
+
+        const RumbleFrameEvents ev = compute_rumble_pulses(
+            prev, curr, rules, SessionMode::LocalVersus, 0u, true);
+        EXPECT_EQ(ev.pulses[1].low_freq, 36000u);
+        EXPECT_EQ(ev.pulses[1].high_freq, 42000u);
+        EXPECT_EQ(ev.pulses[1].duration_ms, 140u);
+        EXPECT_TRUE(ev.pulses[0].low_freq >= 7000u && ev.pulses[0].duration_ms >= 55u);
+    }
+
+    // 4. KO on P1 -> crisp heavy KO pulse
+    {
+        GameState prev = base;
+        GameState curr = prev;
+        curr.frame = 41u;
+        curr.fighters[1].stocks = static_cast<uint8_t>(prev.fighters[1].stocks - 1u);
+        curr.fighters[1].action_state = ActionState::Respawn;
+
+        const RumbleFrameEvents ev = compute_rumble_pulses(
+            prev, curr, rules, SessionMode::LocalVersus, 0u, true);
+        EXPECT_EQ(ev.pulses[1].low_freq, 54000u);
+        EXPECT_EQ(ev.pulses[1].high_freq, 24000u);
+        EXPECT_EQ(ev.pulses[1].duration_ms, 175u);
+
+        // rumble_enabled == false -> silent
+        const RumbleFrameEvents off = compute_rumble_pulses(
+            prev, curr, rules, SessionMode::LocalVersus, 0u, false);
+        for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+            EXPECT_EQ(off.pulses[i].duration_ms, 0u);
+        }
+
+        // Frame rewind or stage mismatch -> silent
+        curr.frame = 20u;
+        EXPECT_EQ(compute_rumble_pulses(prev, curr, rules, SessionMode::LocalVersus, 0u, true).pulses[1].duration_ms, 0u);
+        curr.frame = 41u;
+        curr.stage.stage_id = static_cast<uint8_t>(StageId::Dreamscape);
+        EXPECT_EQ(compute_rumble_pulses(prev, curr, rules, SessionMode::LocalVersus, 0u, true).pulses[1].duration_ms, 0u);
+    }
+
+    // 5. OnlineMatch isolation: only local_online_slot rumbles; out-of-range slot zeroes all
+    {
+        GameState prev = base;
+        GameState curr = prev;
+        curr.frame = 41u;
+        curr.fighters[1].stocks = static_cast<uint8_t>(prev.fighters[1].stocks - 1u);
+        curr.fighters[1].action_state = ActionState::Respawn;
+        const RumbleFrameEvents remote_ko = compute_rumble_pulses(
+            prev, curr, rules, SessionMode::OnlineMatch, 0u, true);
+        EXPECT_EQ(remote_ko.pulses[0].duration_ms, 0u);
+        EXPECT_EQ(remote_ko.pulses[1].duration_ms, 0u);
+
+        curr = prev;
+        curr.frame = 41u;
+        curr.fighters[0].damage = prev.fighters[0].damage + Fixed32::from_int(14);
+        curr.fighters[0].knockback_vel = Vec2{Fixed32::from_int(-1), Fixed32::zero()};
+        const RumbleFrameEvents local_hit = compute_rumble_pulses(
+            prev, curr, rules, SessionMode::OnlineMatch, 0u, true);
+        EXPECT_TRUE(local_hit.pulses[0].duration_ms > 0u);
+        EXPECT_EQ(local_hit.pulses[1].duration_ms, 0u);
+
+        const RumbleFrameEvents bad_slot = compute_rumble_pulses(
+            prev, curr, rules, SessionMode::OnlineMatch, 99u, true);
+        for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+            EXPECT_EQ(bad_slot.pulses[i].duration_ms, 0u);
+        }
+    }
+}
+
+EDGECASE_TEST(test_controls_config_rumble_enabled_json_roundtrip_and_legacy_default) {
+    const ControlsConfig def = ControlsConfig::defaults();
+    EXPECT_TRUE(def.rumble_enabled);
+
+    ControlsConfig custom = def;
+    custom.rumble_enabled = false;
+    custom.profiles[0].keyboard.jump = KeyCode::E;
+    const std::string json_text = serialize_controls_json(custom);
+
+    ControlsConfig loaded{};
+    EXPECT_TRUE(deserialize_controls_json(json_text, loaded));
+    EXPECT_TRUE(!loaded.rumble_enabled);
+    EXPECT_EQ(loaded.profiles[0].keyboard.jump, KeyCode::E);
+
+    // Legacy JSON without "rumble_enabled" defaults cleanly to true while preserving bindings
+    const std::string legacy_json = R"({"version": 1, "players": [{"keyboard": {"jump": "G"}}]})";
+    ControlsConfig from_legacy{};
+    EXPECT_TRUE(deserialize_controls_json(legacy_json, from_legacy));
+    EXPECT_TRUE(from_legacy.rumble_enabled);
+    EXPECT_EQ(from_legacy.profiles[0].keyboard.jump, KeyCode::G);
+
+    // Invalid type for "rumble_enabled" falls back cleanly to default true
+    const std::string bad_field = R"({"version": 1, "rumble_enabled": "invalid", "players": [{"keyboard": {"jump": "H"}}]})";
+    ControlsConfig from_bad{};
+    EXPECT_TRUE(deserialize_controls_json(bad_field, from_bad));
+    EXPECT_TRUE(from_bad.rumble_enabled);
+    EXPECT_EQ(from_bad.profiles[0].keyboard.jump, KeyCode::H);
 }
 
 int main() {

@@ -4,12 +4,14 @@
 #include "app/content_io.hpp"
 #include "app/controls_config.hpp"
 #include "app/debug_ui.hpp"
+#include "app/game_ui.hpp"
 #include "app/gl_loader.hpp"
 #include "app/input_driver.hpp"
 #include "app/music_io.hpp"
 #include "app/online_config.hpp"
 #include "app/online_ui.hpp"
 #include "app/renderer.hpp"
+#include "app/rumble.hpp"
 #include "app/session_controller.hpp"
 #include "app/ui_theme.hpp"
 #include "app/updater.hpp"
@@ -272,6 +274,7 @@ int main(int argc, char** argv) {
     uint8_t prev_stage_id = session.state().stage.stage_id;
     SessionMode prev_session_mode = session.mode();
     uint32_t prev_vfx_sim_frame = session.state().frame;
+    bool prev_rumble_blocked = true;
 
     while (running) {
         const uint64_t now = SDL_GetPerformanceCounter();
@@ -459,6 +462,20 @@ int main(int argc, char** argv) {
                     audio.on_state_step(prev_render_state, session.state());
                     vfx.on_state_step(
                         prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
+                    if (ui.frontend.screen == FrontEndScreen::InMatch && !session.is_move_preview_active()) {
+                        if (ui.vfx_enabled) {
+                            const CameraShakeImpulse shk = compute_combat_camera_shake(
+                                prev_render_state, session.state(), session.rules());
+                            if (shk.trauma > 0.0f) {
+                                camera.add_shake(shk.trauma, shk.dir_x, shk.dir_y);
+                            }
+                        }
+                        const RumbleFrameEvents rmb = compute_rumble_pulses(
+                            prev_render_state, session.state(), session.rules(),
+                            session.mode(), session.local_online_slot(),
+                            input.controls().rumble_enabled);
+                        input.apply_rumble_events(rmb, session.mode(), session.local_online_slot());
+                    }
                 }
                 sim_accum -= paced_dt;
                 ++ticks;
@@ -482,6 +499,18 @@ int main(int argc, char** argv) {
                         audio.on_state_step(prev_render_state, session.state());
                         vfx.on_state_step(
                             prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
+                        if (ui.vfx_enabled) {
+                            const CameraShakeImpulse shk = compute_combat_camera_shake(
+                                prev_render_state, session.state(), session.rules());
+                            if (shk.trauma > 0.0f) {
+                                camera.add_shake(shk.trauma, shk.dir_x, shk.dir_y);
+                            }
+                        }
+                        const RumbleFrameEvents rmb = compute_rumble_pulses(
+                            prev_render_state, session.state(), session.rules(),
+                            session.mode(), session.local_online_slot(),
+                            input.controls().rumble_enabled);
+                        input.apply_rumble_events(rmb, session.mode(), session.local_online_slot());
                     }
                     sim_accum -= kFixedDt;
                     ++ticks;
@@ -522,6 +551,8 @@ int main(int argc, char** argv) {
         if (should_clear_vfx_on_transition(
                 in_preview_pre, prev_in_preview, req_step_back, stage_changed_pre, mode_changed_pre, frame_rewound_pre)) {
             vfx.clear();
+            camera.clear_shake();
+            input.stop_all_rumble();
             ui.hud_impact.reset();
         }
         if (should_clear_callout_splash_on_transition(
@@ -589,6 +620,8 @@ int main(int argc, char** argv) {
             session.set_paused(true);
             (void)session.step_back_one_frame();
             vfx.clear();
+            camera.clear_shake();
+            input.stop_all_rumble();
             ui.hud_impact.reset();
             ui.callout_splash.clear();
         }
@@ -637,6 +670,23 @@ int main(int argc, char** argv) {
         const bool ui_mutated_state =
             (session.state().frame != frame_before_ui) ||
             (checksum(session.state()) != chk_before_ui);
+        const bool rumble_blocked =
+            (smoke_test_frames > 0) ||
+            (ui.frontend.screen != FrontEndScreen::InMatch) ||
+            ui.frontend.pause_menu_open ||
+            ui.online.modal_open ||
+            session.is_paused() ||
+            in_preview;
+        if (rumble_blocked || !ui.vfx_enabled) {
+            camera.clear_shake();
+        }
+        if (rumble_blocked) {
+            if (!prev_rumble_blocked) {
+                input.stop_all_rumble();
+            }
+        }
+        prev_rumble_blocked = rumble_blocked;
+
         if (in_preview || session.is_paused() || ui_mutated_state) {
             prev_render_state = session.state();
             sim_accum = 0.0;
@@ -674,6 +724,10 @@ int main(int argc, char** argv) {
             session.rules(), camera, vp_w, vp_h, ui.overlays, render_tick, ui.highlights,
             (!final_in_preview && ui.vfx_enabled) ? &vfx : nullptr,
             static_cast<float>(anim_time_accum));
+
+        if (smoke_test_frames == 0) {
+            draw_offscreen_indicators_overlay(session, camera, ui);
+        }
 
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

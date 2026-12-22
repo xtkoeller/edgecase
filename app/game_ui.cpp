@@ -584,7 +584,7 @@ bool draw_settings_screen(
         const float body_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 4.0f);
         if (settings_tab == 0) {
             if (ui::begin_cyber_panel("##SettingsDispAudio", "DISPLAY, AUDIO & UPDATES", ImVec2(0.0f, body_h), &ui.fonts, 12.0f)) {
-                draw_display_and_version_block(session, audio, ui, vsync_changed);
+                draw_display_and_version_block(session, input, audio, ui, vsync_changed);
             }
             ui::end_cyber_panel();
         } else {

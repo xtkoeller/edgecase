@@ -4,6 +4,8 @@
 #include <SDL3/SDL_scancode.h>
 #include <SDL3/SDL_stdinc.h>
 
+#include <algorithm>
+
 namespace edgecase::app {
 
 namespace {
@@ -165,6 +167,7 @@ void InputDriver::init() {
 }
 
 void InputDriver::shutdown() {
+    stop_all_rumble();
     for (auto& h : handles_) {
         if (h != nullptr) {
             SDL_CloseGamepad(h);
@@ -683,6 +686,62 @@ bool InputDriver::consume_start_pressed() noexcept {
     const bool hit = pending_start_press_;
     pending_start_press_ = false;
     return hit;
+}
+
+void InputDriver::stop_all_rumble() noexcept {
+    for (SDL_Gamepad* h : handles_) {
+        if (h != nullptr) {
+            (void)SDL_RumbleGamepad(h, 0u, 0u, 0u);
+        }
+    }
+}
+
+void InputDriver::apply_rumble_events(
+    const RumbleFrameEvents& events,
+    SessionMode mode,
+    uint8_t local_online_slot) noexcept {
+    if (!controls_.rumble_enabled) {
+        return;
+    }
+
+    std::array<RumblePulse, GamepadSlotTable::kMaxSlots> per_pad{};
+    auto queue_for_input_slot = [&](std::size_t input_slot_idx, const RumblePulse& pulse) noexcept {
+        if (pulse.duration_ms == 0u || (pulse.low_freq == 0u && pulse.high_freq == 0u)) {
+            return;
+        }
+        if (input_slot_idx >= sim::kMaxPlayers) {
+            return;
+        }
+        const PlayerInputSlot& slot = slots_[input_slot_idx];
+        if (slot.kind != InputSourceKind::Gamepad || slot.gamepad_slot < 0) {
+            return;
+        }
+        const std::size_t gidx = static_cast<std::size_t>(slot.gamepad_slot);
+        if (gidx >= GamepadSlotTable::kMaxSlots || !slot_table_.is_connected(gidx) || handles_[gidx] == nullptr) {
+            return;
+        }
+        RumblePulse& dst = per_pad[gidx];
+        dst.low_freq = std::max(dst.low_freq, pulse.low_freq);
+        dst.high_freq = std::max(dst.high_freq, pulse.high_freq);
+        dst.duration_ms = std::max(dst.duration_ms, pulse.duration_ms);
+    };
+
+    if (mode == SessionMode::OnlineMatch) {
+        if (static_cast<std::size_t>(local_online_slot) < sim::kMaxPlayers) {
+            queue_for_input_slot(0u, events.pulses[static_cast<std::size_t>(local_online_slot)]);
+        }
+    } else {
+        for (std::size_t p = 0u; p < sim::kMaxPlayers; ++p) {
+            queue_for_input_slot(p, events.pulses[p]);
+        }
+    }
+
+    for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
+        const RumblePulse& p = per_pad[g];
+        if (p.duration_ms > 0u && (p.low_freq > 0u || p.high_freq > 0u) && handles_[g] != nullptr) {
+            (void)SDL_RumbleGamepad(handles_[g], p.low_freq, p.high_freq, p.duration_ms);
+        }
+    }
 }
 
 }  // namespace edgecase::app

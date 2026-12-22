@@ -169,6 +169,7 @@ if(EDGECASE_BUILD_APP)
         app/music_synth.cpp
         app/music_io.cpp
         app/renderer.cpp
+        app/rumble.cpp
         app/vfx.cpp
         app/controls_config.cpp
         app/content_io.cpp

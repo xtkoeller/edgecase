@@ -110,6 +110,7 @@ void draw_audio_controls_block(FeelAudio& audio, LabUiState& ui);
 void draw_controls_editor_block(InputDriver& input, LabUiState& ui);
 void draw_display_and_version_block(
     SessionController& session,
+    InputDriver& input,
     FeelAudio& audio,
     LabUiState& ui,
     bool& vsync_changed);
