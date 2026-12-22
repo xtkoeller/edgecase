@@ -1,8 +1,11 @@
 #pragma once
 
 #include "net/crypto.hpp"
+#include "net/protocol.hpp"
 
+#include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace edgecase::app {
 
@@ -24,6 +27,30 @@ struct OnlineConfig {
 
     [[nodiscard]] static OnlineConfig defaults();
 };
+
+struct OnlineAuthFormDraft {
+    std::string username{};
+    bool initialized{false};
+
+    void sync_initial_from(const OnlineConfig& cfg);
+    void set_username(std::string_view text);
+};
+
+enum class BrowserAutoFetch : uint8_t {
+    None = 0,
+    Leaderboard = 1,
+    Profile = 2,
+};
+
+[[nodiscard]] BrowserAutoFetch consume_browser_tab_auto_fetch(
+    int browser_tab,
+    bool in_browser,
+    bool& leaderboard_fetched,
+    bool& profile_fetched,
+    bool is_guest,
+    std::string_view self_name,
+    std::string_view lookup_text,
+    std::string& out_profile_target);
 
 void sanitize_online_config(OnlineConfig& cfg);
 void clear_saved_auth_token(OnlineConfig& cfg) noexcept;

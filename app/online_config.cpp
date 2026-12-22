@@ -51,6 +51,48 @@ OnlineConfig OnlineConfig::defaults() {
     return cfg;
 }
 
+void OnlineAuthFormDraft::sync_initial_from(const OnlineConfig& cfg) {
+    if (!initialized) {
+        initialized = true;
+        username = net::sanitize_wire_text(cfg.auth_username, net::kMaxPlayerNameLen);
+    }
+}
+
+void OnlineAuthFormDraft::set_username(std::string_view text) {
+    username = net::sanitize_wire_text(text, net::kMaxPlayerNameLen);
+}
+
+BrowserAutoFetch consume_browser_tab_auto_fetch(
+    int browser_tab,
+    bool in_browser,
+    bool& leaderboard_fetched,
+    bool& profile_fetched,
+    bool is_guest,
+    std::string_view self_name,
+    std::string_view lookup_text,
+    std::string& out_profile_target) {
+    out_profile_target.clear();
+    if (!in_browser) {
+        return BrowserAutoFetch::None;
+    }
+    if (browser_tab == 1 && !leaderboard_fetched) {
+        leaderboard_fetched = true;
+        return BrowserAutoFetch::Leaderboard;
+    }
+    if (browser_tab == 2 && !profile_fetched) {
+        profile_fetched = true;
+        if (!lookup_text.empty()) {
+            out_profile_target = net::sanitize_wire_text(lookup_text, net::kMaxPlayerNameLen);
+            return BrowserAutoFetch::Profile;
+        }
+        if (!is_guest && !self_name.empty()) {
+            out_profile_target = net::sanitize_wire_text(self_name, net::kMaxPlayerNameLen);
+            return BrowserAutoFetch::Profile;
+        }
+    }
+    return BrowserAutoFetch::None;
+}
+
 void clear_saved_auth_token(OnlineConfig& cfg) noexcept {
     net::secure_wipe(cfg.auth_token_hex);
     cfg.auth_token_server.clear();

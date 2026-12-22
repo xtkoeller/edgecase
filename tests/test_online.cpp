@@ -1598,6 +1598,130 @@ EDGECASE_TEST(test_live_udp_auth_ranked_consensus_leaderboard_and_restart) {
     std::filesystem::remove_all(tmp_dir, ec);
 }
 
+EDGECASE_TEST(test_account_store_and_server_rollback_on_disk_write_failure) {
+    // Review Fix (Important #3): Failed disk persistence in record_completed_match MUST roll back
+    // all in-memory account stats & match history, and OnlineServer MUST report consensus_ok = 0!
+    const std::filesystem::path tmp_dir =
+        std::filesystem::temp_directory_path() / "edgecase_test_disk_fail_rollback_3_2";
+    std::error_code ec{};
+    std::filesystem::remove_all(tmp_dir, ec);
+
+    // Part A: AccountStore direct rollback when accounts.tsv.tmp or matches.tsv.tmp cannot be opened
+    {
+        AccountStore store{};
+        EXPECT_TRUE(store.init(tmp_dir.string()));
+        Bytes16 s{};
+        Bytes32 v{}, tok{};
+        AccountRecord ra{}, rb{};
+        std::string err{};
+        EXPECT_TRUE(store.register_account("Alice", s, v, ra, tok, err));
+        EXPECT_TRUE(store.register_account("Bob", s, v, rb, tok, err));
+
+        MatchRecordInput mri{};
+        mri.timestamp_unix_s = 1700000500u;
+        mri.stage_id = 0u;
+        mri.stocks = 4u;
+        mri.ranked = 1u;
+        mri.player_count = 2u;
+        mri.winner_slot = 0u;
+        mri.final_frame = 400u;
+        mri.slots[0] = MatchRecordSlotInput{0u, ra.account_id, "Alice", 2u, 1u, 3u};
+        mri.slots[1] = MatchRecordSlotInput{1u, rb.account_id, "Bob", 1u, 2u, 0u};
+
+        // Case 1: Block accounts.tsv.tmp with a directory
+        std::filesystem::create_directories(tmp_dir / "accounts.tsv.tmp", ec);
+        MatchRatedBroadcastData rated{};
+        EXPECT_TRUE(!store.record_completed_match(mri, rated));
+        EXPECT_EQ(store.match_count(), static_cast<std::size_t>(0u));
+        EXPECT_EQ(store.find_by_id(ra.account_id)->elo, kDefaultElo);
+        EXPECT_EQ(store.find_by_id(ra.account_id)->wins, 0u);
+        EXPECT_EQ(store.find_by_id(ra.account_id)->matches_played, 0u);
+        EXPECT_EQ(store.find_by_id(ra.account_id)->char_picks[2], 0u);
+        EXPECT_EQ(store.find_by_id(rb.account_id)->elo, kDefaultElo);
+        EXPECT_EQ(store.find_by_id(rb.account_id)->losses, 0u);
+        std::filesystem::remove_all(tmp_dir / "accounts.tsv.tmp", ec);
+
+        // Case 2: Block matches.tsv.tmp with a directory (accounts.tsv must also stay rolled back on disk & RAM!)
+        std::filesystem::create_directories(tmp_dir / "matches.tsv.tmp", ec);
+        EXPECT_TRUE(!store.record_completed_match(mri, rated));
+        EXPECT_EQ(store.match_count(), static_cast<std::size_t>(0u));
+        EXPECT_EQ(store.find_by_id(ra.account_id)->elo, kDefaultElo);
+        EXPECT_EQ(store.find_by_id(ra.account_id)->wins, 0u);
+        EXPECT_EQ(store.find_by_id(rb.account_id)->elo, kDefaultElo);
+        std::filesystem::remove_all(tmp_dir / "matches.tsv.tmp", ec);
+
+        // Reloading from disk MUST match rolled-back state (zero divergence between accounts.tsv and matches.tsv)
+        AccountStore check_reload{};
+        EXPECT_TRUE(check_reload.init(tmp_dir.string()));
+        EXPECT_EQ(check_reload.find_by_id(ra.account_id)->elo, kDefaultElo);
+        EXPECT_EQ(check_reload.find_by_id(ra.account_id)->wins, 0u);
+        EXPECT_EQ(check_reload.match_count(), static_cast<std::size_t>(0u));
+    }
+
+    std::filesystem::remove_all(tmp_dir, ec);
+
+    // Part B: OnlineServer live UDP emits consensus_ok = 0 when persistence fails instead of bogus ELO VERIFIED!
+    {
+        OnlineServer server{};
+        OnlineServerConfig scfg{};
+        scfg.port = 0u;
+        scfg.bind_host = "127.0.0.1";
+        scfg.data_dir = tmp_dir.string();
+        EXPECT_TRUE(server.start(scfg));
+        const std::string addr = "127.0.0.1:" + std::to_string(server.bound_port());
+        const uint64_t def_rules = sim::checksum_rules(sim::SimRules::defaults());
+
+        OnlineClient alice{}, bob{};
+        std::vector<OnlineClient*> all = {&alice, &bob};
+        uint64_t now_ms = 20000u;
+
+        EXPECT_TRUE(alice.connect_register(addr, "Alice", "PassWord1!", def_rules, now_ms));
+        EXPECT_TRUE(bob.connect_register(addr, "Bob", "PassWord2!", def_rules, now_ms));
+        EXPECT_TRUE(pump_until(server, all, now_ms, 120, [&] {
+            return alice.state() == OnlineClientState::InBrowser &&
+                   bob.state() == OnlineClientState::InBrowser;
+        }));
+
+        alice.create_room("DiskFail Test", "", 0u, 4u, 2u, 2u, true, now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+            return alice.state() == OnlineClientState::InLobby && alice.current_room().room_id != 0u;
+        }));
+        const uint32_t room_id = alice.current_room().room_id;
+        bob.join_room(room_id, "", now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+            return bob.state() == OnlineClientState::InLobby && alice.current_room().members.size() == 2u;
+        }));
+        bob.update_member(0u, 1u, true, now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+            return alice.current_room().members[1].ready == 1u;
+        }));
+        alice.request_start_match(now_ms);
+        MatchStartMsg ma{}, mb{};
+        bool ga = false, gb = false;
+        EXPECT_TRUE(pump_until(server, all, now_ms, 120, [&] {
+            if (!ga) ga = alice.consume_match_start_event(ma);
+            if (!gb) gb = bob.consume_match_start_event(mb);
+            return ga && gb;
+        }));
+
+        // Block matches.tsv.tmp so persistence fails when consensus agrees
+        std::filesystem::create_directories(tmp_dir / "matches.tsv.tmp", ec);
+        const std::array<uint8_t, sim::kMaxPlayers> p_win{1u, 2u, 0u, 0u, 0u, 0u};
+        const std::array<uint8_t, sim::kMaxPlayers> s_win{2u, 0u, 0u, 0u, 0u, 0u};
+        alice.report_match_end(0u, 333u, 0x123456789ABCDEF0ULL, 2u, p_win, s_win, now_ms);
+        bob.report_match_end(0u, 333u, 0x123456789ABCDEF0ULL, 2u, p_win, s_win, now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+            return alice.match_rated_for(room_id, ma.match_id) != nullptr &&
+                   bob.match_rated_for(room_id, mb.match_id) != nullptr;
+        }));
+        EXPECT_EQ(alice.match_rated_for(room_id, ma.match_id)->consensus_ok, 0u);
+        EXPECT_EQ(alice.elo(), kDefaultElo);
+        EXPECT_EQ(bob.elo(), kDefaultElo);
+    }
+
+    std::filesystem::remove_all(tmp_dir, ec);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

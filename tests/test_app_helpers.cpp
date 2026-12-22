@@ -1274,6 +1274,71 @@ EDGECASE_TEST(test_online_config_roundtrip_and_sanitization) {
     std::filesystem::remove(path, ec);
 }
 
+EDGECASE_TEST(test_online_auth_form_draft_and_browser_tab_auto_fetch) {
+    using namespace edgecase::app;
+    // Review Fix (Important #1): Editing Username draft MUST NOT mutate or wipe OnlineConfig's saved token!
+    OnlineConfig cfg = OnlineConfig::defaults();
+    cfg.server_address = "127.0.0.1:7777";
+    cfg.auth_username = "Alice";
+    cfg.auth_token_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    cfg.auth_token_server = "127.0.0.1:7777";
+
+    OnlineAuthFormDraft draft{};
+    draft.sync_initial_from(cfg);
+    EXPECT_EQ(draft.username, std::string("Alice"));
+
+    // Backspacing below 3 chars or switching to "Bob" only edits the draft, never cfg!
+    draft.set_username("Al");
+    EXPECT_EQ(draft.username, std::string("Al"));
+    sanitize_online_config(cfg);
+    edgecase::net::Bytes32 tok{};
+    EXPECT_EQ(cfg.auth_username, std::string("Alice"));
+    EXPECT_TRUE(has_saved_token_for_server(cfg, tok));
+
+    draft.set_username("Bob_NewAccount_1234567890_Extra");
+    EXPECT_EQ(draft.username.size(), edgecase::net::kMaxPlayerNameLen);
+    EXPECT_EQ(cfg.auth_username, std::string("Alice"));
+    EXPECT_TRUE(has_saved_token_for_server(cfg, tok));
+
+    // Review Fix (Important #2): Re-entering InBrowser while already on Leaderboard/Profile auto-fetches once!
+    bool lb_fetched = false;
+    bool prof_fetched = false;
+    std::string target{};
+
+    // Not in browser yet -> None
+    EXPECT_EQ(
+        consume_browser_tab_auto_fetch(1, false, lb_fetched, prof_fetched, false, "Alice", "", target),
+        BrowserAutoFetch::None);
+    EXPECT_TRUE(!lb_fetched);
+
+    // Already on Leaderboard tab (1) when entering InBrowser -> triggers Leaderboard once
+    EXPECT_EQ(
+        consume_browser_tab_auto_fetch(1, true, lb_fetched, prof_fetched, false, "Alice", "", target),
+        BrowserAutoFetch::Leaderboard);
+    EXPECT_TRUE(lb_fetched);
+    EXPECT_EQ(
+        consume_browser_tab_auto_fetch(1, true, lb_fetched, prof_fetched, false, "Alice", "", target),
+        BrowserAutoFetch::None);
+
+    // Already on Profile tab (2) after match/reconnect -> triggers Profile once for self (or lookup)
+    EXPECT_EQ(
+        consume_browser_tab_auto_fetch(2, true, lb_fetched, prof_fetched, false, "Alice", "", target),
+        BrowserAutoFetch::Profile);
+    EXPECT_TRUE(prof_fetched);
+    EXPECT_EQ(target, std::string("Alice"));
+    EXPECT_EQ(
+        consume_browser_tab_auto_fetch(2, true, lb_fetched, prof_fetched, false, "Alice", "", target),
+        BrowserAutoFetch::None);
+
+    // Resetting profile_fetched with explicit lookup fetches that lookup even for Guest
+    prof_fetched = false;
+    target.clear();
+    EXPECT_EQ(
+        consume_browser_tab_auto_fetch(2, true, lb_fetched, prof_fetched, true, "GuestGuy", "Bob", target),
+        BrowserAutoFetch::Profile);
+    EXPECT_EQ(target, std::string("Bob"));
+}
+
 int main() {
     return edgecase::test::run_all();
 }

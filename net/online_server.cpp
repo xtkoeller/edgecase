@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <utility>
 
 namespace edgecase::net {
@@ -1364,7 +1365,15 @@ void OnlineServer::handle_packet(
                 }
 
                 MatchRatedBroadcastData rated{};
-                (void)store_.record_completed_match(mri, rated);
+                if (!store_.record_completed_match(mri, rated)) {
+                    std::fprintf(
+                        stderr,
+                        "[edgecase_server] Failed to persist match result for room=%u match=%u; marking unverified.\n",
+                        room.room_id,
+                        room.match_id);
+                    commit_unverified_match(room);
+                    return;
+                }
 
                 // Refresh live ELO/record on all connected clients whose accounts participated
                 for (auto& kv : clients_) {

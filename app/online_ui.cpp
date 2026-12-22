@@ -617,6 +617,8 @@ void sync_online_client_and_session(
             ui.online.config.auth_token_hex = net::to_hex(tok_bytes.data(), tok_bytes.size());
             ui.online.config.auth_token_server = ui.online.config.server_address;
             ui.online.config.prefer_guest = false;
+            ui.online.auth_form_draft.initialized = true;
+            ui.online.auth_form_draft.set_username(tok_user);
             ui.online.config_dirty = true;
         }
     }
@@ -757,6 +759,7 @@ void draw_online_overlay_and_results(
         ui.online.auth_mode_initialized = true;
         ui.online.auth_mode = ui.online.config.prefer_guest ? 2 : 0;
     }
+    ui.online.auth_form_draft.sync_initial_from(ui.online.config);
 
     const ImGuiIO& io = ImGui::GetIO();
     const float disp_w = io.DisplaySize.x;
@@ -847,12 +850,11 @@ void draw_online_overlay_and_results(
                             now_ms);
                     }
                 } else {
-                    char user_buf[32]{};
-                    std::snprintf(user_buf, sizeof(user_buf), "%s", ui.online.config.auth_username.c_str());
+                    char user_buf[net::kMaxPlayerNameLen + 1u]{};
+                    std::snprintf(user_buf, sizeof(user_buf), "%s", ui.online.auth_form_draft.username.c_str());
                     ImGui::SetNextItemWidth(145.0f);
                     if (ImGui::InputTextWithHint("##AuthUser", "Username", user_buf, sizeof(user_buf))) {
-                        ui.online.config.auth_username = user_buf;
-                        ui.online.config_dirty = true;
+                        ui.online.auth_form_draft.set_username(user_buf);
                     }
                     ImGui::SameLine(0.0f, 8.0f);
                     ImGui::SetNextItemWidth(145.0f);
@@ -862,22 +864,20 @@ void draw_online_overlay_and_results(
                     ImGui::SameLine(0.0f, 8.0f);
                     const char* cta_lbl = (ui.online.auth_mode == 0) ? "Sign In" : "Create Account";
                     if (enter_pw || ui::primary_button(cta_lbl, ImVec2(128.0f, 0.0f))) {
-                        sanitize_online_config(ui.online.config);
-                        ui.online.config_dirty = true;
                         ui.online.status_banner_msg.clear();
                         std::string pw_copy(ui.online.auth_password);
                         wipe_password_buf(ui.online.auth_password, sizeof(ui.online.auth_password));
                         if (ui.online.auth_mode == 0) {
                             (void)oc.connect_login(
                                 ui.online.config.server_address,
-                                ui.online.config.auth_username,
+                                ui.online.auth_form_draft.username,
                                 pw_copy,
                                 active_rchk,
                                 now_ms);
                         } else {
                             (void)oc.connect_register(
                                 ui.online.config.server_address,
-                                ui.online.config.auth_username,
+                                ui.online.auth_form_draft.username,
                                 pw_copy,
                                 active_rchk,
                                 now_ms);
@@ -1264,24 +1264,36 @@ void draw_online_overlay_and_results(
             ImGui::SameLine(0.0f, 6.0f);
             if (ui::toggle_pill("Leaderboard", ui.online.browser_tab == 1, false)) {
                 ui.online.browser_tab = 1;
-                if (in_browser && !ui.online.leaderboard_fetched) {
-                    ui.online.leaderboard_fetched = true;
-                    oc.request_leaderboard(now_ms);
-                }
             }
             ImGui::SameLine(0.0f, 6.0f);
             if (ui::toggle_pill("Profile & History", ui.online.browser_tab == 2, false)) {
                 ui.online.browser_tab = 2;
-                if (in_browser && !ui.online.profile_fetched) {
-                    ui.online.profile_fetched = true;
-                    if (!oc.is_guest()) {
-                        std::snprintf(ui.online.profile_lookup, sizeof(ui.online.profile_lookup),
-                                      "%s", oc.player_name().c_str());
-                        oc.request_profile(oc.player_name(), now_ms);
-                    }
-                }
             }
             ImGui::Spacing();
+
+            // Auto-fetch once whenever entering/re-entering InBrowser on Leaderboard or Profile
+            {
+                std::string auto_prof_target{};
+                const BrowserAutoFetch fetch = consume_browser_tab_auto_fetch(
+                    ui.online.browser_tab,
+                    in_browser,
+                    ui.online.leaderboard_fetched,
+                    ui.online.profile_fetched,
+                    oc.is_guest(),
+                    oc.player_name(),
+                    ui.online.profile_lookup,
+                    auto_prof_target);
+                if (fetch == BrowserAutoFetch::Leaderboard) {
+                    oc.request_leaderboard(now_ms);
+                } else if (fetch == BrowserAutoFetch::Profile && !auto_prof_target.empty()) {
+                    if (ui.online.profile_lookup[0] == '\0') {
+                        std::snprintf(
+                            ui.online.profile_lookup, sizeof(ui.online.profile_lookup),
+                            "%s", auto_prof_target.c_str());
+                    }
+                    oc.request_profile(auto_prof_target, now_ms);
+                }
+            }
 
             if (ui.online.browser_tab == 1) {
                 draw_leaderboard_tab(ui, now_ms);

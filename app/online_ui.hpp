@@ -23,9 +23,10 @@ struct OnlineUiState {
     bool match_end_reported{false};
     std::string status_banner_msg{};
 
-    // Auth header state (RAM-only password buffer wiped immediately after submit)
+    // Auth header state (decoupled draft + RAM-only password buffer wiped immediately after submit)
     int auth_mode{0};  // 0 = Sign In, 1 = Register, 2 = Guest
     bool auth_mode_initialized{false};
+    OnlineAuthFormDraft auth_form_draft{};
     char auth_password[64]{""};
 
     // Browser tab & query state

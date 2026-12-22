@@ -341,6 +341,8 @@ bool AccountStore::record_completed_match(
     const uint8_t n = input.player_count;
     bool effective_ranked = (input.ranked != 0u);
     std::array<AccountRecord*, sim::kMaxPlayers> accs{};
+    std::array<AccountRecord, sim::kMaxPlayers> saved_accounts{};
+    std::array<bool, sim::kMaxPlayers> has_saved{};
 
     for (uint8_t i = 0u; i < n; ++i) {
         const uint32_t aid = input.slots[i].account_id;
@@ -348,6 +350,8 @@ bool AccountStore::record_completed_match(
             const auto it = id_index_.find(aid);
             if (it != id_index_.end()) {
                 accs[i] = &accounts_[it->second];
+                saved_accounts[i] = *accs[i];
+                has_saved[i] = true;
             }
         }
     }
@@ -370,6 +374,7 @@ bool AccountStore::record_completed_match(
         }
     }
 
+    const uint64_t saved_next_match_seq = next_match_seq_;
     MatchHistoryRecord rec{};
     rec.match_seq = next_match_seq_++;
     rec.timestamp_unix_s = input.timestamp_unix_s;
@@ -472,15 +477,36 @@ bool AccountStore::record_completed_match(
         }
     }
 
-    matches_.push_back(std::move(rec));
-    while (matches_.size() > kMaxStoredMatches) {
+    bool evicted_oldest = false;
+    MatchHistoryRecord saved_oldest{};
+    if (matches_.size() >= kMaxStoredMatches) {
+        saved_oldest = matches_.front();
         matches_.pop_front();
+        evicted_oldest = true;
     }
+    matches_.push_back(std::move(rec));
 
     if (!data_dir_.empty()) {
         const bool ok_a = save_accounts();
-        const bool ok_m = save_matches();
-        return ok_a && ok_m;
+        const bool ok_m = ok_a ? save_matches() : false;
+        if (!ok_a || !ok_m) {
+            // Roll back all in-memory mutations (and revert accounts.tsv if save_matches failed)
+            matches_.pop_back();
+            if (evicted_oldest) {
+                matches_.push_front(std::move(saved_oldest));
+            }
+            next_match_seq_ = saved_next_match_seq;
+            for (uint8_t i = 0u; i < n; ++i) {
+                if (has_saved[i] && accs[i] != nullptr) {
+                    *accs[i] = saved_accounts[i];
+                }
+            }
+            if (ok_a && !ok_m) {
+                (void)save_accounts();
+            }
+            out_rated = MatchRatedBroadcastData{};
+            return false;
+        }
     }
     return true;
 }
