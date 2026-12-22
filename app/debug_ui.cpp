@@ -433,9 +433,9 @@ bool draw_match_hud_and_lab_ui(
         ImGui::End();
     }
 
-    // 2. Bottom-Center Responsive Fighter HUD Cards (hidden while Animation Studio bottom timeline is active)
+    // 2. Bottom-Center Responsive Fighter HUD Cards (hidden while a Studio bottom timeline is active)
 #if EDGECASE_ENABLE_STUDIO
-    if (!ui.anim_editor.active)
+    if (!ui.anim_editor.active && !ui.music_editor.active)
 #endif
     {
         const uint8_t count = session.player_count();
@@ -568,8 +568,13 @@ bool draw_match_hud_and_lab_ui(
     // 3. Collapsible Right-Side Drawer (toggled via F1 / Esc)
     if (!ui.show_lab_drawer) {
 #if EDGECASE_ENABLE_STUDIO
+        if (session.mode() == SessionMode::OnlineMatch) {
+            ui.music_editor.active = false;
+        }
         if (ui.anim_editor.active && session.mode() != SessionMode::OnlineMatch) {
             draw_anim_editor_bottom_timeline(session, ui, disp_w, disp_h, 0.0f);
+        } else if (ui.music_editor.active && session.mode() != SessionMode::OnlineMatch) {
+            draw_music_editor_bottom_timeline(audio, ui, disp_w, disp_h, 0.0f);
         }
 #endif
         draw_online_overlay_and_results(session, ui, net::steady_now_ms());
@@ -578,6 +583,9 @@ bool draw_match_hud_and_lab_ui(
 
     // 3b. Locked-Down Online Match Menu (disables pause/scrub/Studio/physics during live online play)
     if (session.mode() == SessionMode::OnlineMatch) {
+#if EDGECASE_ENABLE_STUDIO
+        ui.music_editor.active = false;
+#endif
         const float drawer_w = kDrawerW;
         ImGui::SetNextWindowPos(ImVec2(std::max(12.0f, disp_w - drawer_w - 10.0f), 10.0f), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(drawer_w, std::max(200.0f, disp_h - 20.0f)), ImGuiCond_Always);
@@ -642,6 +650,7 @@ bool draw_match_hud_and_lab_ui(
 #if EDGECASE_ENABLE_STUDIO
     bool moves_tab_open = false;
     bool anim_tab_open = false;
+    bool music_tab_open = false;
 #endif
 
     const float drawer_w = kDrawerW;
@@ -887,8 +896,8 @@ bool draw_match_hud_and_lab_ui(
         }
 
 #if EDGECASE_ENABLE_STUDIO
-        // ---- Section 1c: Content Studio (Stage / Fighter / Moves / Animation) ----
-        if (ImGui::CollapsingHeader("Content Studio (Stage / Fighter / Moves / Anim)")) {
+        // ---- Section 1c: Content Studio (Stage / Fighter / Moves / Animation / Music) ----
+        if (ImGui::CollapsingHeader("Content Studio (Stage / Fighter / Moves / Anim / Music)")) {
             if (!ui.studio_status_msg.empty()) {
                 ui::status_banner(ui.studio_status_msg);
             }
@@ -1576,18 +1585,32 @@ bool draw_match_hud_and_lab_ui(
                     ImGui::EndTabItem();
                 }
 
+                // ======== MUSIC TAB (Scale-Locked Adaptive Music Studio) ========
+                if (ImGui::BeginTabItem("Music")) {
+                    music_tab_open = true;
+                    if (!ui.music_tab_was_open && !ui.music_editor.active) {
+                        ui.music_editor.active = true;
+                    }
+                    draw_music_editor_studio_tab(audio, ui);
+                    ImGui::EndTabItem();
+                }
+
                 ImGui::EndTabBar();
             }
         }
 
-        // Auto-exit Move Preview / Animation Studio when user collapses Content Studio or switches tabs.
+        // Auto-exit Move Preview / Animation Studio / Music Editor when user collapses Content Studio or switches tabs.
         if (ui.studio_move_preview && !moves_tab_open) {
             exit_move_preview(session, ui);
         }
         if (ui.anim_editor.active && !anim_tab_open) {
             exit_anim_studio(session, ui);
         }
+        if (ui.music_editor.active && !music_tab_open) {
+            ui.music_editor.active = false;
+        }
         ui.anim_tab_was_open = anim_tab_open;
+        ui.music_tab_was_open = music_tab_open;
 #endif
 
         // ---- Section 1b: Controls & Rebinding (Per-Player P1..P6) ----
@@ -2071,6 +2094,8 @@ bool draw_match_hud_and_lab_ui(
 #if EDGECASE_ENABLE_STUDIO
     if (ui.anim_editor.active) {
         draw_anim_editor_bottom_timeline(session, ui, disp_w, disp_h, drawer_w);
+    } else if (ui.music_editor.active) {
+        draw_music_editor_bottom_timeline(audio, ui, disp_w, disp_h, drawer_w);
     }
 #endif
 

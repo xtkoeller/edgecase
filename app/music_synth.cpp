@@ -185,6 +185,54 @@ const char* music_intensity_name(MusicIntensity intensity) noexcept {
     }
 }
 
+int music_scale_degree_to_midi(uint8_t root_midi, MusicScale scale, int degree) noexcept {
+    return scale_degree_to_midi_internal(root_midi, scale, degree);
+}
+
+std::string music_note_label(int midi) {
+    static constexpr const char* kNoteNames[12] = {
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    };
+    const int clamped = std::clamp(midi, 0, 127);
+    const int semi = clamped % 12;
+    const int oct = (clamped / 12) - 1;
+    char buf[8]{};
+    std::snprintf(buf, sizeof(buf), "%s%d", kNoteNames[semi], oct);
+    return std::string(buf);
+}
+
+const char* music_chord_roman_label(MusicScale scale, uint8_t degree) noexcept {
+    static constexpr const char* kMinorNumerals[7] = {"i", "ii*", "III", "iv", "v", "VI", "VII"};
+    static constexpr const char* kDorianNumerals[7] = {"i", "ii", "III", "IV", "v", "vi*", "VII"};
+    const std::size_t d = static_cast<std::size_t>(degree % 7u);
+    return (scale == MusicScale::Dorian) ? kDorianNumerals[d] : kMinorNumerals[d];
+}
+
+uint8_t cycle_drum_step(uint8_t cur) noexcept {
+    return static_cast<uint8_t>((cur + 1u) % 3u);
+}
+
+int8_t step_melodic_degree(int8_t cur, int delta) noexcept {
+    return static_cast<int8_t>(std::clamp<int>(static_cast<int>(cur) + delta, kMusicRest, 14));
+}
+
+bool is_layer_active_in_intensity(MusicLayer layer, MusicIntensity intensity) noexcept {
+    switch (intensity) {
+        case MusicIntensity::Mellow:
+            return layer == MusicLayer::Kick || layer == MusicLayer::Bass || layer == MusicLayer::Plucks;
+        case MusicIntensity::Normal:
+            return layer == MusicLayer::Kick || layer == MusicLayer::Snare ||
+                   layer == MusicLayer::Bass || layer == MusicLayer::Plucks;
+        case MusicIntensity::Tension:
+            return layer != MusicLayer::Lead;
+        case MusicIntensity::Climax:
+            return true;
+        case MusicIntensity::Victory:
+        default:
+            return layer == MusicLayer::Bass || layer == MusicLayer::Plucks;
+    }
+}
+
 void sanitize_music_track_def(MusicTrackDef& def) noexcept {
     def.name[sizeof(def.name) - 1u] = '\0';
     if (def.name[0] == '\0') {

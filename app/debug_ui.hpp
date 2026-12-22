@@ -6,6 +6,7 @@
 
 #if EDGECASE_ENABLE_STUDIO
 #include "app/anim_editor_ui.hpp"
+#include "app/music_editor_ui.hpp"
 #endif
 
 #include "app/audio.hpp"
@@ -86,6 +87,10 @@ struct LabUiState {
     // Milestone 2.2b: 3D Animation Studio State
     bool anim_tab_was_open{false};
     AnimEditorState anim_editor{};
+
+    // Polish Pass 4.3: Studio Music Editor State
+    bool music_tab_was_open{false};
+    MusicEditorState music_editor{};
 #endif
 };
 

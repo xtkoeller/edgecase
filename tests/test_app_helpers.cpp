@@ -3219,6 +3219,66 @@ EDGECASE_TEST(test_match_audio_director_announcer_latches_intensity_and_studio_o
     }
 }
 
+EDGECASE_TEST(test_music_editor_scale_degree_helpers_and_mode_layer_gating) {
+    // 1. Strict diatonic pitch mapping: D Natural Minor (50) & D Dorian (50)
+    const int expected_d_minor[8] = {50, 52, 53, 55, 57, 58, 60, 62};
+    for (int d = 0; d < 8; ++d) {
+        EXPECT_EQ(music_scale_degree_to_midi(50u, MusicScale::NaturalMinor, d), expected_d_minor[d]);
+    }
+    EXPECT_EQ(music_scale_degree_to_midi(50u, MusicScale::Dorian, 5), 59);  // raised 6th (B3)
+
+    // 2. Clean note labels & diatonic chord numerals
+    EXPECT_EQ(std::string(music_note_label(50)), std::string("D3"));
+    EXPECT_EQ(std::string(music_note_label(60)), std::string("C4"));
+    EXPECT_EQ(std::string(music_note_label(54)), std::string("F#3"));
+    EXPECT_EQ(std::string(music_chord_roman_label(MusicScale::NaturalMinor, 0u)), std::string("i"));
+    EXPECT_EQ(std::string(music_chord_roman_label(MusicScale::NaturalMinor, 2u)), std::string("III"));
+    EXPECT_EQ(std::string(music_chord_roman_label(MusicScale::NaturalMinor, 3u)), std::string("iv"));
+    EXPECT_EQ(std::string(music_chord_roman_label(MusicScale::NaturalMinor, 4u)), std::string("v"));
+    EXPECT_EQ(std::string(music_chord_roman_label(MusicScale::NaturalMinor, 5u)), std::string("VI"));
+    EXPECT_EQ(std::string(music_chord_roman_label(MusicScale::NaturalMinor, 6u)), std::string("VII"));
+    EXPECT_EQ(std::string(music_chord_roman_label(MusicScale::Dorian, 3u)), std::string("IV"));
+
+    // 3. Drum cycling (0 -> 1 -> 2 -> 0) & melodic degree clamping [-1, 14]
+    EXPECT_EQ(cycle_drum_step(0u), 1u);
+    EXPECT_EQ(cycle_drum_step(1u), 2u);
+    EXPECT_EQ(cycle_drum_step(2u), 0u);
+    EXPECT_EQ(step_melodic_degree(kMusicRest, -1), kMusicRest);
+    EXPECT_EQ(step_melodic_degree(kMusicRest, 1), 0);
+    EXPECT_EQ(step_melodic_degree(14, 1), 14);
+    EXPECT_EQ(step_melodic_degree(0, -1), kMusicRest);
+
+    // 4. Adaptive mode layer gating matches spec
+    EXPECT_TRUE(is_layer_active_in_intensity(MusicLayer::Kick, MusicIntensity::Mellow));
+    EXPECT_TRUE(!is_layer_active_in_intensity(MusicLayer::Snare, MusicIntensity::Mellow));
+    EXPECT_TRUE(!is_layer_active_in_intensity(MusicLayer::Hats, MusicIntensity::Mellow));
+    EXPECT_TRUE(is_layer_active_in_intensity(MusicLayer::Bass, MusicIntensity::Mellow));
+    EXPECT_TRUE(is_layer_active_in_intensity(MusicLayer::Plucks, MusicIntensity::Mellow));
+    EXPECT_TRUE(!is_layer_active_in_intensity(MusicLayer::Arp, MusicIntensity::Mellow));
+    EXPECT_TRUE(!is_layer_active_in_intensity(MusicLayer::Lead, MusicIntensity::Mellow));
+
+    EXPECT_TRUE(is_layer_active_in_intensity(MusicLayer::Kick, MusicIntensity::Normal));
+    EXPECT_TRUE(is_layer_active_in_intensity(MusicLayer::Snare, MusicIntensity::Normal));
+    EXPECT_TRUE(is_layer_active_in_intensity(MusicLayer::Bass, MusicIntensity::Normal));
+    EXPECT_TRUE(is_layer_active_in_intensity(MusicLayer::Plucks, MusicIntensity::Normal));
+    EXPECT_TRUE(!is_layer_active_in_intensity(MusicLayer::Arp, MusicIntensity::Normal));
+    EXPECT_TRUE(!is_layer_active_in_intensity(MusicLayer::Lead, MusicIntensity::Normal));
+
+    EXPECT_TRUE(is_layer_active_in_intensity(MusicLayer::Hats, MusicIntensity::Tension));
+    EXPECT_TRUE(is_layer_active_in_intensity(MusicLayer::Arp, MusicIntensity::Tension));
+    EXPECT_TRUE(!is_layer_active_in_intensity(MusicLayer::Lead, MusicIntensity::Tension));
+
+    for (std::size_t l = 0u; l < kMusicLayerCount; ++l) {
+        EXPECT_TRUE(is_layer_active_in_intensity(static_cast<MusicLayer>(l), MusicIntensity::Climax));
+    }
+
+    EXPECT_TRUE(!is_layer_active_in_intensity(MusicLayer::Kick, MusicIntensity::Victory));
+    EXPECT_TRUE(!is_layer_active_in_intensity(MusicLayer::Snare, MusicIntensity::Victory));
+    EXPECT_TRUE(is_layer_active_in_intensity(MusicLayer::Bass, MusicIntensity::Victory));
+    EXPECT_TRUE(is_layer_active_in_intensity(MusicLayer::Plucks, MusicIntensity::Victory));
+    EXPECT_TRUE(!is_layer_active_in_intensity(MusicLayer::Lead, MusicIntensity::Victory));
+}
+
 int main() {
     return edgecase::test::run_all();
 }

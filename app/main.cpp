@@ -481,6 +481,14 @@ int main(int argc, char** argv) {
                 dctx.modal_open = ui.online.modal_open;
                 dctx.match_over = session.match_result().match_over;
                 dctx.starting_stocks = session.starting_stocks();
+#if EDGECASE_ENABLE_STUDIO
+                if (ui.music_editor.active) {
+                    dctx.studio_music_override = true;
+                    dctx.studio_track = ui.music_editor.selected_track;
+                    dctx.studio_override_intensity = ui.music_editor.override_intensity;
+                    dctx.studio_intensity = ui.music_editor.audition_intensity;
+                }
+#endif
                 audio_director.update(session.latest_confirmed_state(), dctx, audio);
             }
             if (should_apply_update_restart(

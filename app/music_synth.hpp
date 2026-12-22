@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 
 namespace edgecase::app {
 
@@ -102,6 +103,14 @@ struct MusicPlaybackSnapshot {
 [[nodiscard]] const char* music_track_name(MusicTrackId track) noexcept;
 [[nodiscard]] const char* music_track_slug(MusicTrackId track) noexcept;
 [[nodiscard]] const char* music_intensity_name(MusicIntensity intensity) noexcept;
+
+// Pure scale/step/mode helpers for Studio Music Editor & headless tests
+[[nodiscard]] int music_scale_degree_to_midi(uint8_t root_midi, MusicScale scale, int degree) noexcept;
+[[nodiscard]] std::string music_note_label(int midi);
+[[nodiscard]] const char* music_chord_roman_label(MusicScale scale, uint8_t degree) noexcept;
+[[nodiscard]] uint8_t cycle_drum_step(uint8_t cur) noexcept;
+[[nodiscard]] int8_t step_melodic_degree(int8_t cur, int delta) noexcept;
+[[nodiscard]] bool is_layer_active_in_intensity(MusicLayer layer, MusicIntensity intensity) noexcept;
 
 void sanitize_music_track_def(MusicTrackDef& def) noexcept;
 

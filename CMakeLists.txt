@@ -238,7 +238,10 @@ if(EDGECASE_BUILD_APP)
         "${EDGECASE_COUSINE_INL}"
     )
     if(EDGECASE_BUILD_STUDIO)
-        list(APPEND EDGECASE_APP_SOURCES app/anim_editor_ui.cpp)
+        list(APPEND EDGECASE_APP_SOURCES
+            app/anim_editor_ui.cpp
+            app/music_editor_ui.cpp
+        )
     endif()
 
     add_executable(edgecase_app ${EDGECASE_APP_SOURCES})
