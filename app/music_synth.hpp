@@ -96,6 +96,7 @@ struct MusicPlaybackSnapshot {
     uint8_t bar_index{0u};   // 0..3 inside 4-bar chord cycle
     uint8_t step_index{0u};  // 0..15 inside 16-step bar
     bool in_riser{false};
+    bool drop_impact_active{false};
     float effective_bpm{122.0f};
 };
 

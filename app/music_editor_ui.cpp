@@ -437,7 +437,8 @@ void draw_music_editor_bottom_timeline(
 
                 {
                     ui::ScopedFont mf(ui.fonts.mono);
-                    if (ImGui::Button(cell_txt.c_str(), ImVec2(cell_w, cell_h))) {
+                    const std::string btn_id = cell_txt + "###cell";
+                    if (ImGui::Button(btn_id.c_str(), ImVec2(cell_w, cell_h))) {
                         if (is_drum) {
                             uint8_t& val =
                                 (l == 0u) ? tr.kick_steps[s]

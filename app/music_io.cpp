@@ -12,6 +12,28 @@ namespace edgecase::app {
 
 namespace {
 
+[[nodiscard]] bool parse_clamped_i64(const nlohmann::json& j, int64_t lo, int64_t hi, int64_t& out) {
+    if (j.is_number_unsigned()) {
+        const uint64_t uv = j.get<uint64_t>();
+        if (hi <= 0) {
+            out = hi;
+        } else if (uv >= static_cast<uint64_t>(hi)) {
+            out = hi;
+        } else if (lo > 0 && uv < static_cast<uint64_t>(lo)) {
+            out = lo;
+        } else {
+            out = static_cast<int64_t>(uv);
+        }
+        return true;
+    }
+    if (j.is_number_integer()) {
+        const int64_t sv = j.get<int64_t>();
+        out = std::clamp(sv, lo, hi);
+        return true;
+    }
+    return false;
+}
+
 template <std::size_t N>
 void load_u8_array(const nlohmann::json& obj, const char* key, std::array<uint8_t, N>& out) {
     auto it = obj.find(key);
@@ -20,9 +42,9 @@ void load_u8_array(const nlohmann::json& obj, const char* key, std::array<uint8_
     }
     const std::size_t count = std::min(N, it->size());
     for (std::size_t i = 0u; i < count; ++i) {
-        if ((*it)[i].is_number_integer()) {
-            const int v = (*it)[i].get<int>();
-            out[i] = static_cast<uint8_t>(std::clamp(v, 0, 255));
+        int64_t v = 0;
+        if (parse_clamped_i64((*it)[i], 0, 255, v)) {
+            out[i] = static_cast<uint8_t>(v);
         }
     }
 }
@@ -35,9 +57,9 @@ void load_i8_array(const nlohmann::json& obj, const char* key, std::array<int8_t
     }
     const std::size_t count = std::min(N, it->size());
     for (std::size_t i = 0u; i < count; ++i) {
-        if ((*it)[i].is_number_integer()) {
-            const int v = (*it)[i].get<int>();
-            out[i] = static_cast<int8_t>(std::clamp(v, -128, 127));
+        int64_t v = 0;
+        if (parse_clamped_i64((*it)[i], -128, 127, v)) {
+            out[i] = static_cast<int8_t>(v);
         }
     }
 }
@@ -63,7 +85,7 @@ bool save_music_track_file(
     MusicTrackId id,
     const MusicTrackDef& def,
     std::string* out_path) {
-    if (dir.empty()) {
+    if (dir.empty() || static_cast<std::size_t>(id) >= kMusicTrackCount) {
         return false;
     }
     MusicTrackDef clean = def;
@@ -76,28 +98,33 @@ bool save_music_track_file(
     const std::string filename = std::string(music_track_slug(id)) + ".json";
     const std::string full_path = (target_dir / filename).string();
 
-    const nlohmann::json root = {
-        {"version", 1},
-        {"track_slug", music_track_slug(id)},
-        {"name", std::string(clean.name)},
-        {"bpm", clean.bpm},
-        {"root_midi", static_cast<int>(clean.root_midi)},
-        {"scale", static_cast<int>(clean.scale)},
-        {"chord_roots", clean.chord_roots},
-        {"kick_steps", clean.kick_steps},
-        {"snare_steps", clean.snare_steps},
-        {"hat_steps", clean.hat_steps},
-        {"bass_steps", clean.bass_steps},
-        {"pluck_steps", clean.pluck_steps},
-        {"arp_steps", clean.arp_steps},
-        {"lead_steps", clean.lead_steps},
-        {"layer_muted", clean.layer_muted},
-        {"layer_gain", clean.layer_gain},
-        {"bass_warmth_hz", clean.bass_warmth_hz},
-        {"bass_grit_q", clean.bass_grit_q},
-        {"pluck_echo_mix", clean.pluck_echo_mix},
-    };
-    const std::string text = root.dump(2);
+    std::string text{};
+    try {
+        const nlohmann::json root = {
+            {"version", 1},
+            {"track_slug", music_track_slug(id)},
+            {"name", std::string(clean.name)},
+            {"bpm", clean.bpm},
+            {"root_midi", static_cast<int>(clean.root_midi)},
+            {"scale", static_cast<int>(clean.scale)},
+            {"chord_roots", clean.chord_roots},
+            {"kick_steps", clean.kick_steps},
+            {"snare_steps", clean.snare_steps},
+            {"hat_steps", clean.hat_steps},
+            {"bass_steps", clean.bass_steps},
+            {"pluck_steps", clean.pluck_steps},
+            {"arp_steps", clean.arp_steps},
+            {"lead_steps", clean.lead_steps},
+            {"layer_muted", clean.layer_muted},
+            {"layer_gain", clean.layer_gain},
+            {"bass_warmth_hz", clean.bass_warmth_hz},
+            {"bass_grit_q", clean.bass_grit_q},
+            {"pluck_echo_mix", clean.pluck_echo_mix},
+        };
+        text = root.dump(2);
+    } catch (...) {
+        return false;
+    }
 
     const std::string tmp_path = full_path + ".tmp";
     {
@@ -157,11 +184,17 @@ bool load_music_track_file(const std::string& path, MusicTrackDef& out_def) {
         if (auto it = root.find("bpm"); it != root.end() && it->is_number()) {
             work.bpm = it->get<float>();
         }
-        if (auto it = root.find("root_midi"); it != root.end() && it->is_number_integer()) {
-            work.root_midi = static_cast<uint8_t>(std::clamp(it->get<int>(), 48, 59));
+        if (auto it = root.find("root_midi"); it != root.end()) {
+            int64_t v = 0;
+            if (parse_clamped_i64(*it, 48, 59, v)) {
+                work.root_midi = static_cast<uint8_t>(v);
+            }
         }
-        if (auto it = root.find("scale"); it != root.end() && it->is_number_integer()) {
-            work.scale = static_cast<MusicScale>(std::clamp(it->get<int>(), 0, 1));
+        if (auto it = root.find("scale"); it != root.end()) {
+            int64_t v = 0;
+            if (parse_clamped_i64(*it, 0, 1, v)) {
+                work.scale = static_cast<MusicScale>(v);
+            }
         }
         load_u8_array(root, "chord_roots", work.chord_roots);
         load_u8_array(root, "kick_steps", work.kick_steps);

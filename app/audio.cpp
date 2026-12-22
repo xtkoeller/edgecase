@@ -184,6 +184,7 @@ void FeelAudio::set_settings(const AudioSettings& settings) noexcept {
     settings_ = clean;
     if (settings_.master_muted) {
         smooth_master_gain_ = 0.0f;
+        voice_.clear();
     } else if (was_muted) {
         // Unmute ramps smoothly up from 0 over ~8 ms.
         smooth_master_gain_ = 0.0f;
@@ -206,6 +207,9 @@ void FeelAudio::set_muted(bool muted) noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     const bool was_muted = settings_.master_muted;
     settings_.master_muted = muted;
+    if (muted) {
+        voice_.clear();
+    }
     if (muted || was_muted) {
         smooth_master_gain_ = 0.0f;
     }
@@ -228,7 +232,7 @@ float FeelAudio::volume() const noexcept {
 
 void FeelAudio::trigger_announcer(AnnouncerCue cue) noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!settings_.announcer_enabled) {
+    if (settings_.master_muted || !settings_.announcer_enabled) {
         return;
     }
     voice_.trigger(cue);
@@ -684,6 +688,9 @@ void FeelAudio::mix_stereo_locked(float* out_interleaved, std::size_t frame_coun
 
     if (settings_.master_muted) {
         smooth_master_gain_ = 0.0f;
+        if (voice_.is_active()) {
+            voice_.clear();
+        }
         for (std::size_t s = 0u; s < frame_count * 2u; ++s) {
             out_interleaved[s] = 0.0f;
         }

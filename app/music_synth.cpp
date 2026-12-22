@@ -235,6 +235,14 @@ bool is_layer_active_in_intensity(MusicLayer layer, MusicIntensity intensity) no
 
 void sanitize_music_track_def(MusicTrackDef& def) noexcept {
     def.name[sizeof(def.name) - 1u] = '\0';
+    std::size_t write = 0u;
+    for (std::size_t i = 0u; i + 1u < sizeof(def.name) && def.name[i] != '\0'; ++i) {
+        const unsigned char ch = static_cast<unsigned char>(def.name[i]);
+        if (ch >= 0x20u && ch <= 0x7Eu) {
+            def.name[write++] = static_cast<char>(ch);
+        }
+    }
+    def.name[write] = '\0';
     if (def.name[0] == '\0') {
         set_name(def.name, "Custom Track");
     }
@@ -289,7 +297,7 @@ MusicBank MusicBank::defaults() noexcept {
         t.pluck_echo_mix = 0.36f;
     }
 
-    // 1. Neon Drift (Dreamscape) — 114 BPM, F# Dorian (i - IV - VII - v) — Hotline Miami neon chill
+    // 1. Neon Drift (Dreamscape) — 114 BPM, F# Dorian (i - IV - VII - v) — neon synthwave chill
     {
         MusicTrackDef& t = bank.tracks[static_cast<std::size_t>(MusicTrackId::NeonDrift)];
         set_name(t.name, "Neon Drift");
@@ -309,7 +317,7 @@ MusicBank MusicBank::defaults() noexcept {
         t.pluck_echo_mix = 0.44f;
     }
 
-    // 2. Hexgrid Overdrive (FinalGrid) — 126 BPM, C minor (i - i - VI - VII) — haxpigmeow / Hydrogen pulse
+    // 2. Hexgrid Overdrive (FinalGrid) — 126 BPM, C minor (i - i - VI - VII) — hypnotic driving electro pulse
     {
         MusicTrackDef& t = bank.tracks[static_cast<std::size_t>(MusicTrackId::HexgridOverdrive)];
         set_name(t.name, "Hexgrid Overdrive");
@@ -413,8 +421,11 @@ void MusicSynth::apply_track_switch_now() noexcept {
     step_index_ = 0u;
     sample_accum_ = 0.0;
     step_zero_triggered_ = false;
-    riser_steps_left_ = 0u;
-    drop_impact_pending_ = false;
+    const bool keep_pending_drop = (intensity_ == MusicIntensity::Climax && riser_steps_left_ > 0u);
+    if (!keep_pending_drop) {
+        riser_steps_left_ = 0u;
+        drop_impact_pending_ = false;
+    }
     riser_env_ = 0.0f;
     kick_env_ = 0.0f;
     snare_env_ = 0.0f;
@@ -483,7 +494,8 @@ MusicPlaybackSnapshot MusicSynth::snapshot() const noexcept {
     snap.intensity = intensity_;
     snap.bar_index = static_cast<uint8_t>(macro_bar_ & 3u);
     snap.step_index = step_index_;
-    snap.in_riser = (riser_steps_left_ > 0u);
+    snap.in_riser = (riser_steps_left_ > 0u) || drop_impact_pending_;
+    snap.drop_impact_active = (drop_sub_env_ > 0.05f);
     snap.effective_bpm = tr.bpm * tempo_mult_;
     return snap;
 }
@@ -504,7 +516,7 @@ void MusicSynth::trigger_step(uint8_t bar16, uint8_t step16) noexcept {
     const int sub_oct_drop = (tr.root_midi >= 55u) ? 24 : 12;
     const int bass_oct_drop = (tr.root_midi >= 55u) ? 12 : 0;
 
-    // Handle 8-step riser countdown -> beat drop downbeat!
+    // Handle 8-step riser countdown -> beat drop downbeat aligned with kick & lead!
     if (in_riser) {
         const float prog =
             1.0f - (static_cast<float>(riser_steps_left_) / static_cast<float>(std::max<uint8_t>(1u, riser_total_steps_)));
@@ -516,12 +528,11 @@ void MusicSynth::trigger_step(uint8_t bar16, uint8_t step16) noexcept {
             snare_phase_ = 0.0f;
         }
         --riser_steps_left_;
-        if (riser_steps_left_ == 0u && drop_impact_pending_) {
-            drop_impact_pending_ = false;
-            drop_sub_env_ = 1.0f;
-            drop_sub_phase_ = 0.0f;
-            riser_env_ = 0.0f;
-        }
+    } else if (drop_impact_pending_) {
+        drop_impact_pending_ = false;
+        drop_sub_env_ = 1.0f;
+        drop_sub_phase_ = 0.0f;
+        riser_env_ = 0.0f;
     } else {
         riser_env_ *= 0.5f;
     }
@@ -677,7 +688,7 @@ void MusicSynth::render_frame(float& out_l, float& out_r) noexcept {
             target_lp = 10500.0f;
             break;
         case MusicIntensity::Climax:
-            target_tempo = (riser_steps_left_ > 0u) ? 1.025f : 1.06f;
+            target_tempo = (riser_steps_left_ > 0u || drop_impact_pending_) ? 1.025f : 1.06f;
             target_lp = 11500.0f;
             break;
         case MusicIntensity::Victory:

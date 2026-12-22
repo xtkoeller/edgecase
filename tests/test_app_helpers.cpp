@@ -3279,6 +3279,117 @@ EDGECASE_TEST(test_music_editor_scale_degree_helpers_and_mode_layer_gating) {
     EXPECT_TRUE(!is_layer_active_in_intensity(MusicLayer::Lead, MusicIntensity::Victory));
 }
 
+EDGECASE_TEST(test_pass_4_3_review_fixes_muted_voice_drop_alignment_crossfade_and_io) {
+    // 1. Important #2: Muting clears active announcer so unmuting later never resumes stale callouts
+    {
+        FeelAudio audio{};
+        audio.trigger_announcer(AnnouncerCue::Fight);
+        std::vector<float> buf(4096u * 2u, 0.0f);
+        audio.mix_stereo_frames(buf.data(), 1024u);
+        audio.set_muted(true);
+        audio.mix_stereo_frames(buf.data(), 2048u);
+        audio.set_muted(false);
+        std::fill(buf.begin(), buf.end(), 0.0f);
+        audio.mix_stereo_frames(buf.data(), 4096u);
+        float peak = 0.0f;
+        for (float v : buf) {
+            EXPECT_TRUE(std::isfinite(v));
+            peak = std::max(peak, std::fabs(v));
+        }
+        EXPECT_TRUE(peak < 0.002f);
+    }
+
+    // 2. Important #3: Beat-drop sub-impact fires on the actual downbeat AFTER the 8-step riser, not 1/16th early
+    {
+        MusicSynth ms{};
+        ms.set_bank(MusicBank::defaults());
+        ms.set_track(MusicTrackId::HexgridOverdrive, 0u);
+        ms.set_intensity(MusicIntensity::Normal);
+        for (int i = 0; i < 4000; ++i) {
+            float l = 0.0f, r = 0.0f;
+            ms.render_frame(l, r);
+        }
+        ms.set_intensity(MusicIntensity::Climax);
+        EXPECT_TRUE(ms.snapshot().in_riser);
+
+        bool saw_riser_clean = false;
+        bool saw_post_riser_impact = false;
+        for (int i = 0; i < 70000; ++i) {
+            float l = 0.0f, r = 0.0f;
+            ms.render_frame(l, r);
+            const MusicPlaybackSnapshot snap = ms.snapshot();
+            if (snap.in_riser) {
+                // Must NEVER fire drop sub-impact while still inside the riser!
+                EXPECT_TRUE(!snap.drop_impact_active);
+                saw_riser_clean = true;
+            } else if (saw_riser_clean) {
+                // Very first frame after riser completes must have drop sub-impact active!
+                EXPECT_TRUE(snap.drop_impact_active);
+                saw_post_riser_impact = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(saw_riser_clean);
+        EXPECT_TRUE(saw_post_riser_impact);
+    }
+
+    // 3. Re-graded Important (Minor #1): Test Beat Drop survives active 80ms track crossfade
+    {
+        MusicSynth ms{};
+        ms.set_bank(MusicBank::defaults());
+        ms.set_track(MusicTrackId::ForgePulse, 0u);
+        ms.set_intensity(MusicIntensity::Normal);
+        for (int i = 0; i < 4000; ++i) {
+            float l = 0.0f, r = 0.0f;
+            ms.render_frame(l, r);
+        }
+        ms.set_track(MusicTrackId::HexgridOverdrive, 0u);
+        ms.trigger_beat_drop();
+        // Advance 125ms (past the 80ms fade-out track switch, still inside 8-step riser!)
+        for (int i = 0; i < 6000; ++i) {
+            float l = 0.0f, r = 0.0f;
+            ms.render_frame(l, r);
+        }
+        const MusicPlaybackSnapshot snap = ms.snapshot();
+        EXPECT_EQ(snap.track, MusicTrackId::HexgridOverdrive);
+        EXPECT_EQ(snap.intensity, MusicIntensity::Climax);
+        EXPECT_TRUE(snap.in_riser);
+    }
+
+    // 4. Important #4: music_io invalid enum rejection, >INT_MAX clamping without wraparound, and invalid UTF-8 tail safety
+    {
+        const std::filesystem::path tmp_dir =
+            std::filesystem::temp_directory_path() / "edgecase_music_io_review_test";
+        std::error_code ec{};
+        std::filesystem::remove_all(tmp_dir, ec);
+
+        MusicTrackDef def = MusicBank::defaults().tracks[0];
+        EXPECT_TRUE(!save_music_track_file(tmp_dir.string(), static_cast<MusicTrackId>(99), def));
+        EXPECT_TRUE(!std::filesystem::exists(tmp_dir / "circuit_bit.json"));
+
+        // Invalid UTF-8 trailing lead byte in name must sanitize cleanly and never throw from json::dump
+        def.name[0] = 'O';
+        def.name[1] = 'K';
+        def.name[2] = static_cast<char>(0xC3u);
+        def.name[3] = '\0';
+        std::string saved_path{};
+        EXPECT_TRUE(save_music_track_file(tmp_dir.string(), MusicTrackId::ForgePulse, def, &saved_path));
+
+        // >INT_MAX JSON integers clamp to upper bound (59 / 2) rather than wrapping via 32-bit int truncation
+        const std::string huge_path = (tmp_dir / "huge_ints.json").string();
+        {
+            std::ofstream ofs(huge_path, std::ios::binary | std::ios::trunc);
+            ofs << "{\"version\": 1, \"root_midi\": 4294967296, \"kick_steps\": [9999999999]}\n";
+        }
+        MusicTrackDef loaded = MusicBank::defaults().tracks[0];
+        EXPECT_TRUE(load_music_track_file(huge_path, loaded));
+        EXPECT_EQ(loaded.root_midi, 59u);
+        EXPECT_EQ(loaded.kick_steps[0], 2u);
+
+        std::filesystem::remove_all(tmp_dir, ec);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }
