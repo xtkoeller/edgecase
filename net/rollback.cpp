@@ -2,6 +2,8 @@
 
 #include "sim/sim.hpp"
 
+#include <algorithm>
+
 namespace edgecase::net {
 
 namespace {
@@ -51,6 +53,9 @@ RollbackSession::RollbackSession(
 
     confirmed_frame_.fill(kNoFrame);
     remote_ack_frame_.fill(kNoFrame);
+    has_remote_frame_.fill(false);
+    highest_remote_frame_.fill(0u);
+    remote_reported_adv_.fill(0);
 
     snapshots_[local_frame_ % kSnapshotBufferSize] = SnapshotSlot{current_state_, true};
 
@@ -96,6 +101,37 @@ bool RollbackSession::confirmed_checksum(uint32_t state_frame, uint64_t& out_has
         return true;
     }
     return false;
+}
+
+const sim::GameState* RollbackSession::confirmed_state(uint32_t state_frame) const noexcept {
+    if (state_frame > last_synced_state_frame()) {
+        return nullptr;
+    }
+    const SnapshotSlot& snap = snapshots_[state_frame % kSnapshotBufferSize];
+    if (snap.valid && snap.state.frame == state_frame) {
+        return &snap.state;
+    }
+    return nullptr;
+}
+
+int32_t RollbackSession::symmetric_frame_advantage() const noexcept {
+    bool any = false;
+    int32_t max_adv = 0;
+    for (uint8_t p = 0u; p < config_.player_count; ++p) {
+        if (p == config_.local_player || !has_remote_frame_[p]) {
+            continue;
+        }
+        const int64_t raw_local =
+            static_cast<int64_t>(local_frame_ + config_.input_delay) -
+            static_cast<int64_t>(highest_remote_frame_[p]);
+        const int64_t diff = raw_local - static_cast<int64_t>(remote_reported_adv_[p]);
+        const int32_t sym = static_cast<int32_t>(std::clamp<int64_t>(diff / 2, -16, 16));
+        if (!any || sym > max_adv) {
+            max_adv = sym;
+            any = true;
+        }
+    }
+    return any ? max_adv : 0;
 }
 
 uint32_t RollbackSession::min_confirmed_input_frame() const noexcept {
@@ -169,6 +205,12 @@ void RollbackSession::poll_remote_inputs() {
             continue;
         }
         const uint8_t p = pkt.sender_player;
+
+        if (!has_remote_frame_[p] || pkt.latest_frame > highest_remote_frame_[p]) {
+            highest_remote_frame_[p] = pkt.latest_frame;
+            has_remote_frame_[p] = true;
+        }
+        remote_reported_adv_[p] = pkt.local_frame_advantage;
 
         if (frame_gt(pkt.ack_frame, remote_ack_frame_[p])) {
             remote_ack_frame_[p] = pkt.ack_frame;
@@ -365,6 +407,14 @@ void RollbackSession::send_packet_to_peer(uint8_t dest_player) {
         return;
     }
     pkt.count = count;
+    if (has_remote_frame_[dest_player]) {
+        const int64_t raw_adv =
+            static_cast<int64_t>(local_frame_ + config_.input_delay) -
+            static_cast<int64_t>(highest_remote_frame_[dest_player]);
+        pkt.local_frame_advantage = static_cast<int8_t>(std::clamp<int64_t>(raw_adv, -127, 127));
+    } else {
+        pkt.local_frame_advantage = 0;
+    }
 
     transport_->send_to_peer(dest_player, pkt);
     ++stats_.packets_sent;

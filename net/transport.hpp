@@ -23,7 +23,8 @@ struct InputPacket {
     std::array<sim::PlayerInput, kRedundantInputCount> inputs{};
     uint8_t sender_player{0};
     uint8_t count{0};
-    std::array<uint8_t, 2> _pad{0, 0};
+    int8_t local_frame_advantage{0};
+    uint8_t _pad{0};
 
     [[nodiscard]] constexpr bool operator==(const InputPacket&) const noexcept = default;
 };

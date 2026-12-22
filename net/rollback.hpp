@@ -55,6 +55,8 @@ public:
     [[nodiscard]] uint32_t local_frame() const noexcept { return local_frame_; }
     [[nodiscard]] uint32_t last_synced_state_frame() const noexcept;
     [[nodiscard]] bool confirmed_checksum(uint32_t state_frame, uint64_t& out_hash) const noexcept;
+    [[nodiscard]] const sim::GameState* confirmed_state(uint32_t state_frame) const noexcept;
+    [[nodiscard]] int32_t symmetric_frame_advantage() const noexcept;
     [[nodiscard]] const RollbackStats& stats() const noexcept { return stats_; }
     [[nodiscard]] bool desync_detected() const noexcept { return stats_.desync_count > 0u; }
 
@@ -99,6 +101,9 @@ private:
     std::array<std::array<InputSlot, kInputHistorySize>, sim::kMaxPlayers> input_history_{};
     std::array<uint32_t, sim::kMaxPlayers> confirmed_frame_{};
     std::array<uint32_t, sim::kMaxPlayers> remote_ack_frame_{};
+    std::array<bool, sim::kMaxPlayers> has_remote_frame_{};
+    std::array<uint32_t, sim::kMaxPlayers> highest_remote_frame_{};
+    std::array<int8_t, sim::kMaxPlayers> remote_reported_adv_{};
     std::array<ChecksumSlot, kInputHistorySize> confirmed_checksums_{};
     std::array<std::array<ChecksumSlot, kPendingSyncSlots>, sim::kMaxPlayers> pending_remote_sync_{};
 

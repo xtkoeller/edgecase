@@ -23,10 +23,12 @@ target_include_directories(edgecase_sim PUBLIC
 )
 target_link_libraries(edgecase_sim PRIVATE edgecase_warnings)
 
-# Rollback netcode static library
+# Rollback & online netcode static library
 add_library(edgecase_net STATIC
+    net/protocol.cpp
     net/rollback.cpp
     net/transport.cpp
+    net/udp_socket.cpp
 )
 target_include_directories(edgecase_net PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -35,6 +37,9 @@ target_link_libraries(edgecase_net
     PUBLIC edgecase_sim
     PRIVATE edgecase_warnings
 )
+if(WIN32)
+    target_link_libraries(edgecase_net PRIVATE ws2_32)
+endif()
 
 # Zero-dependency unit tests via CTest
 enable_testing()
@@ -75,6 +80,12 @@ add_executable(edgecase_lab_tests
 )
 target_link_libraries(edgecase_lab_tests PRIVATE edgecase_net edgecase_warnings)
 add_test(NAME lab_tests COMMAND edgecase_lab_tests)
+
+add_executable(edgecase_online_tests
+    tests/test_online.cpp
+)
+target_link_libraries(edgecase_online_tests PRIVATE edgecase_net edgecase_warnings)
+add_test(NAME online_tests COMMAND edgecase_online_tests)
 
 option(EDGECASE_BUILD_APP "Build SDL3 + OpenGL + Dear ImGui desktop app" ON)
 option(EDGECASE_BUILD_STUDIO "Include Content Studio & Animation Editor in edgecase_app" ON)
