@@ -1,5 +1,6 @@
 #include "app/renderer.hpp"
 
+#include "app/anim_gizmo.hpp"
 #include "app/gl_loader.hpp"
 #include "sim/anim.hpp"
 #include "sim/character.hpp"
@@ -669,6 +670,85 @@ void TelemetryRenderer::push_arrow_xy(
     push_line(target, end, h2, r, g, b, a);
 }
 
+void TelemetryRenderer::push_ring_3d(
+    std::vector<LineVertex>& target,
+    Vec3f center, Vec3f axis_u, Vec3f axis_v, float radius, int segments,
+    float r, float g, float b, float a) {
+    if (segments < 3 || radius <= 0.0f) {
+        return;
+    }
+    for (int i = 0; i < segments; ++i) {
+        const float a0 = (static_cast<float>(i) / static_cast<float>(segments)) * kTwoPi;
+        const float a1 = (static_cast<float>(i + 1) / static_cast<float>(segments)) * kTwoPi;
+        const Vec3f p0 = add(
+            center,
+            add(scale_v(axis_u, std::cos(a0) * radius), scale_v(axis_v, std::sin(a0) * radius)));
+        const Vec3f p1 = add(
+            center,
+            add(scale_v(axis_u, std::cos(a1) * radius), scale_v(axis_v, std::sin(a1) * radius)));
+        push_line(target, p0, p1, r, g, b, a);
+    }
+}
+
+void TelemetryRenderer::push_ghost_pose(
+    const sim::SkeletonWorldPose& sp,
+    float bulk,
+    std::array<float, 3> tint,
+    float alpha) {
+    const float limb_s = 0.65f + 0.35f * bulk;
+    const float cap_s = 0.80f + 0.20f * bulk;
+    const std::array<float, 3> rim = {
+        std::min(1.0f, tint[0] + 0.20f),
+        std::min(1.0f, tint[1] + 0.20f),
+        std::min(1.0f, tint[2] + 0.20f),
+    };
+
+    auto gpos = [&](sim::BoneId bid) -> Vec3f {
+        return to_v3(sp.bones[static_cast<std::size_t>(bid)].pos);
+    };
+    auto add_ghost_limb = [&](sim::BoneId a_id, sim::BoneId b_id, float rx, float rz) {
+        const Vec3f pa = gpos(a_id);
+        const Vec3f pb = gpos(b_id);
+        alpha_solids_.push_back(SolidDraw{
+            &unit_prism_,
+            make_segment_mat(pa, pb, rx, rz),
+            tint,
+            rim,
+            alpha,
+        });
+        push_line(opaque_lines_, pa, pb, rim[0], rim[1], rim[2], std::min(0.65f, alpha * 2.2f));
+    };
+
+    add_ghost_limb(sim::BoneId::Pelvis, sim::BoneId::Spine, 0.22f * limb_s, 0.26f * bulk);
+    add_ghost_limb(sim::BoneId::Spine, sim::BoneId::Chest, 0.28f * limb_s, 0.36f * bulk);
+    add_ghost_limb(sim::BoneId::Chest, sim::BoneId::Neck, 0.11f * limb_s, 0.11f * limb_s);
+
+    RenderBoneTransform head_bt{};
+    head_bt.pos = gpos(sim::BoneId::Head);
+    head_bt.rot = mat3_to_float(sp.bones[static_cast<std::size_t>(sim::BoneId::Head)].rot);
+    alpha_solids_.push_back(SolidDraw{
+        &unit_box_,
+        make_bone_mat(head_bt, Vec3f{}, Vec3f{0.0f, 0.02f, 0.0f}, Vec3f{0.28f * cap_s, 0.28f * cap_s, 0.26f * cap_s}),
+        tint,
+        rim,
+        alpha,
+    });
+
+    add_ghost_limb(sim::BoneId::Chest, sim::BoneId::ShoulderL, 0.10f * limb_s, 0.10f * limb_s);
+    add_ghost_limb(sim::BoneId::ShoulderL, sim::BoneId::ElbowL, 0.10f * limb_s, 0.10f * limb_s);
+    add_ghost_limb(sim::BoneId::ElbowL, sim::BoneId::HandL, 0.09f * limb_s, 0.09f * limb_s);
+    add_ghost_limb(sim::BoneId::Chest, sim::BoneId::ShoulderR, 0.10f * limb_s, 0.10f * limb_s);
+    add_ghost_limb(sim::BoneId::ShoulderR, sim::BoneId::ElbowR, 0.10f * limb_s, 0.10f * limb_s);
+    add_ghost_limb(sim::BoneId::ElbowR, sim::BoneId::HandR, 0.09f * limb_s, 0.09f * limb_s);
+
+    add_ghost_limb(sim::BoneId::Pelvis, sim::BoneId::HipL, 0.11f * limb_s, 0.11f * limb_s);
+    add_ghost_limb(sim::BoneId::HipL, sim::BoneId::KneeL, 0.12f * limb_s, 0.12f * limb_s);
+    add_ghost_limb(sim::BoneId::KneeL, sim::BoneId::FootL, 0.10f * limb_s, 0.10f * limb_s);
+    add_ghost_limb(sim::BoneId::Pelvis, sim::BoneId::HipR, 0.11f * limb_s, 0.11f * limb_s);
+    add_ghost_limb(sim::BoneId::HipR, sim::BoneId::KneeR, 0.12f * limb_s, 0.12f * limb_s);
+    add_ghost_limb(sim::BoneId::KneeR, sim::BoneId::FootR, 0.10f * limb_s, 0.10f * limb_s);
+}
+
 void TelemetryRenderer::draw_solid_list(
     const std::vector<SolidDraw>& list,
     const Mat4& vp,
@@ -1069,8 +1149,92 @@ void TelemetryRenderer::render(
 
         // ---- Debug Overlays per Fighter (anchored on exact curr_state sim pose) ----
         sim::SkeletonWorldPose sim_pose{};
-        if (overlays.show_hurtboxes || overlays.show_hitboxes) {
+        if (overlays.show_hurtboxes || overlays.show_hitboxes ||
+            (i == 0u && highlights.show_bone_gizmo)) {
             sim_pose = sim::sample_fighter_pose(f, rules);
+        }
+
+        // Animation Studio: Onion-skin prev (cyan) & next (magenta) keyframe ghosts on P0.
+        if (i == 0u && highlights.show_onion_skin) {
+            if (highlights.has_onion_prev) {
+                push_ghost_pose(highlights.onion_prev_pose, bulk, {0.14f, 0.78f, 0.96f}, 0.20f);
+            }
+            if (highlights.has_onion_next) {
+                push_ghost_pose(highlights.onion_next_pose, bulk, {0.96f, 0.34f, 0.74f}, 0.20f);
+            }
+        }
+
+        // Animation Studio: 3D bone pivot rotation rings & Pelvis/Root translation arrows on P0.
+        if (i == 0u && highlights.show_bone_gizmo &&
+            highlights.selected_bone >= 0 &&
+            highlights.selected_bone < static_cast<int>(sim::kBoneCount)) {
+            const sim::BoneId sel_bone = static_cast<sim::BoneId>(highlights.selected_bone);
+            const Vec3f pivot = to_v3(sim_pose.bones[static_cast<std::size_t>(sel_bone)].pos);
+
+            // Subtle joint markers on all bones so clickable pivots are easy to spot.
+            for (std::size_t b = 0; b < sim::kBoneCount; ++b) {
+                const Vec3f jp = to_v3(sim_pose.bones[b].pos);
+                const bool is_sel = (static_cast<int>(b) == highlights.selected_bone);
+                if (is_sel) {
+                    alpha_solids_.push_back(SolidDraw{
+                        &unit_octa_,
+                        make_trs(jp, Vec3f{0.07f, 0.07f, 0.07f}),
+                        {1.0f, 0.85f, 0.18f},
+                        {1.0f, 1.0f, 1.0f},
+                        0.92f,
+                    });
+                    push_circle_xy(overlay_lines_, jp.x, jp.y, jp.z, 0.085f, 12, 1.0f, 0.88f, 0.22f, 1.0f);
+                } else {
+                    push_circle_xy(overlay_lines_, jp.x, jp.y, jp.z, 0.032f, 8, 0.72f, 0.92f, 1.0f, 0.65f);
+                }
+            }
+
+            const sim::Mat3x3 parent_rot = gizmo_parent_world_rot(sim_pose, sel_bone);
+            const std::array<float, 9> pm = mat3_to_float(parent_rot);
+            const Vec3f ax = norm_v(Vec3f{pm[0], pm[3], pm[6]});
+            const Vec3f ay = norm_v(Vec3f{pm[1], pm[4], pm[7]});
+            const Vec3f az = norm_v(Vec3f{pm[2], pm[5], pm[8]});
+
+            const auto is_axis_hi = [&](GizmoAxis a) -> bool {
+                const int code = static_cast<int>(a);
+                return highlights.active_gizmo_axis == code || highlights.hovered_gizmo_axis == code;
+            };
+
+            const float ring_r = 0.42f;
+            auto draw_rot_ring = [&](GizmoAxis axis, Vec3f u, Vec3f v, float br, float bg, float bb) {
+                const bool hi = is_axis_hi(axis);
+                const float rr = hi ? 1.0f : br;
+                const float rg = hi ? 0.88f : bg;
+                const float rb = hi ? 0.20f : bb;
+                const float al = hi ? 1.0f : 0.85f;
+                push_ring_3d(overlay_lines_, pivot, u, v, ring_r, 36, rr, rg, rb, al);
+                if (hi) {
+                    push_ring_3d(overlay_lines_, pivot, u, v, ring_r + 0.018f, 36, 1.0f, 0.95f, 0.48f, 0.95f);
+                }
+            };
+
+            draw_rot_ring(GizmoAxis::RotX, ay, az, 0.98f, 0.28f, 0.30f);  // Red = X
+            draw_rot_ring(GizmoAxis::RotY, az, ax, 0.24f, 0.94f, 0.44f);  // Green = Y
+            draw_rot_ring(GizmoAxis::RotZ, ax, ay, 0.30f, 0.64f, 1.00f);  // Blue = Z
+
+            if (sel_bone == sim::BoneId::Pelvis || sel_bone == sim::BoneId::Root) {
+                const bool hi_x = is_axis_hi(GizmoAxis::MoveX);
+                const bool hi_y = is_axis_hi(GizmoAxis::MoveY);
+                const Vec3f sx = add(pivot, Vec3f{0.12f, 0.0f, 0.0f});
+                const Vec3f sy = add(pivot, Vec3f{0.0f, 0.12f, 0.0f});
+                push_arrow_xy(
+                    overlay_lines_, sx, 0.50f, 0.0f,
+                    hi_x ? 1.0f : 0.98f, hi_x ? 0.88f : 0.30f, hi_x ? 0.20f : 0.30f, 1.0f);
+                if (hi_x) {
+                    push_arrow_xy(overlay_lines_, add(sx, Vec3f{0.0f, 0.015f, 0.0f}), 0.50f, 0.0f, 1.0f, 0.95f, 0.45f, 0.95f);
+                }
+                push_arrow_xy(
+                    overlay_lines_, sy, 0.0f, 0.50f,
+                    hi_y ? 1.0f : 0.26f, hi_y ? 0.88f : 0.96f, hi_y ? 0.20f : 0.44f, 1.0f);
+                if (hi_y) {
+                    push_arrow_xy(overlay_lines_, add(sy, Vec3f{0.015f, 0.0f, 0.0f}), 0.0f, 0.50f, 1.0f, 0.95f, 0.45f, 0.95f);
+                }
+            }
         }
 
         if (overlays.show_hurtboxes) {

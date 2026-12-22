@@ -26,6 +26,17 @@ struct EditorVisualHighlights {
     int selected_hurtbox{-1};
     int selected_hitbox{-1};
     bool show_launch_arrows{true};
+
+    // Animation Studio highlights: 3D pivot gizmo & keyframe onion skinning.
+    int selected_bone{-1};
+    int hovered_gizmo_axis{0};
+    int active_gizmo_axis{0};
+    bool show_bone_gizmo{false};
+    bool show_onion_skin{false};
+    bool has_onion_prev{false};
+    sim::SkeletonWorldPose onion_prev_pose{};
+    bool has_onion_next{false};
+    sim::SkeletonWorldPose onion_next_pose{};
 };
 
 struct RenderBoneTransform {
@@ -149,6 +160,15 @@ private:
         std::vector<LineVertex>& target,
         Vec3f start, float dx, float dy,
         float r, float g, float b, float a = 1.0f);
+    void push_ring_3d(
+        std::vector<LineVertex>& target,
+        Vec3f center, Vec3f axis_u, Vec3f axis_v, float radius, int segments,
+        float r, float g, float b, float a = 1.0f);
+    void push_ghost_pose(
+        const sim::SkeletonWorldPose& sp,
+        float bulk,
+        std::array<float, 3> tint,
+        float alpha);
 
     void draw_solid_list(
         const std::vector<SolidDraw>& list,
