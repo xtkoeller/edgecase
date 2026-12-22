@@ -1,3 +1,4 @@
+#include "app/anim_gizmo.hpp"
 #include "app/audio.hpp"
 #include "app/camera.hpp"
 #include "app/content_io.hpp"
@@ -964,6 +965,139 @@ EDGECASE_TEST(test_smash_camera_orbit_and_ray_projection_roundtrip) {
     cam.screen_point_to_ray(0.0f, 0.0f, 0, 0, ro, rd);
     EXPECT_TRUE(std::isfinite(ro.x) && std::isfinite(rd.z));
     EXPECT_TRUE(!cam.world_to_screen(wp, 0, 0, sx, sy));
+}
+
+EDGECASE_TEST(test_anim_gizmo_picking_drag_stability_mirror_and_undo_redo) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    GameState st = init_game_state(1u, 2u, roster, 0u, rules);
+    st.fighters[0].pos = Vec2::zero();
+    st.fighters[0].facing = 1;
+    st.fighters[0].action_state = ActionState::Idle;
+    const SkeletonWorldPose pose = sample_fighter_pose(st.fighters[0], rules);
+
+    auto f3 = [](Vec3 v) -> Vec3f {
+        return Vec3f{
+            static_cast<float>(v.x.raw) / 65536.0f,
+            static_cast<float>(v.y.raw) / 65536.0f,
+            static_cast<float>(v.z.raw) / 65536.0f,
+        };
+    };
+
+    // 1. Ray aimed directly at Head and HandR picks exact BoneId; off-stage ray misses (-1)
+    const Vec3f head_p = f3(pose.bones[static_cast<std::size_t>(BoneId::Head)].pos);
+    EXPECT_EQ(
+        pick_bone_from_ray(Vec3f{head_p.x, head_p.y, 5.0f}, Vec3f{0.0f, 0.0f, -1.0f}, pose),
+        static_cast<int>(BoneId::Head));
+
+    const Vec3f handr_p = f3(pose.bones[static_cast<std::size_t>(BoneId::HandR)].pos);
+    EXPECT_EQ(
+        pick_bone_from_ray(Vec3f{handr_p.x, handr_p.y, 5.0f}, Vec3f{0.0f, 0.0f, -1.0f}, pose),
+        static_cast<int>(BoneId::HandR));
+
+    EXPECT_EQ(
+        pick_bone_from_ray(Vec3f{10.0f, 10.0f, 5.0f}, Vec3f{0.0f, 0.0f, -1.0f}, pose),
+        -1);
+
+    // 2. Gizmo axis picking: RotZ ring on ElbowR; MoveY arrow only on Pelvis/Root
+    const Vec3f elbow_p = f3(pose.bones[static_cast<std::size_t>(BoneId::ElbowR)].pos);
+    // Point on XY ring (radius 0.42) around ElbowR
+    const GizmoAxis hit_rz = pick_gizmo_axis(
+        Vec3f{elbow_p.x + 0.42f, elbow_p.y, 5.0f},
+        Vec3f{0.0f, 0.0f, -1.0f},
+        pose, BoneId::ElbowR, 0.42f);
+    EXPECT_EQ(static_cast<int>(hit_rz), static_cast<int>(GizmoAxis::RotZ));
+
+    const Vec3f pelv_p = f3(pose.bones[static_cast<std::size_t>(BoneId::Pelvis)].pos);
+    const GizmoAxis hit_my = pick_gizmo_axis(
+        Vec3f{pelv_p.x, pelv_p.y + 0.50f, 5.0f},
+        Vec3f{0.0f, 0.0f, -1.0f},
+        pose, BoneId::Pelvis, 0.42f);
+    EXPECT_EQ(static_cast<int>(hit_my), static_cast<int>(GizmoAxis::MoveY));
+
+    // MoveY must NOT trigger when ElbowR is selected
+    const GizmoAxis no_my = pick_gizmo_axis(
+        Vec3f{elbow_p.x, elbow_p.y + 0.50f, 5.0f},
+        Vec3f{0.0f, 0.0f, -1.0f},
+        pose, BoneId::ElbowR, 0.42f);
+    EXPECT_TRUE(no_my != GizmoAxis::MoveY);
+
+    // 3. Rotation drag math: +90 deg sweep around RotZ + grazing-angle stability (Review Focus #4)
+    const float deg90 = compute_gizmo_rotation_delta_deg(
+        GizmoAxis::RotZ,
+        Vec3f{0.0f, 1.0f, 0.0f},
+        Mat3x3::identity(),
+        Vec3f{1.0f, 1.0f, 5.0f}, Vec3f{0.0f, 0.0f, -1.0f},
+        Vec3f{0.0f, 2.0f, 5.0f}, Vec3f{0.0f, 0.0f, -1.0f},
+        0.0f, 0.0f);
+    EXPECT_TRUE(std::fabs(deg90 - 90.0f) < 1.5f);
+
+    // Exact grazing angle (ray parallel to XY plane, dot(ray, Z) == 0) -> finite & bounded fallback!
+    const float grazing = compute_gizmo_rotation_delta_deg(
+        GizmoAxis::RotZ,
+        Vec3f{0.0f, 1.0f, 0.0f},
+        Mat3x3::identity(),
+        Vec3f{-5.0f, 1.0f, 0.0f}, Vec3f{1.0f, 0.0f, 0.0f},
+        Vec3f{-5.0f, 1.5f, 0.0f}, Vec3f{1.0f, 0.0f, 0.0f},
+        20.0f, -10.0f);
+    EXPECT_TRUE(std::isfinite(grazing));
+    EXPECT_TRUE(std::fabs(grazing) <= 180.0f);
+
+    // 4. Keyframe insertion (seeded with interpolated pose), Mirror L<->R, Retime, Delete & 32-step Undo/Redo
+    AnimClip clip{};
+    clip.keyframe_count = 2u;
+    clip.keyframes[0].frame = 0u;
+    clip.keyframes[0].key_count = 1u;
+    clip.keyframes[0].keys[0] = BoneKey{BoneId::ShoulderR, Vec3::zero(), degrees_to_bam(10), degrees_to_bam(20), degrees_to_bam(0)};
+    clip.keyframes[1].frame = 10u;
+    clip.keyframes[1].key_count = 1u;
+    clip.keyframes[1].keys[0] = BoneKey{BoneId::ShoulderR, Vec3::zero(), degrees_to_bam(10), degrees_to_bam(20), degrees_to_bam(80)};
+    sanitize_anim_clip(clip);
+
+    const int mid_idx = find_or_insert_keyframe_at(clip, 5u);
+    EXPECT_EQ(mid_idx, 1);
+    EXPECT_EQ(clip.keyframe_count, static_cast<uint8_t>(3));
+    const BoneKey mid_sr = get_bone_in_keyframe(clip.keyframes[1], BoneId::ShoulderR);
+    EXPECT_TRUE(std::abs(static_cast<int>(static_cast<int16_t>(mid_sr.rz)) - static_cast<int>(static_cast<int16_t>(degrees_to_bam(40)))) < 120);
+
+    // Mirror L<->R swaps ShoulderR -> ShoulderL, flips rx/ry, preserves rz!
+    AnimKeyframe mir = clip.keyframes[1];
+    mirror_pose_lr(mir);
+    const BoneKey mir_sl = get_bone_in_keyframe(mir, BoneId::ShoulderL);
+    EXPECT_EQ(mir_sl.rx, degrees_to_bam(-10));
+    EXPECT_EQ(mir_sl.ry, degrees_to_bam(-20));
+    EXPECT_EQ(mir_sl.rz, mid_sr.rz);
+
+    // Retime keyframe 1 from frame 5 -> frame 16 re-sorts to index 2
+    const int new_idx = retime_keyframe(clip, 1, 16u);
+    EXPECT_EQ(new_idx, 2);
+    EXPECT_EQ(clip.keyframes[2].frame, static_cast<uint16_t>(16u));
+
+    // Delete keyframe -> count drops to 2
+    const int after_del = delete_keyframe(clip, 2);
+    EXPECT_EQ(clip.keyframe_count, static_cast<uint8_t>(2));
+    EXPECT_TRUE(after_del >= 0 && after_del < 2);
+
+    // 32-step Undo/Redo cap & integrity
+    AnimUndoStack undo{};
+    for (int step = 0; step < 35; ++step) {
+        AnimClip snap = clip;
+        snap.keyframes[0].frame = static_cast<uint16_t>(step);
+        undo.push(snap, 0);
+    }
+    EXPECT_TRUE(undo.can_undo());
+    EXPECT_TRUE(!undo.can_redo());
+    AnimClip cur = clip;
+    cur.keyframes[0].frame = 99u;
+    int cur_kf = 1;
+    EXPECT_TRUE(undo.undo(cur, cur_kf));
+    EXPECT_EQ(cur.keyframes[0].frame, static_cast<uint16_t>(34u));
+    EXPECT_TRUE(undo.can_redo());
+    EXPECT_TRUE(undo.redo(cur, cur_kf));
+    EXPECT_EQ(cur.keyframes[0].frame, static_cast<uint16_t>(99u));
 }
 
 int main() {

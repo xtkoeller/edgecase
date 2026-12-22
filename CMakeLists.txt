@@ -133,6 +133,7 @@ if(EDGECASE_BUILD_APP)
         app/renderer.cpp
         app/controls_config.cpp
         app/content_io.cpp
+        app/anim_gizmo.cpp
         app/dummy_driver.cpp
         app/session_controller.cpp
     )
