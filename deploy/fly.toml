@@ -1,7 +1,7 @@
 # Edgecase Battle.net Lobby & UDP Relay Server — Fly.io Config
 # Note: Public UDP on Fly.io requires a dedicated IPv4 address (`fly ips allocate-v4`),
-# which costs ~$2/mo alongside the ~$2.19/mo shared-cpu-1x 256MB VM (~$4.19/mo total,
-# inside Fly.io's $5/mo personal-org Free plan allowance with a card on file).
+# which costs ~$2/mo alongside the ~$2.19/mo shared-cpu-1x 256MB VM and ~$0.15/mo 1 GB volume
+# (~$4.34/mo total, inside Fly.io's $5/mo personal-org Free plan allowance with a card on file).
 # See docs/hosting-server.md for both Fly.io and $0-forever Oracle Cloud Always Free steps.
 
 app = "edgecase-lobby"
@@ -10,8 +10,12 @@ primary_region = "ord"
 [build]
   dockerfile = "Dockerfile"
 
+[mounts]
+  source = "edgecase_data"
+  destination = "/data"
+
 [processes]
-  app = "/usr/local/bin/edgecase_server --port 7777 --bind fly-global-services"
+  app = "/usr/local/bin/edgecase_server --port 7777 --bind fly-global-services --data-dir /data"
 
 [[services]]
   internal_port = 7777

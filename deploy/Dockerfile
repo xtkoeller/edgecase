@@ -18,9 +18,11 @@ RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEDGECASE_BUILD_APP=OFF && \
 
 FROM debian:bookworm-slim
 
+RUN mkdir -p /data
 COPY --from=builder /src/build/edgecase_server /usr/local/bin/edgecase_server
 
+VOLUME ["/data"]
 EXPOSE 7777/udp
 
 ENTRYPOINT ["/usr/local/bin/edgecase_server"]
-CMD ["--port", "7777"]
+CMD ["--port", "7777", "--data-dir", "/data"]

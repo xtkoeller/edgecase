@@ -1302,6 +1302,302 @@ EDGECASE_TEST(test_pairwise_elo_and_account_store_persistence) {
     std::filesystem::remove_all(tmp_dir, ec);
 }
 
+EDGECASE_TEST(test_live_udp_auth_ranked_consensus_leaderboard_and_restart) {
+    const std::filesystem::path tmp_dir =
+        std::filesystem::temp_directory_path() / "edgecase_test_live_udp_3_2";
+    std::error_code ec{};
+    std::filesystem::remove_all(tmp_dir, ec);
+
+    const uint64_t def_rules = sim::checksum_rules(sim::SimRules::defaults());
+    const uint64_t custom_rules = def_rules ^ 0x55AA1234ULL;
+
+    Bytes32 alice_token{};
+    std::string alice_token_user{};
+    Bytes32 bob_token{};
+    std::string bob_token_user{};
+
+    // Phase 1: Register, challenge-response login, token login, single-session eviction,
+    // Ranked gating, multi-peer consensus (single -> no commit, mismatch -> unverified, agree -> +16/-16),
+    // Leaderboard & Profile queries, and 3s consensus deadline!
+    {
+        OnlineServer server{};
+        OnlineServerConfig scfg{};
+        scfg.port = 0u;
+        scfg.bind_host = "127.0.0.1";
+        scfg.data_dir = tmp_dir.string();
+        scfg.client_timeout_ms = 10000u;
+        scfg.post_match_relay_grace_ms = 2000u;
+        EXPECT_TRUE(server.start(scfg));
+        const std::string addr = "127.0.0.1:" + std::to_string(server.bound_port());
+
+        OnlineClient alice{}, bob{}, guest{}, alice2{};
+        std::vector<OnlineClient*> all = {&alice, &bob, &guest, &alice2};
+        uint64_t now_ms = 10000u;
+
+        // 1. Register Alice & Bob
+        EXPECT_TRUE(alice.connect_register(addr, "Alice", "CorrectHorse1!", def_rules, now_ms));
+        EXPECT_TRUE(bob.connect_register(addr, "Bob", "BatteryStaple2!", def_rules, now_ms));
+        EXPECT_TRUE(pump_until(server, all, now_ms, 120, [&] {
+            return alice.state() == OnlineClientState::InBrowser &&
+                   bob.state() == OnlineClientState::InBrowser;
+        }));
+        EXPECT_TRUE(!alice.is_guest());
+        EXPECT_TRUE(alice.account_id() != 0u);
+        EXPECT_EQ(alice.elo(), kDefaultElo);
+        EXPECT_TRUE(alice.consume_issued_session_token(alice_token_user, alice_token));
+        EXPECT_EQ(alice_token_user, std::string("Alice"));
+        EXPECT_TRUE(bob.consume_issued_session_token(bob_token_user, bob_token));
+        EXPECT_EQ(bob_token_user, std::string("Bob"));
+
+        // 2. Disconnect Alice; wrong password -> AuthFailed; right password -> InBrowser;
+        //    then token login -> InBrowser; then 2nd Alice login evicts stale Alice session!
+        alice.disconnect();
+        EXPECT_TRUE(alice.connect_login(addr, "Alice", "WrongPassword!", def_rules, now_ms));
+        EXPECT_TRUE(pump_until(server, all, now_ms, 120, [&] {
+            return alice.state() == OnlineClientState::Disconnected &&
+                   alice.last_error_code() == ErrorCode::AuthFailed;
+        }));
+
+        EXPECT_TRUE(alice.connect_login(addr, "Alice", "CorrectHorse1!", def_rules, now_ms));
+        EXPECT_TRUE(pump_until(server, all, now_ms, 120, [&] {
+            return alice.state() == OnlineClientState::InBrowser && alice.account_id() != 0u;
+        }));
+        EXPECT_TRUE(alice.consume_issued_session_token(alice_token_user, alice_token));
+
+        alice.disconnect();
+        EXPECT_TRUE(alice.connect_with_token(addr, "Alice", alice_token, def_rules, now_ms));
+        EXPECT_TRUE(pump_until(server, all, now_ms, 120, [&] {
+            return alice.state() == OnlineClientState::InBrowser && alice.account_id() != 0u;
+        }));
+        const std::size_t count_before_evict = server.client_count();
+        EXPECT_TRUE(alice2.connect_with_token(addr, "Alice", alice_token, def_rules, now_ms));
+        EXPECT_TRUE(pump_until(server, all, now_ms, 120, [&] {
+            return alice2.state() == OnlineClientState::InBrowser && alice2.account_id() != 0u;
+        }));
+        // Stale Alice session was evicted so total client count stays identical (no duplicate account session)
+        EXPECT_EQ(server.client_count(), count_before_evict);
+        alice.disconnect();
+        alice2.disconnect();
+        EXPECT_TRUE(alice.connect_with_token(addr, "Alice", alice_token, def_rules, now_ms));
+        EXPECT_TRUE(pump_until(server, all, now_ms, 120, [&] {
+            return alice.state() == OnlineClientState::InBrowser;
+        }));
+
+        // 3. Ranked gating: Guest blocked from creating/joining Ranked; non-default rules blocked from Ranked
+        EXPECT_TRUE(guest.connect_guest(addr, "GuestGuy", def_rules, now_ms));
+        EXPECT_TRUE(pump_until(server, all, now_ms, 120, [&] {
+            return guest.state() == OnlineClientState::InBrowser;
+        }));
+        EXPECT_TRUE(guest.is_guest());
+        guest.clear_last_error();
+        guest.create_room("Guest Ranked Attempt", "", 0u, 4u, 4u, 2u, true, now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+            return guest.last_error_code() == ErrorCode::AccountRequired;
+        }));
+        EXPECT_EQ(guest.state(), OnlineClientState::InBrowser);
+
+        alice.set_rules_checksum(custom_rules);
+        alice.clear_last_error();
+        alice.create_room("Modded Ranked Attempt", "", 0u, 4u, 4u, 2u, true, now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+            return alice.last_error_code() == ErrorCode::RulesMismatch;
+        }));
+        EXPECT_EQ(alice.state(), OnlineClientState::InBrowser);
+        alice.set_rules_checksum(def_rules);
+
+        // 4. Alice creates Ranked room; Guest is blocked from joining; Bob joins
+        alice.create_room("Ranked Finals", "", 0u, 4u, 2u, 2u, true, now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+            return alice.state() == OnlineClientState::InLobby &&
+                   alice.current_room().room_id != 0u &&
+                   alice.current_room().ranked == 1u;
+        }));
+        const uint32_t room_id = alice.current_room().room_id;
+
+        guest.clear_last_error();
+        guest.join_room(room_id, "", now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+            return guest.last_error_code() == ErrorCode::AccountRequired;
+        }));
+
+        bob.join_room(room_id, "", now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+            return bob.state() == OnlineClientState::InLobby &&
+                   alice.current_room().members.size() == 2u;
+        }));
+        bob.update_member(1u, 1u, true, now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+            return alice.current_room().members[1].ready == 1u;
+        }));
+
+        // Ranked Match #1: Single report must NOT commit; conflicting Bob report -> consensus_ok=0, ELO unchanged
+        alice.request_start_match(now_ms);
+        MatchStartMsg m1a{}, m1b{};
+        bool g1a = false, g1b = false;
+        EXPECT_TRUE(pump_until(server, all, now_ms, 120, [&] {
+            if (!g1a) g1a = alice.consume_match_start_event(m1a);
+            if (!g1b) g1b = bob.consume_match_start_event(m1b);
+            return g1a && g1b;
+        }));
+        EXPECT_EQ(m1a.ranked, 1u);
+
+        const std::array<uint8_t, sim::kMaxPlayers> p_alice_win{1u, 2u, 0u, 0u, 0u, 0u};
+        const std::array<uint8_t, sim::kMaxPlayers> s_alice_win{2u, 0u, 0u, 0u, 0u, 0u};
+        alice.report_match_end(0u, 500u, 0x1111222233334444ULL, 2u, p_alice_win, s_alice_win, now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 40, [&] {
+            return alice.current_room().in_match == 0u;
+        }));
+        // Single peer submission MUST NOT commit ELO yet!
+        EXPECT_TRUE(alice.match_rated_for(room_id, m1a.match_id) == nullptr);
+
+        // Bob submits a MISMATCHED checksum -> immediate MatchRated(consensus_ok = 0), ELO unchanged at 1000
+        bob.report_match_end(0u, 500u, 0x9999888877776666ULL, 2u, p_alice_win, s_alice_win, now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+            return alice.match_rated_for(room_id, m1a.match_id) != nullptr &&
+                   bob.match_rated_for(room_id, m1b.match_id) != nullptr;
+        }));
+        EXPECT_EQ(alice.match_rated_for(room_id, m1a.match_id)->consensus_ok, 0u);
+        EXPECT_EQ(alice.elo(), kDefaultElo);
+        EXPECT_EQ(bob.elo(), kDefaultElo);
+
+        // Ranked Match #2: Both return to lobby, ready up, start, and submit AGREEING results -> +16 / -16!
+        alice.return_to_lobby(now_ms);
+        bob.return_to_lobby(now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+            return alice.state() == OnlineClientState::InLobby &&
+                   bob.state() == OnlineClientState::InLobby &&
+                   alice.current_room().members[0].in_results == 0u &&
+                   alice.current_room().members[1].in_results == 0u;
+        }));
+        bob.update_member(1u, 1u, true, now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+            return alice.current_room().members[1].ready == 1u;
+        }));
+        alice.request_start_match(now_ms);
+        MatchStartMsg m2a{}, m2b{};
+        bool g2a = false, g2b = false;
+        EXPECT_TRUE(pump_until(server, all, now_ms, 120, [&] {
+            if (!g2a) g2a = alice.consume_match_start_event(m2a);
+            if (!g2b) g2b = bob.consume_match_start_event(m2b);
+            return g2a && g2b;
+        }));
+
+        alice.report_match_end(0u, 620u, 0xCAFEBABE00001234ULL, 2u, p_alice_win, s_alice_win, now_ms);
+        bob.report_match_end(0u, 620u, 0xCAFEBABE00001234ULL, 2u, p_alice_win, s_alice_win, now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+            return alice.match_rated_for(room_id, m2a.match_id) != nullptr &&
+                   bob.match_rated_for(room_id, m2b.match_id) != nullptr;
+        }));
+        const MatchRatedMsg* mr = alice.match_rated_for(room_id, m2a.match_id);
+        EXPECT_TRUE(mr != nullptr);
+        EXPECT_EQ(mr->consensus_ok, 1u);
+        EXPECT_EQ(mr->ranked, 1u);
+        EXPECT_EQ(mr->slot_count, 2u);
+        EXPECT_EQ(mr->slots[0].elo_before, 1000);
+        EXPECT_EQ(mr->slots[0].elo_after, 1016);
+        EXPECT_EQ(mr->slots[0].elo_delta, static_cast<int16_t>(16));
+        EXPECT_EQ(mr->slots[1].elo_before, 1000);
+        EXPECT_EQ(mr->slots[1].elo_after, 984);
+        EXPECT_EQ(mr->slots[1].elo_delta, static_cast<int16_t>(-16));
+        EXPECT_EQ(alice.elo(), 1016);
+        EXPECT_EQ(bob.elo(), 984);
+
+        // Leaderboard & Profile RPCs
+        alice.request_leaderboard(now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+            return alice.leaderboard().size() == 2u;
+        }));
+        EXPECT_EQ(alice.total_accounts(), 2u);
+        EXPECT_EQ(alice.leaderboard()[0].rank, static_cast<uint16_t>(1u));
+        EXPECT_EQ(alice.leaderboard()[0].username, std::string("Alice"));
+        EXPECT_EQ(alice.leaderboard()[0].elo, 1016);
+        EXPECT_EQ(alice.leaderboard()[0].wins, 1u);
+        EXPECT_EQ(alice.leaderboard()[1].username, std::string("Bob"));
+        EXPECT_EQ(alice.leaderboard()[1].elo, 984);
+        EXPECT_EQ(alice.leaderboard()[1].losses, 1u);
+
+        alice.request_profile("Alice", now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+            return alice.profile().found != 0u && !alice.recent_matches().empty();
+        }));
+        EXPECT_EQ(alice.profile().rank, 1u);
+        EXPECT_EQ(alice.profile().elo, 1016);
+        EXPECT_EQ(alice.recent_matches().size(), static_cast<std::size_t>(1u));
+        EXPECT_EQ(alice.recent_matches()[0].ranked, 1u);
+        EXPECT_EQ(alice.recent_matches()[0].elo_delta, static_cast<int16_t>(16));
+
+        // Ranked Match #3: 3-second consensus deadline emits MatchRated(consensus_ok = 0) if only 1 client submits
+        alice.return_to_lobby(now_ms);
+        bob.return_to_lobby(now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+            return alice.state() == OnlineClientState::InLobby &&
+                   bob.state() == OnlineClientState::InLobby &&
+                   alice.current_room().members[0].in_results == 0u &&
+                   alice.current_room().members[1].in_results == 0u;
+        }));
+        bob.update_member(1u, 1u, true, now_ms);
+        EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+            return alice.current_room().members[1].ready == 1u;
+        }));
+        alice.request_start_match(now_ms);
+        MatchStartMsg m3a{}, m3b{};
+        bool g3a = false, g3b = false;
+        EXPECT_TRUE(pump_until(server, all, now_ms, 120, [&] {
+            if (!g3a) g3a = alice.consume_match_start_event(m3a);
+            if (!g3b) g3b = bob.consume_match_start_event(m3b);
+            return g3a && g3b;
+        }));
+        alice.report_match_end(0u, 700u, 0xABCD000011112222ULL, 2u, p_alice_win, s_alice_win, now_ms);
+        // Advance > 3000 ms (keeping heartbeats alive) without Bob ever submitting
+        for (int step = 0; step < 80; ++step) {
+            now_ms += 50u;
+            server.poll_once(now_ms);
+            alice.poll(now_ms);
+            bob.poll(now_ms);
+            if (alice.match_rated_for(room_id, m3a.match_id) != nullptr) {
+                break;
+            }
+        }
+        const MatchRatedMsg* mr3 = alice.match_rated_for(room_id, m3a.match_id);
+        EXPECT_TRUE(mr3 != nullptr);
+        EXPECT_EQ(mr3->consensus_ok, 0u);
+        EXPECT_EQ(alice.elo(), 1016);
+    }
+
+    // Phase 2: Restart a fresh OnlineServer on the exact same --data-dir and verify token login + ELO + Leaderboard persist!
+    {
+        OnlineServer restarted{};
+        OnlineServerConfig scfg{};
+        scfg.port = 0u;
+        scfg.bind_host = "127.0.0.1";
+        scfg.data_dir = tmp_dir.string();
+        EXPECT_TRUE(restarted.start(scfg));
+        const std::string addr = "127.0.0.1:" + std::to_string(restarted.bound_port());
+
+        OnlineClient alice_re{};
+        std::vector<OnlineClient*> all = {&alice_re};
+        uint64_t now_ms = 50000u;
+
+        EXPECT_TRUE(alice_re.connect_with_token(addr, "Alice", alice_token, def_rules, now_ms));
+        EXPECT_TRUE(pump_until(restarted, all, now_ms, 120, [&] {
+            return alice_re.state() == OnlineClientState::InBrowser;
+        }));
+        EXPECT_EQ(alice_re.elo(), 1016);
+        EXPECT_EQ(alice_re.wins(), 1u);
+
+        alice_re.request_leaderboard(now_ms);
+        EXPECT_TRUE(pump_until(restarted, all, now_ms, 80, [&] {
+            return alice_re.leaderboard().size() == 2u;
+        }));
+        EXPECT_EQ(alice_re.leaderboard()[0].username, std::string("Alice"));
+        EXPECT_EQ(alice_re.leaderboard()[0].elo, 1016);
+        EXPECT_EQ(alice_re.leaderboard()[1].username, std::string("Bob"));
+        EXPECT_EQ(alice_re.leaderboard()[1].elo, 984);
+    }
+
+    std::filesystem::remove_all(tmp_dir, ec);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

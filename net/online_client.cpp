@@ -19,6 +19,14 @@ std::atomic<uint64_t> g_nonce_counter{1u};
     return (x == 0u) ? 1u : x;
 }
 
+[[nodiscard]] bool is_connect_msg(MsgType mt) noexcept {
+    return mt == MsgType::Hello ||
+           mt == MsgType::AuthRegisterReq ||
+           mt == MsgType::AuthChallengeReq ||
+           mt == MsgType::AuthLoginReq ||
+           mt == MsgType::AuthTokenLoginReq;
+}
+
 }  // namespace
 
 OnlineClient::OnlineClient() : relay_transport_(*this) {}
@@ -82,9 +90,8 @@ void OnlineClient::clear_pending_if(uint32_t req_id) noexcept {
     }
 }
 
-bool OnlineClient::connect(
+bool OnlineClient::begin_connect_socket(
     std::string_view server_addr,
-    std::string_view player_name,
     uint64_t rules_checksum,
     uint64_t now_ms) {
     disconnect();
@@ -110,16 +117,29 @@ bool OnlineClient::connect(
 
     server_addr_ = resolved;
     server_addr_text_ = std::string(server_addr);
-    player_name_ = sanitize_wire_text(player_name, kMaxPlayerNameLen);
-    if (player_name_.empty()) {
-        player_name_ = "Player";
-    }
     rules_checksum_ = rules_checksum;
     session_nonce_ = make_session_nonce(now_ms);
     state_ = OnlineClientState::Connecting;
     last_heartbeat_ms_ = now_ms;
     last_server_rx_ms_ = now_ms;
     clear_last_error();
+    return true;
+}
+
+bool OnlineClient::connect_guest(
+    std::string_view server_addr,
+    std::string_view player_name,
+    uint64_t rules_checksum,
+    uint64_t now_ms) {
+    if (!begin_connect_socket(server_addr, rules_checksum, now_ms)) {
+        return false;
+    }
+    player_name_ = sanitize_wire_text(player_name, kMaxPlayerNameLen);
+    if (player_name_.empty()) {
+        player_name_ = "Player";
+    }
+    is_guest_ = true;
+    account_id_ = 0u;
 
     const uint32_t req_id = next_req_id_++;
     HelloMsg hm{};
@@ -131,16 +151,119 @@ bool OnlineClient::connect(
     return true;
 }
 
+bool OnlineClient::connect_register(
+    std::string_view server_addr,
+    std::string_view username,
+    std::string_view password,
+    uint64_t rules_checksum,
+    uint64_t now_ms) {
+    if (!is_valid_username(username)) {
+        last_error_ = "Username must be 3-20 chars (A-Z, 0-9, _, -)";
+        last_error_code_ = ErrorCode::InvalidUsername;
+        return false;
+    }
+    if (password.size() < 4u) {
+        last_error_ = "Password must be at least 4 characters";
+        last_error_code_ = ErrorCode::AuthFailed;
+        return false;
+    }
+    if (!begin_connect_socket(server_addr, rules_checksum, now_ms)) {
+        return false;
+    }
+    Bytes16 salt{};
+    if (!random_bytes(salt.data(), salt.size())) {
+        disconnect();
+        last_error_ = "Failed to generate cryptographic salt";
+        last_error_code_ = ErrorCode::InvalidRequest;
+        return false;
+    }
+    const Bytes32 verifier = pbkdf2_hmac_sha256(password, salt, kPbkdf2Iterations);
+    player_name_ = std::string(username);
+
+    const uint32_t req_id = next_req_id_++;
+    AuthRegisterReqMsg req{};
+    req.req_id = req_id;
+    req.username = player_name_;
+    req.salt = salt;
+    req.verifier = verifier;
+    req.rules_checksum = rules_checksum_;
+    send_reliable(req_id, MsgType::AuthRegisterReq, encode_auth_register_req(req), now_ms);
+    return true;
+}
+
+bool OnlineClient::connect_login(
+    std::string_view server_addr,
+    std::string_view username,
+    std::string_view password,
+    uint64_t rules_checksum,
+    uint64_t now_ms) {
+    if (username.empty() || password.empty()) {
+        last_error_ = "Enter both username and password";
+        last_error_code_ = ErrorCode::AuthFailed;
+        return false;
+    }
+    if (!begin_connect_socket(server_addr, rules_checksum, now_ms)) {
+        return false;
+    }
+    pending_login_username_ = sanitize_wire_text(username, kMaxPlayerNameLen);
+    pending_login_password_ = std::string(password);
+    player_name_ = pending_login_username_;
+
+    const uint32_t req_id = next_req_id_++;
+    AuthChallengeReqMsg req{};
+    req.req_id = req_id;
+    req.username = pending_login_username_;
+    send_reliable(req_id, MsgType::AuthChallengeReq, encode_auth_challenge_req(req), now_ms);
+    return true;
+}
+
+bool OnlineClient::connect_with_token(
+    std::string_view server_addr,
+    std::string_view username,
+    const Bytes32& token,
+    uint64_t rules_checksum,
+    uint64_t now_ms) {
+    if (username.empty()) {
+        last_error_ = "Missing username for saved session";
+        last_error_code_ = ErrorCode::AuthFailed;
+        return false;
+    }
+    if (!begin_connect_socket(server_addr, rules_checksum, now_ms)) {
+        return false;
+    }
+    player_name_ = sanitize_wire_text(username, kMaxPlayerNameLen);
+
+    const uint32_t req_id = next_req_id_++;
+    AuthTokenLoginReqMsg req{};
+    req.req_id = req_id;
+    req.username = player_name_;
+    req.token = token;
+    req.rules_checksum = rules_checksum_;
+    send_reliable(req_id, MsgType::AuthTokenLoginReq, encode_auth_token_login_req(req), now_ms);
+    return true;
+}
+
 void OnlineClient::disconnect() noexcept {
     if (socket_.is_open() && client_id_ != 0u && current_room_.room_id != 0u) {
         LeaveRoomReqMsg lr{client_id_, next_req_id_++, current_room_.room_id};
         const std::vector<uint8_t> wire = encode_leave_room_req(lr);
         (void)socket_.send_to(server_addr_, wire.data(), wire.size());
     }
+    secure_wipe(pending_login_password_);
+    pending_login_username_.clear();
     socket_.close();
     server_addr_ = NetAddress{};
     state_ = OnlineClientState::Disconnected;
     client_id_ = 0u;
+    is_guest_ = true;
+    account_id_ = 0u;
+    elo_ = 1000;
+    wins_ = 0u;
+    losses_ = 0u;
+    draws_ = 0u;
+    has_issued_token_ = false;
+    issued_token_username_.clear();
+    issued_session_token_.fill(0u);
     ping_ms_ = 0u;
     has_rtt_ = false;
     motd_.clear();
@@ -151,13 +274,40 @@ void OnlineClient::disconnect() noexcept {
     current_room_ = RoomSnapshotMsg{};
     last_room_revision_ = 0u;
     chat_log_.clear();
+    leaderboard_.clear();
+    total_accounts_ = 0u;
+    profile_ = ProfileRespMsg{};
     active_match_ = MatchStartMsg{};
     last_started_match_id_ = 0u;
     local_match_slot_ = 0u;
     has_match_start_event_ = false;
     has_peer_disconnected_event_ = false;
     peer_disconnected_reason_.clear();
+    has_match_rated_ = false;
+    last_match_rated_ = MatchRatedMsg{};
     incoming_relay_.clear();
+}
+
+bool OnlineClient::consume_issued_session_token(std::string& out_username, Bytes32& out_token) {
+    if (!has_issued_token_) {
+        return false;
+    }
+    out_username = issued_token_username_;
+    out_token = issued_session_token_;
+    has_issued_token_ = false;
+    issued_token_username_.clear();
+    issued_session_token_.fill(0u);
+    return true;
+}
+
+const MatchRatedMsg* OnlineClient::match_rated_for(uint32_t room_id, uint32_t match_id) const noexcept {
+    if (!has_match_rated_ || room_id == 0u || match_id == 0u) {
+        return nullptr;
+    }
+    if (last_match_rated_.room_id == room_id && last_match_rated_.match_id == match_id) {
+        return &last_match_rated_;
+    }
+    return nullptr;
 }
 
 void OnlineClient::request_room_list(uint64_t now_ms) {
@@ -168,6 +318,29 @@ void OnlineClient::request_room_list(uint64_t now_ms) {
     send_reliable(req_id, MsgType::ListRoomsReq, encode_list_rooms_req(ListRoomsReqMsg{client_id_, req_id}), now_ms);
 }
 
+void OnlineClient::request_leaderboard(uint64_t now_ms) {
+    if (client_id_ == 0u || state_ == OnlineClientState::Disconnected) {
+        return;
+    }
+    const uint32_t req_id = next_req_id_++;
+    send_reliable(
+        req_id, MsgType::LeaderboardReq,
+        encode_leaderboard_req(LeaderboardReqMsg{client_id_, req_id}),
+        now_ms);
+}
+
+void OnlineClient::request_profile(std::string_view target_username, uint64_t now_ms) {
+    if (client_id_ == 0u || state_ == OnlineClientState::Disconnected) {
+        return;
+    }
+    const uint32_t req_id = next_req_id_++;
+    ProfileReqMsg req{};
+    req.client_id = client_id_;
+    req.req_id = req_id;
+    req.target_username = sanitize_wire_text(target_username, kMaxPlayerNameLen);
+    send_reliable(req_id, MsgType::ProfileReq, encode_profile_req(req), now_ms);
+}
+
 void OnlineClient::create_room(
     std::string_view room_name,
     std::string_view password,
@@ -175,6 +348,7 @@ void OnlineClient::create_room(
     uint8_t stocks,
     uint8_t max_players,
     uint8_t input_delay,
+    bool ranked,
     uint64_t now_ms) {
     if (client_id_ == 0u || state_ != OnlineClientState::InBrowser) {
         return;
@@ -191,6 +365,7 @@ void OnlineClient::create_room(
     req.max_players = max_players;
     req.input_delay = input_delay;
     req.rules_checksum = rules_checksum_;
+    req.ranked = ranked ? 1u : 0u;
     send_reliable(req_id, MsgType::CreateRoomReq, encode_create_room_req(req), now_ms);
 }
 
@@ -223,6 +398,8 @@ void OnlineClient::leave_room(uint64_t now_ms) {
     chat_log_.clear();
     active_match_ = MatchStartMsg{};
     last_started_match_id_ = 0u;
+    has_match_rated_ = false;
+    last_match_rated_ = MatchRatedMsg{};
     incoming_relay_.clear();
     state_ = OnlineClientState::InBrowser;
 }
@@ -245,6 +422,7 @@ void OnlineClient::update_room_settings(
     uint8_t stocks,
     uint8_t max_players,
     uint8_t input_delay,
+    bool ranked,
     uint64_t /*now_ms*/) {
     if (!is_host() || state_ != OnlineClientState::InLobby) {
         return;
@@ -256,6 +434,7 @@ void OnlineClient::update_room_settings(
     req.stocks = stocks;
     req.max_players = max_players;
     req.input_delay = input_delay;
+    req.ranked = ranked ? 1u : 0u;
     send_raw(encode_room_settings_req(req));
 }
 
@@ -286,6 +465,9 @@ void OnlineClient::report_match_end(
     uint8_t winner_slot,
     uint32_t final_frame,
     uint64_t final_checksum,
+    uint8_t player_count,
+    const std::array<uint8_t, sim::kMaxPlayers>& placements,
+    const std::array<uint8_t, sim::kMaxPlayers>& remaining_stocks,
     uint64_t now_ms) {
     if (client_id_ == 0u || active_match_.match_id == 0u) {
         return;
@@ -300,11 +482,32 @@ void OnlineClient::report_match_end(
     req.winner_slot = winner_slot;
     req.final_frame = final_frame;
     req.final_checksum = final_checksum;
+    req.player_count = player_count;
+    req.placements = placements;
+    req.remaining_stocks = remaining_stocks;
     pending_match_end_ = true;
     pending_match_end_msg_ = req;
     pending_match_end_sent_ms_ = now_ms;
-    pending_match_end_retries_ = 8;
+    pending_match_end_retries_ = 16;  // Up to 4 s (covers 3 s server consensus window + self-healing)
     send_raw(encode_match_end_req(req));
+}
+
+void OnlineClient::report_match_end(
+    uint8_t winner_slot,
+    uint32_t final_frame,
+    uint64_t final_checksum,
+    uint64_t now_ms) {
+    const uint8_t pcount = static_cast<uint8_t>(std::min<std::size_t>(active_match_.slots.size(), sim::kMaxPlayers));
+    std::array<uint8_t, sim::kMaxPlayers> placements{};
+    std::array<uint8_t, sim::kMaxPlayers> rem_stocks{};
+    for (uint8_t i = 0u; i < pcount; ++i) {
+        if (winner_slot == kDrawWinnerSlot) {
+            placements[i] = 1u;
+        } else {
+            placements[i] = (i == winner_slot) ? 1u : 2u;
+        }
+    }
+    report_match_end(winner_slot, final_frame, final_checksum, pcount, placements, rem_stocks, now_ms);
 }
 
 void OnlineClient::return_to_lobby(uint64_t now_ms) {
@@ -396,11 +599,143 @@ void OnlineClient::handle_packet(const uint8_t* data, std::size_t len, uint64_t 
             }
             clear_pending_if(wm.req_id);
             client_id_ = wm.client_id;
+            account_id_ = 0u;
+            is_guest_ = true;
             motd_ = wm.motd;
             if (state_ == OnlineClientState::Connecting) {
                 state_ = OnlineClientState::InBrowser;
                 request_room_list(now_ms);
             }
+            return;
+        }
+
+        case MsgType::AuthChallengeResp: {
+            AuthChallengeRespMsg resp{};
+            if (!decode_auth_challenge_resp(data, len, resp)) {
+                return;
+            }
+            if (state_ != OnlineClientState::Connecting ||
+                !pending_.active ||
+                pending_.kind != MsgType::AuthChallengeReq ||
+                pending_.req_id != resp.req_id) {
+                return;
+            }
+            clear_pending_if(resp.req_id);
+            if (resp.found == 0u) {
+                const std::string err_msg = resp.error_msg.empty()
+                                                ? std::string("Invalid username or password")
+                                                : resp.error_msg;
+                disconnect();
+                last_error_code_ = ErrorCode::AuthFailed;
+                last_error_ = err_msg;
+                return;
+            }
+
+            const Bytes32 verifier = pbkdf2_hmac_sha256(pending_login_password_, resp.salt, kPbkdf2Iterations);
+            const Bytes32 proof = hmac_sha256(
+                verifier.data(), verifier.size(),
+                resp.nonce.data(), resp.nonce.size());
+            secure_wipe(pending_login_password_);
+
+            const uint32_t login_req_id = next_req_id_++;
+            AuthLoginReqMsg lreq{};
+            lreq.req_id = login_req_id;
+            lreq.username = pending_login_username_;
+            lreq.proof = proof;
+            lreq.rules_checksum = rules_checksum_;
+            send_reliable(login_req_id, MsgType::AuthLoginReq, encode_auth_login_req(lreq), now_ms);
+            return;
+        }
+
+        case MsgType::AuthResultResp: {
+            AuthResultRespMsg resp{};
+            if (!decode_auth_result_resp(data, len, resp)) {
+                return;
+            }
+            clear_pending_if(resp.req_id);
+            if (resp.ok == 0u) {
+                const ErrorCode code = resp.error_code;
+                const std::string msg = resp.error_msg.empty()
+                                            ? std::string("Authentication failed")
+                                            : resp.error_msg;
+                disconnect();
+                last_error_code_ = code;
+                last_error_ = msg;
+                return;
+            }
+            client_id_ = resp.client_id;
+            account_id_ = resp.account_id;
+            is_guest_ = (resp.is_guest != 0u);
+            elo_ = resp.elo;
+            wins_ = resp.wins;
+            losses_ = resp.losses;
+            draws_ = resp.draws;
+            player_name_ = resp.username;
+            motd_ = resp.motd;
+            if (resp.has_token != 0u) {
+                has_issued_token_ = true;
+                issued_token_username_ = resp.username;
+                issued_session_token_ = resp.session_token;
+            }
+            if (state_ == OnlineClientState::Connecting) {
+                state_ = OnlineClientState::InBrowser;
+                request_room_list(now_ms);
+            }
+            return;
+        }
+
+        case MsgType::MatchRated: {
+            MatchRatedMsg mr{};
+            if (!decode_match_rated(data, len, mr)) {
+                return;
+            }
+            if (current_room_.room_id != 0u && mr.room_id != current_room_.room_id) {
+                return;
+            }
+            last_match_rated_ = mr;
+            has_match_rated_ = true;
+            if (mr.consensus_ok != 0u && mr.ranked != 0u && account_id_ != 0u) {
+                for (uint8_t i = 0u; i < mr.slot_count && i < sim::kMaxPlayers; ++i) {
+                    if (mr.slots[i].account_id == account_id_) {
+                        elo_ = mr.slots[i].elo_after;
+                        break;
+                    }
+                }
+            }
+            if (pending_match_end_ &&
+                mr.room_id == pending_match_end_msg_.room_id &&
+                mr.match_id == pending_match_end_msg_.match_id &&
+                current_room_.in_match == 0u) {
+                pending_match_end_ = false;
+            }
+            return;
+        }
+
+        case MsgType::LeaderboardResp: {
+            LeaderboardRespMsg resp{};
+            if (!decode_leaderboard_resp(data, len, resp)) {
+                return;
+            }
+            clear_pending_if(resp.req_id);
+            total_accounts_ = resp.total_accounts;
+            leaderboard_ = std::move(resp.entries);
+            return;
+        }
+
+        case MsgType::ProfileResp: {
+            ProfileRespMsg resp{};
+            if (!decode_profile_resp(data, len, resp)) {
+                return;
+            }
+            clear_pending_if(resp.req_id);
+            if (resp.found != 0u && account_id_ != 0u &&
+                lowercase_ascii(resp.username) == lowercase_ascii(player_name_)) {
+                elo_ = resp.elo;
+                wins_ = resp.wins;
+                losses_ = resp.losses;
+                draws_ = resp.draws;
+            }
+            profile_ = std::move(resp);
             return;
         }
 
@@ -441,7 +776,6 @@ void OnlineClient::handle_packet(const uint8_t* data, std::size_t len, uint64_t 
                 snap.req_id != 0u && snap.req_id == pending_.req_id;
             if (state_ == OnlineClientState::InBrowser || state_ == OnlineClientState::Connecting) {
                 if (!expected_room_entry) {
-                    // Ignore in-flight or stale snapshots from a room we already left
                     return;
                 }
             }
@@ -453,17 +787,28 @@ void OnlineClient::handle_packet(const uint8_t* data, std::size_t len, uint64_t 
             if (!same_room) {
                 chat_log_.clear();
                 last_started_match_id_ = 0u;
+                has_match_rated_ = false;
+                last_match_rated_ = MatchRatedMsg{};
             }
             current_room_ = std::move(snap);
             last_room_revision_ = current_room_.revision;
+            if (account_id_ != 0u) {
+                for (const LobbyMemberInfo& mi : current_room_.members) {
+                    if (mi.client_id == client_id_ && mi.account_id == account_id_) {
+                        elo_ = mi.elo;
+                        break;
+                    }
+                }
+            }
             if (expected_room_entry) {
                 state_ = OnlineClientState::InLobby;
             }
-            // Clear reliable MatchEnd / ReturnToLobby retries once server snapshot confirms state
+            // Clear pending MatchEndReq once server confirms in_match == 0 AND MatchRated has arrived
             if (pending_match_end_ &&
                 current_room_.room_id == pending_match_end_msg_.room_id &&
                 current_room_.match_id == pending_match_end_msg_.match_id &&
-                current_room_.in_match == 0u) {
+                current_room_.in_match == 0u &&
+                match_rated_for(pending_match_end_msg_.room_id, pending_match_end_msg_.match_id) != nullptr) {
                 pending_match_end_ = false;
             }
             if (pending_return_lobby_ &&
@@ -501,7 +846,6 @@ void OnlineClient::handle_packet(const uint8_t* data, std::size_t len, uint64_t 
             if (current_room_.room_id != 0u && ms.room_id != current_room_.room_id) {
                 return;
             }
-            // Always ack MatchStart so server stops retrying
             send_raw(encode_match_start_ack(MatchStartAckMsg{client_id_, ms.room_id, ms.match_id}));
             if (pending_.active && pending_.kind == MsgType::StartMatchReq) {
                 pending_.active = false;
@@ -511,6 +855,8 @@ void OnlineClient::handle_packet(const uint8_t* data, std::size_t len, uint64_t 
             }
             last_started_match_id_ = ms.match_id;
             active_match_ = std::move(ms);
+            has_match_rated_ = false;
+            last_match_rated_ = MatchRatedMsg{};
             local_match_slot_ = 0u;
             for (const MatchStartSlot& sl : active_match_.slots) {
                 if (sl.client_id == client_id_) {
@@ -574,7 +920,6 @@ void OnlineClient::poll(uint64_t now_ms) {
         handle_packet(buf.data(), n, now_ms);
     }
 
-    // Retry pending reliable control request every 250 ms
     if (pending_.active && now_ms >= pending_.last_sent_ms + 250u) {
         if (pending_.retries_left > 0) {
             --pending_.retries_left;
@@ -583,17 +928,17 @@ void OnlineClient::poll(uint64_t now_ms) {
         } else {
             const MsgType timed_out = pending_.kind;
             pending_.active = false;
-            last_error_code_ = ErrorCode::InvalidRequest;
-            if (timed_out == MsgType::Hello) {
-                last_error_ = "Server did not respond (timed out connecting)";
+            if (is_connect_msg(timed_out)) {
                 disconnect();
+                last_error_code_ = ErrorCode::InvalidRequest;
+                last_error_ = "Server did not respond (timed out connecting)";
                 return;
             }
+            last_error_code_ = ErrorCode::InvalidRequest;
             last_error_ = "Request timed out — server not responding";
         }
     }
 
-    // Retry reliable MatchEndReq / ReturnToLobbyReq every 250 ms until confirmed by RoomSnapshot
     if (pending_match_end_ && now_ms >= pending_match_end_sent_ms_ + 250u) {
         if (pending_match_end_retries_ > 0 && state_ == OnlineClientState::PostMatch) {
             --pending_match_end_retries_;
@@ -613,7 +958,6 @@ void OnlineClient::poll(uint64_t now_ms) {
         }
     }
 
-    // Periodic heartbeat (every 250 ms keeps RTT fresh, NAT pinholes open, and lobbies synced)
     if (client_id_ != 0u && now_ms >= last_heartbeat_ms_ + 250u) {
         last_heartbeat_ms_ = now_ms;
         HeartbeatMsg hb{};
@@ -625,7 +969,6 @@ void OnlineClient::poll(uint64_t now_ms) {
         send_raw(encode_heartbeat(hb));
     }
 
-    // Detect total server loss (> 12 s silence while connected)
     if (state_ != OnlineClientState::Connecting &&
         now_ms > last_server_rx_ms_ &&
         (now_ms - last_server_rx_ms_) >= 12000u) {

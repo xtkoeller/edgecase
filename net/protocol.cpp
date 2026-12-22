@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <utility>
 
 namespace edgecase::net {
@@ -15,7 +16,7 @@ constexpr std::array<uint8_t, 4> kMagic = {'E', 'D', 'G', 'C'};
 class ByteWriter {
 public:
     explicit ByteWriter(MsgType type) {
-        buf_.reserve(128u);
+        buf_.reserve(160u);
         write_u8(kMagic[0]);
         write_u8(kMagic[1]);
         write_u8(kMagic[2]);
@@ -33,6 +34,10 @@ public:
         buf_.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
     }
 
+    void write_i16(int16_t v) {
+        write_u16(static_cast<uint16_t>(v));
+    }
+
     void write_u32(uint32_t v) {
         buf_.push_back(static_cast<uint8_t>(v & 0xFFu));
         buf_.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
@@ -40,9 +45,19 @@ public:
         buf_.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
     }
 
+    void write_i32(int32_t v) {
+        write_u32(static_cast<uint32_t>(v));
+    }
+
     void write_u64(uint64_t v) {
         for (unsigned shift = 0u; shift < 64u; shift += 8u) {
             buf_.push_back(static_cast<uint8_t>((v >> shift) & 0xFFu));
+        }
+    }
+
+    void write_bytes(const uint8_t* src, std::size_t n) {
+        if (n > 0u && src != nullptr) {
+            buf_.insert(buf_.end(), src, src + n);
         }
     }
 
@@ -105,6 +120,15 @@ public:
         return true;
     }
 
+    bool read_i16(int16_t& out) noexcept {
+        uint16_t raw = 0u;
+        if (!read_u16(raw)) {
+            return false;
+        }
+        out = static_cast<int16_t>(raw);
+        return true;
+    }
+
     bool read_u32(uint32_t& out) noexcept {
         if (!ok_ || remaining() < 4u) {
             ok_ = false;
@@ -115,6 +139,15 @@ public:
               (static_cast<uint32_t>(data_[pos_ + 2u]) << 16u) |
               (static_cast<uint32_t>(data_[pos_ + 3u]) << 24u);
         pos_ += 4u;
+        return true;
+    }
+
+    bool read_i32(int32_t& out) noexcept {
+        uint32_t raw = 0u;
+        if (!read_u32(raw)) {
+            return false;
+        }
+        out = static_cast<int32_t>(raw);
         return true;
     }
 
@@ -129,6 +162,18 @@ public:
         }
         pos_ += 8u;
         out = acc;
+        return true;
+    }
+
+    bool read_bytes(uint8_t* dst, std::size_t n) noexcept {
+        if (!ok_ || remaining() < n) {
+            ok_ = false;
+            return false;
+        }
+        if (n > 0u) {
+            std::memcpy(dst, data_ + pos_, n);
+            pos_ += n;
+        }
         return true;
     }
 
@@ -212,7 +257,7 @@ bool peek_header(const uint8_t* data, std::size_t len, MsgType& out_type) noexce
         return false;
     }
     const uint8_t raw_type = data[5];
-    if (raw_type < static_cast<uint8_t>(MsgType::Ping) || raw_type > static_cast<uint8_t>(MsgType::ErrorResp)) {
+    if (raw_type < static_cast<uint8_t>(MsgType::Ping) || raw_type > static_cast<uint8_t>(MsgType::ProfileResp)) {
         return false;
     }
     out_type = static_cast<MsgType>(raw_type);
@@ -346,6 +391,7 @@ std::vector<uint8_t> encode_room_list_resp(const RoomListRespMsg& m) {
         w.write_u8(rs.in_match);
         w.write_u8(rs.has_password);
         w.write_u64(rs.rules_checksum);
+        w.write_u8(rs.ranked);
     }
     return w.take();
 }
@@ -371,6 +417,7 @@ bool decode_room_list_resp(const uint8_t* data, std::size_t len, RoomListRespMsg
         r.read_u8(rs.in_match);
         r.read_u8(rs.has_password);
         r.read_u64(rs.rules_checksum);
+        r.read_u8(rs.ranked);
         if (!r.ok()) {
             return false;
         }
@@ -390,6 +437,7 @@ std::vector<uint8_t> encode_create_room_req(const CreateRoomReqMsg& m) {
     w.write_u8(m.max_players);
     w.write_u8(m.input_delay);
     w.write_u64(m.rules_checksum);
+    w.write_u8(m.ranked);
     return w.take();
 }
 
@@ -404,6 +452,7 @@ bool decode_create_room_req(const uint8_t* data, std::size_t len, CreateRoomReqM
     r.read_u8(out.max_players);
     r.read_u8(out.input_delay);
     r.read_u64(out.rules_checksum);
+    r.read_u8(out.ranked);
     return r.finish();
 }
 
@@ -485,6 +534,7 @@ std::vector<uint8_t> encode_room_settings_req(const RoomSettingsReqMsg& m) {
     w.write_u8(m.stocks);
     w.write_u8(m.max_players);
     w.write_u8(m.input_delay);
+    w.write_u8(m.ranked);
     return w.take();
 }
 
@@ -496,6 +546,7 @@ bool decode_room_settings_req(const uint8_t* data, std::size_t len, RoomSettings
     r.read_u8(out.stocks);
     r.read_u8(out.max_players);
     r.read_u8(out.input_delay);
+    r.read_u8(out.ranked);
     return r.finish();
 }
 
@@ -558,6 +609,7 @@ std::vector<uint8_t> encode_match_start(const MatchStartMsg& m) {
     w.write_u8(m.stocks);
     w.write_u8(m.input_delay);
     w.write_u64(m.rules_checksum);
+    w.write_u8(m.ranked);
     const std::size_t cnt = std::min<std::size_t>(m.slots.size(), sim::kMaxPlayers);
     w.write_u8(static_cast<uint8_t>(cnt));
     for (std::size_t i = 0u; i < cnt; ++i) {
@@ -580,6 +632,7 @@ bool decode_match_start(const uint8_t* data, std::size_t len, MatchStartMsg& out
     r.read_u8(out.stocks);
     r.read_u8(out.input_delay);
     r.read_u64(out.rules_checksum);
+    r.read_u8(out.ranked);
     uint8_t cnt = 0u;
     if (!r.read_u8(cnt) || cnt > sim::kMaxPlayers) {
         return false;
@@ -708,6 +761,9 @@ std::vector<uint8_t> encode_match_end_req(const MatchEndReqMsg& m) {
     w.write_u8(m.winner_slot);
     w.write_u32(m.final_frame);
     w.write_u64(m.final_checksum);
+    w.write_u8(m.player_count);
+    w.write_bytes(m.placements.data(), m.placements.size());
+    w.write_bytes(m.remaining_stocks.data(), m.remaining_stocks.size());
     return w.take();
 }
 
@@ -719,6 +775,12 @@ bool decode_match_end_req(const uint8_t* data, std::size_t len, MatchEndReqMsg& 
     r.read_u8(out.winner_slot);
     r.read_u32(out.final_frame);
     r.read_u64(out.final_checksum);
+    r.read_u8(out.player_count);
+    r.read_bytes(out.placements.data(), out.placements.size());
+    r.read_bytes(out.remaining_stocks.data(), out.remaining_stocks.size());
+    if (!r.ok() || out.player_count > sim::kMaxPlayers) {
+        return false;
+    }
     return r.finish();
 }
 
@@ -753,6 +815,7 @@ std::vector<uint8_t> encode_room_snapshot(const RoomSnapshotMsg& m) {
     w.write_u8(m.has_password);
     w.write_u32(m.match_id);
     w.write_u64(m.rules_checksum);
+    w.write_u8(m.ranked);
     const std::size_t cnt = std::min<std::size_t>(m.members.size(), sim::kMaxPlayers);
     w.write_u8(static_cast<uint8_t>(cnt));
     for (std::size_t i = 0u; i < cnt; ++i) {
@@ -765,6 +828,9 @@ std::vector<uint8_t> encode_room_snapshot(const RoomSnapshotMsg& m) {
         w.write_u8(mi.in_results);
         w.write_u16(mi.ping_ms);
         w.write_str(mi.name, kMaxPlayerNameLen);
+        w.write_u32(mi.account_id);
+        w.write_i32(mi.elo);
+        w.write_u8(mi.is_guest);
     }
     return w.take();
 }
@@ -784,6 +850,7 @@ bool decode_room_snapshot(const uint8_t* data, std::size_t len, RoomSnapshotMsg&
     r.read_u8(out.has_password);
     r.read_u32(out.match_id);
     r.read_u64(out.rules_checksum);
+    r.read_u8(out.ranked);
     uint8_t cnt = 0u;
     if (!r.read_u8(cnt) || cnt > sim::kMaxPlayers) {
         return false;
@@ -800,6 +867,9 @@ bool decode_room_snapshot(const uint8_t* data, std::size_t len, RoomSnapshotMsg&
         r.read_u8(mi.in_results);
         r.read_u16(mi.ping_ms);
         r.read_str(mi.name, kMaxPlayerNameLen);
+        r.read_u32(mi.account_id);
+        r.read_i32(mi.elo);
+        r.read_u8(mi.is_guest);
         if (!r.ok()) {
             return false;
         }
@@ -820,11 +890,324 @@ bool decode_error_resp(const uint8_t* data, std::size_t len, ErrorRespMsg& out) 
     ByteReader r(data, len, MsgType::ErrorResp);
     r.read_u32(out.req_id);
     uint8_t raw_code = 0u;
-    if (!r.read_u8(raw_code) || raw_code > static_cast<uint8_t>(ErrorCode::ProtocolMismatch)) {
+    if (!r.read_u8(raw_code) || raw_code > static_cast<uint8_t>(ErrorCode::InvalidUsername)) {
         return false;
     }
     out.code = static_cast<ErrorCode>(raw_code);
     r.read_str(out.message, kMaxErrorMsgLen);
+    return r.finish();
+}
+
+std::vector<uint8_t> encode_auth_register_req(const AuthRegisterReqMsg& m) {
+    ByteWriter w(MsgType::AuthRegisterReq);
+    w.write_u32(m.req_id);
+    w.write_str(m.username, kMaxPlayerNameLen);
+    w.write_bytes(m.salt.data(), m.salt.size());
+    w.write_bytes(m.verifier.data(), m.verifier.size());
+    w.write_u64(m.rules_checksum);
+    return w.take();
+}
+
+bool decode_auth_register_req(const uint8_t* data, std::size_t len, AuthRegisterReqMsg& out) {
+    ByteReader r(data, len, MsgType::AuthRegisterReq);
+    r.read_u32(out.req_id);
+    r.read_str(out.username, kMaxPlayerNameLen);
+    r.read_bytes(out.salt.data(), out.salt.size());
+    r.read_bytes(out.verifier.data(), out.verifier.size());
+    r.read_u64(out.rules_checksum);
+    return r.finish();
+}
+
+std::vector<uint8_t> encode_auth_challenge_req(const AuthChallengeReqMsg& m) {
+    ByteWriter w(MsgType::AuthChallengeReq);
+    w.write_u32(m.req_id);
+    w.write_str(m.username, kMaxPlayerNameLen);
+    return w.take();
+}
+
+bool decode_auth_challenge_req(const uint8_t* data, std::size_t len, AuthChallengeReqMsg& out) {
+    ByteReader r(data, len, MsgType::AuthChallengeReq);
+    r.read_u32(out.req_id);
+    r.read_str(out.username, kMaxPlayerNameLen);
+    return r.finish();
+}
+
+std::vector<uint8_t> encode_auth_challenge_resp(const AuthChallengeRespMsg& m) {
+    ByteWriter w(MsgType::AuthChallengeResp);
+    w.write_u32(m.req_id);
+    w.write_u8(m.found);
+    w.write_bytes(m.salt.data(), m.salt.size());
+    w.write_bytes(m.nonce.data(), m.nonce.size());
+    w.write_str(m.error_msg, kMaxErrorMsgLen);
+    return w.take();
+}
+
+bool decode_auth_challenge_resp(const uint8_t* data, std::size_t len, AuthChallengeRespMsg& out) {
+    ByteReader r(data, len, MsgType::AuthChallengeResp);
+    r.read_u32(out.req_id);
+    r.read_u8(out.found);
+    r.read_bytes(out.salt.data(), out.salt.size());
+    r.read_bytes(out.nonce.data(), out.nonce.size());
+    r.read_str(out.error_msg, kMaxErrorMsgLen);
+    return r.finish();
+}
+
+std::vector<uint8_t> encode_auth_login_req(const AuthLoginReqMsg& m) {
+    ByteWriter w(MsgType::AuthLoginReq);
+    w.write_u32(m.req_id);
+    w.write_str(m.username, kMaxPlayerNameLen);
+    w.write_bytes(m.proof.data(), m.proof.size());
+    w.write_u64(m.rules_checksum);
+    return w.take();
+}
+
+bool decode_auth_login_req(const uint8_t* data, std::size_t len, AuthLoginReqMsg& out) {
+    ByteReader r(data, len, MsgType::AuthLoginReq);
+    r.read_u32(out.req_id);
+    r.read_str(out.username, kMaxPlayerNameLen);
+    r.read_bytes(out.proof.data(), out.proof.size());
+    r.read_u64(out.rules_checksum);
+    return r.finish();
+}
+
+std::vector<uint8_t> encode_auth_token_login_req(const AuthTokenLoginReqMsg& m) {
+    ByteWriter w(MsgType::AuthTokenLoginReq);
+    w.write_u32(m.req_id);
+    w.write_str(m.username, kMaxPlayerNameLen);
+    w.write_bytes(m.token.data(), m.token.size());
+    w.write_u64(m.rules_checksum);
+    return w.take();
+}
+
+bool decode_auth_token_login_req(const uint8_t* data, std::size_t len, AuthTokenLoginReqMsg& out) {
+    ByteReader r(data, len, MsgType::AuthTokenLoginReq);
+    r.read_u32(out.req_id);
+    r.read_str(out.username, kMaxPlayerNameLen);
+    r.read_bytes(out.token.data(), out.token.size());
+    r.read_u64(out.rules_checksum);
+    return r.finish();
+}
+
+std::vector<uint8_t> encode_auth_result_resp(const AuthResultRespMsg& m) {
+    ByteWriter w(MsgType::AuthResultResp);
+    w.write_u32(m.req_id);
+    w.write_u8(m.ok);
+    w.write_u8(static_cast<uint8_t>(m.error_code));
+    w.write_u32(m.client_id);
+    w.write_u32(m.account_id);
+    w.write_i32(m.elo);
+    w.write_u32(m.wins);
+    w.write_u32(m.losses);
+    w.write_u32(m.draws);
+    w.write_u8(m.is_guest);
+    w.write_str(m.username, kMaxPlayerNameLen);
+    w.write_u8(m.has_token);
+    w.write_bytes(m.session_token.data(), m.session_token.size());
+    w.write_str(m.motd, kMaxMotdLen);
+    w.write_str(m.error_msg, kMaxErrorMsgLen);
+    return w.take();
+}
+
+bool decode_auth_result_resp(const uint8_t* data, std::size_t len, AuthResultRespMsg& out) {
+    ByteReader r(data, len, MsgType::AuthResultResp);
+    r.read_u32(out.req_id);
+    r.read_u8(out.ok);
+    uint8_t raw_code = 0u;
+    if (!r.read_u8(raw_code) || raw_code > static_cast<uint8_t>(ErrorCode::InvalidUsername)) {
+        return false;
+    }
+    out.error_code = static_cast<ErrorCode>(raw_code);
+    r.read_u32(out.client_id);
+    r.read_u32(out.account_id);
+    r.read_i32(out.elo);
+    r.read_u32(out.wins);
+    r.read_u32(out.losses);
+    r.read_u32(out.draws);
+    r.read_u8(out.is_guest);
+    r.read_str(out.username, kMaxPlayerNameLen);
+    r.read_u8(out.has_token);
+    r.read_bytes(out.session_token.data(), out.session_token.size());
+    r.read_str(out.motd, kMaxMotdLen);
+    r.read_str(out.error_msg, kMaxErrorMsgLen);
+    return r.finish();
+}
+
+std::vector<uint8_t> encode_match_rated(const MatchRatedMsg& m) {
+    ByteWriter w(MsgType::MatchRated);
+    w.write_u32(m.room_id);
+    w.write_u32(m.match_id);
+    w.write_u8(m.ranked);
+    w.write_u8(m.consensus_ok);
+    const uint8_t cnt = std::min<uint8_t>(m.slot_count, static_cast<uint8_t>(sim::kMaxPlayers));
+    w.write_u8(cnt);
+    for (uint8_t i = 0u; i < cnt; ++i) {
+        const MatchRatedSlot& s = m.slots[i];
+        w.write_u8(s.slot_index);
+        w.write_u32(s.account_id);
+        w.write_i32(s.elo_before);
+        w.write_i32(s.elo_after);
+        w.write_i16(s.elo_delta);
+    }
+    return w.take();
+}
+
+bool decode_match_rated(const uint8_t* data, std::size_t len, MatchRatedMsg& out) {
+    ByteReader r(data, len, MsgType::MatchRated);
+    out = MatchRatedMsg{};
+    r.read_u32(out.room_id);
+    r.read_u32(out.match_id);
+    r.read_u8(out.ranked);
+    r.read_u8(out.consensus_ok);
+    r.read_u8(out.slot_count);
+    if (!r.ok() || out.slot_count > sim::kMaxPlayers) {
+        return false;
+    }
+    for (uint8_t i = 0u; i < out.slot_count; ++i) {
+        MatchRatedSlot& s = out.slots[i];
+        r.read_u8(s.slot_index);
+        r.read_u32(s.account_id);
+        r.read_i32(s.elo_before);
+        r.read_i32(s.elo_after);
+        r.read_i16(s.elo_delta);
+    }
+    return r.finish();
+}
+
+std::vector<uint8_t> encode_leaderboard_req(const LeaderboardReqMsg& m) {
+    ByteWriter w(MsgType::LeaderboardReq);
+    w.write_u32(m.client_id);
+    w.write_u32(m.req_id);
+    return w.take();
+}
+
+bool decode_leaderboard_req(const uint8_t* data, std::size_t len, LeaderboardReqMsg& out) {
+    ByteReader r(data, len, MsgType::LeaderboardReq);
+    r.read_u32(out.client_id);
+    r.read_u32(out.req_id);
+    return r.finish();
+}
+
+std::vector<uint8_t> encode_leaderboard_resp(const LeaderboardRespMsg& m) {
+    ByteWriter w(MsgType::LeaderboardResp);
+    w.write_u32(m.req_id);
+    w.write_u32(m.total_accounts);
+    const std::size_t cnt = std::min(m.entries.size(), kMaxLeaderboardEntries);
+    w.write_u8(static_cast<uint8_t>(cnt));
+    for (std::size_t i = 0u; i < cnt; ++i) {
+        const LeaderboardEntry& e = m.entries[i];
+        w.write_u16(e.rank);
+        w.write_str(e.username, kMaxPlayerNameLen);
+        w.write_i32(e.elo);
+        w.write_u32(e.wins);
+        w.write_u32(e.losses);
+        w.write_u32(e.draws);
+        w.write_u8(e.favorite_char);
+    }
+    return w.take();
+}
+
+bool decode_leaderboard_resp(const uint8_t* data, std::size_t len, LeaderboardRespMsg& out) {
+    ByteReader r(data, len, MsgType::LeaderboardResp);
+    r.read_u32(out.req_id);
+    r.read_u32(out.total_accounts);
+    uint8_t cnt = 0u;
+    if (!r.read_u8(cnt) || cnt > kMaxLeaderboardEntries) {
+        return false;
+    }
+    out.entries.clear();
+    out.entries.reserve(cnt);
+    for (uint8_t i = 0u; i < cnt; ++i) {
+        LeaderboardEntry e{};
+        r.read_u16(e.rank);
+        r.read_str(e.username, kMaxPlayerNameLen);
+        r.read_i32(e.elo);
+        r.read_u32(e.wins);
+        r.read_u32(e.losses);
+        r.read_u32(e.draws);
+        r.read_u8(e.favorite_char);
+        if (!r.ok()) {
+            return false;
+        }
+        out.entries.push_back(std::move(e));
+    }
+    return r.finish();
+}
+
+std::vector<uint8_t> encode_profile_req(const ProfileReqMsg& m) {
+    ByteWriter w(MsgType::ProfileReq);
+    w.write_u32(m.client_id);
+    w.write_u32(m.req_id);
+    w.write_str(m.target_username, kMaxPlayerNameLen);
+    return w.take();
+}
+
+bool decode_profile_req(const uint8_t* data, std::size_t len, ProfileReqMsg& out) {
+    ByteReader r(data, len, MsgType::ProfileReq);
+    r.read_u32(out.client_id);
+    r.read_u32(out.req_id);
+    r.read_str(out.target_username, kMaxPlayerNameLen);
+    return r.finish();
+}
+
+std::vector<uint8_t> encode_profile_resp(const ProfileRespMsg& m) {
+    ByteWriter w(MsgType::ProfileResp);
+    w.write_u32(m.req_id);
+    w.write_u8(m.found);
+    w.write_str(m.username, kMaxPlayerNameLen);
+    w.write_i32(m.elo);
+    w.write_u32(m.rank);
+    w.write_u32(m.wins);
+    w.write_u32(m.losses);
+    w.write_u32(m.draws);
+    w.write_u8(m.favorite_char);
+    const std::size_t cnt = std::min(m.recent_matches.size(), kMaxRecentMatches);
+    w.write_u8(static_cast<uint8_t>(cnt));
+    for (std::size_t i = 0u; i < cnt; ++i) {
+        const RecentMatchSummary& rm = m.recent_matches[i];
+        w.write_u32(rm.match_seq);
+        w.write_u8(rm.stage_id);
+        w.write_u8(rm.player_count);
+        w.write_u8(rm.ranked);
+        w.write_u8(rm.placement);
+        w.write_u8(rm.character_id);
+        w.write_i16(rm.elo_delta);
+        w.write_str(rm.winner_name, kMaxPlayerNameLen);
+    }
+    return w.take();
+}
+
+bool decode_profile_resp(const uint8_t* data, std::size_t len, ProfileRespMsg& out) {
+    ByteReader r(data, len, MsgType::ProfileResp);
+    r.read_u32(out.req_id);
+    r.read_u8(out.found);
+    r.read_str(out.username, kMaxPlayerNameLen);
+    r.read_i32(out.elo);
+    r.read_u32(out.rank);
+    r.read_u32(out.wins);
+    r.read_u32(out.losses);
+    r.read_u32(out.draws);
+    r.read_u8(out.favorite_char);
+    uint8_t cnt = 0u;
+    if (!r.read_u8(cnt) || cnt > kMaxRecentMatches) {
+        return false;
+    }
+    out.recent_matches.clear();
+    out.recent_matches.reserve(cnt);
+    for (uint8_t i = 0u; i < cnt; ++i) {
+        RecentMatchSummary rm{};
+        r.read_u32(rm.match_seq);
+        r.read_u8(rm.stage_id);
+        r.read_u8(rm.player_count);
+        r.read_u8(rm.ranked);
+        r.read_u8(rm.placement);
+        r.read_u8(rm.character_id);
+        r.read_i16(rm.elo_delta);
+        r.read_str(rm.winner_name, kMaxPlayerNameLen);
+        if (!r.ok()) {
+            return false;
+        }
+        out.recent_matches.push_back(std::move(rm));
+    }
     return r.finish();
 }
 

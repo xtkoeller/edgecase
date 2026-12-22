@@ -1,7 +1,10 @@
 #pragma once
 
+#include "net/crypto.hpp"
 #include "net/transport.hpp"
+#include "sim/input.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -10,7 +13,7 @@
 
 namespace edgecase::net {
 
-inline constexpr uint8_t kProtocolVersion = 1u;
+inline constexpr uint8_t kProtocolVersion = 2u;
 inline constexpr std::size_t kHeaderBytes = 8u;
 inline constexpr std::size_t kMaxDatagramBytes = 1200u;
 inline constexpr std::size_t kMaxPlayerNameLen = 20u;
@@ -19,6 +22,8 @@ inline constexpr std::size_t kMaxChatTextLen = 96u;
 inline constexpr std::size_t kMaxMotdLen = 64u;
 inline constexpr std::size_t kMaxErrorMsgLen = 96u;
 inline constexpr std::size_t kMaxRoomsPerList = 16u;
+inline constexpr std::size_t kMaxLeaderboardEntries = 16u;
+inline constexpr std::size_t kMaxRecentMatches = 10u;
 inline constexpr uint8_t kDrawWinnerSlot = 0xFFu;
 
 enum class MsgType : uint8_t {
@@ -47,6 +52,17 @@ enum class MsgType : uint8_t {
     ReturnToLobbyReq = 23,
     RoomSnapshot = 24,
     ErrorResp = 25,
+    AuthRegisterReq = 26,
+    AuthChallengeReq = 27,
+    AuthChallengeResp = 28,
+    AuthLoginReq = 29,
+    AuthTokenLoginReq = 30,
+    AuthResultResp = 31,
+    MatchRated = 32,
+    LeaderboardReq = 33,
+    LeaderboardResp = 34,
+    ProfileReq = 35,
+    ProfileResp = 36,
 };
 
 enum class ErrorCode : uint8_t {
@@ -61,6 +77,10 @@ enum class ErrorCode : uint8_t {
     NotReady = 8,
     ServerFull = 9,
     ProtocolMismatch = 10,
+    AccountRequired = 11,
+    AuthFailed = 12,
+    UsernameTaken = 13,
+    InvalidUsername = 14,
 };
 
 struct PingMsg {
@@ -115,6 +135,7 @@ struct RoomSummary {
     uint8_t in_match{0u};
     uint8_t has_password{0u};
     uint64_t rules_checksum{0u};
+    uint8_t ranked{0u};
 };
 
 struct RoomListRespMsg {
@@ -132,6 +153,7 @@ struct CreateRoomReqMsg {
     uint8_t max_players{6u};
     uint8_t input_delay{2u};
     uint64_t rules_checksum{0u};
+    uint8_t ranked{0u};
 };
 
 struct JoinRoomReqMsg {
@@ -168,6 +190,7 @@ struct RoomSettingsReqMsg {
     uint8_t stocks{4u};
     uint8_t max_players{6u};
     uint8_t input_delay{2u};
+    uint8_t ranked{0u};
 };
 
 struct LobbyChatReqMsg {
@@ -206,6 +229,7 @@ struct MatchStartMsg {
     uint8_t input_delay{2u};
     uint64_t rules_checksum{0u};
     std::vector<MatchStartSlot> slots{};
+    uint8_t ranked{0u};
 };
 
 struct MatchStartAckMsg {
@@ -236,6 +260,9 @@ struct MatchEndReqMsg {
     uint8_t winner_slot{kDrawWinnerSlot};
     uint32_t final_frame{0u};
     uint64_t final_checksum{0u};
+    uint8_t player_count{0u};
+    std::array<uint8_t, sim::kMaxPlayers> placements{};
+    std::array<uint8_t, sim::kMaxPlayers> remaining_stocks{};
 };
 
 struct ReturnToLobbyReqMsg {
@@ -253,6 +280,9 @@ struct LobbyMemberInfo {
     uint8_t in_results{0u};
     uint16_t ping_ms{0u};
     std::string name{};
+    uint32_t account_id{0u};
+    int32_t elo{1000};
+    uint8_t is_guest{1u};
 };
 
 struct RoomSnapshotMsg {
@@ -270,12 +300,134 @@ struct RoomSnapshotMsg {
     uint32_t match_id{0u};
     uint64_t rules_checksum{0u};
     std::vector<LobbyMemberInfo> members{};
+    uint8_t ranked{0u};
 };
 
 struct ErrorRespMsg {
     uint32_t req_id{0u};
     ErrorCode code{ErrorCode::InvalidRequest};
     std::string message{};
+};
+
+struct AuthRegisterReqMsg {
+    uint32_t req_id{0u};
+    std::string username{};
+    Bytes16 salt{};
+    Bytes32 verifier{};
+    uint64_t rules_checksum{0u};
+};
+
+struct AuthChallengeReqMsg {
+    uint32_t req_id{0u};
+    std::string username{};
+};
+
+struct AuthChallengeRespMsg {
+    uint32_t req_id{0u};
+    uint8_t found{0u};
+    Bytes16 salt{};
+    Bytes16 nonce{};
+    std::string error_msg{};
+};
+
+struct AuthLoginReqMsg {
+    uint32_t req_id{0u};
+    std::string username{};
+    Bytes32 proof{};
+    uint64_t rules_checksum{0u};
+};
+
+struct AuthTokenLoginReqMsg {
+    uint32_t req_id{0u};
+    std::string username{};
+    Bytes32 token{};
+    uint64_t rules_checksum{0u};
+};
+
+struct AuthResultRespMsg {
+    uint32_t req_id{0u};
+    uint8_t ok{0u};
+    ErrorCode error_code{ErrorCode::Ok};
+    uint32_t client_id{0u};
+    uint32_t account_id{0u};
+    int32_t elo{1000};
+    uint32_t wins{0u};
+    uint32_t losses{0u};
+    uint32_t draws{0u};
+    uint8_t is_guest{1u};
+    std::string username{};
+    uint8_t has_token{0u};
+    Bytes32 session_token{};
+    std::string motd{};
+    std::string error_msg{};
+};
+
+struct MatchRatedSlot {
+    uint8_t slot_index{0u};
+    uint32_t account_id{0u};
+    int32_t elo_before{1000};
+    int32_t elo_after{1000};
+    int16_t elo_delta{0};
+};
+
+struct MatchRatedMsg {
+    uint32_t room_id{0u};
+    uint32_t match_id{0u};
+    uint8_t ranked{0u};
+    uint8_t consensus_ok{0u};
+    uint8_t slot_count{0u};
+    std::array<MatchRatedSlot, sim::kMaxPlayers> slots{};
+};
+
+struct LeaderboardReqMsg {
+    uint32_t client_id{0u};
+    uint32_t req_id{0u};
+};
+
+struct LeaderboardEntry {
+    uint16_t rank{0u};
+    std::string username{};
+    int32_t elo{1000};
+    uint32_t wins{0u};
+    uint32_t losses{0u};
+    uint32_t draws{0u};
+    uint8_t favorite_char{0u};
+};
+
+struct LeaderboardRespMsg {
+    uint32_t req_id{0u};
+    uint32_t total_accounts{0u};
+    std::vector<LeaderboardEntry> entries{};
+};
+
+struct ProfileReqMsg {
+    uint32_t client_id{0u};
+    uint32_t req_id{0u};
+    std::string target_username{};
+};
+
+struct RecentMatchSummary {
+    uint32_t match_seq{0u};
+    uint8_t stage_id{0u};
+    uint8_t player_count{0u};
+    uint8_t ranked{0u};
+    uint8_t placement{1u};
+    uint8_t character_id{0u};
+    int16_t elo_delta{0};
+    std::string winner_name{};
+};
+
+struct ProfileRespMsg {
+    uint32_t req_id{0u};
+    uint8_t found{0u};
+    std::string username{};
+    int32_t elo{1000};
+    uint32_t rank{0u};
+    uint32_t wins{0u};
+    uint32_t losses{0u};
+    uint32_t draws{0u};
+    uint8_t favorite_char{0u};
+    std::vector<RecentMatchSummary> recent_matches{};
 };
 
 [[nodiscard]] std::string sanitize_wire_text(std::string_view text, std::size_t max_len);
@@ -357,5 +509,38 @@ struct ErrorRespMsg {
 
 [[nodiscard]] std::vector<uint8_t> encode_error_resp(const ErrorRespMsg& m);
 [[nodiscard]] bool decode_error_resp(const uint8_t* data, std::size_t len, ErrorRespMsg& out);
+
+[[nodiscard]] std::vector<uint8_t> encode_auth_register_req(const AuthRegisterReqMsg& m);
+[[nodiscard]] bool decode_auth_register_req(const uint8_t* data, std::size_t len, AuthRegisterReqMsg& out);
+
+[[nodiscard]] std::vector<uint8_t> encode_auth_challenge_req(const AuthChallengeReqMsg& m);
+[[nodiscard]] bool decode_auth_challenge_req(const uint8_t* data, std::size_t len, AuthChallengeReqMsg& out);
+
+[[nodiscard]] std::vector<uint8_t> encode_auth_challenge_resp(const AuthChallengeRespMsg& m);
+[[nodiscard]] bool decode_auth_challenge_resp(const uint8_t* data, std::size_t len, AuthChallengeRespMsg& out);
+
+[[nodiscard]] std::vector<uint8_t> encode_auth_login_req(const AuthLoginReqMsg& m);
+[[nodiscard]] bool decode_auth_login_req(const uint8_t* data, std::size_t len, AuthLoginReqMsg& out);
+
+[[nodiscard]] std::vector<uint8_t> encode_auth_token_login_req(const AuthTokenLoginReqMsg& m);
+[[nodiscard]] bool decode_auth_token_login_req(const uint8_t* data, std::size_t len, AuthTokenLoginReqMsg& out);
+
+[[nodiscard]] std::vector<uint8_t> encode_auth_result_resp(const AuthResultRespMsg& m);
+[[nodiscard]] bool decode_auth_result_resp(const uint8_t* data, std::size_t len, AuthResultRespMsg& out);
+
+[[nodiscard]] std::vector<uint8_t> encode_match_rated(const MatchRatedMsg& m);
+[[nodiscard]] bool decode_match_rated(const uint8_t* data, std::size_t len, MatchRatedMsg& out);
+
+[[nodiscard]] std::vector<uint8_t> encode_leaderboard_req(const LeaderboardReqMsg& m);
+[[nodiscard]] bool decode_leaderboard_req(const uint8_t* data, std::size_t len, LeaderboardReqMsg& out);
+
+[[nodiscard]] std::vector<uint8_t> encode_leaderboard_resp(const LeaderboardRespMsg& m);
+[[nodiscard]] bool decode_leaderboard_resp(const uint8_t* data, std::size_t len, LeaderboardRespMsg& out);
+
+[[nodiscard]] std::vector<uint8_t> encode_profile_req(const ProfileReqMsg& m);
+[[nodiscard]] bool decode_profile_req(const uint8_t* data, std::size_t len, ProfileReqMsg& out);
+
+[[nodiscard]] std::vector<uint8_t> encode_profile_resp(const ProfileRespMsg& m);
+[[nodiscard]] bool decode_profile_resp(const uint8_t* data, std::size_t len, ProfileRespMsg& out);
 
 }  // namespace edgecase::net
