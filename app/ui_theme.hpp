@@ -1,9 +1,11 @@
 #pragma once
 
+#include "app/game_ui_state.hpp"
 #include "app/ui_theme_tokens.hpp"
 
 #include <imgui.h>
 
+#include <cstdint>
 #include <string>
 
 namespace edgecase::app::ui {
@@ -13,6 +15,15 @@ struct UiThemeFonts {
     ImFont* heading{nullptr};
     ImFont* mono{nullptr};
     ImFont* display{nullptr};
+    ImFont* title{nullptr};
+    ImFont* hero{nullptr};
+};
+
+enum class CyberButtonStyle : uint8_t {
+    Primary = 0,
+    Secondary = 1,
+    Danger = 2,
+    Success = 3,
 };
 
 [[nodiscard]] inline ImVec4 to_imvec4(UiColor c) noexcept {
@@ -24,7 +35,7 @@ struct UiThemeFonts {
 }
 
 // Applies Edgecase's Obsidian/Graphite + Signal Orange/Warm Amber ImGui theme and builds
-// the 4-slot embedded Roboto-Medium / Cousine-Regular font hierarchy.
+// the 6-slot embedded Roboto-Medium / Cousine-Regular font hierarchy.
 // Must be called after ImGui::CreateContext() and before ImGui_ImplOpenGL3_Init().
 void apply_edgecase_theme(UiThemeFonts& out_fonts, float pixel_density = 1.0f) noexcept;
 
@@ -92,5 +103,64 @@ bool axis_drag_float(
     const char* fmt,
     const UiThemeFonts* fonts = nullptr,
     float drag_width = 0.0f);
+
+// ---- Pass 5.1 Cyber-Arcade Primitives ----
+
+// Draws an angled cut-corner obsidian plate with optional left/top glow accent strips.
+void draw_chamfer_panel(
+    ImDrawList* dl,
+    ImVec2 p_min,
+    ImVec2 p_max,
+    UiColor fill,
+    UiColor border,
+    float cut_tl,
+    float cut_tr,
+    float cut_br,
+    float cut_bl,
+    UiColor left_accent = UiColor{0.0f, 0.0f, 0.0f, 0.0f},
+    float left_accent_w = 0.0f,
+    UiColor top_accent = UiColor{0.0f, 0.0f, 0.0f, 0.0f},
+    float top_accent_h = 0.0f) noexcept;
+
+// Angled cut-corner child container backed by draw_chamfer_panel.
+// Always pair every begin_cyber_panel() with end_cyber_panel().
+bool begin_cyber_panel(
+    const char* id,
+    const char* title = nullptr,
+    ImVec2 size = ImVec2(0.0f, 0.0f),
+    const UiThemeFonts* fonts = nullptr,
+    float cut = 12.0f,
+    UiColor accent = kAccentOrange);
+void end_cyber_panel();
+
+// Animated cyber-chamfer action button with smooth dt-driven hover/press glow & accent slide.
+bool cyber_button(
+    const char* id_and_label,
+    ImVec2 size,
+    CyberButtonStyle style = CyberButtonStyle::Secondary,
+    const UiThemeFonts* fonts = nullptr,
+    const char* subtitle = nullptr);
+
+// Geometric double-chevron emblem + wide-tracked EDGECASE hero wordmark + animated energy rail.
+void draw_edgecase_wordmark(
+    ImDrawList* dl,
+    ImVec2 pos,
+    const UiThemeFonts& fonts,
+    float anim_time) noexcept;
+
+// Interactive 6-color player swatch row shared across Local Setup, Session Drawer & Online Lobby.
+void draw_color_swatch_row(
+    const char* id_prefix,
+    uint8_t current_color,
+    bool editable,
+    uint8_t& out_color,
+    bool& out_changed);
+
+// Center-screen slanted neon parallelogram callout ribbon synced to CalloutSplashSample.
+void draw_callout_ribbon(
+    ImDrawList* dl,
+    ImVec2 center,
+    const CalloutSplashSample& sample,
+    const UiThemeFonts& fonts) noexcept;
 
 }  // namespace edgecase::app::ui

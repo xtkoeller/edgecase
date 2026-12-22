@@ -13,6 +13,7 @@
 #include "app/camera.hpp"
 #include "app/content_io.hpp"
 #include "app/dummy_driver.hpp"
+#include "app/game_ui_state.hpp"
 #include "app/input_driver.hpp"
 #include "app/online_ui.hpp"
 #include "app/renderer.hpp"
@@ -45,6 +46,12 @@ struct LabUiState {
 
     // Milestone 2.2c: Embedded UI typography & theme handles
     ui::UiThemeFonts fonts{};
+
+    // Pass 5.1: Cyber-Arcade Front-End, Kinetic Combat HUD & Callout Splashes
+    FrontEndState frontend{};
+    HudImpactTracker hud_impact{};
+    CalloutSplashState callout_splash{};
+    float ui_anim_time{0.0f};
 
     // Milestone 3.1: Online Lobby UI & Live UDP Client
     OnlineUiState online{};
@@ -91,10 +98,21 @@ struct LabUiState {
     // Polish Pass 4.3: Studio Music Editor State
     bool music_tab_was_open{false};
     MusicEditorState music_editor{};
+    bool studio_expand_content_header{false};
 #endif
 };
 
 void exit_move_preview(SessionController& session, LabUiState& ui) noexcept;
+void sync_local_presentation_colors(SessionController& session, LabUiState& ui) noexcept;
+
+// Shared UI blocks reused across Session Drawer, Online Match Menu & Settings Modal
+void draw_audio_controls_block(FeelAudio& audio, LabUiState& ui);
+void draw_controls_editor_block(InputDriver& input, LabUiState& ui);
+void draw_display_and_version_block(
+    SessionController& session,
+    FeelAudio& audio,
+    LabUiState& ui,
+    bool& vsync_changed);
 
 // Returns true if VSync setting changed so main loop can call SDL_GL_SetSwapInterval.
 bool draw_match_hud_and_lab_ui(
