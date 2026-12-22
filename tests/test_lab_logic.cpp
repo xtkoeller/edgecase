@@ -669,6 +669,97 @@ EDGECASE_TEST(test_session_online_match_confirmed_results_and_draw) {
     EXPECT_EQ(p0.match_result().placement[1], static_cast<uint8_t>(1u));
 }
 
+EDGECASE_TEST(test_session_controller_hazards_toggle_and_multi_island_dummy_reset) {
+    SessionController ctrl{};
+    EXPECT_TRUE(ctrl.hazards_enabled());
+    EXPECT_EQ(ctrl.state().stage.hazards_enabled, static_cast<uint8_t>(1u));
+
+    // Toggle hazards OFF -> persists across reset_match and sets stage.hazards_enabled == 0u
+    ctrl.set_hazards_enabled(false);
+    EXPECT_TRUE(!ctrl.hazards_enabled());
+    ctrl.set_stage(StageId::NeonOverpass);
+    ctrl.reset_match(SessionMode::LocalVersus, 2u, 3u, 0x777u);
+    EXPECT_TRUE(!ctrl.hazards_enabled());
+    EXPECT_EQ(ctrl.state().stage.hazards_enabled, static_cast<uint8_t>(0u));
+
+    // reset_dummy & begin_move_preview on CalderaForge and StarshipCruiser place fighters on safe solid terrain
+    const std::array<StageId, 2> multi_stages = {StageId::CalderaForge, StageId::StarshipCruiser};
+    for (StageId sid : multi_stages) {
+        ctrl.set_hazards_enabled(true);
+        ctrl.set_stage(sid);
+        ctrl.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x888u);
+        EXPECT_EQ(ctrl.state().stage.hazards_enabled, static_cast<uint8_t>(1u));
+
+        ctrl.reset_dummy(1u, Fixed32::from_int(35));
+        const FighterState& dum = ctrl.state().fighters[1];
+        const StageDef& st = ctrl.rules().stage(sid);
+        EXPECT_TRUE(!is_point_inside_lava(st, dum.pos.x, dum.pos.y));
+        bool supported_dum = false;
+        const uint8_t sc = effective_solid_count(st);
+        for (uint8_t s = 0u; s < sc; ++s) {
+            const SolidBlockDef blk = effective_solid(st, s);
+            if (dum.pos.x >= blk.x_min && dum.pos.x <= blk.x_max &&
+                abs(dum.pos.y - sample_solid_top_y(blk, dum.pos.x)) <= Fixed32::from_ratio(10, 100)) {
+                supported_dum = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(supported_dum);
+
+        // Move preview on hazard stage forces hazards_enabled == 0u and spawns safely on solid terrain
+        ctrl.begin_move_preview(CharacterId::Base, MoveId::Jab, 4u);
+        EXPECT_EQ(ctrl.preview_state().stage.hazards_enabled, static_cast<uint8_t>(0u));
+        const FighterState& p0 = ctrl.preview_state().fighters[0];
+        const FighterState& p1 = ctrl.preview_state().fighters[1];
+        EXPECT_TRUE(!is_point_inside_lava(st, p0.pos.x, p0.pos.y));
+        EXPECT_TRUE(!is_point_inside_lava(st, p1.pos.x, p1.pos.y));
+        ctrl.end_move_preview();
+    }
+
+    // OnlineMatchParams::hazards_enabled propagates cleanly into start_online_match
+    {
+        edgecase::net::NetworkSimConfig ncfg{};
+        edgecase::net::LoopbackNetwork loop(2u, ncfg);
+        edgecase::net::LoopbackPeerTransport t0(loop, 0u);
+        OnlineMatchParams mp{};
+        mp.player_count = 2u;
+        mp.local_slot = 0u;
+        mp.starting_stocks = 3u;
+        mp.stage = StageId::CalderaForge;
+        mp.hazards_enabled = false;
+        ctrl.start_online_match(mp, &t0);
+        EXPECT_EQ(ctrl.state().stage.hazards_enabled, static_cast<uint8_t>(0u));
+        ctrl.end_online_match();
+    }
+
+    // DummyDriver UpSpecialRecover inside Obsidian Citadel (Spire) cavern vs true offstage
+    {
+        DummyDriver drv{};
+        DummyConfig dcfg{};
+        dcfg.behavior = DummyBehavior::UpSpecialRecover;
+        const SimRules r = SimRules::defaults();
+        std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState cav = init_game_state(99u, 2u, roster, 3u, StageId::Spire, r, true);
+        // Airborne inside cavern above lower cavern floor (x=0, y=-3.5; cavern floor at y=-6.0)
+        cav.fighters[1].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(-35, 10)};
+        cav.fighters[1].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-20, 100)};
+        cav.fighters[1].grounded = 0u;
+        cav.fighters[1].jumps_remaining = 0u;
+        cav.fighters[1].action_state = ActionState::Fall;
+        const PlayerInput in_cavern = drv.compute_input(cav, 1u, dcfg, r);
+        EXPECT_EQ(static_cast<uint16_t>(in_cavern.buttons), static_cast<uint16_t>(0u));
+
+        // Truly offstage outside cavern (x=-22, y=-8) -> triggers UpSpecial recovery
+        cav.fighters[1].pos = Vec2{Fixed32::from_int(-22), Fixed32::from_int(-8)};
+        const PlayerInput in_offstage = drv.compute_input(cav, 1u, dcfg, r);
+        EXPECT_TRUE(in_offstage.has_button(InputButton::Special));
+        EXPECT_TRUE(in_offstage.stick_y > 0);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

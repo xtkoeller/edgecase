@@ -1926,6 +1926,209 @@ EDGECASE_TEST(test_protocol_mismatch_hello_handshake) {
     }
 }
 
+EDGECASE_TEST(test_protocol_v3_hazards_enabled_roundtrip_lobby_sync_and_v2_rejection) {
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(3u));
+
+    // 1. Wire round-trip for hazards_enabled = 0u and 1u across all 5 room/match messages
+    for (uint8_t hz = 0u; hz <= 1u; ++hz) {
+        CreateRoomReqMsg cr{};
+        cr.client_id = 11u;
+        cr.req_id = 22u;
+        cr.room_name = "Hazard Room";
+        cr.password_hash = 0u;
+        cr.stage_id = static_cast<uint8_t>(edgecase::sim::StageId::StarshipCruiser);
+        cr.stocks = 3u;
+        cr.max_players = 4u;
+        cr.input_delay = 2u;
+        cr.rules_checksum = 0x1122334455667788ULL;
+        cr.ranked = 0u;
+        cr.hazards_enabled = hz;
+        CreateRoomReqMsg cr_out{};
+        const auto cr_wire = encode_create_room_req(cr);
+        EXPECT_TRUE(decode_create_room_req(cr_wire.data(), cr_wire.size(), cr_out));
+        EXPECT_EQ(cr_out.hazards_enabled, hz);
+
+        RoomListRespMsg rl{};
+        rl.req_id = 33u;
+        RoomSummary rs{};
+        rs.room_id = 7u;
+        rs.room_name = "Neon Express";
+        rs.host_name = "Host";
+        rs.stage_id = static_cast<uint8_t>(edgecase::sim::StageId::NeonOverpass);
+        rs.stocks = 4u;
+        rs.player_count = 1u;
+        rs.max_players = 6u;
+        rs.ranked = 0u;
+        rs.hazards_enabled = hz;
+        rl.rooms.push_back(rs);
+        RoomListRespMsg rl_out{};
+        const auto rl_wire = encode_room_list_resp(rl);
+        EXPECT_TRUE(decode_room_list_resp(rl_wire.data(), rl_wire.size(), rl_out));
+        EXPECT_EQ(rl_out.rooms.size(), static_cast<std::size_t>(1u));
+        EXPECT_EQ(rl_out.rooms[0].hazards_enabled, hz);
+
+        RoomSettingsReqMsg rset{};
+        rset.client_id = 11u;
+        rset.room_id = 7u;
+        rset.stage_id = static_cast<uint8_t>(edgecase::sim::StageId::CalderaForge);
+        rset.stocks = 3u;
+        rset.max_players = 4u;
+        rset.input_delay = 2u;
+        rset.ranked = 0u;
+        rset.hazards_enabled = hz;
+        RoomSettingsReqMsg rset_out{};
+        const auto rset_wire = encode_room_settings_req(rset);
+        EXPECT_TRUE(decode_room_settings_req(rset_wire.data(), rset_wire.size(), rset_out));
+        EXPECT_EQ(rset_out.hazards_enabled, hz);
+
+        RoomSnapshotMsg snap{};
+        snap.req_id = 44u;
+        snap.revision = 5u;
+        snap.room_id = 7u;
+        snap.host_client_id = 11u;
+        snap.room_name = "Caldera";
+        snap.stage_id = static_cast<uint8_t>(edgecase::sim::StageId::CalderaForge);
+        snap.stocks = 3u;
+        snap.max_players = 4u;
+        snap.input_delay = 2u;
+        snap.ranked = 0u;
+        snap.hazards_enabled = hz;
+        RoomSnapshotMsg snap_out{};
+        const auto snap_wire = encode_room_snapshot(snap);
+        EXPECT_TRUE(decode_room_snapshot(snap_wire.data(), snap_wire.size(), snap_out));
+        EXPECT_EQ(snap_out.hazards_enabled, hz);
+
+        MatchStartMsg ms{};
+        ms.room_id = 7u;
+        ms.match_id = 2u;
+        ms.match_seed = 999u;
+        ms.stage_id = static_cast<uint8_t>(edgecase::sim::StageId::CascadeGorge);
+        ms.stocks = 3u;
+        ms.input_delay = 2u;
+        ms.rules_checksum = 0xAABBCCDDULL;
+        ms.ranked = 0u;
+        ms.hazards_enabled = hz;
+        MatchStartMsg ms_out{};
+        const auto ms_wire = encode_match_start(ms);
+        EXPECT_TRUE(decode_match_start(ms_wire.data(), ms_wire.size(), ms_out));
+        EXPECT_EQ(ms_out.hazards_enabled, hz);
+    }
+
+    // 2. End-to-end lobby sync: host creates with hazards ON, toggles OFF -> peer sees OFF in RoomList, Snapshot, MatchStart
+    OnlineServer srv{};
+    OnlineServerConfig cfg{};
+    cfg.port = 0u;
+    cfg.bind_host = "127.0.0.1";
+    EXPECT_TRUE(srv.start(cfg));
+    const std::string addr = "127.0.0.1:" + std::to_string(srv.bound_port());
+    const uint64_t def_chk = edgecase::sim::checksum_rules(edgecase::sim::SimRules::defaults());
+
+    OnlineClient host{};
+    OnlineClient peer{};
+    std::vector<OnlineClient*> both = {&host, &peer};
+    uint64_t now_ms = 1000u;
+
+    EXPECT_TRUE(host.connect_guest(addr, "HostA", def_chk, now_ms));
+    EXPECT_TRUE(peer.connect_guest(addr, "PeerB", def_chk, now_ms));
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.state() == OnlineClientState::InBrowser &&
+               peer.state() == OnlineClientState::InBrowser;
+    }));
+
+    host.create_room(
+        "Hazard Lab", "",
+        static_cast<uint8_t>(edgecase::sim::StageId::NeonOverpass),
+        3u, 4u, 2u, false, true, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.state() == OnlineClientState::InLobby && host.current_room().room_id != 0u;
+    }));
+    EXPECT_EQ(host.current_room().hazards_enabled, static_cast<uint8_t>(1u));
+
+    // Host updates to StarshipCruiser with hazards OFF
+    host.update_room_settings(
+        static_cast<uint8_t>(edgecase::sim::StageId::StarshipCruiser),
+        3u, 4u, 2u, false, false, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.current_room().stage_id == static_cast<uint8_t>(edgecase::sim::StageId::StarshipCruiser) &&
+               host.current_room().hazards_enabled == 0u;
+    }));
+
+    // Legacy 5-arg update_room_settings overload must preserve hazards_enabled == 0u!
+    host.update_room_settings(
+        static_cast<uint8_t>(edgecase::sim::StageId::StarshipCruiser),
+        4u, 4u, 2u, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.current_room().stocks == 4u;
+    }));
+    EXPECT_EQ(host.current_room().hazards_enabled, static_cast<uint8_t>(0u));
+
+    peer.request_room_list(now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return !peer.rooms().empty();
+    }));
+    EXPECT_EQ(peer.rooms()[0].stage_id, static_cast<uint8_t>(edgecase::sim::StageId::StarshipCruiser));
+    EXPECT_EQ(peer.rooms()[0].hazards_enabled, static_cast<uint8_t>(0u));
+
+    peer.join_room(host.current_room().room_id, "", now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return peer.state() == OnlineClientState::InLobby &&
+               peer.current_room().members.size() == 2u;
+    }));
+    EXPECT_EQ(peer.current_room().hazards_enabled, static_cast<uint8_t>(0u));
+
+    peer.update_member(1u, 1u, true, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.current_room().members.size() == 2u &&
+               host.current_room().members[1].ready == 1u;
+    }));
+
+    host.request_start_match(now_ms);
+    MatchStartMsg m_host{};
+    MatchStartMsg m_peer{};
+    bool got_h = false;
+    bool got_p = false;
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        if (!got_h) got_h = host.consume_match_start_event(m_host);
+        if (!got_p) got_p = peer.consume_match_start_event(m_peer);
+        return got_h && got_p;
+    }));
+    EXPECT_EQ(m_host.hazards_enabled, static_cast<uint8_t>(0u));
+    EXPECT_EQ(m_peer.hazards_enabled, static_cast<uint8_t>(0u));
+    EXPECT_EQ(m_peer.stage_id, static_cast<uint8_t>(edgecase::sim::StageId::StarshipCruiser));
+
+    // 3. Protocol v2 Hello rejected cleanly with ProtocolMismatch (echoing v2 in ErrorResp header)
+    {
+        UdpSocket raw_sock{};
+        EXPECT_TRUE(raw_sock.bind(0u, "127.0.0.1"));
+        NetAddress srv_addr{};
+        EXPECT_TRUE(resolve_ipv4("127.0.0.1", srv.bound_port(), srv_addr));
+        HelloMsg old_hello{77u, 12345ULL, def_chk, "OldV2"};
+        std::vector<uint8_t> v2_wire = encode_hello(old_hello);
+        v2_wire[4] = 2u;  // Protocol v2 client
+        EXPECT_TRUE(raw_sock.send_to(srv_addr, v2_wire.data(), v2_wire.size()));
+
+        std::array<uint8_t, kMaxDatagramBytes> rx{};
+        NetAddress from{};
+        std::size_t rx_len = 0u;
+        bool got_reply = false;
+        for (int i = 0; i < 40 && !got_reply; ++i) {
+            now_ms += 10u;
+            srv.poll_once(now_ms);
+            got_reply = raw_sock.recv_from(from, rx.data(), rx.size(), rx_len);
+        }
+        EXPECT_TRUE(got_reply);
+        uint8_t reply_ver = 0u;
+        MsgType reply_mt{};
+        EXPECT_TRUE(peek_header_any_version(rx.data(), rx_len, reply_ver, reply_mt));
+        EXPECT_EQ(reply_ver, static_cast<uint8_t>(2u));
+        EXPECT_EQ(reply_mt, MsgType::ErrorResp);
+        rx[4] = kProtocolVersion;
+        ErrorRespMsg err{};
+        EXPECT_TRUE(decode_error_resp(rx.data(), rx_len, err));
+        EXPECT_EQ(err.code, ErrorCode::ProtocolMismatch);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

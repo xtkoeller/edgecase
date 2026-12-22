@@ -49,6 +49,7 @@ struct OnlineMatchParams {
         sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,
     };
     bool use_default_rules{true};
+    bool hazards_enabled{true};
 };
 
 struct MatchPresentationMeta {
@@ -79,6 +80,9 @@ public:
 
     void set_stage(sim::StageId stage) noexcept;
     [[nodiscard]] sim::StageId active_stage() const noexcept { return active_stage_; }
+
+    void set_hazards_enabled(bool enabled);
+    [[nodiscard]] bool hazards_enabled() const noexcept { return hazards_enabled_; }
 
     void set_player_character(std::size_t slot, sim::CharacterId ch) noexcept;
     [[nodiscard]] const std::array<sim::CharacterId, sim::kMaxPlayers>& active_roster() const noexcept {
@@ -179,6 +183,7 @@ private:
     std::unique_ptr<sim::AnimBank> anim_bank_{std::make_unique<sim::AnimBank>()};
     sim::SimRules rules_{sim::SimRules::defaults()};
     sim::StageId active_stage_{sim::StageId::Arena};
+    bool hazards_enabled_{true};
     std::array<sim::CharacterId, sim::kMaxPlayers> active_roster_{
         sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,
         sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,

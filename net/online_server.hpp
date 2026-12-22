@@ -102,6 +102,7 @@ private:
         uint8_t input_delay{2u};
         uint8_t in_match{0u};
         uint8_t ranked{0u};
+        uint8_t hazards_enabled{1u};
         uint32_t match_id{0u};
         uint64_t rules_checksum{0u};
         std::vector<RoomMember> members{};

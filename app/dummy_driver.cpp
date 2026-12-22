@@ -121,9 +121,26 @@ sim::PlayerInput DummyDriver::compute_input(
                 out.stick_x = static_cast<int8_t>(f.facing > 0 ? 127 : -127);
                 break;
             }
-            const bool off_stage =
-                f.pos.x < stage.floor_x_min || f.pos.x > stage.floor_x_max ||
-                f.pos.y < stage.floor_y;
+            const uint8_t sc = sim::effective_solid_count(stage);
+            bool over_any_solid = false;
+            sim::Fixed32 lowest_top_y = sim::Fixed32::max_val();
+            for (uint8_t s = 0u; s < sc; ++s) {
+                const sim::SolidBlockDef blk = sim::effective_solid(stage, s);
+                const sim::Fixed32 blk_min_top = sim::min(blk.top_y_left, blk.top_y_right);
+                if (blk_min_top < lowest_top_y) {
+                    lowest_top_y = blk_min_top;
+                }
+                if (f.pos.x >= blk.x_min && f.pos.x <= blk.x_max) {
+                    const sim::Fixed32 surf_y = sim::sample_solid_top_y(blk, f.pos.x);
+                    if (f.pos.y >= surf_y - sim::Fixed32::from_ratio(25, 100)) {
+                        over_any_solid = true;
+                    }
+                }
+            }
+            if (lowest_top_y == sim::Fixed32::max_val()) {
+                lowest_top_y = stage.floor_y;
+            }
+            const bool off_stage = !over_any_solid || f.pos.y < lowest_top_y;
             if (f.grounded == 0u && off_stage) {
                 out.stick_x = (f.pos.x > sim::Fixed32::zero()) ? static_cast<int8_t>(-127)
                                                                : static_cast<int8_t>(127);
@@ -131,7 +148,7 @@ sim::PlayerInput DummyDriver::compute_input(
                     !f.prev_input.has_button(sim::InputButton::Jump)) {
                     out.buttons = sim::InputButton::Jump;
                 } else if (f.jumps_remaining == 0u && f.helpless == 0u &&
-                           f.pos.y < stage.floor_y &&
+                           (f.pos.y < lowest_top_y || (!over_any_solid && f.pos.y < stage.floor_y)) &&
                            !f.prev_input.has_button(sim::InputButton::Special)) {
                     out.stick_y = static_cast<int8_t>(127);
                     out.buttons = sim::InputButton::Special;

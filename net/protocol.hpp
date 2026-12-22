@@ -13,7 +13,7 @@
 
 namespace edgecase::net {
 
-inline constexpr uint8_t kProtocolVersion = 2u;
+inline constexpr uint8_t kProtocolVersion = 3u;
 inline constexpr std::size_t kHeaderBytes = 8u;
 inline constexpr std::size_t kMaxDatagramBytes = 1200u;
 inline constexpr std::size_t kMaxPlayerNameLen = 20u;
@@ -136,6 +136,7 @@ struct RoomSummary {
     uint8_t has_password{0u};
     uint64_t rules_checksum{0u};
     uint8_t ranked{0u};
+    uint8_t hazards_enabled{1u};
 };
 
 struct RoomListRespMsg {
@@ -154,6 +155,7 @@ struct CreateRoomReqMsg {
     uint8_t input_delay{2u};
     uint64_t rules_checksum{0u};
     uint8_t ranked{0u};
+    uint8_t hazards_enabled{1u};
 };
 
 struct JoinRoomReqMsg {
@@ -191,6 +193,7 @@ struct RoomSettingsReqMsg {
     uint8_t max_players{6u};
     uint8_t input_delay{2u};
     uint8_t ranked{0u};
+    uint8_t hazards_enabled{1u};
 };
 
 struct LobbyChatReqMsg {
@@ -230,6 +233,7 @@ struct MatchStartMsg {
     uint64_t rules_checksum{0u};
     std::vector<MatchStartSlot> slots{};
     uint8_t ranked{0u};
+    uint8_t hazards_enabled{1u};
 };
 
 struct MatchStartAckMsg {
@@ -301,6 +305,7 @@ struct RoomSnapshotMsg {
     uint64_t rules_checksum{0u};
     std::vector<LobbyMemberInfo> members{};
     uint8_t ranked{0u};
+    uint8_t hazards_enabled{1u};
 };
 
 struct ErrorRespMsg {

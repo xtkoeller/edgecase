@@ -56,7 +56,7 @@ void SessionController::reset_match(
     pre_preview_paused_ = false;
 
     current_state_ = sim::init_game_state(
-        match_seed_, player_count_, active_roster_, starting_stocks_, active_stage_, rules_);
+        match_seed_, player_count_, active_roster_, starting_stocks_, active_stage_, rules_, hazards_enabled_);
 
     paused_ = false;
     scrubbed_since_step_ = false;
@@ -84,6 +84,22 @@ void SessionController::set_stage(sim::StageId stage) noexcept {
         if (move_preview_active_) {
             rebuild_move_preview_state();
         }
+    }
+}
+
+void SessionController::set_hazards_enabled(bool enabled) {
+    if (mode_ == SessionMode::OnlineMatch) {
+        return;
+    }
+    hazards_enabled_ = enabled;
+    current_state_.stage.hazards_enabled = enabled ? 1u : 0u;
+    if (history_count_ > 0u) {
+        (*history_)[(history_start_ + history_cursor_) % kRewindCapacity].stage.hazards_enabled =
+            current_state_.stage.hazards_enabled;
+    }
+    if (rollback_cfg_.enabled) {
+        bank_active_peer_stats();
+        rebuild_rollback_peers();
     }
 }
 
@@ -258,15 +274,34 @@ void SessionController::clone_character_anims(sim::CharacterId src, sim::Charact
 void SessionController::rebuild_move_preview_state() noexcept {
     std::array<sim::CharacterId, sim::kMaxPlayers> preview_roster = active_roster_;
     preview_roster[0] = preview_char_;
-    preview_state_ = sim::init_game_state(match_seed_, 2u, preview_roster, 0u, active_stage_, rules_);
+    preview_state_ = sim::init_game_state(match_seed_, 2u, preview_roster, 0u, active_stage_, rules_, false);
 
     const sim::StageDef& st = rules_.stage(active_stage_);
-    const sim::Fixed32 deck_mid = (st.floor_x_min + st.floor_x_max) / sim::Fixed32::from_int(2);
-    const sim::Fixed32 min_x = st.floor_x_min + sim::Fixed32::one();
-    const sim::Fixed32 max_x = st.floor_x_max - sim::Fixed32::one();
-    const sim::Fixed32 p1_x = (min_x <= max_x) ? sim::clamp(deck_mid, min_x, max_x) : deck_mid;
-    const sim::Fixed32 p2_x =
-        (min_x <= max_x) ? sim::clamp(deck_mid + sim::Fixed32::from_ratio(22, 10), min_x, max_x) : deck_mid;
+    const sim::Vec2 p1_pos = sim::sample_stage_spawn_pos(st, 0u, 2u);
+    sim::Vec2 p2_pos = sim::sample_stage_spawn_pos(st, 1u, 2u);
+    const sim::Fixed32 melee_dx = sim::Fixed32::from_ratio(22, 10);
+    const uint8_t sc = sim::effective_solid_count(st);
+    for (uint8_t s = 0u; s < sc; ++s) {
+        const sim::SolidBlockDef blk = sim::effective_solid(st, s);
+        if (p1_pos.x >= blk.x_min && p1_pos.x <= blk.x_max &&
+            sim::abs(p1_pos.y - sim::sample_solid_top_y(blk, p1_pos.x)) <= sim::Fixed32::from_ratio(20, 100)) {
+            const sim::Fixed32 margin = sim::Fixed32::from_ratio(80, 100);
+            const sim::Fixed32 cand_r = p1_pos.x + melee_dx;
+            const sim::Fixed32 cand_l = p1_pos.x - melee_dx;
+            if (cand_r <= blk.x_max - margin) {
+                const sim::Fixed32 cy = sim::sample_solid_top_y(blk, cand_r);
+                if (!sim::is_point_inside_lava(st, cand_r, cy)) {
+                    p2_pos = sim::Vec2{cand_r, cy};
+                }
+            } else if (cand_l >= blk.x_min + margin) {
+                const sim::Fixed32 cy = sim::sample_solid_top_y(blk, cand_l);
+                if (!sim::is_point_inside_lava(st, cand_l, cy)) {
+                    p2_pos = sim::Vec2{cand_l, cy};
+                }
+            }
+            break;
+        }
+    }
 
     const bool is_move_state =
         preview_state_kind_ == sim::ActionState::Attack ||
@@ -274,11 +309,12 @@ void SessionController::rebuild_move_preview_state() noexcept {
         preview_state_kind_ == sim::ActionState::LedgeAttack;
     const sim::MoveDef& mdef = rules_.move(preview_char_, preview_move_);
 
+    const int8_t p0_face = (p2_pos.x >= p1_pos.x) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
     sim::FighterState& p0 = preview_state_.fighters[0];
-    p0.pos = sim::Vec2{p1_x, st.floor_y};
+    p0.pos = p1_pos;
     p0.vel = sim::Vec2::zero();
     p0.knockback_vel = sim::Vec2::zero();
-    p0.facing = 1;
+    p0.facing = p0_face;
     p0.action_state = preview_state_kind_;
     p0.active_move_id = is_move_state ? static_cast<uint16_t>(preview_move_) : 0u;
     const bool airborne_state =
@@ -293,10 +329,10 @@ void SessionController::rebuild_move_preview_state() noexcept {
 
     sim::FighterState& p1 = preview_state_.fighters[1];
     if (preview_show_dummy_) {
-        p1.pos = sim::Vec2{p2_x, st.floor_y};
+        p1.pos = p2_pos;
         p1.vel = sim::Vec2::zero();
         p1.knockback_vel = sim::Vec2::zero();
-        p1.facing = -1;
+        p1.facing = static_cast<int8_t>(-p0_face);
         p1.grounded = 1u;
         p1.active = 1u;
         p1.action_state = sim::ActionState::Idle;
@@ -325,12 +361,7 @@ void SessionController::reset_dummy(std::size_t dummy_slot, sim::Fixed32 reset_d
     const sim::Fixed32 clamped_dmg = sim::clamp(reset_damage, sim::Fixed32::zero(), sim::Fixed32::from_int(999));
 
     const sim::Fixed32 deck_mid = (st.floor_x_min + st.floor_x_max) / sim::Fixed32::from_int(2);
-    const sim::Fixed32 min_x = st.floor_x_min + sim::Fixed32::one();
-    const sim::Fixed32 max_x = st.floor_x_max - sim::Fixed32::one();
-    const sim::Fixed32 spawn_x =
-        (min_x <= max_x) ? sim::clamp(deck_mid + sim::Fixed32::from_ratio(3, 2), min_x, max_x) : deck_mid;
-
-    f.pos = sim::Vec2{spawn_x, st.floor_y};
+    f.pos = sim::sample_stage_spawn_pos(st, dummy_slot, player_count_);
     f.vel = sim::Vec2::zero();
     f.knockback_vel = sim::Vec2::zero();
     f.damage = clamped_dmg;
@@ -345,7 +376,7 @@ void SessionController::reset_dummy(std::size_t dummy_slot, sim::Fixed32 reset_d
     f.shieldstun_frames = 0u;
     f.grab_timer = 0u;
     f.action_state = sim::ActionState::Idle;
-    f.facing = -1;
+    f.facing = (f.pos.x <= deck_mid) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
     f.jumps_remaining = def.max_jumps;
     f.grounded = 1u;
     f.active = 1u;
@@ -585,7 +616,7 @@ void SessionController::start_online_match(const OnlineMatchParams& params, net:
     match_seed_ = (params.seed != 0u) ? params.seed : 0xED6ECA5Eu;
 
     current_state_ = sim::init_game_state(
-        match_seed_, player_count_, active_roster_, starting_stocks_, active_stage_, rules_);
+        match_seed_, player_count_, active_roster_, starting_stocks_, active_stage_, rules_, params.hazards_enabled);
 
     history_start_ = 0u;
     history_count_ = 0u;
@@ -616,7 +647,7 @@ void SessionController::end_online_match() {
         player_count_ = 2u;
         starting_stocks_ = 0u;
         current_state_ = sim::init_game_state(
-            0xED6ECA5Eu, player_count_, active_roster_, starting_stocks_, active_stage_, rules_);
+            0xED6ECA5Eu, player_count_, active_roster_, starting_stocks_, active_stage_, rules_, hazards_enabled_);
         history_start_ = 0u;
         history_count_ = 0u;
         history_cursor_ = 0u;
