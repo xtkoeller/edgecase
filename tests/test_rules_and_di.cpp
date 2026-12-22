@@ -894,6 +894,117 @@ EDGECASE_TEST(test_anim_bank_bezier_easing_sanitization_and_hitbox_sync) {
     }
 }
 
+EDGECASE_TEST(test_expressive_base_animations_pivots_easing_and_split_clips) {
+    auto signed_bam = [](Angle16 a) -> int32_t {
+        return static_cast<int32_t>(static_cast<int16_t>(a));
+    };
+    auto clips_equal = [](const AnimClip& a, const AnimClip& b) -> bool {
+        if (a.keyframe_count != b.keyframe_count || a.loop != b.loop) {
+            return false;
+        }
+        for (std::size_t i = 0; i < a.keyframe_count; ++i) {
+            const AnimKeyframe& ka = a.keyframes[i];
+            const AnimKeyframe& kb = b.keyframes[i];
+            if (ka.frame != kb.frame || ka.key_count != kb.key_count || !(ka.ease_out == kb.ease_out)) {
+                return false;
+            }
+            for (std::size_t k = 0; k < ka.key_count; ++k) {
+                if (ka.keys[k].bone != kb.keys[k].bone ||
+                    !(ka.keys[k].offset == kb.keys[k].offset) ||
+                    ka.keys[k].rx != kb.keys[k].rx ||
+                    ka.keys[k].ry != kb.keys[k].ry ||
+                    ka.keys[k].rz != kb.keys[k].rz) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    auto check_clip_integrity = [](const AnimClip& clip) {
+        EXPECT_TRUE(clip.keyframe_count >= 1u && clip.keyframe_count <= kMaxKeyframesPerClip);
+        for (std::size_t i = 0; i < clip.keyframe_count; ++i) {
+            const AnimKeyframe& kf = clip.keyframes[i];
+            EXPECT_TRUE(kf.key_count <= kMaxKeysPerKeyframe);
+            EXPECT_TRUE(kf.ease_out.p1x >= 0 && kf.ease_out.p1x <= 1000);
+            EXPECT_TRUE(kf.ease_out.p2x >= 0 && kf.ease_out.p2x <= 1000);
+            EXPECT_TRUE(kf.ease_out.p1y >= -750 && kf.ease_out.p1y <= 1750);
+            EXPECT_TRUE(kf.ease_out.p2y >= -750 && kf.ease_out.p2y <= 1750);
+            if (i > 0u) {
+                EXPECT_TRUE(kf.frame >= clip.keyframes[i - 1u].frame);
+            }
+        }
+    };
+
+    // 1. Structural integrity of all built-in MoveId and ActionState clips
+    for (std::size_t m = 1u; m < kMoveCount; ++m) {
+        const MoveId mid = static_cast<MoveId>(m);
+        if (mid == MoveId::NeutralSpecialProjectile) {
+            continue;
+        }
+        check_clip_integrity(get_builtin_clip(AnimStyle::Balanced, ActionState::Attack, mid));
+    }
+    for (ActionState st : {
+             ActionState::Idle, ActionState::Walk, ActionState::Run,
+             ActionState::Jumpsquat, ActionState::Jump, ActionState::Fall,
+             ActionState::Landing, ActionState::Crouch, ActionState::Shield,
+             ActionState::ShieldBreak, ActionState::Roll, ActionState::SpotDodge,
+             ActionState::AirDodge, ActionState::Hitlag, ActionState::Hitstun,
+             ActionState::Grabbed, ActionState::GrabHold, ActionState::LedgeHang,
+             ActionState::LedgeClimb, ActionState::LedgeDrop, ActionState::Respawn}) {
+        check_clip_integrity(get_builtin_clip(AnimStyle::Balanced, st, MoveId::None));
+    }
+
+    // 2. Jab, ForwardTilt, DownTilt, NeutralSpecial, ForwardThrow use Pelvis Y-axis pivot & non-linear easing
+    for (MoveId mid : {MoveId::Jab, MoveId::ForwardTilt, MoveId::DownTilt,
+                       MoveId::NeutralSpecial, MoveId::ForwardThrow}) {
+        const AnimClip clip = get_builtin_clip(AnimStyle::Balanced, ActionState::Attack, mid);
+        bool saw_pelvis_ry = false;
+        bool saw_nonlinear_ease = false;
+        for (std::size_t i = 0; i < clip.keyframe_count; ++i) {
+            const AnimKeyframe& kf = clip.keyframes[i];
+            if (i + 1u < clip.keyframe_count && !(kf.ease_out == EaseCurve::linear())) {
+                saw_nonlinear_ease = true;
+            }
+            for (std::size_t k = 0; k < kf.key_count; ++k) {
+                if (kf.keys[k].bone == BoneId::Pelvis && signed_bam(kf.keys[k].ry) != 0) {
+                    saw_pelvis_ry = true;
+                }
+            }
+        }
+        EXPECT_TRUE(saw_pelvis_ry);
+        EXPECT_TRUE(saw_nonlinear_ease);
+    }
+
+    // 3. Grab, LedgeAttack, and ForwardThrow are three distinct clips (no shared boilerplate)
+    const AnimClip grab_clip = get_builtin_clip(AnimStyle::Balanced, ActionState::Grab, MoveId::Grab);
+    const AnimClip ledge_atk_clip = get_builtin_clip(AnimStyle::Balanced, ActionState::LedgeAttack, MoveId::LedgeAttack);
+    const AnimClip fthrow_clip = get_builtin_clip(AnimStyle::Balanced, ActionState::Attack, MoveId::ForwardThrow);
+    EXPECT_TRUE(!clips_equal(grab_clip, ledge_atk_clip));
+    EXPECT_TRUE(!clips_equal(grab_clip, fthrow_clip));
+    EXPECT_TRUE(!clips_equal(ledge_atk_clip, fthrow_clip));
+
+    // 4. DashAttack replaces goofy low backward torso flop (+28 deg) with athletic forward lunge (<= +20 deg)
+    {
+        const AnimClip da = get_builtin_clip(AnimStyle::Balanced, ActionState::Attack, MoveId::DashAttack);
+        for (uint16_t f = 0; f < 28u; ++f) {
+            const SkeletonLocalPose p = eval_anim_clip(da, f);
+            EXPECT_TRUE(signed_bam(p.bones[static_cast<std::size_t>(BoneId::Spine)].rz) <=
+                        static_cast<int32_t>(degrees_to_bam(20)));
+        }
+    }
+
+    // 5. Multi-frame animated Hitstun & Grabbed, and looping swaying LedgeHang
+    {
+        const AnimClip hitstun = get_builtin_clip(AnimStyle::Balanced, ActionState::Hitstun, MoveId::None);
+        EXPECT_TRUE(hitstun.keyframe_count >= 3u);
+        const AnimClip grabbed = get_builtin_clip(AnimStyle::Balanced, ActionState::Grabbed, MoveId::None);
+        EXPECT_TRUE(grabbed.keyframe_count >= 3u);
+        const AnimClip ledge = get_builtin_clip(AnimStyle::Balanced, ActionState::LedgeHang, MoveId::None);
+        EXPECT_EQ(ledge.loop, static_cast<uint8_t>(1));
+        EXPECT_TRUE(ledge.keyframe_count >= 3u);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }
