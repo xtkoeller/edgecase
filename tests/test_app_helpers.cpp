@@ -1,5 +1,6 @@
 #include "app/anim_gizmo.hpp"
 #include "app/audio.hpp"
+#include "app/audio_config.hpp"
 #include "app/camera.hpp"
 #include "app/content_io.hpp"
 #include "app/controls_config.hpp"
@@ -2535,6 +2536,207 @@ EDGECASE_TEST(test_grounded_foot_ik_plants_idle_feet_flat_and_prevents_ground_si
         air.state_frame = 9u;
         const RenderSkeletonPose pa = interpolate_fighter_pose(air, air, rules, 1.0f, 0u);
         EXPECT_TRUE(pa.bones[foot_r_i].pos.y > 4.15f);
+    }
+}
+
+EDGECASE_TEST(test_stereo_spatial_sfx_panning_expanded_cues_and_audio_config_roundtrip) {
+    // 1. Default AudioSettings values & UserConfigPaths::audio_json
+    const AudioSettings def = AudioSettings::defaults();
+    EXPECT_TRUE(!def.master_muted);
+    EXPECT_TRUE(def.music_enabled);
+    EXPECT_TRUE(def.announcer_enabled);
+    EXPECT_TRUE(std::fabs(def.music_volume - 0.36f) < 1e-4f);
+    EXPECT_TRUE(def.master_volume > 0.5f && def.sfx_volume > 0.5f && def.announcer_volume > 0.5f);
+
+    const std::filesystem::path tmp_root =
+        std::filesystem::temp_directory_path() / "edgecase_audio_cfg_test";
+    std::error_code ec{};
+    std::filesystem::remove_all(tmp_root, ec);
+    const UserConfigPaths paths = build_user_config_paths(tmp_root.string());
+    EXPECT_TRUE(paths.audio_json.find("edgecase_audio.json") != std::string::npos);
+
+    // 2. Audio config atomic save/load round-trip + NaN/range sanitization + corrupt file handling
+    AudioSettings custom{};
+    custom.master_muted = true;
+    custom.master_volume = 0.55f;
+    custom.sfx_volume = 0.92f;
+    custom.music_enabled = false;
+    custom.music_volume = 0.28f;
+    custom.announcer_enabled = false;
+    custom.announcer_volume = 0.77f;
+    EXPECT_TRUE(save_audio_config_file(paths.audio_json, custom));
+
+    AudioSettings loaded{};
+    EXPECT_TRUE(load_audio_config_file(paths.audio_json, loaded));
+    EXPECT_EQ(loaded.master_muted, custom.master_muted);
+    EXPECT_TRUE(std::fabs(loaded.master_volume - 0.55f) < 1e-4f);
+    EXPECT_TRUE(std::fabs(loaded.sfx_volume - 0.92f) < 1e-4f);
+    EXPECT_EQ(loaded.music_enabled, false);
+    EXPECT_TRUE(std::fabs(loaded.music_volume - 0.28f) < 1e-4f);
+    EXPECT_EQ(loaded.announcer_enabled, false);
+    EXPECT_TRUE(std::fabs(loaded.announcer_volume - 0.77f) < 1e-4f);
+
+    AudioSettings hostile{};
+    hostile.master_volume = std::numeric_limits<float>::quiet_NaN();
+    hostile.sfx_volume = 9.0f;
+    hostile.music_volume = -4.0f;
+    hostile.announcer_volume = std::numeric_limits<float>::infinity();
+    sanitize_audio_settings(hostile);
+    EXPECT_TRUE(std::fabs(hostile.master_volume - def.master_volume) < 1e-4f);
+    EXPECT_TRUE(std::fabs(hostile.sfx_volume - 1.0f) < 1e-4f);
+    EXPECT_TRUE(std::fabs(hostile.music_volume - 0.0f) < 1e-4f);
+    EXPECT_TRUE(std::fabs(hostile.announcer_volume - def.announcer_volume) < 1e-4f);
+
+    const std::string corrupt_path = (tmp_root / "corrupt_audio.json").string();
+    {
+        std::ofstream ofs(corrupt_path, std::ios::binary | std::ios::trunc);
+        ofs << "{ not valid json !!!";
+    }
+    AudioSettings from_corrupt = custom;
+    EXPECT_TRUE(!load_audio_config_file(corrupt_path, from_corrupt));
+    EXPECT_EQ(from_corrupt.master_muted, def.master_muted);
+    EXPECT_EQ(from_corrupt.music_enabled, def.music_enabled);
+    std::filesystem::remove_all(tmp_root, ec);
+
+    // 3. Stereo spatial panning (left-side hit vs right-side hit)
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const GameState base = init_game_state(1u, 2u, roster, 4u, StageId::Arena, rules);
+
+    auto measure_lr_rms = [](FeelAudio& a, std::size_t frames, float& out_rms_l, float& out_rms_r) {
+        std::vector<float> lr(frames * 2u, 0.0f);
+        a.mix_stereo_frames(lr.data(), frames);
+        double sl = 0.0;
+        double sr = 0.0;
+        for (std::size_t i = 0u; i < frames; ++i) {
+            const float l = lr[i * 2u];
+            const float r = lr[i * 2u + 1u];
+            EXPECT_TRUE(std::isfinite(l) && l >= -1.0f && l <= 1.0f);
+            EXPECT_TRUE(std::isfinite(r) && r >= -1.0f && r <= 1.0f);
+            sl += static_cast<double>(l) * static_cast<double>(l);
+            sr += static_cast<double>(r) * static_cast<double>(r);
+        }
+        out_rms_l = static_cast<float>(std::sqrt(sl / static_cast<double>(frames)));
+        out_rms_r = static_cast<float>(std::sqrt(sr / static_cast<double>(frames)));
+    };
+
+    {
+        FeelAudio left_audio{};
+        GameState prev = base;
+        prev.fighters[1].pos.x = Fixed32::from_int(-12);
+        GameState curr = prev;
+        curr.fighters[1].action_state = ActionState::Hitlag;
+        curr.fighters[1].hitlag_frames = 8u;
+        curr.fighters[1].damage = Fixed32::from_int(20);
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(-120, 100), Fixed32::from_ratio(60, 100)};
+        left_audio.on_state_step(prev, curr);
+        EXPECT_TRUE(left_audio.last_triggered_count() >= 1u);
+        float rms_l = 0.0f, rms_r = 0.0f;
+        measure_lr_rms(left_audio, 2048u, rms_l, rms_r);
+        EXPECT_TRUE(rms_l > 0.01f);
+        EXPECT_TRUE(rms_l > rms_r * 1.4f);
+    }
+    {
+        FeelAudio right_audio{};
+        GameState prev = base;
+        prev.fighters[1].pos.x = Fixed32::from_int(12);
+        GameState curr = prev;
+        curr.fighters[1].action_state = ActionState::Hitlag;
+        curr.fighters[1].hitlag_frames = 8u;
+        curr.fighters[1].damage = Fixed32::from_int(20);
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(120, 100), Fixed32::from_ratio(60, 100)};
+        right_audio.on_state_step(prev, curr);
+        EXPECT_TRUE(right_audio.last_triggered_count() >= 1u);
+        float rms_l = 0.0f, rms_r = 0.0f;
+        measure_lr_rms(right_audio, 2048u, rms_l, rms_r);
+        EXPECT_TRUE(rms_r > 0.01f);
+        EXPECT_TRUE(rms_r > rms_l * 1.4f);
+    }
+
+    // 4. Expanded cues via on_state_step + 32-voice stress saturation bounds
+    auto check_stereo_diff = [&](const GameState& prev, const GameState& curr) {
+        FeelAudio a{};
+        a.on_state_step(prev, curr);
+        EXPECT_TRUE(a.last_triggered_count() >= 1u);
+        float rms_l = 0.0f, rms_r = 0.0f;
+        measure_lr_rms(a, 1536u, rms_l, rms_r);
+        EXPECT_TRUE(rms_l + rms_r > 0.005f);
+    };
+
+    // Frame-1 ShieldBlock
+    {
+        GameState prev = base;
+        prev.fighters[1].action_state = ActionState::Idle;
+        GameState curr = prev;
+        curr.fighters[1].action_state = ActionState::Shield;
+        curr.fighters[1].shieldstun_frames = 6u;
+        check_stereo_diff(prev, curr);
+    }
+    // Midair DoubleJump
+    {
+        GameState prev = base;
+        prev.fighters[0].grounded = 0u;
+        prev.fighters[0].action_state = ActionState::Fall;
+        prev.fighters[0].jumps_remaining = 1u;
+        GameState curr = prev;
+        curr.fighters[0].action_state = ActionState::Jump;
+        curr.fighters[0].jumps_remaining = 0u;
+        check_stereo_diff(prev, curr);
+    }
+    // Landing thud
+    {
+        GameState prev = base;
+        prev.fighters[0].grounded = 0u;
+        prev.fighters[0].action_state = ActionState::Fall;
+        GameState curr = prev;
+        curr.fighters[0].grounded = 1u;
+        curr.fighters[0].action_state = ActionState::Landing;
+        check_stereo_diff(prev, curr);
+    }
+    // Grab connect
+    {
+        GameState prev = base;
+        GameState curr = prev;
+        curr.fighters[0].action_state = ActionState::GrabHold;
+        check_stereo_diff(prev, curr);
+    }
+    // Roll dodge
+    {
+        GameState prev = base;
+        GameState curr = prev;
+        curr.fighters[0].action_state = ActionState::Roll;
+        check_stereo_diff(prev, curr);
+    }
+    // Neutral floor Tech (Hitstun -> Landing with tech_window & 0x40u)
+    {
+        GameState prev = base;
+        prev.fighters[0].grounded = 0u;
+        prev.fighters[0].action_state = ActionState::Hitstun;
+        GameState curr = prev;
+        curr.fighters[0].grounded = 1u;
+        curr.fighters[0].action_state = ActionState::Landing;
+        curr.fighters[0].tech_window = 0x40u;
+        check_stereo_diff(prev, curr);
+    }
+
+    // 32 simultaneous max-intensity voices across all 12 cues stay strictly bounded in [-1, 1]
+    {
+        FeelAudio stress{};
+        const SoundCue all_cues[] = {
+            SoundCue::Hit, SoundCue::ShieldBlock, SoundCue::ShieldBreak, SoundCue::Jump,
+            SoundCue::DoubleJump, SoundCue::Land, SoundCue::LedgeGrab, SoundCue::Grab,
+            SoundCue::Projectile, SoundCue::KO, SoundCue::Dodge, SoundCue::Tech,
+        };
+        for (int i = 0; i < 36; ++i) {
+            const float pan = -0.8f + (1.6f * static_cast<float>(i % 9) / 8.0f);
+            stress.trigger_cue(all_cues[static_cast<std::size_t>(i) % 12u], 2.0f, pan);
+        }
+        float rms_l = 0.0f, rms_r = 0.0f;
+        measure_lr_rms(stress, 4096u, rms_l, rms_r);
+        EXPECT_TRUE(rms_l > 0.05f && rms_r > 0.05f);
     }
 }
 

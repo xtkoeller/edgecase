@@ -1,5 +1,7 @@
 #include "app/audio.hpp"
 
+#include "sim/stage.hpp"
+
 #include <SDL3/SDL_audio.h>
 
 #include <algorithm>
@@ -9,16 +11,117 @@ namespace edgecase::app {
 
 namespace {
 
+constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 6.28318530717958647692f;
+constexpr float kInvSampleRate = 1.0f / static_cast<float>(FeelAudio::kSampleRate);
+
+[[nodiscard]] float to_f(sim::Fixed32 f) noexcept {
+    return static_cast<float>(f.raw) / 65536.0f;
+}
+
+[[nodiscard]] float sanitize_unit_float(float v, float fallback) noexcept {
+    if (!std::isfinite(v)) {
+        return fallback;
+    }
+    return std::clamp(v, 0.0f, 1.0f);
+}
 
 [[nodiscard]] float next_noise(uint32_t& s) noexcept {
     s ^= s << 13;
     s ^= s >> 17;
     s ^= s << 5;
+    if (s == 0u) {
+        s = 0xA511E9B3u;
+    }
     return (static_cast<float>(s & 0xFFFFu) / 32767.5f) - 1.0f;
 }
 
+[[nodiscard]] float poly_blep(float t, float dt) noexcept {
+    if (dt <= 0.0f) {
+        return 0.0f;
+    }
+    if (t < dt) {
+        const float x = t / dt;
+        return x + x - x * x - 1.0f;
+    }
+    if (t > 1.0f - dt) {
+        const float x = (t - 1.0f) / dt;
+        return x * x + x + x + 1.0f;
+    }
+    return 0.0f;
+}
+
+[[nodiscard]] float eval_sfx_wave(uint8_t wave_kind, float phase01, float dt) noexcept {
+    switch (wave_kind) {
+        case 0u:  // Sine
+            return std::sin(phase01 * kTwoPi);
+        case 1u:  // Triangle
+            return 1.0f - 4.0f * std::fabs(phase01 - 0.5f);
+        case 2u:  // PolyBLEP Saw
+            return (2.0f * phase01 - 1.0f) - poly_blep(phase01, dt);
+        case 3u:  // PolyBLEP Square
+        default: {
+            float v = (phase01 < 0.5f) ? 1.0f : -1.0f;
+            v += poly_blep(phase01, dt);
+            float p2 = phase01 + 0.5f;
+            if (p2 >= 1.0f) {
+                p2 -= 1.0f;
+            }
+            v -= poly_blep(p2, dt);
+            return v;
+        }
+    }
+}
+
+[[nodiscard]] float step_tpt_svf(
+    float input,
+    float cutoff_hz,
+    float q,
+    uint8_t mode,
+    float& ic1,
+    float& ic2) noexcept {
+    const float fc = std::clamp(cutoff_hz, 30.0f, 18500.0f);
+    const float g = std::tan(kPi * fc * kInvSampleRate);
+    const float k = 1.0f / std::clamp(q, 0.55f, 6.0f);
+    const float a1 = 1.0f / (1.0f + g * (g + k));
+    const float a2 = g * a1;
+    const float a3 = g * a2;
+
+    const float v3 = input - ic2;
+    const float v1 = a1 * ic1 + a2 * v3;
+    const float v2 = ic2 + a2 * ic1 + a3 * v3;
+    ic1 = 2.0f * v1 - ic1;
+    ic2 = 2.0f * v2 - ic2;
+    if (!std::isfinite(ic1) || std::fabs(ic1) < 1e-24f) {
+        ic1 = 0.0f;
+    }
+    if (!std::isfinite(ic2) || std::fabs(ic2) < 1e-24f) {
+        ic2 = 0.0f;
+    }
+
+    if (mode == 1u) {
+        return v1;  // BandPass
+    }
+    if (mode == 2u) {
+        return input - k * v1 - v2;  // HighPass
+    }
+    return v2;  // LowPass
+}
+
+[[nodiscard]] float compute_stage_pan(float world_x, const sim::StageDef& stage) noexcept {
+    const float half_span = std::max(12.0f, 0.5f * (to_f(stage.floor_x_max) - to_f(stage.floor_x_min)));
+    return std::clamp(world_x / half_span, -0.82f, 0.82f);
+}
+
 }  // namespace
+
+void sanitize_audio_settings(AudioSettings& cfg) noexcept {
+    const AudioSettings def = AudioSettings::defaults();
+    cfg.master_volume = sanitize_unit_float(cfg.master_volume, def.master_volume);
+    cfg.sfx_volume = sanitize_unit_float(cfg.sfx_volume, def.sfx_volume);
+    cfg.music_volume = sanitize_unit_float(cfg.music_volume, def.music_volume);
+    cfg.announcer_volume = sanitize_unit_float(cfg.announcer_volume, def.announcer_volume);
+}
 
 FeelAudio::~FeelAudio() {
     shutdown();
@@ -33,14 +136,15 @@ void FeelAudio::sdl_audio_callback(
         return;
     }
     auto* self = static_cast<FeelAudio*>(userdata);
-    std::array<float, 1024> chunk{};
+    constexpr int kChunkFrames = 512;
+    constexpr int kFrameBytes = kChannels * static_cast<int>(sizeof(float));
+    std::array<float, kChunkFrames * kChannels> chunk{};
     int remaining_bytes = additional_amount;
     while (remaining_bytes > 0) {
-        const int frames = std::min<int>(
-            static_cast<int>(chunk.size()),
-            (remaining_bytes + static_cast<int>(sizeof(float)) - 1) / static_cast<int>(sizeof(float)));
-        self->mix_samples(chunk.data(), static_cast<std::size_t>(frames));
-        const int bytes = frames * static_cast<int>(sizeof(float));
+        const int req_frames = (remaining_bytes + kFrameBytes - 1) / kFrameBytes;
+        const int frames = std::min<int>(kChunkFrames, req_frames);
+        self->mix_stereo_frames(chunk.data(), static_cast<std::size_t>(frames));
+        const int bytes = frames * kFrameBytes;
         SDL_PutAudioStreamData(stream, chunk.data(), bytes);
         remaining_bytes -= bytes;
     }
@@ -50,7 +154,7 @@ bool FeelAudio::init() {
     shutdown();
     SDL_AudioSpec spec{};
     spec.format = SDL_AUDIO_F32;
-    spec.channels = 1;
+    spec.channels = kChannels;
     spec.freq = kSampleRate;
 
     stream_ = SDL_OpenAudioDeviceStream(
@@ -72,109 +176,306 @@ void FeelAudio::shutdown() {
     }
 }
 
+void FeelAudio::set_settings(const AudioSettings& settings) noexcept {
+    AudioSettings clean = settings;
+    sanitize_audio_settings(clean);
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bool was_muted = settings_.master_muted;
+    settings_ = clean;
+    if (settings_.master_muted) {
+        smooth_master_gain_ = 0.0f;
+    } else if (was_muted) {
+        // Unmute ramps smoothly up from 0 over ~8 ms.
+        smooth_master_gain_ = 0.0f;
+    }
+}
+
+AudioSettings FeelAudio::settings() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return settings_;
+}
+
 void FeelAudio::set_muted(bool muted) noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
-    muted_ = muted;
+    const bool was_muted = settings_.master_muted;
+    settings_.master_muted = muted;
+    if (muted || was_muted) {
+        smooth_master_gain_ = 0.0f;
+    }
 }
 
 bool FeelAudio::is_muted() const noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
-    return muted_;
+    return settings_.master_muted;
 }
 
 void FeelAudio::set_volume(float volume) noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
-    volume_ = std::clamp(volume, 0.0f, 1.0f);
+    settings_.master_volume = sanitize_unit_float(volume, AudioSettings::defaults().master_volume);
 }
 
 float FeelAudio::volume() const noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
-    return volume_;
+    return settings_.master_volume;
 }
 
-void FeelAudio::trigger_cue(SoundCue cue, float intensity) {
-    const float clamped = std::clamp(intensity, 0.25f, 2.0f);
-    Voice v{};
+void FeelAudio::trigger_cue(SoundCue cue, float intensity, float pan) {
+    const float clamped = std::isfinite(intensity) ? std::clamp(intensity, 0.25f, 2.0f) : 1.0f;
+    const float cpan = std::isfinite(pan) ? std::clamp(pan, -0.85f, 0.85f) : 0.0f;
+    const float angle = (cpan + 1.0f) * (kPi * 0.25f);
+
+    SfxVoice v{};
     v.active = true;
     v.cue = cue;
-    v.phase = 0.0f;
+    v.pan_l = std::cos(angle);
+    v.pan_r = std::sin(angle);
     v.elapsed_samples = 0u;
 
     switch (cue) {
-        case SoundCue::Hit:
-            v.start_freq = 210.0f + (90.0f * clamped);
-            v.end_freq = 55.0f;
-            v.gain = std::min(0.85f, 0.40f + 0.22f * clamped);
-            v.noise_mix = 0.35f;
-            v.duration_samples = static_cast<uint32_t>(kSampleRate * (0.075f + 0.035f * clamped));
+        case SoundCue::Hit: {
+            const bool heavy = (clamped >= 1.15f);
+            v.wave_a = heavy ? SfxWave::Saw : SfxWave::Triangle;
+            v.wave_b = SfxWave::Square;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 220.0f + (120.0f * clamped);
+            v.end_freq = heavy ? 46.0f : 72.0f;
+            v.osc_b_ratio = heavy ? 1.498f : 1.335f;
+            v.osc_b_mix = heavy ? 0.36f : 0.24f;
+            v.sub_start_freq = heavy ? 130.0f : 95.0f;
+            v.sub_end_freq = heavy ? 38.0f : 48.0f;
+            v.sub_mix = heavy ? 0.58f : 0.28f;
+            v.filter_start_hz = heavy ? 5200.0f : 3800.0f;
+            v.filter_end_hz = heavy ? 340.0f : 560.0f;
+            v.filter_q = heavy ? 1.85f : 1.25f;
+            v.gain = std::min(0.90f, 0.44f + 0.22f * clamped);
+            v.noise_mix = heavy ? 0.42f : 0.30f;
+            v.stereo_spread = heavy ? 0.28f : 0.14f;
+            v.decay_power = heavy ? 1.8f : 2.3f;
+            v.attack_samples = 64u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * (0.085f + 0.050f * clamped));
             break;
+        }
 
         case SoundCue::ShieldBlock:
-            v.start_freq = 920.0f;
-            v.end_freq = 640.0f;
-            v.gain = 0.42f;
-            v.noise_mix = 0.15f;
-            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.065f);
+            v.wave_a = SfxWave::Triangle;
+            v.wave_b = SfxWave::Sine;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 1120.0f;
+            v.end_freq = 680.0f;
+            v.osc_b_ratio = 1.505f;
+            v.osc_b_mix = 0.45f;
+            v.filter_start_hz = 2600.0f;
+            v.filter_end_hz = 1150.0f;
+            v.filter_q = 2.6f;
+            v.gain = 0.52f;
+            v.noise_mix = 0.18f;
+            v.stereo_spread = 0.24f;
+            v.decay_power = 2.1f;
+            v.attack_samples = 48u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.085f);
             break;
 
         case SoundCue::ShieldBreak:
-            v.start_freq = 1100.0f;
-            v.end_freq = 140.0f;
-            v.gain = 0.72f;
-            v.noise_mix = 0.45f;
-            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.32f);
+            v.wave_a = SfxWave::Saw;
+            v.wave_b = SfxWave::Square;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 1480.0f;
+            v.end_freq = 120.0f;
+            v.osc_b_ratio = 1.414f;
+            v.osc_b_mix = 0.50f;
+            v.sub_start_freq = 120.0f;
+            v.sub_end_freq = 36.0f;
+            v.sub_mix = 0.52f;
+            v.filter_start_hz = 5600.0f;
+            v.filter_end_hz = 420.0f;
+            v.filter_q = 2.2f;
+            v.gain = 0.80f;
+            v.noise_mix = 0.48f;
+            v.stereo_spread = 0.38f;
+            v.decay_power = 1.6f;
+            v.attack_samples = 64u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.38f);
             break;
 
         case SoundCue::Jump:
-            v.start_freq = 260.0f;
-            v.end_freq = 520.0f;
-            v.gain = 0.24f;
-            v.noise_mix = 0.0f;
-            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.06f);
+            v.wave_a = SfxWave::Triangle;
+            v.wave_b = SfxWave::Sine;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 220.0f;
+            v.end_freq = 510.0f;
+            v.osc_b_ratio = 2.0f;
+            v.osc_b_mix = 0.18f;
+            v.filter_start_hz = 1200.0f;
+            v.filter_end_hz = 3200.0f;
+            v.filter_q = 1.4f;
+            v.gain = 0.28f;
+            v.noise_mix = 0.08f;
+            v.stereo_spread = 0.10f;
+            v.decay_power = 1.9f;
+            v.attack_samples = 96u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.075f);
+            break;
+
+        case SoundCue::DoubleJump:
+            v.wave_a = SfxWave::Sine;
+            v.wave_b = SfxWave::Triangle;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 390.0f;
+            v.end_freq = 860.0f;
+            v.osc_b_ratio = 1.50f;
+            v.osc_b_mix = 0.42f;
+            v.filter_start_hz = 1800.0f;
+            v.filter_end_hz = 4200.0f;
+            v.filter_q = 1.7f;
+            v.gain = 0.34f;
+            v.noise_mix = 0.12f;
+            v.stereo_spread = 0.30f;
+            v.decay_power = 1.8f;
+            v.attack_samples = 80u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.11f);
+            break;
+
+        case SoundCue::Land:
+            v.wave_a = SfxWave::Sine;
+            v.wave_b = SfxWave::Triangle;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 135.0f;
+            v.end_freq = 52.0f;
+            v.osc_b_ratio = 0.5f;
+            v.osc_b_mix = 0.20f;
+            v.filter_start_hz = 520.0f;
+            v.filter_end_hz = 180.0f;
+            v.filter_q = 0.9f;
+            v.gain = 0.22f;
+            v.noise_mix = 0.24f;
+            v.stereo_spread = 0.08f;
+            v.decay_power = 2.6f;
+            v.attack_samples = 48u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.048f);
             break;
 
         case SoundCue::LedgeGrab:
-            v.start_freq = 560.0f;
-            v.end_freq = 420.0f;
-            v.gain = 0.28f;
-            v.noise_mix = 0.08f;
-            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.04f);
+            v.wave_a = SfxWave::Triangle;
+            v.wave_b = SfxWave::Sine;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 620.0f;
+            v.end_freq = 940.0f;
+            v.osc_b_ratio = 1.50f;
+            v.osc_b_mix = 0.35f;
+            v.filter_start_hz = 2200.0f;
+            v.filter_end_hz = 3100.0f;
+            v.filter_q = 2.0f;
+            v.gain = 0.34f;
+            v.noise_mix = 0.12f;
+            v.stereo_spread = 0.18f;
+            v.decay_power = 2.2f;
+            v.attack_samples = 48u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.055f);
+            break;
+
+        case SoundCue::Grab:
+            v.wave_a = SfxWave::Triangle;
+            v.wave_b = SfxWave::Saw;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 360.0f;
+            v.end_freq = 190.0f;
+            v.osc_b_ratio = 1.25f;
+            v.osc_b_mix = 0.30f;
+            v.filter_start_hz = 1800.0f;
+            v.filter_end_hz = 640.0f;
+            v.filter_q = 1.5f;
+            v.gain = 0.38f;
+            v.noise_mix = 0.28f;
+            v.stereo_spread = 0.16f;
+            v.decay_power = 2.1f;
+            v.attack_samples = 48u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.075f);
             break;
 
         case SoundCue::Projectile:
-            v.start_freq = 780.0f;
-            v.end_freq = 420.0f;
-            v.gain = 0.26f;
-            v.noise_mix = 0.05f;
-            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.07f);
+            v.wave_a = SfxWave::Saw;
+            v.wave_b = SfxWave::Square;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 920.0f;
+            v.end_freq = 360.0f;
+            v.osc_b_ratio = 1.008f;
+            v.osc_b_mix = 0.42f;
+            v.filter_start_hz = 4600.0f;
+            v.filter_end_hz = 950.0f;
+            v.filter_q = 2.4f;
+            v.gain = 0.32f;
+            v.noise_mix = 0.10f;
+            v.stereo_spread = 0.22f;
+            v.decay_power = 1.8f;
+            v.attack_samples = 64u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.095f);
             break;
 
         case SoundCue::KO:
-            v.start_freq = 160.0f;
-            v.end_freq = 36.0f;
-            v.gain = 0.85f;
-            v.noise_mix = 0.55f;
-            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.42f);
+            v.wave_a = SfxWave::Saw;
+            v.wave_b = SfxWave::Triangle;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 210.0f;
+            v.end_freq = 34.0f;
+            v.osc_b_ratio = 1.498f;
+            v.osc_b_mix = 0.40f;
+            v.sub_start_freq = 145.0f;
+            v.sub_end_freq = 30.0f;
+            v.sub_mix = 0.72f;
+            v.filter_start_hz = 4400.0f;
+            v.filter_end_hz = 240.0f;
+            v.filter_q = 1.6f;
+            v.gain = 0.90f;
+            v.noise_mix = 0.52f;
+            v.stereo_spread = 0.42f;
+            v.decay_power = 1.5f;
+            v.attack_samples = 72u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.50f);
             break;
 
         case SoundCue::Dodge:
-            v.start_freq = 480.0f;
-            v.end_freq = 220.0f;
-            v.gain = 0.28f;
-            v.noise_mix = 0.45f;
-            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.08f);
+            v.wave_a = SfxWave::Triangle;
+            v.wave_b = SfxWave::Sine;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 560.0f;
+            v.end_freq = 210.0f;
+            v.osc_b_ratio = 1.25f;
+            v.osc_b_mix = 0.25f;
+            v.filter_start_hz = 3200.0f;
+            v.filter_end_hz = 650.0f;
+            v.filter_q = 1.9f;
+            v.gain = 0.34f;
+            v.noise_mix = 0.52f;
+            v.stereo_spread = 0.26f;
+            v.decay_power = 2.0f;
+            v.attack_samples = 72u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.095f);
             break;
 
         case SoundCue::Tech:
-            v.start_freq = 860.0f;
+            v.wave_a = SfxWave::Sine;
+            v.wave_b = SfxWave::Triangle;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 880.0f;
             v.end_freq = 1320.0f;
-            v.gain = 0.34f;
-            v.noise_mix = 0.05f;
-            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.065f);
+            v.osc_b_ratio = 1.50f;
+            v.osc_b_mix = 0.48f;
+            v.filter_start_hz = 2200.0f;
+            v.filter_end_hz = 4800.0f;
+            v.filter_q = 2.1f;
+            v.gain = 0.42f;
+            v.noise_mix = 0.06f;
+            v.stereo_spread = 0.34f;
+            v.decay_power = 1.9f;
+            v.attack_samples = 48u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.095f);
             break;
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
+    if (cue == SoundCue::KO) {
+        ko_duck_ = std::max(ko_duck_, 0.42f);
+    }
     std::size_t slot = 0u;
     uint32_t oldest_elapsed = 0u;
     for (std::size_t i = 0; i < kMaxVoices; ++i) {
@@ -192,13 +493,21 @@ void FeelAudio::trigger_cue(SoundCue cue, float intensity) {
 
 void FeelAudio::on_state_step(const sim::GameState& prev, const sim::GameState& curr) {
     last_triggered_count_ = 0u;
+    const sim::StageDef& stage = sim::get_stage_def(static_cast<sim::StageId>(curr.stage.stage_id));
 
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         const sim::FighterState& p = prev.fighters[i];
         const sim::FighterState& c = curr.fighters[i];
 
-        if (c.active == 0u && p.active != 0u) {
-            trigger_cue(SoundCue::KO, 1.0f);
+        const bool ko_triggered =
+            (p.active != 0u && c.active == 0u) ||
+            (p.active != 0u && c.stocks < p.stocks) ||
+            (c.action_state == sim::ActionState::Respawn && p.action_state != sim::ActionState::Respawn);
+        if (ko_triggered) {
+            const float ko_x = (c.active == 0u)
+                                   ? to_f(c.pos.x)
+                                   : to_f(p.pos.x + p.vel.x + p.knockback_vel.x);
+            trigger_cue(SoundCue::KO, 1.0f, compute_stage_pan(ko_x, stage));
             ++last_triggered_count_;
             continue;
         }
@@ -206,80 +515,119 @@ void FeelAudio::on_state_step(const sim::GameState& prev, const sim::GameState& 
             continue;
         }
 
-        if (c.action_state == sim::ActionState::Respawn &&
-            p.action_state != sim::ActionState::Respawn) {
-            trigger_cue(SoundCue::KO, 1.0f);
-            ++last_triggered_count_;
-            continue;
-        }
+        const float pan = compute_stage_pan(to_f(c.pos.x), stage);
 
-        if (c.action_state == sim::ActionState::Hitlag &&
-            (p.action_state != sim::ActionState::Hitlag || c.hitlag_frames > p.hitlag_frames)) {
-            const float kb_speed = static_cast<float>(c.knockback_vel.length().raw) / 65536.0f;
-            trigger_cue(SoundCue::Hit, std::clamp(0.5f + kb_speed * 1.4f, 0.4f, 2.0f));
+        const bool entered_hitlag =
+            (c.action_state == sim::ActionState::Hitlag) &&
+            (p.action_state != sim::ActionState::Hitlag || c.hitlag_frames > p.hitlag_frames);
+        const bool direct_hitstun_damage =
+            (c.damage > p.damage) &&
+            (c.action_state == sim::ActionState::Hitstun) &&
+            (p.action_state != sim::ActionState::Hitlag);
+        if (entered_hitlag || direct_hitstun_damage) {
+            const float kb_speed = to_f(c.knockback_vel.length());
+            const float dmg_delta = std::max(0.0f, to_f(c.damage - p.damage));
+            const float intensity = std::clamp(0.45f + kb_speed * 1.25f + dmg_delta * 0.025f, 0.40f, 2.0f);
+            trigger_cue(SoundCue::Hit, intensity, pan);
             ++last_triggered_count_;
         }
 
         if (c.action_state == sim::ActionState::ShieldBreak &&
             p.action_state != sim::ActionState::ShieldBreak) {
-            trigger_cue(SoundCue::ShieldBreak, 1.0f);
+            trigger_cue(SoundCue::ShieldBreak, 1.0f, pan);
             ++last_triggered_count_;
-        } else if (c.action_state == sim::ActionState::Shield &&
-                   c.shieldstun_frames > p.shieldstun_frames) {
-            trigger_cue(SoundCue::ShieldBlock, 1.0f);
-            ++last_triggered_count_;
+        } else if (c.action_state == sim::ActionState::Shield) {
+            const bool frame1_block = (p.action_state != sim::ActionState::Shield && c.shieldstun_frames > 0u);
+            const bool ongoing_block =
+                (p.action_state == sim::ActionState::Shield && c.shieldstun_frames > p.shieldstun_frames);
+            if (frame1_block || ongoing_block) {
+                trigger_cue(SoundCue::ShieldBlock, 1.0f, pan);
+                ++last_triggered_count_;
+            }
         }
 
-        if (c.action_state == sim::ActionState::Jump &&
-            (p.action_state != sim::ActionState::Jump || c.jumps_remaining < p.jumps_remaining)) {
-            trigger_cue(SoundCue::Jump, 1.0f);
+        const bool air_double_jump =
+            (p.grounded == 0u && c.grounded == 0u && c.jumps_remaining < p.jumps_remaining);
+        const bool ground_or_state_jump =
+            (c.action_state == sim::ActionState::Jump) &&
+            (p.action_state != sim::ActionState::Jump || c.jumps_remaining < p.jumps_remaining);
+        if (air_double_jump) {
+            trigger_cue(SoundCue::DoubleJump, 1.0f, pan);
+            ++last_triggered_count_;
+        } else if (ground_or_state_jump) {
+            trigger_cue(SoundCue::Jump, 1.0f, pan);
             ++last_triggered_count_;
         }
 
         if (c.action_state == sim::ActionState::LedgeHang &&
             p.action_state != sim::ActionState::LedgeHang) {
-            trigger_cue(SoundCue::LedgeGrab, 1.0f);
+            trigger_cue(SoundCue::LedgeGrab, 1.0f, pan);
             ++last_triggered_count_;
         }
 
-        if ((c.action_state == sim::ActionState::AirDodge && p.action_state != sim::ActionState::AirDodge) ||
-            (c.action_state == sim::ActionState::SpotDodge && p.action_state != sim::ActionState::SpotDodge)) {
-            trigger_cue(SoundCue::Dodge, 1.0f);
+        if (c.action_state == sim::ActionState::GrabHold &&
+            p.action_state != sim::ActionState::GrabHold) {
+            trigger_cue(SoundCue::Grab, 1.0f, pan);
             ++last_triggered_count_;
         }
 
-        const bool ground_teched =
+        const bool ground_roll_tech =
             (p.action_state == sim::ActionState::Hitstun) &&
-            (c.action_state == sim::ActionState::Landing || c.action_state == sim::ActionState::Roll) &&
+            (c.action_state == sim::ActionState::Roll) &&
             (c.invuln_frames > 0u);
+        const bool neutral_floor_tech =
+            (p.action_state == sim::ActionState::Hitstun) &&
+            (c.action_state == sim::ActionState::Landing) &&
+            (((c.tech_window & 0x40u) != 0u) || c.invuln_frames > 0u);
         const bool l_cancelled =
             (c.action_state == sim::ActionState::Landing && p.action_state != sim::ActionState::Landing) &&
             ((c.tech_window & 0x80u) != 0u);
-        if (ground_teched || l_cancelled) {
-            trigger_cue(SoundCue::Tech, 1.0f);
+        const bool teched = ground_roll_tech || neutral_floor_tech || l_cancelled;
+        if (teched) {
+            trigger_cue(SoundCue::Tech, 1.0f, pan);
+            ++last_triggered_count_;
+        }
+
+        const bool entered_dodge =
+            (c.action_state == sim::ActionState::AirDodge && p.action_state != sim::ActionState::AirDodge) ||
+            (c.action_state == sim::ActionState::SpotDodge && p.action_state != sim::ActionState::SpotDodge) ||
+            (!ground_roll_tech && c.action_state == sim::ActionState::Roll && p.action_state != sim::ActionState::Roll);
+        if (entered_dodge) {
+            trigger_cue(SoundCue::Dodge, 1.0f, pan);
+            ++last_triggered_count_;
+        }
+
+        const bool landed =
+            (p.grounded == 0u && c.grounded != 0u) &&
+            (c.action_state != sim::ActionState::Hitstun) &&
+            (c.action_state != sim::ActionState::Respawn) &&
+            !teched;
+        if (landed) {
+            trigger_cue(SoundCue::Land, 1.0f, pan);
             ++last_triggered_count_;
         }
     }
 
     for (std::size_t p = 0; p < sim::kMaxProjectiles; ++p) {
         if (curr.projectiles[p].active != 0u && prev.projectiles[p].active == 0u) {
-            trigger_cue(SoundCue::Projectile, 1.0f);
+            const float ppan = compute_stage_pan(to_f(curr.projectiles[p].pos.x), stage);
+            trigger_cue(SoundCue::Projectile, 1.0f, ppan);
             ++last_triggered_count_;
         }
     }
 }
 
-void FeelAudio::mix_samples(float* out, std::size_t frame_count) noexcept {
-    if (out == nullptr || frame_count == 0u) {
-        return;
-    }
+void FeelAudio::mix_stereo_locked(float* out_interleaved, std::size_t frame_count) noexcept {
+    constexpr float kMasterSlew = 1.0f / (0.010f * static_cast<float>(kSampleRate));
+    constexpr float kUnmuteSlew = 1.0f / (0.008f * static_cast<float>(kSampleRate));
+    constexpr float kKoDuckDecay = 1.0f / (0.450f * static_cast<float>(kSampleRate));
 
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (muted_ || volume_ <= 0.0001f) {
-        for (std::size_t s = 0; s < frame_count; ++s) {
-            out[s] = 0.0f;
+    if (settings_.master_muted) {
+        smooth_master_gain_ = 0.0f;
+        for (std::size_t s = 0u; s < frame_count * 2u; ++s) {
+            out_interleaved[s] = 0.0f;
         }
-        for (Voice& v : voices_) {
+        for (SfxVoice& v : voices_) {
             if (!v.active) {
                 continue;
             }
@@ -288,36 +636,111 @@ void FeelAudio::mix_samples(float* out, std::size_t frame_count) noexcept {
                 v.active = false;
             }
         }
+        ko_duck_ = std::max(0.0f, ko_duck_ - static_cast<float>(frame_count) * kKoDuckDecay);
         return;
     }
 
-    for (std::size_t s = 0; s < frame_count; ++s) {
-        float mix = 0.0f;
-        for (Voice& v : voices_) {
+    const float target_master = settings_.master_volume;
+    const float target_sfx = settings_.sfx_volume;
+
+    for (std::size_t s = 0u; s < frame_count; ++s) {
+        const float master_step = (smooth_master_gain_ < target_master) ? kUnmuteSlew : kMasterSlew;
+        smooth_master_gain_ += (target_master - smooth_master_gain_) * std::min(1.0f, master_step * 4.0f);
+        smooth_sfx_gain_ += (target_sfx - smooth_sfx_gain_) * std::min(1.0f, kMasterSlew * 4.0f);
+        if (ko_duck_ > 0.0f) {
+            ko_duck_ = std::max(0.0f, ko_duck_ - kKoDuckDecay);
+        }
+
+        float sfx_l = 0.0f;
+        float sfx_r = 0.0f;
+
+        for (SfxVoice& v : voices_) {
             if (!v.active) {
                 continue;
             }
             const float t = static_cast<float>(v.elapsed_samples) /
-                            static_cast<float>(v.duration_samples);
-            const float env = (1.0f - t) * (1.0f - t);
-            const float freq = v.start_freq + (v.end_freq - v.start_freq) * t;
-            v.phase += (kTwoPi * freq) / static_cast<float>(kSampleRate);
-            if (v.phase > kTwoPi) {
-                v.phase -= kTwoPi;
+                            static_cast<float>(std::max<uint32_t>(1u, v.duration_samples));
+            const float attack = (v.attack_samples > 0u && v.elapsed_samples < v.attack_samples)
+                                     ? (static_cast<float>(v.elapsed_samples) / static_cast<float>(v.attack_samples))
+                                     : 1.0f;
+            const float env = attack * std::pow(std::max(0.0f, 1.0f - t), v.decay_power);
+
+            const float freq_a = v.start_freq + (v.end_freq - v.start_freq) * t;
+            const float dt_a = std::clamp(freq_a * kInvSampleRate, 0.0001f, 0.45f);
+            v.phase_a += dt_a;
+            if (v.phase_a >= 1.0f) {
+                v.phase_a -= std::floor(v.phase_a);
             }
 
-            const float tone = std::sin(v.phase);
+            const float dt_b = std::clamp((freq_a * v.osc_b_ratio) * kInvSampleRate, 0.0001f, 0.45f);
+            v.phase_b += dt_b;
+            if (v.phase_b >= 1.0f) {
+                v.phase_b -= std::floor(v.phase_b);
+            }
+
+            const float sig_a = eval_sfx_wave(static_cast<uint8_t>(v.wave_a), v.phase_a, dt_a);
+            const float sig_b = eval_sfx_wave(static_cast<uint8_t>(v.wave_b), v.phase_b, dt_b);
             const float noise = (v.noise_mix > 0.0f) ? next_noise(noise_state_) : 0.0f;
-            const float sample = (tone * (1.0f - v.noise_mix)) + (noise * v.noise_mix);
-            mix += sample * env * v.gain;
+
+            const float raw_osc = sig_a * (1.0f - v.osc_b_mix) + sig_b * v.osc_b_mix;
+            const float raw_mix = raw_osc * (1.0f - v.noise_mix) + noise * v.noise_mix;
+            const float cutoff = v.filter_start_hz + (v.filter_end_hz - v.filter_start_hz) * t;
+            const float filtered = step_tpt_svf(
+                raw_mix, cutoff, v.filter_q, static_cast<uint8_t>(v.filter_mode), v.svf_ic1, v.svf_ic2);
+
+            float sub_sig = 0.0f;
+            if (v.sub_mix > 0.0f && v.sub_start_freq > 1.0f) {
+                const float sub_f = v.sub_start_freq + (v.sub_end_freq - v.sub_start_freq) * std::min(1.0f, t * 1.4f);
+                v.sub_phase += std::clamp(sub_f * kInvSampleRate, 0.0001f, 0.25f);
+                if (v.sub_phase >= 1.0f) {
+                    v.sub_phase -= std::floor(v.sub_phase);
+                }
+                sub_sig = std::sin(v.sub_phase * kTwoPi) * v.sub_mix;
+            }
+
+            const float body = (filtered + sub_sig) * env * v.gain;
+            const float width_side = (sig_b - sig_a) * v.stereo_spread * env * v.gain * 0.22f;
+            sfx_l += body * v.pan_l + width_side;
+            sfx_r += body * v.pan_r - width_side;
 
             ++v.elapsed_samples;
             if (v.elapsed_samples >= v.duration_samples) {
                 v.active = false;
             }
         }
-        // Soft-saturate via tanh so overlapping 6-player hits never hard-clip.
-        out[s] = std::tanh(mix * volume_) * 0.95f;
+
+        const float mix_l = sfx_l * smooth_sfx_gain_ * smooth_master_gain_;
+        const float mix_r = sfx_r * smooth_sfx_gain_ * smooth_master_gain_;
+        const float out_l = std::isfinite(mix_l) ? std::clamp(std::tanh(mix_l) * 0.95f, -1.0f, 1.0f) : 0.0f;
+        const float out_r = std::isfinite(mix_r) ? std::clamp(std::tanh(mix_r) * 0.95f, -1.0f, 1.0f) : 0.0f;
+        out_interleaved[s * 2u] = out_l;
+        out_interleaved[s * 2u + 1u] = out_r;
+    }
+}
+
+void FeelAudio::mix_stereo_frames(float* out_interleaved, std::size_t frame_count) noexcept {
+    if (out_interleaved == nullptr || frame_count == 0u) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    mix_stereo_locked(out_interleaved, frame_count);
+}
+
+void FeelAudio::mix_samples(float* out_mono, std::size_t frame_count) noexcept {
+    if (out_mono == nullptr || frame_count == 0u) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    constexpr std::size_t kChunk = 256u;
+    std::array<float, kChunk * 2u> lr{};
+    std::size_t offset = 0u;
+    while (offset < frame_count) {
+        const std::size_t n = std::min(kChunk, frame_count - offset);
+        mix_stereo_locked(lr.data(), n);
+        for (std::size_t i = 0u; i < n; ++i) {
+            out_mono[offset + i] = 0.5f * (lr[i * 2u] + lr[i * 2u + 1u]);
+        }
+        offset += n;
     }
 }
 

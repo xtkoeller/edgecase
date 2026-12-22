@@ -9,6 +9,7 @@ struct UserConfigPaths {
     std::string config_dir{};
     std::string controls_json{};
     std::string online_json{};
+    std::string audio_json{};
     std::string imgui_ini{};
     std::string updates_dir{};
 };
