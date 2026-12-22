@@ -1,0 +1,190 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release SemVer (e.g. 0.3.0)'
+        required: true
+        default: '0.3.0'
+      notes:
+        description: 'Short release notes shown in-client'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Resolve Release Metadata
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      protocol_version: ${{ steps.meta.outputs.protocol_version }}
+      notes: ${{ steps.meta.outputs.notes }}
+      default_server: ${{ steps.meta.outputs.default_server }}
+      manifest_url: ${{ steps.meta.outputs.manifest_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract version, protocol, and server config
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_NOTES: ${{ inputs.notes }}
+          VAR_SERVER: ${{ vars.EDGECASE_DEFAULT_SERVER }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VER="${TAG#v}"
+          else
+            VER="${INPUT_VERSION#v}"
+            TAG="v${VER}"
+          fi
+          if [[ ! "${VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "error: invalid SemVer version '${VER}'" >&2
+            exit 1
+          fi
+          PROTO="$(grep -Eo 'kProtocolVersion\s*=\s*[0-9]+' net/protocol.hpp | grep -Eo '[0-9]+' | head -n1)"
+          if [[ -z "${PROTO}" ]]; then
+            echo "error: could not extract kProtocolVersion from net/protocol.hpp" >&2
+            exit 1
+          fi
+          SRV="${VAR_SERVER:-127.0.0.1:7777}"
+          NOTES="${INPUT_NOTES}"
+          if [[ -z "${NOTES}" ]]; then
+            NOTES="$(git log -1 --pretty=%s)"
+          fi
+          MANIFEST="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/manifest.json"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "protocol_version=${PROTO}" >> "$GITHUB_OUTPUT"
+          echo "notes=${NOTES}" >> "$GITHUB_OUTPUT"
+          echo "default_server=${SRV}" >> "$GITHUB_OUTPUT"
+          echo "manifest_url=${MANIFEST}" >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    name: Package Windows x64 (.zip)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build & zip Windows Player Client
+        shell: pwsh
+        run: |
+          ./packaging/windows/package_win64.ps1 `
+            -Version "${{ needs.prepare.outputs.version }}" `
+            -DefaultServer "${{ needs.prepare.outputs.default_server }}" `
+            -ManifestUrl "${{ needs.prepare.outputs.manifest_url }}" `
+            -OutDir "dist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/Edgecase-*-windows-x64.zip
+          if-no-files-found: error
+
+  build-linux:
+    name: Package Linux x64 (.AppImage + Server)
+    needs: prepare
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install SDL3 / OpenGL build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config curl file \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev \
+            libwayland-dev libxkbcommon-dev libgl-dev \
+            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+
+      - name: Build Linux AppImage
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          DEFAULT_SERVER: ${{ needs.prepare.outputs.default_server }}
+          MANIFEST_URL: ${{ needs.prepare.outputs.manifest_url }}
+        run: |
+          chmod +x packaging/linux/build_appimage.sh
+          ./packaging/linux/build_appimage.sh
+
+      - name: Build headless Linux edgecase_server tarball
+        run: |
+          VER="${{ needs.prepare.outputs.version }}"
+          cmake -S . -B build_srv -DCMAKE_BUILD_TYPE=Release \
+            -DEDGECASE_BUILD_APP=OFF -DEDGECASE_STATIC_LINUX_STDLIB=ON
+          cmake --build build_srv --target edgecase_server -j"$(nproc)"
+          strip build_srv/edgecase_server
+          tar -C build_srv -czf "dist/Edgecase-server-${VER}-linux-x64.tar.gz" edgecase_server
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: |
+            dist/Edgecase-*-linux-x64.AppImage
+            dist/Edgecase-server-*-linux-x64.tar.gz
+          if-no-files-found: error
+
+  publish-release:
+    name: Generate Manifest & Publish GitHub Release
+    needs: [prepare, build-windows, build-linux]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Generate manifest.json and SHA256SUMS.txt
+        env:
+          NOTES: ${{ needs.prepare.outputs.notes }}
+        run: |
+          VER="${{ needs.prepare.outputs.version }}"
+          python3 packaging/generate_manifest.py \
+            --version "${VER}" \
+            --protocol-version "${{ needs.prepare.outputs.protocol_version }}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --tag "${{ needs.prepare.outputs.tag }}" \
+            --notes "${NOTES}" \
+            --win-zip "release_assets/Edgecase-${VER}-windows-x64.zip" \
+            --linux-appimage "release_assets/Edgecase-${VER}-linux-x64.AppImage" \
+            --linux-server "release_assets/Edgecase-server-${VER}-linux-x64.tar.gz" \
+            --out-manifest "release_assets/manifest.json" \
+            --out-sums "release_assets/SHA256SUMS.txt"
+          cat release_assets/manifest.json
+          cat release_assets/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          VER="${{ needs.prepare.outputs.version }}"
+          BODY="## Edgecase v${VER}
+
+${NOTES}
+
+### Downloads
+- **Windows (x64):** \`Edgecase-${VER}-windows-x64.zip\` — unzip anywhere and run \`edgecase_app.exe\`.
+- **Linux (x64 Native AppImage):** \`Edgecase-${VER}-linux-x64.AppImage\` — \`chmod +x\` once and run natively (no Wine/Proton needed).
+- **Headless Server (Linux x64):** \`Edgecase-server-${VER}-linux-x64.tar.gz\`
+
+Existing Player Clients update automatically via **Online -> Update & Restart**."
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release_assets/* --clobber
+          else
+            gh release create "${TAG}" release_assets/* \
+              --title "Edgecase v${VER}" \
+              --notes "${BODY}"
+          fi

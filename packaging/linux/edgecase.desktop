@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Edgecase
+Comment=Deterministic 2-6P Rollback Platform Fighter
+Exec=edgecase_app
+Icon=edgecase
+Categories=Game;ActionGame;
+Terminal=false
+StartupNotify=true

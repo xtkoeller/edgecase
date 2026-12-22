@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  windows-ci:
+    name: Windows x64 (Studio + Player + Server)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure & build Release Studio + CTest
+        shell: pwsh
+        run: |
+          cmake -S . -B build -DEDGECASE_BUILD_STUDIO=ON
+          $out = & cmake --build build --config Release -- /m 2>&1
+          $ec = $LASTEXITCODE
+          $warns = ($out | Select-String -Pattern 'warning\s+[A-Z0-9]+:' | Where-Object { $_ -notmatch '_deps' })
+          Write-Host "STUDIO_BUILD_EC=$ec PROJECT_WARNINGS=$($warns.Count)"
+          if ($warns.Count -gt 0) { $warns | ForEach-Object { Write-Host $_ }; exit 1 }
+          if ($ec -ne 0) { $out | Select-Object -Last 40 | ForEach-Object { Write-Host $_ }; exit $ec }
+          ctest --test-dir build -C Release --output-on-failure
+
+      - name: Build Release Player Client (STUDIO=OFF, static /MT) & verify --version
+        shell: pwsh
+        run: |
+          ./packaging/windows/package_win64.ps1 -Version "0.3.0" -ReuseDepsDir "build/_deps" -OutDir "dist_ci"
+          Expand-Archive -Path "dist_ci/Edgecase-0.3.0-windows-x64.zip" -DestinationPath "dist_ci/unpacked" -Force
+          $ver = & "dist_ci/unpacked/edgecase_app.exe" --version
+          Write-Host "PLAYER_VERSION=$ver"
+          if ($LASTEXITCODE -ne 0 -or $ver -notmatch '0\.3\.0') { exit 1 }
+
+      - name: Build Server-Only (APP=OFF) & run online_tests
+        shell: pwsh
+        run: |
+          cmake -S . -B build_server -DEDGECASE_BUILD_APP=OFF
+          cmake --build build_server --config Release --target edgecase_server edgecase_online_tests -- /m
+          ctest --test-dir build_server -C Release -R online_tests --output-on-failure
+
+      - name: Verify sim/ determinism hygiene
+        shell: pwsh
+        run: |
+          $bad = Get-ChildItem -Path sim -Recurse -File | Select-String -Pattern '\b(float|double|std::rand|rand\(|time\(|chrono|SDL_|gl[A-Z]|ImGui|winsock|sys/socket)\b'
+          if ($bad.Count -gt 0) {
+            $bad | ForEach-Object { Write-Host $_ }
+            exit 1
+          }
+          Write-Host "HYGIENE_CLEAN"
+
+  linux-ci:
+    name: Linux x64 (Ubuntu 22.04 glibc 2.35)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install SDL3 / OpenGL build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev \
+            libwayland-dev libxkbcommon-dev libgl-dev \
+            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+
+      - name: Build Release Studio & run CTest
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DEDGECASE_BUILD_STUDIO=ON
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+
+      - name: Build Release Player Client (STUDIO=OFF, static libstdc++) & verify --version
+        run: |
+          cmake -S . -B build_player -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DEDGECASE_BUILD_STUDIO=OFF -DEDGECASE_STATIC_LINUX_STDLIB=ON \
+            -DFETCHCONTENT_SOURCE_DIR_SDL3="${PWD}/build/_deps/sdl3-src" \
+            -DFETCHCONTENT_SOURCE_DIR_IMGUI="${PWD}/build/_deps/imgui-src" \
+            -DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON="${PWD}/build/_deps/nlohmann_json-src"
+          cmake --build build_player --target edgecase_app
+          ./build_player/edgecase_app --version
+
+      - name: Build Server-Only (APP=OFF) & run online_tests
+        run: |
+          cmake -S . -B build_server -G Ninja -DCMAKE_BUILD_TYPE=Release -DEDGECASE_BUILD_APP=OFF
+          cmake --build build_server --target edgecase_server edgecase_online_tests
+          ctest --test-dir build_server -R online_tests --output-on-failure
