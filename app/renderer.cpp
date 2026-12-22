@@ -831,7 +831,7 @@ void TelemetryRenderer::render(
     }
 
     glViewport(0, 0, viewport_w, viewport_h);
-    glClearColor(0.031f, 0.047f, 0.071f, 1.0f);  // #080C12 high-contrast telemetry dark
+    glClearColor(0.043f, 0.047f, 0.055f, 1.0f);  // #0B0C0E Obsidian void matching UI design system
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     opaque_solids_.clear();
@@ -849,36 +849,36 @@ void TelemetryRenderer::render(
     const float by0 = to_f(stage.blast_y_min);
     const float by1 = to_f(stage.blast_y_max);
 
-    // 1. Background telemetry grid at z = -6.0
+    // 1. Neutral graphite background telemetry grid at z = -6.0
     for (int gx = -40; gx <= 40; gx += 2) {
         const bool major = (gx % 8 == 0);
-        const float al = major ? 0.28f : 0.12f;
+        const float al = major ? 0.26f : 0.11f;
         push_line(
             opaque_lines_,
             Vec3f{static_cast<float>(gx), -22.0f, -6.0f},
             Vec3f{static_cast<float>(gx), 32.0f, -6.0f},
-            0.14f, 0.26f, 0.38f, al);
+            0.20f, 0.22f, 0.26f, al);
     }
     for (int gy = -22; gy <= 32; gy += 2) {
         const bool major = (gy % 8 == 0);
-        const float al = major ? 0.28f : 0.12f;
+        const float al = major ? 0.26f : 0.11f;
         push_line(
             opaque_lines_,
             Vec3f{-40.0f, static_cast<float>(gy), -6.0f},
             Vec3f{40.0f, static_cast<float>(gy), -6.0f},
-            0.14f, 0.26f, 0.38f, al);
+            0.20f, 0.22f, 0.26f, al);
     }
 
     // Subtle blast-zone corner ticks (always on) + full dashed perimeter when toggled
     const float tick = 2.0f;
-    push_line(opaque_lines_, Vec3f{bx0, by0, 0.0f}, Vec3f{bx0 + tick, by0, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
-    push_line(opaque_lines_, Vec3f{bx0, by0, 0.0f}, Vec3f{bx0, by0 + tick, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
-    push_line(opaque_lines_, Vec3f{bx1, by0, 0.0f}, Vec3f{bx1 - tick, by0, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
-    push_line(opaque_lines_, Vec3f{bx1, by0, 0.0f}, Vec3f{bx1, by0 + tick, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
-    push_line(opaque_lines_, Vec3f{bx0, by1, 0.0f}, Vec3f{bx0 + tick, by1, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
-    push_line(opaque_lines_, Vec3f{bx0, by1, 0.0f}, Vec3f{bx0, by1 - tick, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
-    push_line(opaque_lines_, Vec3f{bx1, by1, 0.0f}, Vec3f{bx1 - tick, by1, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
-    push_line(opaque_lines_, Vec3f{bx1, by1, 0.0f}, Vec3f{bx1, by1 - tick, 0.0f}, 0.45f, 0.55f, 0.65f, 0.6f);
+    push_line(opaque_lines_, Vec3f{bx0, by0, 0.0f}, Vec3f{bx0 + tick, by0, 0.0f}, 0.42f, 0.45f, 0.50f, 0.55f);
+    push_line(opaque_lines_, Vec3f{bx0, by0, 0.0f}, Vec3f{bx0, by0 + tick, 0.0f}, 0.42f, 0.45f, 0.50f, 0.55f);
+    push_line(opaque_lines_, Vec3f{bx1, by0, 0.0f}, Vec3f{bx1 - tick, by0, 0.0f}, 0.42f, 0.45f, 0.50f, 0.55f);
+    push_line(opaque_lines_, Vec3f{bx1, by0, 0.0f}, Vec3f{bx1, by0 + tick, 0.0f}, 0.42f, 0.45f, 0.50f, 0.55f);
+    push_line(opaque_lines_, Vec3f{bx0, by1, 0.0f}, Vec3f{bx0 + tick, by1, 0.0f}, 0.42f, 0.45f, 0.50f, 0.55f);
+    push_line(opaque_lines_, Vec3f{bx0, by1, 0.0f}, Vec3f{bx0, by1 - tick, 0.0f}, 0.42f, 0.45f, 0.50f, 0.55f);
+    push_line(opaque_lines_, Vec3f{bx1, by1, 0.0f}, Vec3f{bx1 - tick, by1, 0.0f}, 0.42f, 0.45f, 0.50f, 0.55f);
+    push_line(opaque_lines_, Vec3f{bx1, by1, 0.0f}, Vec3f{bx1, by1 - tick, 0.0f}, 0.42f, 0.45f, 0.50f, 0.55f);
 
     if (overlays.show_blast_zones) {
         push_rect_xy(overlay_lines_, bx0, by0, bx1, by1, 0.0f, 0.96f, 0.25f, 0.35f, 0.85f);

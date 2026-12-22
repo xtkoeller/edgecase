@@ -108,12 +108,12 @@ namespace {
 
 [[nodiscard]] ImVec4 damage_color(float pct) noexcept {
     if (pct >= 100.0f) {
-        return ImVec4(0.98f, 0.28f, 0.30f, 1.0f);
+        return ui::to_imvec4(ui::kStatusDanger);
     }
     if (pct >= 50.0f) {
-        return ImVec4(0.98f, 0.75f, 0.20f, 1.0f);
+        return ui::to_imvec4(ui::kAccentAmber);
     }
-    return ImVec4(0.95f, 0.98f, 1.0f, 1.0f);
+    return ui::to_imvec4(ui::kTextPrimary);
 }
 
 #if EDGECASE_ENABLE_STUDIO
@@ -253,11 +253,12 @@ bool draw_match_hud_and_lab_ui(
     const ImGuiIO& io = ImGui::GetIO();
     const float disp_w = io.DisplaySize.x;
     const float disp_h = io.DisplaySize.y;
+    constexpr float kDrawerW = 376.0f;
 
-    // 1. Top-Left Minimal Telemetry Strip (always visible)
+    // 1. Top-Left Minimal Obsidian Telemetry Pill (always visible)
     {
         ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Always);
-        ImGui::SetNextWindowBgAlpha(0.76f);
+        ImGui::SetNextWindowBgAlpha(0.90f);
         const ImGuiWindowFlags flags =
             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
@@ -267,78 +268,91 @@ bool draw_match_hud_and_lab_ui(
                 (session.mode() == SessionMode::TrainingLab) ? "TRAINING LAB" : "LOCAL VERSUS";
             const std::size_t st_idx =
                 std::min<std::size_t>(st.stage.stage_id, sim::kStageCount - 1u);
+
+            ui::badge_pill("EDGECASE", ui::kAccentOrange, ui::kBgVoid, &ui.fonts);
+            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::AlignTextToFramePadding();
             ImGui::TextColored(
-                ImVec4(0.22f, 0.86f, 0.96f, 1.0f),
-                "EDGECASE // %s // %s",
+                ui::to_imvec4(ui::kTextPrimary),
+                "%s  /  %s",
                 mode_lbl,
                 ui.content_meta.stage_names[st_idx].c_str());
-            ImGui::SameLine();
-            ImGui::Text("| FRAME %u | %.1f FPS | CHK 0x%016llX",
-                        st.frame,
-                        static_cast<double>(current_fps),
-                        static_cast<unsigned long long>(chk));
-            if (session.is_move_preview_active()) {
-                ImGui::SameLine();
-#if EDGECASE_ENABLE_STUDIO
-                if (ui.anim_editor.active) {
-                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.15f, 1.0f), "[ANIM STUDIO - F2 EXIT]");
-                } else {
-                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.15f, 1.0f), "[MOVE PREVIEW - F2 EXIT]");
-                }
-#else
-                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.15f, 1.0f), "[PREVIEW - F2 EXIT]");
-#endif
-            } else if (session.is_paused()) {
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.98f, 0.75f, 0.18f, 1.0f), "[PAUSED]");
+
+            ImGui::SameLine(0.0f, 10.0f);
+            {
+                ui::ScopedFont mono_f(ui.fonts.mono);
+                ImGui::TextColored(
+                    ui::to_imvec4(ui::kTextSecondary),
+                    "F%u  |  %.0f FPS  |  0x%016llX",
+                    st.frame,
+                    static_cast<double>(current_fps),
+                    static_cast<unsigned long long>(chk));
             }
+
+            if (session.is_move_preview_active()) {
+                ImGui::SameLine(0.0f, 8.0f);
+#if EDGECASE_ENABLE_STUDIO
+                const char* plbl = ui.anim_editor.active ? "ANIM STUDIO (F2 EXIT)" : "MOVE PREVIEW (F2 EXIT)";
+#else
+                const char* plbl = "PREVIEW (F2 EXIT)";
+#endif
+                ui::badge_pill(plbl, ui::kAccentAmber, ui::kBgVoid, &ui.fonts);
+            } else if (session.is_paused()) {
+                ImGui::SameLine(0.0f, 8.0f);
+                ui::badge_pill("PAUSED", ui::kAccentAmber, ui::kBgVoid, &ui.fonts);
+            }
+
             if (session.rollback_config().enabled) {
                 const auto rstats = session.rollback_stats();
-                ImGui::SameLine();
-                const ImVec4 ncol = (rstats.desync_count == 0u)
-                                        ? ImVec4(0.25f, 0.90f, 0.45f, 1.0f)
-                                        : ImVec4(1.0f, 0.25f, 0.25f, 1.0f);
-                ImGui::TextColored(
-                    ncol, "| NET %ums RB:%llu DSYNC:%llu",
+                ImGui::SameLine(0.0f, 8.0f);
+                char net_txt[64]{};
+                std::snprintf(
+                    net_txt, sizeof(net_txt),
+                    "NET %ums RB:%llu DSYNC:%llu",
                     session.rollback_config().ping_rtt_ms,
                     static_cast<unsigned long long>(rstats.rollback_count),
                     static_cast<unsigned long long>(rstats.desync_count));
+                const ui::UiColor nbg = (rstats.desync_count == 0u) ? ui::rgba_hex(0x13261Bu) : ui::kDangerBg;
+                const ui::UiColor nfg = (rstats.desync_count == 0u) ? ui::kStatusSuccess : ui::kStatusDanger;
+                ui::badge_pill(net_txt, nbg, nfg, &ui.fonts, true);
             }
+
 #if EDGECASE_ENABLE_STUDIO
-            ImGui::TextDisabled("F1: Studio Drawer | F2/Start: Pause | F3: +1f | F4: -1f | F5: Reset | P1 KB: WASD + Space/J/K/L/I");
+            ImGui::TextColored(
+                ui::to_imvec4(ui::kTextMuted),
+                "F1 Studio Drawer  |  F2/Start Pause  |  F3/F4 Step  |  F5 Reset  |  P1: WASD + Space/J/K/L/I");
 #else
-            ImGui::TextDisabled("F1/Esc: Menu | F2/Start: Pause | F3: +1f | F4: -1f | F5: Reset | P1 KB: WASD + Space/J/K/L/I");
+            ImGui::TextColored(
+                ui::to_imvec4(ui::kTextMuted),
+                "F1/Esc Menu  |  F2/Start Pause  |  F3/F4 Step  |  F5 Reset  |  P1: WASD + Space/J/K/L/I");
 #endif
         }
         ImGui::End();
     }
 
-    // 2. Bottom-Center Minimal Telemetry Fighter Cards (hidden while Animation Studio bottom timeline is active)
+    // 2. Bottom-Center Responsive Fighter HUD Cards (hidden while Animation Studio bottom timeline is active)
 #if EDGECASE_ENABLE_STUDIO
     if (!ui.anim_editor.active)
 #endif
     {
         const uint8_t count = session.player_count();
-        const float card_w = 166.0f;
-        const float card_h = 76.0f;
-        const float gap = 10.0f;
-        const float total_w = static_cast<float>(count) * card_w + static_cast<float>(count - 1) * gap;
-        const float avail_w = ui.show_lab_drawer ? std::max(320.0f, disp_w - 370.0f) : disp_w;
-        const float start_x = std::max(12.0f, 0.5f * (avail_w - total_w));
-        const float y_pos = std::max(64.0f, disp_h - card_h - 14.0f);
+        const ui::HudCardLayout hud =
+            ui::compute_hud_card_layout(static_cast<int>(count), disp_w, disp_h, ui.show_lab_drawer, kDrawerW);
 
         for (uint8_t i = 0u; i < count && i < sim::kMaxPlayers; ++i) {
             const sim::FighterState& f = st.fighters[i];
             const auto acc = player_accent_color(i);
+            const ui::UiColor acc_col{acc[0], acc[1], acc[2], 1.0f};
             const std::size_t cid_idx =
                 std::min<std::size_t>(static_cast<std::size_t>(f.character_id), sim::kCharacterCount - 1u);
             const std::string& ch_name = ui.content_meta.character_names[cid_idx];
 
-            ImGui::SetNextWindowPos(
-                ImVec2(start_x + static_cast<float>(i) * (card_w + gap), y_pos), ImGuiCond_Always);
-            ImGui::SetNextWindowSize(ImVec2(card_w, card_h), ImGuiCond_Always);
-            ImGui::SetNextWindowBgAlpha(0.84f);
-            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(acc[0], acc[1], acc[2], 0.90f));
+            const ImVec2 win_pos(hud.start_x + static_cast<float>(i) * (hud.card_w + hud.gap), hud.y_pos);
+            ImGui::SetNextWindowPos(win_pos, ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(hud.card_w, hud.card_h), ImGuiCond_Always);
+            ImGui::SetNextWindowBgAlpha(0.92f);
+            ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(ui::kBorderSubtle));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(hud.compact ? 8.0f : 10.0f, 8.0f));
             char win_id[32]{};
             std::snprintf(win_id, sizeof(win_id), "##HudCard%u", static_cast<unsigned>(i));
             const ImGuiWindowFlags cflags =
@@ -346,59 +360,99 @@ bool draw_match_hud_and_lab_ui(
                 ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs;
             if (ImGui::Begin(win_id, nullptr, cflags)) {
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                // 3.5px solid player-accent top strip
+                dl->AddRectFilled(
+                    win_pos,
+                    ImVec2(win_pos.x + hud.card_w, win_pos.y + 3.5f),
+                    ui::to_col32(acc_col), 6.0f, ImDrawFlags_RoundCornersTop);
+
                 const bool is_dummy = (session.mode() == SessionMode::TrainingLab && i == 1u);
-                if (is_dummy) {
-                    ImGui::TextColored(
-                        ImVec4(acc[0], acc[1], acc[2], 1.0f),
-                        "P%u DUMMY",
-                        static_cast<unsigned>(i + 1u));
-                } else {
-                    ImGui::TextColored(
-                        ImVec4(acc[0], acc[1], acc[2], 1.0f),
-                        "P%u %.9s",
-                        static_cast<unsigned>(i + 1u),
-                        ch_name.c_str());
-                }
-
                 const float dmg = fx_to_f(f.damage);
-                ImGui::SameLine(card_w - 58.0f);
-                ImGui::TextColored(damage_color(dmg), "%3.0f%%", static_cast<double>(dmg));
+                char dmg_buf[16]{};
+                std::snprintf(dmg_buf, sizeof(dmg_buf), "%.0f%%", static_cast<double>(dmg));
 
-                if (f.active == 0u) {
-                    ImGui::TextDisabled("OUT");
-                } else if (session.starting_stocks() == 0u) {
+                // Top row: Player + Character label (left) & oversized Display 28px Damage % (right)
+                ImGui::SetCursorPosY(9.0f);
+                {
+                    ui::ScopedFont name_f(hud.compact ? ui.fonts.body : ui.fonts.heading);
                     if (is_dummy) {
-                        ImGui::TextDisabled("[%.9s] %s", ch_name.c_str(), action_state_name(f.action_state));
+                        ImGui::TextColored(ui::to_imvec4(acc_col), "P%u DUMMY", static_cast<unsigned>(i + 1u));
+                    } else if (hud.compact) {
+                        ImGui::TextColored(
+                            ui::to_imvec4(acc_col), "P%u %.6s",
+                            static_cast<unsigned>(i + 1u), ch_name.c_str());
                     } else {
-                        ImGui::TextDisabled("INF [%s]", action_state_name(f.action_state));
+                        ImGui::TextColored(
+                            ui::to_imvec4(acc_col), "P%u %.9s",
+                            static_cast<unsigned>(i + 1u), ch_name.c_str());
                     }
-                } else {
-                    char stock_str[32]{};
-                    const int s_cnt = std::min<int>(f.stocks, 9);
-                    for (int k = 0; k < s_cnt; ++k) {
-                        stock_str[k] = '*';
-                    }
-                    stock_str[s_cnt] = '\0';
-                    ImGui::TextColored(
-                        ImVec4(acc[0], acc[1], acc[2], 1.0f),
-                        "%s", stock_str);
                 }
 
+                // Draw bold Display 28px damage % anchored cleanly top-right
+                {
+                    ui::ScopedFont disp_f(ui.fonts.display);
+                    const ImVec2 dsz = ImGui::CalcTextSize(dmg_buf);
+                    const float rx = win_pos.x + hud.card_w - dsz.x - (hud.compact ? 8.0f : 10.0f);
+                    const float ry = win_pos.y + 24.0f;
+                    dl->AddText(ImVec2(rx, ry), ImGui::ColorConvertFloat4ToU32(damage_color(dmg)), dmg_buf);
+                }
+
+                // Bottom-left: Vector circle stock pips OR Training Lab state readout
+                ImGui::SetCursorPosY(hud.card_h - 32.0f);
+                if (f.active == 0u) {
+                    ui::badge_pill("OUT", ui::kDangerBg, ui::kStatusDanger, &ui.fonts, true);
+                } else if (session.starting_stocks() == 0u) {
+                    ui::ScopedFont mf(ui.fonts.mono);
+                    if (is_dummy) {
+                        ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "%.7s", action_state_name(f.action_state));
+                    } else {
+                        ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "INF %s", action_state_name(f.action_state));
+                    }
+                } else {
+                    const int s_cnt = std::max<int>(0, static_cast<int>(f.stocks));
+                    const float pip_r = hud.compact ? 4.2f : 4.8f;
+                    const float pip_step = hud.compact ? 11.5f : 13.5f;
+                    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+                    const float py = p0.y + 8.0f;
+                    if (s_cnt <= 5) {
+                        for (int k = 0; k < s_cnt; ++k) {
+                            const ImVec2 center(p0.x + pip_r + static_cast<float>(k) * pip_step, py);
+                            dl->AddCircleFilled(center, pip_r, ui::to_col32(acc_col), 16);
+                            dl->AddCircle(center, pip_r, ui::to_col32(ui::kTextPrimary.with_alpha(0.55f)), 16, 1.0f);
+                        }
+                    } else {
+                        const ImVec2 center(p0.x + pip_r, py);
+                        dl->AddCircleFilled(center, pip_r, ui::to_col32(acc_col), 16);
+                        ui::ScopedFont mf(ui.fonts.mono);
+                        char sbuf[16]{};
+                        std::snprintf(sbuf, sizeof(sbuf), "x%d", s_cnt);
+                        dl->AddText(ImVec2(center.x + pip_r + 5.0f, p0.y + 1.0f), ui::to_col32(ui::kTextPrimary), sbuf);
+                    }
+                }
+
+                // Sleek rounded shield gauge flush near bottom border
                 const float sh_ratio = std::clamp(fx_to_f(f.shield_hp) / fx_to_f(sim::kShieldMaxHp), 0.0f, 1.0f);
                 if (f.action_state == sim::ActionState::Shield || sh_ratio < 0.99f) {
-                    ImGui::PushStyleColor(
-                        ImGuiCol_PlotHistogram,
-                        ImVec4(1.0f - sh_ratio * 0.8f, sh_ratio * 0.85f, sh_ratio * 0.95f, 0.95f));
-                    ImGui::ProgressBar(sh_ratio, ImVec2(-1.0f, 5.0f), "");
-                    ImGui::PopStyleColor();
+                    const float bx0 = win_pos.x + 8.0f;
+                    const float bx1 = win_pos.x + hud.card_w - 8.0f;
+                    const float by0 = win_pos.y + hud.card_h - 9.0f;
+                    const float by1 = win_pos.y + hud.card_h - 4.0f;
+                    dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx1, by1), ui::to_col32(ui::kBgVoid), 2.5f);
+                    const ui::UiColor sh_col = (sh_ratio > 0.35f) ? acc_col : ui::kStatusDanger;
+                    dl->AddRectFilled(
+                        ImVec2(bx0, by0),
+                        ImVec2(bx0 + (bx1 - bx0) * sh_ratio, by1),
+                        ui::to_col32(sh_col), 2.5f);
                 }
             }
             ImGui::End();
+            ImGui::PopStyleVar();
             ImGui::PopStyleColor();
         }
     }
 
-    // 3. Collapsible Right-Side Drawer (toggled via F1)
+    // 3. Collapsible Right-Side Drawer (toggled via F1 / Esc in Player build)
     if (!ui.show_lab_drawer) {
 #if EDGECASE_ENABLE_STUDIO
         if (ui.anim_editor.active) {
@@ -413,7 +467,7 @@ bool draw_match_hud_and_lab_ui(
     bool anim_tab_open = false;
 #endif
 
-    const float drawer_w = 360.0f;
+    const float drawer_w = kDrawerW;
     ImGui::SetNextWindowPos(ImVec2(std::max(12.0f, disp_w - drawer_w - 10.0f), 10.0f), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(drawer_w, std::max(200.0f, disp_h - 20.0f)), ImGuiCond_Always);
 
@@ -422,29 +476,20 @@ bool draw_match_hud_and_lab_ui(
 #if EDGECASE_ENABLE_STUDIO
     constexpr const char* kDrawerTitle = "EDGECASE STUDIO (F1 Hide)";
 #else
-    constexpr const char* kDrawerTitle = "EDGECASE MENU (F1 Hide)";
+    constexpr const char* kDrawerTitle = "EDGECASE MENU (F1/Esc)";
 #endif
     if (ImGui::Begin(kDrawerTitle, &ui.show_lab_drawer, dflags)) {
         // ---- Section 1: Session, Stage, Roster & Inputs ----
         if (ImGui::CollapsingHeader("Session & Inputs", ImGuiTreeNodeFlags_DefaultOpen)) {
-            int mode_int = static_cast<int>(session.mode());
-            if (ImGui::RadioButton("Training Lab (1P+Dummy)", &mode_int, 0)) {
-                exit_move_preview(session, ui);
-                session.reset_match(SessionMode::TrainingLab, 2u, 0u);
-                input.configure_defaults_for_lab(false);
-            }
-            ImGui::SameLine();
-            if (ImGui::RadioButton("Local 2-6P", &mode_int, 1)) {
-                exit_move_preview(session, ui);
-                session.reset_match(
-                    SessionMode::LocalVersus,
-                    static_cast<uint8_t>(ui.local_player_count),
-                    static_cast<uint8_t>(ui.local_stocks));
-                input.configure_defaults_for_local(static_cast<uint8_t>(ui.local_player_count));
-            }
-
-            if (session.mode() == SessionMode::LocalVersus) {
-                if (ImGui::SliderInt("Players", &ui.local_player_count, 2, 6)) {
+            if (ui::begin_card("##SessionRosterCard", "MATCH & ROSTER", &ui.fonts)) {
+                const bool is_lab = (session.mode() == SessionMode::TrainingLab);
+                if (ui::toggle_pill("Training Lab (1P+Dummy)", is_lab, true)) {
+                    exit_move_preview(session, ui);
+                    session.reset_match(SessionMode::TrainingLab, 2u, 0u);
+                    input.configure_defaults_for_lab(false);
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (ui::toggle_pill("Local 2-6P", !is_lab, true)) {
                     exit_move_preview(session, ui);
                     session.reset_match(
                         SessionMode::LocalVersus,
@@ -452,129 +497,149 @@ bool draw_match_hud_and_lab_ui(
                         static_cast<uint8_t>(ui.local_stocks));
                     input.configure_defaults_for_local(static_cast<uint8_t>(ui.local_player_count));
                 }
-                if (ImGui::SliderInt("Stocks (0=Inf)", &ui.local_stocks, 0, 9)) {
-                    exit_move_preview(session, ui);
-                    session.reset_match(
-                        SessionMode::LocalVersus,
-                        static_cast<uint8_t>(ui.local_player_count),
-                        static_cast<uint8_t>(ui.local_stocks));
-                }
-            }
 
-            // Stage Picker (all 8 slots)
-            int active_st = static_cast<int>(session.active_stage());
-            ImGui::SetNextItemWidth(195.0f);
-            if (combo_stage_slot("Stage", active_st, ui.content_meta)) {
-                exit_move_preview(session, ui);
-                session.set_stage(static_cast<sim::StageId>(active_st));
-                session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
-            }
-
-            // Per-Player Character Pickers (P1..P6, including P2 Dummy!)
-            const uint8_t pcount = session.player_count();
-            for (uint8_t p = 0u; p < pcount && p < sim::kMaxPlayers; ++p) {
-                ImGui::PushID(200 + static_cast<int>(p));
-                int char_idx = static_cast<int>(session.active_roster()[p]);
-                char clbl[32]{};
-                if (session.mode() == SessionMode::TrainingLab && p == 1u) {
-                    std::snprintf(clbl, sizeof(clbl), "P2 Dummy Fighter");
-                } else {
-                    std::snprintf(clbl, sizeof(clbl), "P%u Fighter", static_cast<unsigned>(p + 1u));
+                if (session.mode() == SessionMode::LocalVersus) {
+                    if (ImGui::SliderInt("Players", &ui.local_player_count, 2, 6)) {
+                        exit_move_preview(session, ui);
+                        session.reset_match(
+                            SessionMode::LocalVersus,
+                            static_cast<uint8_t>(ui.local_player_count),
+                            static_cast<uint8_t>(ui.local_stocks));
+                        input.configure_defaults_for_local(static_cast<uint8_t>(ui.local_player_count));
+                    }
+                    if (ImGui::SliderInt("Stocks (0=Inf)", &ui.local_stocks, 0, 9)) {
+                        exit_move_preview(session, ui);
+                        session.reset_match(
+                            SessionMode::LocalVersus,
+                            static_cast<uint8_t>(ui.local_player_count),
+                            static_cast<uint8_t>(ui.local_stocks));
+                    }
                 }
-                ImGui::SetNextItemWidth(195.0f);
-                if (combo_character_slot(clbl, char_idx, ui.content_meta)) {
+
+                // Stage Picker (all 8 slots)
+                int active_st = static_cast<int>(session.active_stage());
+                ImGui::SetNextItemWidth(190.0f);
+                if (combo_stage_slot("Stage", active_st, ui.content_meta)) {
                     exit_move_preview(session, ui);
-                    session.set_player_character(p, static_cast<sim::CharacterId>(char_idx));
+                    session.set_stage(static_cast<sim::StageId>(active_st));
                     session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
                 }
-                ImGui::PopID();
-            }
 
-            ImGui::Separator();
-            ImGui::TextDisabled("Connected Gamepads: %zu", input.connected_gamepad_count());
-            for (std::size_t g = 0; g < GamepadSlotTable::kMaxSlots; ++g) {
-                if (input.is_gamepad_slot_connected(g)) {
-                    ImGui::Text("  GP%zu: %s", g, input.gamepad_name(g));
+                // Per-Player Character Pickers (P1..P6, including P2 Dummy!)
+                const uint8_t pcount = session.player_count();
+                for (uint8_t p = 0u; p < pcount && p < sim::kMaxPlayers; ++p) {
+                    ImGui::PushID(200 + static_cast<int>(p));
+                    int char_idx = static_cast<int>(session.active_roster()[p]);
+                    char clbl[32]{};
+                    if (session.mode() == SessionMode::TrainingLab && p == 1u) {
+                        std::snprintf(clbl, sizeof(clbl), "P2 Dummy");
+                    } else {
+                        std::snprintf(clbl, sizeof(clbl), "P%u Fighter", static_cast<unsigned>(p + 1u));
+                    }
+                    ImGui::SetNextItemWidth(190.0f);
+                    if (combo_character_slot(clbl, char_idx, ui.content_meta)) {
+                        exit_move_preview(session, ui);
+                        session.set_player_character(p, static_cast<sim::CharacterId>(char_idx));
+                        session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
+                    }
+                    ImGui::PopID();
                 }
             }
+            ui::end_card();
 
-            auto& slots = input.slots();
-            for (uint8_t p = 0u; p < pcount && p < sim::kMaxPlayers; ++p) {
-                ImGui::PushID(static_cast<int>(p));
-                const bool locked_dummy = (session.mode() == SessionMode::TrainingLab && p == 1u);
-                if (locked_dummy) {
-                    ImGui::TextDisabled("P2 Input: Training Dummy AI");
-                } else {
-                    const char* src_names[] = {
-                        "None", "Keyboard",
-                        "Gamepad 0", "Gamepad 1", "Gamepad 2",
-                        "Gamepad 3", "Gamepad 4", "Gamepad 5",
-                    };
-                    int cur_idx = 0;
-                    if (slots[p].kind == InputSourceKind::KeyboardP1 ||
-                        slots[p].kind == InputSourceKind::KeyboardP2) {
-                        cur_idx = 1;
-                    } else if (slots[p].kind == InputSourceKind::Gamepad) {
-                        cur_idx = 2 + std::clamp(slots[p].gamepad_slot, 0, 5);
+            if (ui::begin_card("##SessionInputCard", "INPUT SLOTS", &ui.fonts)) {
+                ImGui::TextColored(
+                    ui::to_imvec4(ui::kTextMuted),
+                    "Connected Gamepads: %zu", input.connected_gamepad_count());
+                for (std::size_t g = 0; g < GamepadSlotTable::kMaxSlots; ++g) {
+                    if (input.is_gamepad_slot_connected(g)) {
+                        ImGui::Text("  GP%zu: %s", g, input.gamepad_name(g));
                     }
+                }
 
-                    char combo_lbl[24]{};
-                    std::snprintf(combo_lbl, sizeof(combo_lbl), "P%u Input", static_cast<unsigned>(p + 1u));
-                    ImGui::SetNextItemWidth(135.0f);
-                    if (ImGui::Combo(combo_lbl, &cur_idx, src_names, IM_ARRAYSIZE(src_names))) {
-                        input.mark_slot_manually_edited(p);
-                        if (cur_idx == 0) {
-                            slots[p].kind = InputSourceKind::None;
-                        } else if (cur_idx == 1) {
-                            slots[p].kind = InputSourceKind::KeyboardP1;
-                        } else {
-                            slots[p].kind = InputSourceKind::Gamepad;
-                            slots[p].gamepad_slot = cur_idx - 2;
+                const uint8_t pcount = session.player_count();
+                auto& slots = input.slots();
+                for (uint8_t p = 0u; p < pcount && p < sim::kMaxPlayers; ++p) {
+                    ImGui::PushID(static_cast<int>(p));
+                    const bool locked_dummy = (session.mode() == SessionMode::TrainingLab && p == 1u);
+                    if (locked_dummy) {
+                        ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "P2 Input: Training Dummy AI");
+                    } else {
+                        const char* src_names[] = {
+                            "None", "Keyboard",
+                            "Gamepad 0", "Gamepad 1", "Gamepad 2",
+                            "Gamepad 3", "Gamepad 4", "Gamepad 5",
+                        };
+                        int cur_idx = 0;
+                        if (slots[p].kind == InputSourceKind::KeyboardP1 ||
+                            slots[p].kind == InputSourceKind::KeyboardP2) {
+                            cur_idx = 1;
+                        } else if (slots[p].kind == InputSourceKind::Gamepad) {
+                            cur_idx = 2 + std::clamp(slots[p].gamepad_slot, 0, 5);
                         }
+
+                        char combo_lbl[24]{};
+                        std::snprintf(combo_lbl, sizeof(combo_lbl), "P%u Input", static_cast<unsigned>(p + 1u));
+                        ImGui::SetNextItemWidth(135.0f);
+                        if (ImGui::Combo(combo_lbl, &cur_idx, src_names, IM_ARRAYSIZE(src_names))) {
+                            input.mark_slot_manually_edited(p);
+                            if (cur_idx == 0) {
+                                slots[p].kind = InputSourceKind::None;
+                            } else if (cur_idx == 1) {
+                                slots[p].kind = InputSourceKind::KeyboardP1;
+                            } else {
+                                slots[p].kind = InputSourceKind::Gamepad;
+                                slots[p].gamepad_slot = cur_idx - 2;
+                            }
+                            input.sync_slot_tap_jump(p);
+                        }
+                        ImGui::SameLine();
                         input.sync_slot_tap_jump(p);
-                    }
-                    ImGui::SameLine();
-                    input.sync_slot_tap_jump(p);
-                    if (ImGui::Checkbox("TapJmp", &slots[p].tap_jump_enabled)) {
-                        if (slots[p].kind == InputSourceKind::Gamepad) {
-                            input.controls_mut().profiles[p].gamepad.tap_jump =
-                                slots[p].tap_jump_enabled ? 1u : 0u;
-                            input.mark_controls_dirty();
-                        } else if (slots[p].kind == InputSourceKind::KeyboardP1 ||
-                                   slots[p].kind == InputSourceKind::KeyboardP2) {
-                            input.controls_mut().profiles[p].keyboard.tap_jump =
-                                slots[p].tap_jump_enabled ? 1u : 0u;
-                            input.mark_controls_dirty();
+                        if (ImGui::Checkbox("TapJmp", &slots[p].tap_jump_enabled)) {
+                            if (slots[p].kind == InputSourceKind::Gamepad) {
+                                input.controls_mut().profiles[p].gamepad.tap_jump =
+                                    slots[p].tap_jump_enabled ? 1u : 0u;
+                                input.mark_controls_dirty();
+                            } else if (slots[p].kind == InputSourceKind::KeyboardP1 ||
+                                       slots[p].kind == InputSourceKind::KeyboardP2) {
+                                input.controls_mut().profiles[p].keyboard.tap_jump =
+                                    slots[p].tap_jump_enabled ? 1u : 0u;
+                                input.mark_controls_dirty();
+                            }
                         }
                     }
+                    ImGui::PopID();
                 }
-                ImGui::PopID();
             }
+            ui::end_card();
 
-            if (ImGui::Button("Reset Match (F5)")) {
-                exit_move_preview(session, ui);
-                session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
+            if (ui::begin_card("##SessionDisplayCard", "DISPLAY & AUDIO", &ui.fonts)) {
+                if (ui::danger_button("Reset Match (F5)")) {
+                    exit_move_preview(session, ui);
+                    session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
+                }
+                ImGui::SameLine();
+                if (ImGui::Checkbox("VSync", &ui.vsync_enabled)) {
+                    vsync_changed = true;
+                }
+                ImGui::Checkbox("Smooth Interp (120Hz+)", &ui.render_interpolation);
+                if (ImGui::Checkbox("Mute Audio", &ui.audio_muted)) {
+                    audio.set_muted(ui.audio_muted);
+                }
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(130.0f);
+                if (ImGui::SliderFloat("Vol", &ui.audio_volume, 0.0f, 1.0f, "%.2f")) {
+                    audio.set_volume(ui.audio_volume);
+                }
             }
-            ImGui::SameLine();
-            if (ImGui::Checkbox("VSync", &ui.vsync_enabled)) {
-                vsync_changed = true;
-            }
-            ImGui::Checkbox("Smooth Interp (120Hz+)", &ui.render_interpolation);
-            if (ImGui::Checkbox("Mute Audio", &ui.audio_muted)) {
-                audio.set_muted(ui.audio_muted);
-            }
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(130.0f);
-            if (ImGui::SliderFloat("Vol", &ui.audio_volume, 0.0f, 1.0f, "%.2f")) {
-                audio.set_volume(ui.audio_volume);
-            }
+            ui::end_card();
         }
 
 #if EDGECASE_ENABLE_STUDIO
         // ---- Section 1c: Content Studio (Stage / Fighter / Moves / Animation) ----
         if (ImGui::CollapsingHeader("Content Studio (Stage / Fighter / Moves / Anim)")) {
             if (!ui.studio_status_msg.empty()) {
-                ImGui::TextColored(ImVec4(0.35f, 0.92f, 0.62f, 1.0f), "%s", ui.studio_status_msg.c_str());
+                ui::status_banner(ui.studio_status_msg);
             }
 
             if (ImGui::BeginTabBar("##ContentStudioTabs")) {
@@ -583,180 +648,189 @@ bool draw_match_hud_and_lab_ui(
                     sim::SimRules edited = session.rules();
                     bool changed = false;
 
-                    ImGui::SetNextItemWidth(200.0f);
-                    combo_stage_slot("Stage Slot", ui.studio_stage_slot, ui.content_meta);
-                    const std::size_t sidx = static_cast<std::size_t>(ui.studio_stage_slot);
-                    sim::StageDef& st_def = edited.stages[sidx];
+                    if (ui::begin_card("##StageTargetCard", "STAGE TARGET & FILES", &ui.fonts)) {
+                        ImGui::SetNextItemWidth(195.0f);
+                        combo_stage_slot("Stage Slot", ui.studio_stage_slot, ui.content_meta);
+                        const std::size_t cur_sidx = static_cast<std::size_t>(
+                            std::clamp(ui.studio_stage_slot, 0, static_cast<int>(sim::kStageCount) - 1));
+                        sim::StageDef& cur_st = edited.stages[cur_sidx];
 
-                    char sname_buf[64]{};
-                    std::snprintf(sname_buf, sizeof(sname_buf), "%s", ui.content_meta.stage_names[sidx].c_str());
-                    ImGui::SetNextItemWidth(200.0f);
-                    if (ImGui::InputText("Stage Name", sname_buf, sizeof(sname_buf))) {
-                        ui.content_meta.stage_names[sidx] = sname_buf;
-                    }
-
-                    ImGui::SetNextItemWidth(130.0f);
-                    combo_stage_slot("##CloneStageSrc", ui.studio_stage_clone_src, ui.content_meta);
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Clone")) {
-                        st_def = edited.stages[static_cast<std::size_t>(ui.studio_stage_clone_src)];
-                        changed = true;
-                        ui.studio_status_msg = "Cloned stage slot.";
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Reset")) {
-                        st_def = sim::SimRules::defaults().stages[sidx];
-                        ui.content_meta.stage_names[sidx] = ContentMetadata::defaults().stage_names[sidx];
-                        changed = true;
-                        ui.studio_status_msg = "Reset stage slot to defaults.";
-                    }
-
-                    // Save / Load JSON (data/stages/)
-                    if (!ui.stage_files_loaded) {
-                        ui.cached_stage_files = list_json_files("data/stages");
-                        ui.stage_files_loaded = true;
-                    }
-                    if (ImGui::SmallButton("Save Stage JSON")) {
-                        const int pref = ui.studio_stage_slot;
-                        std::string saved_path;
-                        if (save_stage_file("data/stages", ui.content_meta.stage_names[sidx], st_def, pref, &saved_path)) {
-                            ui.studio_status_msg = "Saved: " + saved_path;
-                            ui.cached_stage_files = list_json_files("data/stages");
-                        } else {
-                            ui.studio_status_msg = "Failed to save stage JSON!";
+                        char sname_buf[64]{};
+                        std::snprintf(sname_buf, sizeof(sname_buf), "%s", ui.content_meta.stage_names[cur_sidx].c_str());
+                        ImGui::SetNextItemWidth(195.0f);
+                        if (ImGui::InputText("Stage Name", sname_buf, sizeof(sname_buf))) {
+                            ui.content_meta.stage_names[cur_sidx] = sname_buf;
                         }
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Play This Stage")) {
-                        exit_move_preview(session, ui);
-                        session.set_stage(static_cast<sim::StageId>(sidx));
-                        session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
-                    }
 
-                    if (!ui.cached_stage_files.empty()) {
-                        ui.selected_stage_file_idx = std::clamp(
-                            ui.selected_stage_file_idx, 0, static_cast<int>(ui.cached_stage_files.size()) - 1);
-                        ImGui::SetNextItemWidth(170.0f);
-                        if (ImGui::BeginCombo("##StageFileCombo", ui.cached_stage_files[static_cast<std::size_t>(ui.selected_stage_file_idx)].c_str())) {
-                            for (int fi = 0; fi < static_cast<int>(ui.cached_stage_files.size()); ++fi) {
-                                const bool sel = (fi == ui.selected_stage_file_idx);
-                                if (ImGui::Selectable(ui.cached_stage_files[static_cast<std::size_t>(fi)].c_str(), sel)) {
-                                    ui.selected_stage_file_idx = fi;
+                        ImGui::SetNextItemWidth(135.0f);
+                        combo_stage_slot("##CloneStageSrc", ui.studio_stage_clone_src, ui.content_meta);
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("Clone")) {
+                            cur_st = edited.stages[static_cast<std::size_t>(ui.studio_stage_clone_src)];
+                            changed = true;
+                            ui.studio_status_msg = "Cloned stage slot.";
+                        }
+                        ImGui::SameLine();
+                        if (ui::danger_button("Reset", ImVec2(0.0f, 0.0f), true)) {
+                            cur_st = sim::SimRules::defaults().stages[cur_sidx];
+                            ui.content_meta.stage_names[cur_sidx] = ContentMetadata::defaults().stage_names[cur_sidx];
+                            changed = true;
+                            ui.studio_status_msg = "Reset stage slot to defaults.";
+                        }
+
+                        if (!ui.stage_files_loaded) {
+                            ui.cached_stage_files = list_json_files("data/stages");
+                            ui.stage_files_loaded = true;
+                        }
+                        if (ui::primary_button("Save Stage JSON", ImVec2(0.0f, 0.0f), true)) {
+                            const int pref = ui.studio_stage_slot;
+                            std::string saved_path;
+                            if (save_stage_file("data/stages", ui.content_meta.stage_names[cur_sidx], cur_st, pref, &saved_path)) {
+                                ui.studio_status_msg = "Saved: " + saved_path;
+                                ui.cached_stage_files = list_json_files("data/stages");
+                            } else {
+                                ui.studio_status_msg = "Failed to save stage JSON!";
+                            }
+                        }
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("Play This Stage")) {
+                            exit_move_preview(session, ui);
+                            session.set_stage(static_cast<sim::StageId>(cur_sidx));
+                            session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
+                        }
+
+                        if (!ui.cached_stage_files.empty()) {
+                            ui.selected_stage_file_idx = std::clamp(
+                                ui.selected_stage_file_idx, 0, static_cast<int>(ui.cached_stage_files.size()) - 1);
+                            ImGui::SetNextItemWidth(165.0f);
+                            if (ImGui::BeginCombo("##StageFileCombo", ui.cached_stage_files[static_cast<std::size_t>(ui.selected_stage_file_idx)].c_str())) {
+                                for (int fi = 0; fi < static_cast<int>(ui.cached_stage_files.size()); ++fi) {
+                                    const bool sel = (fi == ui.selected_stage_file_idx);
+                                    if (ImGui::Selectable(ui.cached_stage_files[static_cast<std::size_t>(fi)].c_str(), sel)) {
+                                        ui.selected_stage_file_idx = fi;
+                                    }
+                                }
+                                ImGui::EndCombo();
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::SmallButton("Load##St")) {
+                                const std::string fpath =
+                                    "data/stages/" + ui.cached_stage_files[static_cast<std::size_t>(ui.selected_stage_file_idx)];
+                                std::string lname;
+                                sim::StageDef lst{};
+                                int lpref = -1;
+                                if (load_stage_file(fpath, lname, lst, lpref)) {
+                                    cur_st = lst;
+                                    ui.content_meta.stage_names[cur_sidx] = lname;
+                                    changed = true;
+                                    ui.studio_status_msg = "Loaded stage: " + lname;
+                                } else {
+                                    ui.studio_status_msg = "Failed to load stage JSON!";
                                 }
                             }
-                            ImGui::EndCombo();
+                            ImGui::SameLine();
                         }
-                        ImGui::SameLine();
-                        if (ImGui::SmallButton("Load##St")) {
-                            const std::string fpath =
-                                "data/stages/" + ui.cached_stage_files[static_cast<std::size_t>(ui.selected_stage_file_idx)];
-                            std::string lname;
-                            sim::StageDef lst{};
-                            int lpref = -1;
-                            if (load_stage_file(fpath, lname, lst, lpref)) {
-                                st_def = lst;
-                                ui.content_meta.stage_names[sidx] = lname;
+                        if (ui::ghost_button("Refresh##St", ImVec2(0.0f, 0.0f), true)) {
+                            ui.cached_stage_files = list_json_files("data/stages");
+                        }
+                    }
+                    ui::end_card();
+
+                    const std::size_t active_sidx = static_cast<std::size_t>(
+                        std::clamp(ui.studio_stage_slot, 0, static_cast<int>(sim::kStageCount) - 1));
+                    sim::StageDef& edit_st = edited.stages[active_sidx];
+
+                    if (ui::begin_card("##StageGeomCard", "GEOMETRY & PLATFORMS", &ui.fonts)) {
+                        bool deck_edited = false;
+                        deck_edited |= slider_fixed("Floor X Min", edit_st.floor_x_min, -40.0f, -2.0f, "%.2f");
+                        deck_edited |= slider_fixed("Floor X Max", edit_st.floor_x_max, 2.0f, 40.0f, "%.2f");
+                        deck_edited |= slider_fixed("Floor Y", edit_st.floor_y, -10.0f, 10.0f, "%.2f");
+                        deck_edited |= slider_fixed("Bottom Y", edit_st.bottom_y, -20.0f, 5.0f, "%.2f");
+                        ImGui::Checkbox("Auto-Sync Ledges to Deck", &ui.studio_auto_sync_ledges);
+                        if (deck_edited) {
+                            changed = true;
+                            if (ui.studio_auto_sync_ledges) {
+                                edit_st.ledges[0].grab_pos = sim::Vec2{edit_st.floor_x_min, edit_st.floor_y};
+                                edit_st.ledges[0].stand_pos = sim::Vec2{edit_st.floor_x_min + sim::Fixed32::one(), edit_st.floor_y};
+                                edit_st.ledges[0].facing = 1;
+                                edit_st.ledges[1].grab_pos = sim::Vec2{edit_st.floor_x_max, edit_st.floor_y};
+                                edit_st.ledges[1].stand_pos = sim::Vec2{edit_st.floor_x_max - sim::Fixed32::one(), edit_st.floor_y};
+                                edit_st.ledges[1].facing = -1;
+                            }
+                        }
+
+                        if (ImGui::TreeNode("Manual Ledges")) {
+                            for (std::size_t l = 0; l < sim::kMaxLedges; ++l) {
+                                ImGui::PushID(static_cast<int>(l));
+                                ImGui::Text("Ledge %zu (%s)", l, l == 0u ? "Left" : "Right");
+                                changed |= slider_fixed("Grab X", edit_st.ledges[l].grab_pos.x, -40.0f, 40.0f, "%.2f");
+                                changed |= slider_fixed("Grab Y", edit_st.ledges[l].grab_pos.y, -15.0f, 15.0f, "%.2f");
+                                changed |= slider_fixed("Stand X", edit_st.ledges[l].stand_pos.x, -40.0f, 40.0f, "%.2f");
+                                changed |= slider_fixed("Stand Y", edit_st.ledges[l].stand_pos.y, -15.0f, 15.0f, "%.2f");
+                                ImGui::PopID();
+                            }
+                            ImGui::TreePop();
+                        }
+
+                        if (ImGui::TreeNodeEx("Platforms (0-4)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                            if (ImGui::SmallButton("+ Add Platform") && edit_st.platform_count < sim::kMaxPlatforms) {
+                                const uint8_t idx = edit_st.platform_count++;
+                                edit_st.platforms[idx] = sim::PlatformDef{
+                                    sim::Fixed32::from_int(-4),
+                                    sim::Fixed32::from_int(4),
+                                    edit_st.floor_y + sim::Fixed32::from_int(4 + static_cast<int>(idx) * 2),
+                                };
+                                ui.studio_platform_idx = static_cast<int>(idx);
                                 changed = true;
-                                ui.studio_status_msg = "Loaded stage: " + lname;
+                            }
+                            ImGui::SameLine();
+                            if (ui::danger_button("- Remove Platform", ImVec2(0.0f, 0.0f), true) && edit_st.platform_count > 0u) {
+                                const int rm = std::clamp(ui.studio_platform_idx, 0, static_cast<int>(edit_st.platform_count) - 1);
+                                for (int p = rm; p + 1 < static_cast<int>(edit_st.platform_count); ++p) {
+                                    edit_st.platforms[static_cast<std::size_t>(p)] =
+                                        edit_st.platforms[static_cast<std::size_t>(p + 1)];
+                                }
+                                --edit_st.platform_count;
+                                ui.studio_platform_idx = std::max(0, static_cast<int>(edit_st.platform_count) - 1);
+                                changed = true;
+                            }
+
+                            if (edit_st.platform_count > 0u) {
+                                ui.studio_platform_idx = std::clamp(
+                                    ui.studio_platform_idx, 0, static_cast<int>(edit_st.platform_count) - 1);
+                                ImGui::SliderInt(
+                                    "Select Platform",
+                                    &ui.studio_platform_idx,
+                                    0,
+                                    static_cast<int>(edit_st.platform_count) - 1,
+                                    "Platform %d");
+                                sim::PlatformDef& pl = edit_st.platforms[static_cast<std::size_t>(ui.studio_platform_idx)];
+                                changed |= slider_fixed("Plat X Min", pl.x_min, -35.0f, 34.0f, "%.2f");
+                                changed |= slider_fixed("Plat X Max", pl.x_max, -34.0f, 35.0f, "%.2f");
+                                changed |= slider_fixed("Plat Y", pl.y, -5.0f, 22.0f, "%.2f");
+                                if (static_cast<int>(session.active_stage()) == ui.studio_stage_slot) {
+                                    ui.highlights.selected_platform = ui.studio_platform_idx;
+                                }
                             } else {
-                                ui.studio_status_msg = "Failed to load stage JSON!";
+                                ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "No pass-through platforms.");
                             }
-                        }
-                        ImGui::SameLine();
-                    }
-                    if (ImGui::SmallButton("Refresh##St")) {
-                        ui.cached_stage_files = list_json_files("data/stages");
-                    }
-
-                    ImGui::Separator();
-                    bool deck_edited = false;
-                    deck_edited |= slider_fixed("Floor X Min", st_def.floor_x_min, -40.0f, -2.0f, "%.2f");
-                    deck_edited |= slider_fixed("Floor X Max", st_def.floor_x_max, 2.0f, 40.0f, "%.2f");
-                    deck_edited |= slider_fixed("Floor Y", st_def.floor_y, -10.0f, 10.0f, "%.2f");
-                    deck_edited |= slider_fixed("Bottom Y", st_def.bottom_y, -20.0f, 5.0f, "%.2f");
-                    ImGui::Checkbox("Auto-Sync Ledges to Deck", &ui.studio_auto_sync_ledges);
-                    if (deck_edited) {
-                        changed = true;
-                        if (ui.studio_auto_sync_ledges) {
-                            st_def.ledges[0].grab_pos = sim::Vec2{st_def.floor_x_min, st_def.floor_y};
-                            st_def.ledges[0].stand_pos = sim::Vec2{st_def.floor_x_min + sim::Fixed32::one(), st_def.floor_y};
-                            st_def.ledges[0].facing = 1;
-                            st_def.ledges[1].grab_pos = sim::Vec2{st_def.floor_x_max, st_def.floor_y};
-                            st_def.ledges[1].stand_pos = sim::Vec2{st_def.floor_x_max - sim::Fixed32::one(), st_def.floor_y};
-                            st_def.ledges[1].facing = -1;
-                        }
-                    }
-
-                    if (ImGui::TreeNode("Manual Ledges")) {
-                        for (std::size_t l = 0; l < sim::kMaxLedges; ++l) {
-                            ImGui::PushID(static_cast<int>(l));
-                            ImGui::Text("Ledge %zu (%s)", l, l == 0u ? "Left" : "Right");
-                            changed |= slider_fixed("Grab X", st_def.ledges[l].grab_pos.x, -40.0f, 40.0f, "%.2f");
-                            changed |= slider_fixed("Grab Y", st_def.ledges[l].grab_pos.y, -15.0f, 15.0f, "%.2f");
-                            changed |= slider_fixed("Stand X", st_def.ledges[l].stand_pos.x, -40.0f, 40.0f, "%.2f");
-                            changed |= slider_fixed("Stand Y", st_def.ledges[l].stand_pos.y, -15.0f, 15.0f, "%.2f");
-                            ImGui::PopID();
-                        }
-                        ImGui::TreePop();
-                    }
-
-                    if (ImGui::TreeNodeEx("Platforms (0-4)", ImGuiTreeNodeFlags_DefaultOpen)) {
-                        if (ImGui::SmallButton("+ Add Platform") && st_def.platform_count < sim::kMaxPlatforms) {
-                            const uint8_t idx = st_def.platform_count++;
-                            st_def.platforms[idx] = sim::PlatformDef{
-                                sim::Fixed32::from_int(-4),
-                                sim::Fixed32::from_int(4),
-                                st_def.floor_y + sim::Fixed32::from_int(4 + static_cast<int>(idx) * 2),
-                            };
-                            ui.studio_platform_idx = static_cast<int>(idx);
-                            changed = true;
-                        }
-                        ImGui::SameLine();
-                        if (ImGui::SmallButton("- Remove Platform") && st_def.platform_count > 0u) {
-                            const int rm = std::clamp(ui.studio_platform_idx, 0, static_cast<int>(st_def.platform_count) - 1);
-                            for (int p = rm; p + 1 < static_cast<int>(st_def.platform_count); ++p) {
-                                st_def.platforms[static_cast<std::size_t>(p)] =
-                                    st_def.platforms[static_cast<std::size_t>(p + 1)];
-                            }
-                            --st_def.platform_count;
-                            ui.studio_platform_idx = std::max(0, static_cast<int>(st_def.platform_count) - 1);
-                            changed = true;
+                            ImGui::TreePop();
                         }
 
-                        if (st_def.platform_count > 0u) {
-                            ui.studio_platform_idx = std::clamp(
-                                ui.studio_platform_idx, 0, static_cast<int>(st_def.platform_count) - 1);
-                            ImGui::SliderInt(
-                                "Select Platform",
-                                &ui.studio_platform_idx,
-                                0,
-                                static_cast<int>(st_def.platform_count) - 1,
-                                "Platform %d");
-                            sim::PlatformDef& pl = st_def.platforms[static_cast<std::size_t>(ui.studio_platform_idx)];
-                            changed |= slider_fixed("Plat X Min", pl.x_min, -35.0f, 34.0f, "%.2f");
-                            changed |= slider_fixed("Plat X Max", pl.x_max, -34.0f, 35.0f, "%.2f");
-                            changed |= slider_fixed("Plat Y", pl.y, -5.0f, 22.0f, "%.2f");
-                            if (static_cast<int>(session.active_stage()) == ui.studio_stage_slot) {
-                                ui.highlights.selected_platform = ui.studio_platform_idx;
-                            }
-                        } else {
-                            ImGui::TextDisabled("No pass-through platforms.");
+                        if (ImGui::TreeNode("Blast Zones & Respawn")) {
+                            changed |= slider_fixed("Blast X Min", edit_st.blast_x_min, -80.0f, -10.0f, "%.1f");
+                            changed |= slider_fixed("Blast X Max", edit_st.blast_x_max, 10.0f, 80.0f, "%.1f");
+                            changed |= slider_fixed("Blast Y Min", edit_st.blast_y_min, -60.0f, -6.0f, "%.1f");
+                            changed |= slider_fixed("Blast Y Max", edit_st.blast_y_max, 12.0f, 70.0f, "%.1f");
+                            changed |= slider_fixed("Respawn X", edit_st.respawn_pos.x, -30.0f, 30.0f, "%.2f");
+                            changed |= slider_fixed("Respawn Y", edit_st.respawn_pos.y, 2.0f, 30.0f, "%.2f");
+                            ImGui::TreePop();
                         }
-                        ImGui::TreePop();
                     }
-
-                    if (ImGui::TreeNode("Blast Zones & Respawn")) {
-                        changed |= slider_fixed("Blast X Min", st_def.blast_x_min, -80.0f, -10.0f, "%.1f");
-                        changed |= slider_fixed("Blast X Max", st_def.blast_x_max, 10.0f, 80.0f, "%.1f");
-                        changed |= slider_fixed("Blast Y Min", st_def.blast_y_min, -60.0f, -6.0f, "%.1f");
-                        changed |= slider_fixed("Blast Y Max", st_def.blast_y_max, 12.0f, 70.0f, "%.1f");
-                        changed |= slider_fixed("Respawn X", st_def.respawn_pos.x, -30.0f, 30.0f, "%.2f");
-                        changed |= slider_fixed("Respawn Y", st_def.respawn_pos.y, 2.0f, 30.0f, "%.2f");
-                        ImGui::TreePop();
-                    }
+                    ui::end_card();
 
                     if (changed) {
-                        sim::sanitize_stage_def(st_def);
+                        sim::sanitize_stage_def(edit_st);
                         session.set_rules(edited);
                     }
                     ImGui::EndTabItem();
@@ -767,212 +841,220 @@ bool draw_match_hud_and_lab_ui(
                     sim::SimRules edited = session.rules();
                     bool changed = false;
 
-                    ImGui::SetNextItemWidth(200.0f);
-                    combo_character_slot("Fighter Slot", ui.studio_char_slot, ui.content_meta);
-                    const std::size_t cidx = static_cast<std::size_t>(ui.studio_char_slot);
+                    if (ui::begin_card("##FighterMetaCard", "FIGHTER TARGET & FILES", &ui.fonts)) {
+                        ImGui::SetNextItemWidth(195.0f);
+                        combo_character_slot("Fighter Slot", ui.studio_char_slot, ui.content_meta);
+                        const std::size_t cidx = static_cast<std::size_t>(ui.studio_char_slot);
+                        sim::CharacterDef& ch = edited.characters[cidx];
+
+                        char cname_buf[64]{};
+                        std::snprintf(cname_buf, sizeof(cname_buf), "%s", ui.content_meta.character_names[cidx].c_str());
+                        ImGui::SetNextItemWidth(195.0f);
+                        if (ImGui::InputText("Fighter Name", cname_buf, sizeof(cname_buf))) {
+                            ui.content_meta.character_names[cidx] = cname_buf;
+                        }
+
+                        const char* style_names[] = {"Balanced", "Rushdown", "Spacie", "Floaty", "Heavy"};
+                        int st_int = static_cast<int>(ch.anim_style);
+                        ImGui::SetNextItemWidth(160.0f);
+                        if (ImGui::Combo("Anim Style", &st_int, style_names, IM_ARRAYSIZE(style_names))) {
+                            ch.anim_style = static_cast<sim::AnimStyle>(st_int);
+                            changed = true;
+                        }
+
+                        ImGui::SetNextItemWidth(135.0f);
+                        combo_character_slot("##CloneCharSrc", ui.studio_char_clone_src, ui.content_meta);
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("Clone##Ch")) {
+                            ch = edited.characters[static_cast<std::size_t>(ui.studio_char_clone_src)];
+                            session.clone_character_anims(
+                                static_cast<sim::CharacterId>(ui.studio_char_clone_src),
+                                static_cast<sim::CharacterId>(cidx));
+                            changed = true;
+                            ui.studio_status_msg = "Cloned fighter slot (+ custom anims).";
+                        }
+                        ImGui::SameLine();
+                        if (ui::danger_button("Reset##Ch", ImVec2(0.0f, 0.0f), true)) {
+                            ch = sim::SimRules::defaults().characters[cidx];
+                            ui.content_meta.character_names[cidx] = ContentMetadata::defaults().character_names[cidx];
+                            auto bank = std::make_unique<sim::AnimBank>(session.anim_bank());
+                            bank->characters[cidx] = sim::CharacterAnimOverrides{};
+                            session.set_anim_bank(*bank);
+                            changed = true;
+                            ui.studio_status_msg = "Reset fighter slot & anims to defaults.";
+                        }
+
+                        ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "Copy to Custom:");
+                        for (int dst = 5; dst <= 7; ++dst) {
+                            ImGui::SameLine(0.0f, 4.0f);
+                            char btn_lbl[20]{};
+                            std::snprintf(btn_lbl, sizeof(btn_lbl), "C%d##CopyC%d", dst - 4, dst);
+                            if (ImGui::SmallButton(btn_lbl)) {
+                                edited.characters[static_cast<std::size_t>(dst)] = ch;
+                                sim::sanitize_character_def(edited.characters[static_cast<std::size_t>(dst)]);
+                                session.set_rules(edited);
+                                session.clone_character_anims(
+                                    static_cast<sim::CharacterId>(cidx),
+                                    static_cast<sim::CharacterId>(dst));
+                                ui.content_meta.character_names[static_cast<std::size_t>(dst)] =
+                                    ui.content_meta.character_names[cidx] + " Copy";
+                                ui.studio_char_slot = dst;
+                                ui.studio_status_msg = "Copied fighter (+ anims) -> Custom " + std::to_string(dst - 4);
+                            }
+                        }
+
+                        if (!ui.char_files_loaded) {
+                            ui.cached_char_files = list_json_files("data/characters");
+                            ui.char_files_loaded = true;
+                        }
+                        if (ui::primary_button("Save Fighter JSON", ImVec2(0.0f, 0.0f), true)) {
+                            const int pref = ui.studio_char_slot;
+                            std::string saved_path;
+                            if (save_character_file(
+                                    "data/characters",
+                                    ui.content_meta.character_names[cidx],
+                                    ch,
+                                    pref,
+                                    &saved_path,
+                                    &session.anim_bank().characters[cidx])) {
+                                ui.studio_status_msg = "Saved: " + saved_path;
+                                ui.cached_char_files = list_json_files("data/characters");
+                            } else {
+                                ui.studio_status_msg = "Failed to save fighter JSON!";
+                            }
+                        }
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("Assign to P1")) {
+                            exit_move_preview(session, ui);
+                            session.set_player_character(0u, static_cast<sim::CharacterId>(cidx));
+                            session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
+                        }
+
+                        if (!ui.cached_char_files.empty()) {
+                            ui.selected_char_file_idx = std::clamp(
+                                ui.selected_char_file_idx, 0, static_cast<int>(ui.cached_char_files.size()) - 1);
+                            ImGui::SetNextItemWidth(165.0f);
+                            if (ImGui::BeginCombo("##CharFileCombo", ui.cached_char_files[static_cast<std::size_t>(ui.selected_char_file_idx)].c_str())) {
+                                for (int fi = 0; fi < static_cast<int>(ui.cached_char_files.size()); ++fi) {
+                                    const bool sel = (fi == ui.selected_char_file_idx);
+                                    if (ImGui::Selectable(ui.cached_char_files[static_cast<std::size_t>(fi)].c_str(), sel)) {
+                                        ui.selected_char_file_idx = fi;
+                                    }
+                                }
+                                ImGui::EndCombo();
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::SmallButton("Load##Ch")) {
+                                const std::string fpath =
+                                    "data/characters/" + ui.cached_char_files[static_cast<std::size_t>(ui.selected_char_file_idx)];
+                                std::string lname;
+                                sim::CharacterDef lch{};
+                                int lpref = -1;
+                                auto loaded_anims = std::make_unique<sim::CharacterAnimOverrides>();
+                                if (load_character_file(fpath, lname, lch, lpref, loaded_anims.get())) {
+                                    ch = lch;
+                                    ui.content_meta.character_names[cidx] = lname;
+                                    auto bank = std::make_unique<sim::AnimBank>(session.anim_bank());
+                                    bank->characters[cidx] = *loaded_anims;
+                                    session.set_anim_bank(*bank);
+                                    changed = true;
+                                    ui.studio_status_msg = "Loaded fighter (+ anims): " + lname;
+                                } else {
+                                    ui.studio_status_msg = "Failed to load fighter JSON!";
+                                }
+                            }
+                            ImGui::SameLine();
+                        }
+                        if (ui::ghost_button("Refresh##Ch", ImVec2(0.0f, 0.0f), true)) {
+                            ui.cached_char_files = list_json_files("data/characters");
+                        }
+                    }
+                    ui::end_card();
+
+                    const std::size_t cidx = static_cast<std::size_t>(
+                        std::clamp(ui.studio_char_slot, 0, static_cast<int>(sim::kCharacterCount) - 1));
                     sim::CharacterDef& ch = edited.characters[cidx];
 
-                    char cname_buf[64]{};
-                    std::snprintf(cname_buf, sizeof(cname_buf), "%s", ui.content_meta.character_names[cidx].c_str());
-                    ImGui::SetNextItemWidth(200.0f);
-                    if (ImGui::InputText("Fighter Name", cname_buf, sizeof(cname_buf))) {
-                        ui.content_meta.character_names[cidx] = cname_buf;
-                    }
-
-                    const char* style_names[] = {"Balanced", "Rushdown", "Spacie", "Floaty", "Heavy"};
-                    int st_int = static_cast<int>(ch.anim_style);
-                    ImGui::SetNextItemWidth(160.0f);
-                    if (ImGui::Combo("Anim Style", &st_int, style_names, IM_ARRAYSIZE(style_names))) {
-                        ch.anim_style = static_cast<sim::AnimStyle>(st_int);
-                        changed = true;
-                    }
-
-                    ImGui::SetNextItemWidth(130.0f);
-                    combo_character_slot("##CloneCharSrc", ui.studio_char_clone_src, ui.content_meta);
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Clone##Ch")) {
-                        ch = edited.characters[static_cast<std::size_t>(ui.studio_char_clone_src)];
-                        session.clone_character_anims(
-                            static_cast<sim::CharacterId>(ui.studio_char_clone_src),
-                            static_cast<sim::CharacterId>(cidx));
-                        changed = true;
-                        ui.studio_status_msg = "Cloned fighter slot (+ custom anims).";
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Reset##Ch")) {
-                        ch = sim::SimRules::defaults().characters[cidx];
-                        ui.content_meta.character_names[cidx] = ContentMetadata::defaults().character_names[cidx];
-                        auto bank = std::make_unique<sim::AnimBank>(session.anim_bank());
-                        bank->characters[cidx] = sim::CharacterAnimOverrides{};
-                        session.set_anim_bank(*bank);
-                        changed = true;
-                        ui.studio_status_msg = "Reset fighter slot & anims to defaults.";
-                    }
-
-                    // 1-click Clone current fighter (+ all custom anims) into Custom 1/2/3 slots
-                    ImGui::TextDisabled("Copy to Custom:");
-                    for (int dst = 5; dst <= 7; ++dst) {
-                        ImGui::SameLine(0.0f, 4.0f);
-                        char btn_lbl[20]{};
-                        std::snprintf(btn_lbl, sizeof(btn_lbl), "C%d##CopyC%d", dst - 4, dst);
-                        if (ImGui::SmallButton(btn_lbl)) {
-                            edited.characters[static_cast<std::size_t>(dst)] = ch;
-                            sim::sanitize_character_def(edited.characters[static_cast<std::size_t>(dst)]);
-                            session.set_rules(edited);
-                            session.clone_character_anims(
-                                static_cast<sim::CharacterId>(cidx),
-                                static_cast<sim::CharacterId>(dst));
-                            ui.content_meta.character_names[static_cast<std::size_t>(dst)] =
-                                ui.content_meta.character_names[cidx] + " Copy";
-                            ui.studio_char_slot = dst;
-                            ui.studio_status_msg = "Copied fighter (+ anims) -> Custom " + std::to_string(dst - 4);
-                        }
-                    }
-
-                    if (!ui.char_files_loaded) {
-                        ui.cached_char_files = list_json_files("data/characters");
-                        ui.char_files_loaded = true;
-                    }
-                    if (ImGui::SmallButton("Save Fighter JSON")) {
-                        const int pref = ui.studio_char_slot;
-                        std::string saved_path;
-                        if (save_character_file(
-                                "data/characters",
-                                ui.content_meta.character_names[cidx],
-                                ch,
-                                pref,
-                                &saved_path,
-                                &session.anim_bank().characters[cidx])) {
-                            ui.studio_status_msg = "Saved: " + saved_path;
-                            ui.cached_char_files = list_json_files("data/characters");
-                        } else {
-                            ui.studio_status_msg = "Failed to save fighter JSON!";
-                        }
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Assign to P1")) {
-                        exit_move_preview(session, ui);
-                        session.set_player_character(0u, static_cast<sim::CharacterId>(cidx));
-                        session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
-                    }
-
-                    if (!ui.cached_char_files.empty()) {
-                        ui.selected_char_file_idx = std::clamp(
-                            ui.selected_char_file_idx, 0, static_cast<int>(ui.cached_char_files.size()) - 1);
-                        ImGui::SetNextItemWidth(170.0f);
-                        if (ImGui::BeginCombo("##CharFileCombo", ui.cached_char_files[static_cast<std::size_t>(ui.selected_char_file_idx)].c_str())) {
-                            for (int fi = 0; fi < static_cast<int>(ui.cached_char_files.size()); ++fi) {
-                                const bool sel = (fi == ui.selected_char_file_idx);
-                                if (ImGui::Selectable(ui.cached_char_files[static_cast<std::size_t>(fi)].c_str(), sel)) {
-                                    ui.selected_char_file_idx = fi;
-                                }
-                            }
-                            ImGui::EndCombo();
-                        }
-                        ImGui::SameLine();
-                        if (ImGui::SmallButton("Load##Ch")) {
-                            const std::string fpath =
-                                "data/characters/" + ui.cached_char_files[static_cast<std::size_t>(ui.selected_char_file_idx)];
-                            std::string lname;
-                            sim::CharacterDef lch{};
-                            int lpref = -1;
-                            auto loaded_anims = std::make_unique<sim::CharacterAnimOverrides>();
-                            if (load_character_file(fpath, lname, lch, lpref, loaded_anims.get())) {
-                                ch = lch;
-                                ui.content_meta.character_names[cidx] = lname;
-                                auto bank = std::make_unique<sim::AnimBank>(session.anim_bank());
-                                bank->characters[cidx] = *loaded_anims;
-                                session.set_anim_bank(*bank);
+                    if (ui::begin_card("##FighterTuningCard", "ATTRIBUTES, RIG & HURTBOXES", &ui.fonts)) {
+                        if (ImGui::TreeNodeEx("Attributes (Movement / Jumps / ECB)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                            changed |= slider_fixed("Weight Factor", ch.weight_factor, 0.45f, 1.60f, "%.2f");
+                            changed |= slider_fixed("Gravity", ch.gravity, 0.008f, 0.080f, "%.4f");
+                            changed |= slider_fixed("Max Fall", ch.max_fall_speed, 0.15f, 1.00f, "%.2f");
+                            changed |= slider_fixed("Fast Fall", ch.fast_fall_speed, 0.25f, 1.40f, "%.2f");
+                            changed |= slider_fixed("Walk Speed", ch.walk_speed, 0.05f, 0.40f, "%.2f");
+                            changed |= slider_fixed("Run Speed", ch.run_speed, 0.10f, 0.65f, "%.2f");
+                            changed |= slider_fixed("Ground Accel", ch.ground_accel, 0.01f, 0.15f, "%.3f");
+                            changed |= slider_fixed("Ground Friction", ch.ground_friction, 0.005f, 0.12f, "%.3f");
+                            changed |= slider_fixed("Air Speed", ch.air_speed, 0.05f, 0.50f, "%.2f");
+                            changed |= slider_fixed("Air Accel", ch.air_accel, 0.005f, 0.10f, "%.3f");
+                            changed |= slider_fixed("Air Friction", ch.air_friction, 0.000f, 0.05f, "%.4f");
+                            changed |= slider_fixed("Full Hop Vel", ch.full_hop_vel, 0.25f, 1.00f, "%.2f");
+                            changed |= slider_fixed("Short Hop Vel", ch.short_hop_vel, 0.15f, 0.75f, "%.2f");
+                            changed |= slider_fixed("Double Jump Vel", ch.double_jump_vel, 0.25f, 1.00f, "%.2f");
+                            int jsq = static_cast<int>(ch.jumpsquat_frames);
+                            if (ImGui::SliderInt("Jumpsquat (f)", &jsq, 1, 10)) {
+                                ch.jumpsquat_frames = static_cast<uint8_t>(jsq);
                                 changed = true;
-                                ui.studio_status_msg = "Loaded fighter (+ anims): " + lname;
-                            } else {
-                                ui.studio_status_msg = "Failed to load fighter JSON!";
                             }
+                            int mj = static_cast<int>(ch.max_jumps);
+                            if (ImGui::SliderInt("Max Jumps", &mj, 1, 8)) {
+                                ch.max_jumps = static_cast<uint8_t>(mj);
+                                changed = true;
+                            }
+                            changed |= slider_fixed("ECB Half Width", ch.ecb_half_width, 0.20f, 1.00f, "%.2f");
+                            changed |= slider_fixed("ECB Height", ch.ecb_height, 0.80f, 3.00f, "%.2f");
+                            changed |= slider_fixed("Ledge Off X", ch.ledge_grab_offset_x, 0.10f, 1.50f, "%.2f");
+                            changed |= slider_fixed("Ledge Off Y", ch.ledge_grab_offset_y, 0.30f, 2.50f, "%.2f");
+                            changed |= slider_fixed("Ledge Half W", ch.ledge_grab_half_w, 0.10f, 1.20f, "%.2f");
+                            changed |= slider_fixed("Ledge Half H", ch.ledge_grab_half_h, 0.10f, 1.20f, "%.2f");
+                            ImGui::TreePop();
                         }
-                        ImGui::SameLine();
-                    }
-                    if (ImGui::SmallButton("Refresh##Ch")) {
-                        ui.cached_char_files = list_json_files("data/characters");
-                    }
 
-                    ImGui::Separator();
-                    if (ImGui::TreeNodeEx("Attributes (Movement / Jumps / ECB)", ImGuiTreeNodeFlags_DefaultOpen)) {
-                        changed |= slider_fixed("Weight Factor", ch.weight_factor, 0.45f, 1.60f, "%.2f");
-                        changed |= slider_fixed("Gravity", ch.gravity, 0.008f, 0.080f, "%.4f");
-                        changed |= slider_fixed("Max Fall", ch.max_fall_speed, 0.15f, 1.00f, "%.2f");
-                        changed |= slider_fixed("Fast Fall", ch.fast_fall_speed, 0.25f, 1.40f, "%.2f");
-                        changed |= slider_fixed("Walk Speed", ch.walk_speed, 0.05f, 0.40f, "%.2f");
-                        changed |= slider_fixed("Run Speed", ch.run_speed, 0.10f, 0.65f, "%.2f");
-                        changed |= slider_fixed("Ground Accel", ch.ground_accel, 0.01f, 0.15f, "%.3f");
-                        changed |= slider_fixed("Ground Friction", ch.ground_friction, 0.005f, 0.12f, "%.3f");
-                        changed |= slider_fixed("Air Speed", ch.air_speed, 0.05f, 0.50f, "%.2f");
-                        changed |= slider_fixed("Air Accel", ch.air_accel, 0.005f, 0.10f, "%.3f");
-                        changed |= slider_fixed("Air Friction", ch.air_friction, 0.000f, 0.05f, "%.4f");
-                        changed |= slider_fixed("Full Hop Vel", ch.full_hop_vel, 0.25f, 1.00f, "%.2f");
-                        changed |= slider_fixed("Short Hop Vel", ch.short_hop_vel, 0.15f, 0.75f, "%.2f");
-                        changed |= slider_fixed("Double Jump Vel", ch.double_jump_vel, 0.25f, 1.00f, "%.2f");
-                        int jsq = static_cast<int>(ch.jumpsquat_frames);
-                        if (ImGui::SliderInt("Jumpsquat (f)", &jsq, 1, 10)) {
-                            ch.jumpsquat_frames = static_cast<uint8_t>(jsq);
-                            changed = true;
-                        }
-                        int mj = static_cast<int>(ch.max_jumps);
-                        if (ImGui::SliderInt("Max Jumps", &mj, 1, 8)) {
-                            ch.max_jumps = static_cast<uint8_t>(mj);
-                            changed = true;
-                        }
-                        changed |= slider_fixed("ECB Half Width", ch.ecb_half_width, 0.20f, 1.00f, "%.2f");
-                        changed |= slider_fixed("ECB Height", ch.ecb_height, 0.80f, 3.00f, "%.2f");
-                        changed |= slider_fixed("Ledge Off X", ch.ledge_grab_offset_x, 0.10f, 1.50f, "%.2f");
-                        changed |= slider_fixed("Ledge Off Y", ch.ledge_grab_offset_y, 0.30f, 2.50f, "%.2f");
-                        changed |= slider_fixed("Ledge Half W", ch.ledge_grab_half_w, 0.10f, 1.20f, "%.2f");
-                        changed |= slider_fixed("Ledge Half H", ch.ledge_grab_half_h, 0.10f, 1.20f, "%.2f");
-                        ImGui::TreePop();
-                    }
-
-                    if (ImGui::TreeNode("19-Bone Proportions")) {
-                        ImGui::Checkbox("Mirror L <-> R", &ui.studio_mirror_bones);
-                        auto sel_bone = static_cast<sim::BoneId>(
-                            std::clamp(ui.studio_bone_idx, 0, static_cast<int>(sim::kBoneCount) - 1));
-                        if (combo_bone_id("Bone", sel_bone)) {
-                            ui.studio_bone_idx = static_cast<int>(sel_bone);
-                        }
-                        sim::Vec3& off = ch.rest_offsets[static_cast<std::size_t>(sel_bone)];
-                        bool bone_changed = false;
-                        bone_changed |= slider_fixed("Rest X", off.x, -1.0f, 1.0f, "%.3f");
-                        bone_changed |= slider_fixed("Rest Y", off.y, -1.5f, 1.8f, "%.3f");
-                        bone_changed |= slider_fixed("Rest Z", off.z, -1.0f, 1.0f, "%.3f");
-                        if (bone_changed) {
-                            changed = true;
-                            if (ui.studio_mirror_bones) {
-                                const int partner = mirrored_bone_partner(sel_bone);
-                                if (partner >= 0) {
-                                    ch.rest_offsets[static_cast<std::size_t>(partner)] =
-                                        sim::Vec3{off.x, off.y, -off.z};
+                        if (ImGui::TreeNode("19-Bone Proportions")) {
+                            ImGui::Checkbox("Mirror L <-> R", &ui.studio_mirror_bones);
+                            auto sel_bone = static_cast<sim::BoneId>(
+                                std::clamp(ui.studio_bone_idx, 0, static_cast<int>(sim::kBoneCount) - 1));
+                            if (combo_bone_id("Bone", sel_bone)) {
+                                ui.studio_bone_idx = static_cast<int>(sel_bone);
+                            }
+                            sim::Vec3& off = ch.rest_offsets[static_cast<std::size_t>(sel_bone)];
+                            bool bone_changed = false;
+                            bone_changed |= slider_fixed("Rest X", off.x, -1.0f, 1.0f, "%.3f");
+                            bone_changed |= slider_fixed("Rest Y", off.y, -1.5f, 1.8f, "%.3f");
+                            bone_changed |= slider_fixed("Rest Z", off.z, -1.0f, 1.0f, "%.3f");
+                            if (bone_changed) {
+                                changed = true;
+                                if (ui.studio_mirror_bones) {
+                                    const int partner = mirrored_bone_partner(sel_bone);
+                                    if (partner >= 0) {
+                                        ch.rest_offsets[static_cast<std::size_t>(partner)] =
+                                            sim::Vec3{off.x, off.y, -off.z};
+                                    }
                                 }
                             }
+                            ImGui::TreePop();
                         }
-                        ImGui::TreePop();
-                    }
 
-                    if (ImGui::TreeNode("Hurtboxes (7)")) {
-                        ui.studio_hurtbox_idx = std::clamp(
-                            ui.studio_hurtbox_idx, 0, static_cast<int>(sim::kMaxHurtboxes) - 1);
-                        ImGui::SliderInt(
-                            "Hurtbox",
-                            &ui.studio_hurtbox_idx,
-                            0,
-                            static_cast<int>(sim::kMaxHurtboxes) - 1,
-                            "Hurtbox %d");
-                        sim::HurtboxDef& hb = ch.hurtboxes[static_cast<std::size_t>(ui.studio_hurtbox_idx)];
-                        changed |= combo_bone_id("Attach Bone", hb.bone);
-                        changed |= slider_fixed("Off X##Hb", hb.local_offset.x, -1.0f, 1.0f, "%.2f");
-                        changed |= slider_fixed("Off Y##Hb", hb.local_offset.y, -1.0f, 1.0f, "%.2f");
-                        changed |= slider_fixed("Off Z##Hb", hb.local_offset.z, -1.0f, 1.0f, "%.2f");
-                        changed |= slider_fixed("Radius##Hb", hb.radius, 0.06f, 1.00f, "%.2f");
-                        ui.highlights.selected_hurtbox = ui.studio_hurtbox_idx;
-                        ImGui::TreePop();
+                        if (ImGui::TreeNode("Hurtboxes (7)")) {
+                            ui.studio_hurtbox_idx = std::clamp(
+                                ui.studio_hurtbox_idx, 0, static_cast<int>(sim::kMaxHurtboxes) - 1);
+                            ImGui::SliderInt(
+                                "Hurtbox",
+                                &ui.studio_hurtbox_idx,
+                                0,
+                                static_cast<int>(sim::kMaxHurtboxes) - 1,
+                                "Hurtbox %d");
+                            sim::HurtboxDef& hb = ch.hurtboxes[static_cast<std::size_t>(ui.studio_hurtbox_idx)];
+                            changed |= combo_bone_id("Attach Bone", hb.bone);
+                            changed |= slider_fixed("Off X##Hb", hb.local_offset.x, -1.0f, 1.0f, "%.2f");
+                            changed |= slider_fixed("Off Y##Hb", hb.local_offset.y, -1.0f, 1.0f, "%.2f");
+                            changed |= slider_fixed("Off Z##Hb", hb.local_offset.z, -1.0f, 1.0f, "%.2f");
+                            changed |= slider_fixed("Radius##Hb", hb.radius, 0.06f, 1.00f, "%.2f");
+                            ui.highlights.selected_hurtbox = ui.studio_hurtbox_idx;
+                            ImGui::TreePop();
+                        }
                     }
+                    ui::end_card();
 
                     if (changed) {
                         sim::sanitize_character_def(ch);
@@ -987,219 +1069,231 @@ bool draw_match_hud_and_lab_ui(
                     sim::SimRules edited = session.rules();
                     bool changed = false;
 
-                    ImGui::SetNextItemWidth(195.0f);
-                    combo_character_slot("Character##Mv", ui.studio_char_slot, ui.content_meta);
-                    const std::size_t cidx = static_cast<std::size_t>(ui.studio_char_slot);
-                    sim::CharacterDef& ch = edited.characters[cidx];
+                    if (ui::begin_card("##MoveTargetCard", "MOVE & ISOLATED PREVIEW", &ui.fonts)) {
+                        ImGui::SetNextItemWidth(195.0f);
+                        combo_character_slot("Character##Mv", ui.studio_char_slot, ui.content_meta);
+                        const std::size_t cidx = static_cast<std::size_t>(ui.studio_char_slot);
+                        sim::CharacterDef& ch = edited.characters[cidx];
 
-                    ui.studio_move_idx = std::clamp(ui.studio_move_idx, 1, static_cast<int>(sim::kMoveCount) - 1);
-                    ImGui::SetNextItemWidth(195.0f);
-                    if (ImGui::BeginCombo("Move", move_id_name(static_cast<uint16_t>(ui.studio_move_idx)))) {
-                        for (int m = 1; m < static_cast<int>(sim::kMoveCount); ++m) {
-                            const bool sel = (m == ui.studio_move_idx);
-                            if (ImGui::Selectable(move_id_name(static_cast<uint16_t>(m)), sel)) {
-                                ui.studio_move_idx = m;
-                                ui.studio_hitbox_idx = 0;
+                        ui.studio_move_idx = std::clamp(ui.studio_move_idx, 1, static_cast<int>(sim::kMoveCount) - 1);
+                        ImGui::SetNextItemWidth(195.0f);
+                        if (ImGui::BeginCombo("Move", move_id_name(static_cast<uint16_t>(ui.studio_move_idx)))) {
+                            for (int m = 1; m < static_cast<int>(sim::kMoveCount); ++m) {
+                                const bool sel = (m == ui.studio_move_idx);
+                                if (ImGui::Selectable(move_id_name(static_cast<uint16_t>(m)), sel)) {
+                                    ui.studio_move_idx = m;
+                                    ui.studio_hitbox_idx = 0;
+                                }
+                                if (sel) {
+                                    ImGui::SetItemDefaultFocus();
+                                }
                             }
-                            if (sel) {
-                                ImGui::SetItemDefaultFocus();
+                            ImGui::EndCombo();
+                        }
+
+                        sim::MoveDef& mv = ch.moves[static_cast<std::size_t>(ui.studio_move_idx)];
+                        const int max_pf = std::max<int>(1, static_cast<int>(mv.total_frames));
+                        ui.studio_preview_frame = std::clamp(ui.studio_preview_frame, 0, max_pf);
+
+                        if (ui::toggle_pill("Preview on P1", ui.studio_move_preview, true)) {
+                            if (!ui.studio_move_preview) {
+                                ui.pre_preview_show_hitboxes = ui.overlays.show_hitboxes;
+                                ui.pre_preview_show_hurtboxes = ui.overlays.show_hurtboxes;
+                                ui.overlays.show_hitboxes = true;
+                                ui.overlays.show_hurtboxes = true;
+                                ui.studio_move_preview = true;
+                                session.begin_move_preview(
+                                    static_cast<sim::CharacterId>(cidx),
+                                    static_cast<sim::MoveId>(ui.studio_move_idx),
+                                    static_cast<uint16_t>(ui.studio_preview_frame));
+                            } else {
+                                exit_move_preview(session, ui);
                             }
                         }
-                        ImGui::EndCombo();
-                    }
+                        ImGui::SameLine(0.0f, 6.0f);
+                        ImGui::Checkbox("Arrows", &ui.highlights.show_launch_arrows);
+                        ImGui::SameLine(0.0f, 6.0f);
+                        if (ui::primary_button("Save##Mv", ImVec2(0.0f, 0.0f), true)) {
+                            const int pref = ui.studio_char_slot;
+                            std::string saved_path;
+                            if (save_character_file(
+                                    "data/characters",
+                                    ui.content_meta.character_names[cidx],
+                                    ch,
+                                    pref,
+                                    &saved_path,
+                                    &session.anim_bank().characters[cidx])) {
+                                ui.studio_status_msg = "Saved: " + saved_path;
+                                ui.cached_char_files = list_json_files("data/characters");
+                            } else {
+                                ui.studio_status_msg = "Failed to save fighter JSON!";
+                            }
+                        }
 
+                        if (ui.studio_move_preview) {
+                            ImGui::SetNextItemWidth(175.0f);
+                            ImGui::SliderInt("Frame", &ui.studio_preview_frame, 0, max_pf);
+                            ImGui::SameLine(0.0f, 4.0f);
+                            if (ImGui::SmallButton("-1##PF")) {
+                                ui.studio_preview_frame = std::max(0, ui.studio_preview_frame - 1);
+                            }
+                            ImGui::SameLine(0.0f, 3.0f);
+                            if (ImGui::SmallButton("+1##PF")) {
+                                ui.studio_preview_frame = std::min(max_pf, ui.studio_preview_frame + 1);
+                            }
+                        }
+                    }
+                    ui::end_card();
+
+                    const std::size_t cidx = static_cast<std::size_t>(
+                        std::clamp(ui.studio_char_slot, 0, static_cast<int>(sim::kCharacterCount) - 1));
+                    sim::CharacterDef& ch = edited.characters[cidx];
                     sim::MoveDef& mv = ch.moves[static_cast<std::size_t>(ui.studio_move_idx)];
                     const int max_pf = std::max<int>(1, static_cast<int>(mv.total_frames));
-                    ui.studio_preview_frame = std::clamp(ui.studio_preview_frame, 0, max_pf);
 
-                    // Non-Destructive Move Preview Controls
-                    bool prev_toggle = ui.studio_move_preview;
-                    if (ImGui::Checkbox("Preview on P1 (Isolated)", &prev_toggle)) {
-                        if (prev_toggle) {
-                            ui.pre_preview_show_hitboxes = ui.overlays.show_hitboxes;
-                            ui.pre_preview_show_hurtboxes = ui.overlays.show_hurtboxes;
-                            ui.overlays.show_hitboxes = true;
-                            ui.overlays.show_hurtboxes = true;
-                            ui.studio_move_preview = true;
-                            session.begin_move_preview(
-                                static_cast<sim::CharacterId>(cidx),
-                                static_cast<sim::MoveId>(ui.studio_move_idx),
-                                static_cast<uint16_t>(ui.studio_preview_frame));
-                        } else {
-                            exit_move_preview(session, ui);
+                    if (ui::begin_card("##MoveDataCard", "TIMING, BOOST & HITBOXES", &ui.fonts)) {
+                        int tot_f = static_cast<int>(mv.total_frames);
+                        if (ImGui::SliderInt("Total Frames", &tot_f, 1, 120)) {
+                            mv.total_frames = static_cast<uint16_t>(tot_f);
+                            changed = true;
                         }
-                    }
-                    ImGui::SameLine();
-                    ImGui::Checkbox("Arrows", &ui.highlights.show_launch_arrows);
-
-                    if (ui.studio_move_preview) {
-                        ImGui::SetNextItemWidth(180.0f);
-                        ImGui::SliderInt("Preview Frame", &ui.studio_preview_frame, 0, max_pf);
-                        ImGui::SameLine();
-                        if (ImGui::SmallButton("-1##PF")) {
-                            ui.studio_preview_frame = std::max(0, ui.studio_preview_frame - 1);
+                        int lag_f = static_cast<int>(mv.landing_lag_frames);
+                        if (ImGui::SliderInt("Landing Lag", &lag_f, 0, 40)) {
+                            mv.landing_lag_frames = static_cast<uint16_t>(lag_f);
+                            changed = true;
+                        }
+                        bool is_air = (mv.is_aerial != 0u);
+                        if (ImGui::Checkbox("Is Aerial", &is_air)) {
+                            mv.is_aerial = is_air ? 1u : 0u;
+                            changed = true;
                         }
                         ImGui::SameLine();
-                        if (ImGui::SmallButton("+1##PF")) {
-                            ui.studio_preview_frame = std::min(max_pf, ui.studio_preview_frame + 1);
-                        }
-                    }
-
-                    ImGui::Separator();
-                    int tot_f = static_cast<int>(mv.total_frames);
-                    if (ImGui::SliderInt("Total Frames", &tot_f, 1, 120)) {
-                        mv.total_frames = static_cast<uint16_t>(tot_f);
-                        changed = true;
-                    }
-                    int lag_f = static_cast<int>(mv.landing_lag_frames);
-                    if (ImGui::SliderInt("Landing Lag", &lag_f, 0, 40)) {
-                        mv.landing_lag_frames = static_cast<uint16_t>(lag_f);
-                        changed = true;
-                    }
-                    bool is_air = (mv.is_aerial != 0u);
-                    if (ImGui::Checkbox("Is Aerial", &is_air)) {
-                        mv.is_aerial = is_air ? 1u : 0u;
-                        changed = true;
-                    }
-                    ImGui::SameLine();
-                    bool spawns_proj = (mv.spawns_projectile != 0u);
-                    if (ImGui::Checkbox("Spawns Projectile", &spawns_proj)) {
-                        mv.spawns_projectile = spawns_proj ? 1u : 0u;
-                        if (spawns_proj && mv.proj_speed.raw <= 0) {
-                            mv.proj_speed = sim::Fixed32::from_ratio(42, 100);
-                            mv.proj_lifetime = 90u;
-                            mv.projectile_spawn_frame = 10u;
-                        }
-                        changed = true;
-                    }
-                    if (mv.spawns_projectile != 0u) {
-                        int spf = static_cast<int>(mv.projectile_spawn_frame);
-                        if (ImGui::SliderInt("Proj Spawn Frame", &spf, 1, std::max(1, static_cast<int>(mv.total_frames)))) {
-                            mv.projectile_spawn_frame = static_cast<uint8_t>(spf);
-                            changed = true;
-                        }
-                        changed |= slider_fixed("Proj Speed", mv.proj_speed, 0.05f, 1.50f, "%.2f");
-                        int plife = static_cast<int>(mv.proj_lifetime);
-                        if (ImGui::SliderInt("Proj Lifetime (f)", &plife, 5, 240)) {
-                            mv.proj_lifetime = static_cast<uint16_t>(plife);
-                            changed = true;
-                        }
-                    }
-
-                    const char* boost_labels[] = {"None", "Up-B Helpless", "Lunge (No Helpless)"};
-                    int bmode = static_cast<int>(mv.boost_mode);
-                    ImGui::SetNextItemWidth(175.0f);
-                    if (ImGui::Combo("Velocity Boost", &bmode, boost_labels, IM_ARRAYSIZE(boost_labels))) {
-                        mv.boost_mode = static_cast<sim::MoveBoostMode>(bmode);
-                        changed = true;
-                    }
-                    if (mv.boost_mode != sim::MoveBoostMode::None) {
-                        int bf = static_cast<int>(mv.boost_frame);
-                        if (ImGui::SliderInt("Boost Frame", &bf, 1, std::max(1, static_cast<int>(mv.total_frames)))) {
-                            mv.boost_frame = static_cast<uint8_t>(bf);
-                            changed = true;
-                        }
-                        changed |= slider_fixed("Boost Vel X", mv.boost_vel_x, -1.20f, 1.20f, "%.2f");
-                        changed |= slider_fixed("Boost Vel Y", mv.boost_vel_y, -1.20f, 1.40f, "%.2f");
-                    }
-
-                    ImGui::Separator();
-                    ImGui::Text("Hitboxes (%u / %zu)", static_cast<unsigned>(mv.hitbox_count), sim::kMaxHitboxesPerMove);
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("+ Add##HB") && mv.hitbox_count < sim::kMaxHitboxesPerMove) {
-                        const uint8_t idx = mv.hitbox_count++;
-                        mv.hitboxes[idx] = sim::HitboxDef{
-                            sim::BoneId::HandR, sim::Vec3::zero(),
-                            sim::Fixed32::from_ratio(40, 100), 5u, 10u,
-                            sim::Fixed32::from_int(10), sim::Fixed32::from_int(22),
-                            sim::Fixed32::from_ratio(80, 100), sim::degrees_to_bam(45),
-                            idx, 0u, 0u};
-                        ui.studio_hitbox_idx = static_cast<int>(idx);
-                        changed = true;
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("- Remove##HB") && mv.hitbox_count > 0u) {
-                        const int rm = std::clamp(ui.studio_hitbox_idx, 0, static_cast<int>(mv.hitbox_count) - 1);
-                        for (int h = rm; h + 1 < static_cast<int>(mv.hitbox_count); ++h) {
-                            mv.hitboxes[static_cast<std::size_t>(h)] =
-                                mv.hitboxes[static_cast<std::size_t>(h + 1)];
-                        }
-                        --mv.hitbox_count;
-                        ui.studio_hitbox_idx = std::max(0, static_cast<int>(mv.hitbox_count) - 1);
-                        changed = true;
-                    }
-
-                    if (mv.hitbox_count > 0u) {
-                        ui.studio_hitbox_idx = std::clamp(
-                            ui.studio_hitbox_idx, 0, static_cast<int>(mv.hitbox_count) - 1);
-                        if (mv.hitbox_count > 1u) {
-                            ImGui::SliderInt("Select Hitbox", &ui.studio_hitbox_idx, 0, static_cast<int>(mv.hitbox_count) - 1, "HB %d");
-                        }
-                        sim::HitboxDef& hb = mv.hitboxes[static_cast<std::size_t>(ui.studio_hitbox_idx)];
-                        changed |= combo_bone_id("Bone##Hit", hb.bone);
-                        changed |= slider_fixed("Off X##Hit", hb.local_offset.x, -1.5f, 1.5f, "%.2f");
-                        changed |= slider_fixed("Off Y##Hit", hb.local_offset.y, -1.5f, 1.5f, "%.2f");
-                        changed |= slider_fixed("Off Z##Hit", hb.local_offset.z, -1.5f, 1.5f, "%.2f");
-                        changed |= slider_fixed("Radius##Hit", hb.radius, 0.08f, 1.50f, "%.2f");
-
-                        int sf = static_cast<int>(hb.start_frame);
-                        int ef = static_cast<int>(hb.end_frame);
-                        if (ImGui::SliderInt("Start Frame", &sf, 0, max_pf)) {
-                            hb.start_frame = static_cast<uint16_t>(sf);
-                            if (hb.end_frame < hb.start_frame) {
-                                hb.end_frame = hb.start_frame;
+                        bool spawns_proj = (mv.spawns_projectile != 0u);
+                        if (ImGui::Checkbox("Spawns Projectile", &spawns_proj)) {
+                            mv.spawns_projectile = spawns_proj ? 1u : 0u;
+                            if (spawns_proj && mv.proj_speed.raw <= 0) {
+                                mv.proj_speed = sim::Fixed32::from_ratio(42, 100);
+                                mv.proj_lifetime = 90u;
+                                mv.projectile_spawn_frame = 10u;
                             }
                             changed = true;
                         }
-                        if (ImGui::SliderInt("End Frame", &ef, sf, max_pf)) {
-                            hb.end_frame = static_cast<uint16_t>(ef);
-                            changed = true;
+                        if (mv.spawns_projectile != 0u) {
+                            int spf = static_cast<int>(mv.projectile_spawn_frame);
+                            if (ImGui::SliderInt("Proj Spawn Frame", &spf, 1, std::max(1, static_cast<int>(mv.total_frames)))) {
+                                mv.projectile_spawn_frame = static_cast<uint8_t>(spf);
+                                changed = true;
+                            }
+                            changed |= slider_fixed("Proj Speed", mv.proj_speed, 0.05f, 1.50f, "%.2f");
+                            int plife = static_cast<int>(mv.proj_lifetime);
+                            if (ImGui::SliderInt("Proj Lifetime (f)", &plife, 5, 240)) {
+                                mv.proj_lifetime = static_cast<uint16_t>(plife);
+                                changed = true;
+                            }
                         }
-                        changed |= slider_fixed("Damage (%)", hb.damage, 0.0f, 50.0f, "%.1f");
-                        changed |= slider_fixed("KB Base", hb.kb_base, 0.0f, 120.0f, "%.1f");
-                        changed |= slider_fixed("KB Scaling", hb.kb_scaling, 0.0f, 2.50f, "%.2f");
 
-                        int ang_deg = static_cast<int>(std::lround(
-                            static_cast<double>(hb.launch_angle) * 360.0 / 65536.0)) % 360;
-                        if (ImGui::SliderInt("Launch Angle (deg)", &ang_deg, 0, 359)) {
-                            hb.launch_angle = sim::degrees_to_bam(ang_deg);
+                        const char* boost_labels[] = {"None", "Up-B Helpless", "Lunge (No Helpless)"};
+                        int bmode = static_cast<int>(mv.boost_mode);
+                        ImGui::SetNextItemWidth(175.0f);
+                        if (ImGui::Combo("Velocity Boost", &bmode, boost_labels, IM_ARRAYSIZE(boost_labels))) {
+                            mv.boost_mode = static_cast<sim::MoveBoostMode>(bmode);
                             changed = true;
                         }
-                        int prio = static_cast<int>(hb.priority);
-                        if (ImGui::SliderInt("Priority", &prio, 0, 7)) {
-                            hb.priority = static_cast<uint8_t>(prio);
-                            changed = true;
+                        if (mv.boost_mode != sim::MoveBoostMode::None) {
+                            int bf = static_cast<int>(mv.boost_frame);
+                            if (ImGui::SliderInt("Boost Frame", &bf, 1, std::max(1, static_cast<int>(mv.total_frames)))) {
+                                mv.boost_frame = static_cast<uint8_t>(bf);
+                                changed = true;
+                            }
+                            changed |= slider_fixed("Boost Vel X", mv.boost_vel_x, -1.20f, 1.20f, "%.2f");
+                            changed |= slider_fixed("Boost Vel Y", mv.boost_vel_y, -1.20f, 1.40f, "%.2f");
                         }
-                        bool grab_b = (hb.is_grab != 0u);
-                        if (ImGui::Checkbox("Is Grab", &grab_b)) {
-                            hb.is_grab = grab_b ? 1u : 0u;
+
+                        ui::section_label("HITBOXES", &ui.fonts);
+                        ImGui::TextColored(
+                            ui::to_imvec4(ui::kTextSecondary),
+                            "%u / %zu active",
+                            static_cast<unsigned>(mv.hitbox_count), sim::kMaxHitboxesPerMove);
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("+ Add##HB") && mv.hitbox_count < sim::kMaxHitboxesPerMove) {
+                            const uint8_t idx = mv.hitbox_count++;
+                            mv.hitboxes[idx] = sim::HitboxDef{
+                                sim::BoneId::HandR, sim::Vec3::zero(),
+                                sim::Fixed32::from_ratio(40, 100), 5u, 10u,
+                                sim::Fixed32::from_int(10), sim::Fixed32::from_int(22),
+                                sim::Fixed32::from_ratio(80, 100), sim::degrees_to_bam(45),
+                                idx, 0u, 0u};
+                            ui.studio_hitbox_idx = static_cast<int>(idx);
                             changed = true;
                         }
                         ImGui::SameLine();
-                        bool unblk = (hb.unblockable != 0u);
-                        if (ImGui::Checkbox("Unblockable", &unblk)) {
-                            hb.unblockable = unblk ? 1u : 0u;
+                        if (ui::danger_button("- Remove##HB", ImVec2(0.0f, 0.0f), true) && mv.hitbox_count > 0u) {
+                            const int rm = std::clamp(ui.studio_hitbox_idx, 0, static_cast<int>(mv.hitbox_count) - 1);
+                            for (int h = rm; h + 1 < static_cast<int>(mv.hitbox_count); ++h) {
+                                mv.hitboxes[static_cast<std::size_t>(h)] =
+                                    mv.hitboxes[static_cast<std::size_t>(h + 1)];
+                            }
+                            --mv.hitbox_count;
+                            ui.studio_hitbox_idx = std::max(0, static_cast<int>(mv.hitbox_count) - 1);
                             changed = true;
                         }
-                        ui.highlights.selected_hitbox = ui.studio_hitbox_idx;
-                    }
 
-                    if (ImGui::SmallButton("Save Fighter JSON##Mv")) {
-                        const int pref = ui.studio_char_slot;
-                        std::string saved_path;
-                        if (save_character_file(
-                                "data/characters",
-                                ui.content_meta.character_names[cidx],
-                                ch,
-                                pref,
-                                &saved_path,
-                                &session.anim_bank().characters[cidx])) {
-                            ui.studio_status_msg = "Saved: " + saved_path;
-                            ui.cached_char_files = list_json_files("data/characters");
-                        } else {
-                            ui.studio_status_msg = "Failed to save fighter JSON!";
+                        if (mv.hitbox_count > 0u) {
+                            ui.studio_hitbox_idx = std::clamp(
+                                ui.studio_hitbox_idx, 0, static_cast<int>(mv.hitbox_count) - 1);
+                            if (mv.hitbox_count > 1u) {
+                                ImGui::SliderInt("Select Hitbox", &ui.studio_hitbox_idx, 0, static_cast<int>(mv.hitbox_count) - 1, "HB %d");
+                            }
+                            sim::HitboxDef& hb = mv.hitboxes[static_cast<std::size_t>(ui.studio_hitbox_idx)];
+                            changed |= combo_bone_id("Bone##Hit", hb.bone);
+                            changed |= slider_fixed("Off X##Hit", hb.local_offset.x, -1.5f, 1.5f, "%.2f");
+                            changed |= slider_fixed("Off Y##Hit", hb.local_offset.y, -1.5f, 1.5f, "%.2f");
+                            changed |= slider_fixed("Off Z##Hit", hb.local_offset.z, -1.5f, 1.5f, "%.2f");
+                            changed |= slider_fixed("Radius##Hit", hb.radius, 0.08f, 1.50f, "%.2f");
+
+                            int sf = static_cast<int>(hb.start_frame);
+                            int ef = static_cast<int>(hb.end_frame);
+                            if (ImGui::SliderInt("Start Frame", &sf, 0, max_pf)) {
+                                hb.start_frame = static_cast<uint16_t>(sf);
+                                if (hb.end_frame < hb.start_frame) {
+                                    hb.end_frame = hb.start_frame;
+                                }
+                                changed = true;
+                            }
+                            if (ImGui::SliderInt("End Frame", &ef, sf, max_pf)) {
+                                hb.end_frame = static_cast<uint16_t>(ef);
+                                changed = true;
+                            }
+                            changed |= slider_fixed("Damage (%)", hb.damage, 0.0f, 50.0f, "%.1f");
+                            changed |= slider_fixed("KB Base", hb.kb_base, 0.0f, 120.0f, "%.1f");
+                            changed |= slider_fixed("KB Scaling", hb.kb_scaling, 0.0f, 2.50f, "%.2f");
+
+                            int ang_deg = static_cast<int>(std::lround(
+                                static_cast<double>(hb.launch_angle) * 360.0 / 65536.0)) % 360;
+                            if (ImGui::SliderInt("Launch Angle (deg)", &ang_deg, 0, 359)) {
+                                hb.launch_angle = sim::degrees_to_bam(ang_deg);
+                                changed = true;
+                            }
+                            int prio = static_cast<int>(hb.priority);
+                            if (ImGui::SliderInt("Priority", &prio, 0, 7)) {
+                                hb.priority = static_cast<uint8_t>(prio);
+                                changed = true;
+                            }
+                            bool grab_b = (hb.is_grab != 0u);
+                            if (ImGui::Checkbox("Is Grab", &grab_b)) {
+                                hb.is_grab = grab_b ? 1u : 0u;
+                                changed = true;
+                            }
+                            ImGui::SameLine();
+                            bool unblk = (hb.unblockable != 0u);
+                            if (ImGui::Checkbox("Unblockable", &unblk)) {
+                                hb.unblockable = unblk ? 1u : 0u;
+                                changed = true;
+                            }
+                            ui.highlights.selected_hitbox = ui.studio_hitbox_idx;
                         }
                     }
+                    ui::end_card();
 
                     if (changed) {
                         sim::sanitize_character_def(ch);
@@ -1240,240 +1334,255 @@ bool draw_match_hud_and_lab_ui(
 
         // ---- Section 1b: Controls & Rebinding (Per-Player P1..P6) ----
         if (ImGui::CollapsingHeader("Controls & Rebinding")) {
-            ui.selected_controls_player =
-                std::clamp(ui.selected_controls_player, 0, static_cast<int>(sim::kMaxPlayers) - 1);
-            const char* slot_labels[] = {"P1", "P2", "P3", "P4", "P5", "P6"};
-            ImGui::SetNextItemWidth(90.0f);
-            ImGui::Combo("Edit Slot", &ui.selected_controls_player, slot_labels, IM_ARRAYSIZE(slot_labels));
-            ImGui::SameLine();
-            ImGui::TextDisabled("Auto-saves JSON");
+            if (ui::begin_card("##ControlsCard", "PER-PLAYER BINDINGS", &ui.fonts)) {
+                ui.selected_controls_player =
+                    std::clamp(ui.selected_controls_player, 0, static_cast<int>(sim::kMaxPlayers) - 1);
+                const char* slot_labels[] = {"P1", "P2", "P3", "P4", "P5", "P6"};
+                ImGui::SetNextItemWidth(90.0f);
+                ImGui::Combo("Edit Slot", &ui.selected_controls_player, slot_labels, IM_ARRAYSIZE(slot_labels));
+                ImGui::SameLine();
+                ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "Auto-saves JSON");
 
-            if (input.is_rebinding()) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.98f, 0.80f, 0.20f, 1.0f));
-                ImGui::TextWrapped("%s", input.rebind_status_text().c_str());
-                ImGui::PopStyleColor();
-                if (ImGui::Button("Cancel Capture (Esc)")) {
-                    input.cancel_rebind();
-                }
-            }
-
-            const std::size_t ps = static_cast<std::size_t>(ui.selected_controls_player);
-            PlayerControlProfile& prof = input.controls_mut().profiles[ps];
-
-            if (ImGui::TreeNodeEx("Keyboard Bindings", ImGuiTreeNodeFlags_DefaultOpen)) {
-                static constexpr std::array<ControlAction, 11> kKbActions = {
-                    ControlAction::MoveLeft, ControlAction::MoveRight,
-                    ControlAction::MoveUp, ControlAction::MoveDown,
-                    ControlAction::WalkMod, ControlAction::Jump,
-                    ControlAction::Attack, ControlAction::Special,
-                    ControlAction::Shield, ControlAction::Grab,
-                    ControlAction::Taunt,
-                };
-                for (ControlAction act : kKbActions) {
-                    ImGui::PushID(static_cast<int>(act));
-                    const sim::KeyCode* kc = keyboard_action_slot(prof.keyboard, act);
-                    const bool waiting = input.is_rebinding_action(ps, act, false, false);
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::Text("%-10s", control_action_name(act));
-                    ImGui::SameLine(115.0f);
-                    const char* btn_txt = waiting
-                                              ? "Press key... (Esc)"
-                                              : (kc != nullptr ? key_code_name(*kc) : "None");
-                    if (ImGui::Button(btn_txt, ImVec2(145.0f, 0.0f))) {
-                        input.begin_rebind_keyboard(ps, act);
+                if (input.is_rebinding()) {
+                    ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "%s", input.rebind_status_text().c_str());
+                    if (ui::ghost_button("Cancel Capture (Esc)")) {
+                        input.cancel_rebind();
                     }
-                    ImGui::PopID();
                 }
 
-                int walk_mag = static_cast<int>(prof.keyboard.walk_stick_mag);
-                if (ImGui::SliderInt("Walk Stick Mag", &walk_mag, 10, 127)) {
-                    prof.keyboard.walk_stick_mag = static_cast<int8_t>(walk_mag);
+                const std::size_t ps = static_cast<std::size_t>(ui.selected_controls_player);
+                PlayerControlProfile& prof = input.controls_mut().profiles[ps];
+
+                if (ImGui::TreeNodeEx("Keyboard Bindings", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    static constexpr std::array<ControlAction, 11> kKbActions = {
+                        ControlAction::MoveLeft, ControlAction::MoveRight,
+                        ControlAction::MoveUp, ControlAction::MoveDown,
+                        ControlAction::WalkMod, ControlAction::Jump,
+                        ControlAction::Attack, ControlAction::Special,
+                        ControlAction::Shield, ControlAction::Grab,
+                        ControlAction::Taunt,
+                    };
+                    for (ControlAction act : kKbActions) {
+                        ImGui::PushID(static_cast<int>(act));
+                        const sim::KeyCode* kc = keyboard_action_slot(prof.keyboard, act);
+                        const bool waiting = input.is_rebinding_action(ps, act, false, false);
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::Text("%-10s", control_action_name(act));
+                        ImGui::SameLine(115.0f);
+                        const char* btn_txt = waiting
+                                                  ? "Press key... (Esc)"
+                                                  : (kc != nullptr ? key_code_name(*kc) : "None");
+                        if (waiting) {
+                            if (ui::primary_button(btn_txt, ImVec2(145.0f, 0.0f))) {
+                                input.begin_rebind_keyboard(ps, act);
+                            }
+                        } else if (ImGui::Button(btn_txt, ImVec2(145.0f, 0.0f))) {
+                            input.begin_rebind_keyboard(ps, act);
+                        }
+                        ImGui::PopID();
+                    }
+
+                    int walk_mag = static_cast<int>(prof.keyboard.walk_stick_mag);
+                    if (ImGui::SliderInt("Walk Stick Mag", &walk_mag, 10, 127)) {
+                        prof.keyboard.walk_stick_mag = static_cast<int8_t>(walk_mag);
+                    }
+                    if (ImGui::IsItemDeactivatedAfterEdit()) {
+                        input.mark_controls_dirty();
+                    }
+                    bool kb_tj = (prof.keyboard.tap_jump != 0u);
+                    if (ImGui::Checkbox("KB Tap Jump", &kb_tj)) {
+                        prof.keyboard.tap_jump = kb_tj ? 1u : 0u;
+                        input.sync_slot_tap_jump(ps);
+                        input.mark_controls_dirty();
+                    }
+                    if (ImGui::SmallButton("WASD Preset")) {
+                        prof.keyboard = sim::default_keyboard_p1_binding();
+                        input.sync_slot_tap_jump(ps);
+                        input.mark_controls_dirty();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Arrows Preset")) {
+                        prof.keyboard = sim::default_keyboard_p2_binding();
+                        input.sync_slot_tap_jump(ps);
+                        input.mark_controls_dirty();
+                    }
+                    ImGui::TreePop();
                 }
-                if (ImGui::IsItemDeactivatedAfterEdit()) {
-                    input.mark_controls_dirty();
+
+                if (ImGui::TreeNodeEx("Gamepad Bindings", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if (input.connected_gamepad_count() == 0u) {
+                        ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "Connect a gamepad for live button capture.");
+                    }
+                    static constexpr std::array<ControlAction, 6> kGpActions = {
+                        ControlAction::Jump, ControlAction::Attack,
+                        ControlAction::Special, ControlAction::Shield,
+                        ControlAction::Grab, ControlAction::Taunt,
+                    };
+                    for (ControlAction act : kGpActions) {
+                        ImGui::PushID(100 + static_cast<int>(act));
+                        uint16_t* mask_ptr = gamepad_action_mask(prof.gamepad, act);
+                        const uint16_t mask = (mask_ptr != nullptr) ? *mask_ptr : 0u;
+                        const std::string lbl = gamepad_mask_label(mask);
+                        ImGui::Text("%s: %s", control_action_name(act), lbl.c_str());
+
+                        const bool wait_set = input.is_rebinding_action(ps, act, true, false);
+                        const bool wait_alt = input.is_rebinding_action(ps, act, true, true);
+                        const bool can_cap = input.connected_gamepad_count() > 0u;
+                        if (!can_cap) {
+                            ImGui::BeginDisabled();
+                        }
+                        if (ImGui::SmallButton(wait_set ? "Press..." : "Set")) {
+                            input.begin_rebind_gamepad(ps, act, false);
+                        }
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton(wait_alt ? "Press..." : "+Alt")) {
+                            input.begin_rebind_gamepad(ps, act, true);
+                        }
+                        if (!can_cap) {
+                            ImGui::EndDisabled();
+                        }
+                        ImGui::SameLine();
+                        if (ui::ghost_button("Clear", ImVec2(0.0f, 0.0f), true)) {
+                            if (mask_ptr != nullptr) {
+                                *mask_ptr = 0u;
+                                input.mark_controls_dirty();
+                            }
+                        }
+                        ImGui::PopID();
+                    }
+
+                    int dz = static_cast<int>(prof.gamepad.deadzone);
+                    if (ImGui::SliderInt("Stick Deadzone", &dz, 0, 28000)) {
+                        prof.gamepad.deadzone = static_cast<int16_t>(dz);
+                    }
+                    if (ImGui::IsItemDeactivatedAfterEdit()) {
+                        input.mark_controls_dirty();
+                    }
+                    bool inv_y = (prof.gamepad.invert_y != 0u);
+                    if (ImGui::Checkbox("Invert Stick Y", &inv_y)) {
+                        prof.gamepad.invert_y = inv_y ? 1u : 0u;
+                        input.mark_controls_dirty();
+                    }
+                    bool dpad = (prof.gamepad.dpad_as_stick != 0u);
+                    if (ImGui::Checkbox("D-Pad as Stick", &dpad)) {
+                        prof.gamepad.dpad_as_stick = dpad ? 1u : 0u;
+                        input.mark_controls_dirty();
+                    }
+                    bool gp_tj = (prof.gamepad.tap_jump != 0u);
+                    if (ImGui::Checkbox("GP Tap Jump", &gp_tj)) {
+                        prof.gamepad.tap_jump = gp_tj ? 1u : 0u;
+                        input.sync_slot_tap_jump(ps);
+                        input.mark_controls_dirty();
+                    }
+                    ImGui::TreePop();
                 }
-                bool kb_tj = (prof.keyboard.tap_jump != 0u);
-                if (ImGui::Checkbox("KB Tap Jump", &kb_tj)) {
-                    prof.keyboard.tap_jump = kb_tj ? 1u : 0u;
-                    input.sync_slot_tap_jump(ps);
-                    input.mark_controls_dirty();
-                }
-                if (ImGui::SmallButton("WASD Preset")) {
-                    prof.keyboard = sim::default_keyboard_p1_binding();
+
+                ImGui::Spacing();
+                if (ui::danger_button("Reset Player")) {
+                    const ControlsConfig def = ControlsConfig::defaults();
+                    prof = def.profiles[ps];
+                    input.cancel_rebind();
                     input.sync_slot_tap_jump(ps);
                     input.mark_controls_dirty();
                 }
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Arrows Preset")) {
-                    prof.keyboard = sim::default_keyboard_p2_binding();
-                    input.sync_slot_tap_jump(ps);
+                if (ui::danger_button("Reset All Controls")) {
+                    input.set_controls(ControlsConfig::defaults());
                     input.mark_controls_dirty();
                 }
-                ImGui::TreePop();
             }
-
-            if (ImGui::TreeNodeEx("Gamepad Bindings", ImGuiTreeNodeFlags_DefaultOpen)) {
-                if (input.connected_gamepad_count() == 0u) {
-                    ImGui::TextDisabled("Connect a gamepad for live button capture.");
-                }
-                static constexpr std::array<ControlAction, 6> kGpActions = {
-                    ControlAction::Jump, ControlAction::Attack,
-                    ControlAction::Special, ControlAction::Shield,
-                    ControlAction::Grab, ControlAction::Taunt,
-                };
-                for (ControlAction act : kGpActions) {
-                    ImGui::PushID(100 + static_cast<int>(act));
-                    uint16_t* mask_ptr = gamepad_action_mask(prof.gamepad, act);
-                    const uint16_t mask = (mask_ptr != nullptr) ? *mask_ptr : 0u;
-                    const std::string lbl = gamepad_mask_label(mask);
-                    ImGui::Text("%s: %s", control_action_name(act), lbl.c_str());
-
-                    const bool wait_set = input.is_rebinding_action(ps, act, true, false);
-                    const bool wait_alt = input.is_rebinding_action(ps, act, true, true);
-                    const bool can_cap = input.connected_gamepad_count() > 0u;
-                    if (!can_cap) {
-                        ImGui::BeginDisabled();
-                    }
-                    if (ImGui::SmallButton(wait_set ? "Press..." : "Set")) {
-                        input.begin_rebind_gamepad(ps, act, false);
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton(wait_alt ? "Press..." : "+Alt")) {
-                        input.begin_rebind_gamepad(ps, act, true);
-                    }
-                    if (!can_cap) {
-                        ImGui::EndDisabled();
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Clear")) {
-                        if (mask_ptr != nullptr) {
-                            *mask_ptr = 0u;
-                            input.mark_controls_dirty();
-                        }
-                    }
-                    ImGui::PopID();
-                }
-
-                int dz = static_cast<int>(prof.gamepad.deadzone);
-                if (ImGui::SliderInt("Stick Deadzone", &dz, 0, 28000)) {
-                    prof.gamepad.deadzone = static_cast<int16_t>(dz);
-                }
-                if (ImGui::IsItemDeactivatedAfterEdit()) {
-                    input.mark_controls_dirty();
-                }
-                bool inv_y = (prof.gamepad.invert_y != 0u);
-                if (ImGui::Checkbox("Invert Stick Y", &inv_y)) {
-                    prof.gamepad.invert_y = inv_y ? 1u : 0u;
-                    input.mark_controls_dirty();
-                }
-                bool dpad = (prof.gamepad.dpad_as_stick != 0u);
-                if (ImGui::Checkbox("D-Pad as Stick", &dpad)) {
-                    prof.gamepad.dpad_as_stick = dpad ? 1u : 0u;
-                    input.mark_controls_dirty();
-                }
-                bool gp_tj = (prof.gamepad.tap_jump != 0u);
-                if (ImGui::Checkbox("GP Tap Jump", &gp_tj)) {
-                    prof.gamepad.tap_jump = gp_tj ? 1u : 0u;
-                    input.sync_slot_tap_jump(ps);
-                    input.mark_controls_dirty();
-                }
-                ImGui::TreePop();
-            }
-
-            if (ImGui::Button("Reset Player")) {
-                const ControlsConfig def = ControlsConfig::defaults();
-                prof = def.profiles[ps];
-                input.cancel_rebind();
-                input.sync_slot_tap_jump(ps);
-                input.mark_controls_dirty();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Reset All Controls")) {
-                input.set_controls(ControlsConfig::defaults());
-                input.mark_controls_dirty();
-            }
+            ui::end_card();
         }
 
         // ---- Section 2: Training Dummy ----
         if (session.mode() == SessionMode::TrainingLab &&
             ImGui::CollapsingHeader("Training Dummy", ImGuiTreeNodeFlags_DefaultOpen)) {
-            const char* beh_names[] = {"Stand", "Crouch", "Full Hop", "Short Hop", "Shield", "Jab Spam", "Up-B Recover"};
-            int beh = static_cast<int>(ui.dummy_cfg.behavior);
-            if (ImGui::Combo("Behavior", &beh, beh_names, IM_ARRAYSIZE(beh_names))) {
-                ui.dummy_cfg.behavior = static_cast<DummyBehavior>(beh);
-            }
+            if (ui::begin_card("##DummyCard", nullptr, &ui.fonts)) {
+                const char* beh_names[] = {"Stand", "Crouch", "Full Hop", "Short Hop", "Shield", "Jab Spam", "Up-B Recover"};
+                int beh = static_cast<int>(ui.dummy_cfg.behavior);
+                if (ImGui::Combo("Behavior", &beh, beh_names, IM_ARRAYSIZE(beh_names))) {
+                    ui.dummy_cfg.behavior = static_cast<DummyBehavior>(beh);
+                }
 
-            const char* di_names[] = {"Neutral", "Toward Center", "Away From Center", "Up", "Down"};
-            int di = static_cast<int>(ui.dummy_cfg.di_mode);
-            if (ImGui::Combo("DI / SDI Mode", &di, di_names, IM_ARRAYSIZE(di_names))) {
-                ui.dummy_cfg.di_mode = static_cast<DummyDIMode>(di);
-            }
+                const char* di_names[] = {"Neutral", "Toward Center", "Away From Center", "Up", "Down"};
+                int di = static_cast<int>(ui.dummy_cfg.di_mode);
+                if (ImGui::Combo("DI / SDI Mode", &di, di_names, IM_ARRAYSIZE(di_names))) {
+                    ui.dummy_cfg.di_mode = static_cast<DummyDIMode>(di);
+                }
 
-            const char* dmg_names[] = {"Normal", "Auto-Reset (45f)", "Locked %"};
-            int dm = static_cast<int>(ui.dummy_cfg.damage_mode);
-            if (ImGui::Combo("Damage Mode", &dm, dmg_names, IM_ARRAYSIZE(dmg_names))) {
-                ui.dummy_cfg.damage_mode = static_cast<DummyDamageMode>(dm);
+                const char* dmg_names[] = {"Normal", "Auto-Reset (45f)", "Locked %"};
+                int dm = static_cast<int>(ui.dummy_cfg.damage_mode);
+                if (ImGui::Combo("Damage Mode", &dm, dmg_names, IM_ARRAYSIZE(dmg_names))) {
+                    ui.dummy_cfg.damage_mode = static_cast<DummyDamageMode>(dm);
+                }
+                ImGui::SliderInt("Reset %", &ui.dummy_cfg.reset_damage_percent, 0, 200);
+                if (session.is_damage_override_suspended()) {
+                    ImGui::TextColored(
+                        ui::to_imvec4(ui::kAccentAmber),
+                        "Auto-Reset/Locked paused in Rollback Stress");
+                }
+                if (ImGui::Button("Reset Dummy Position & %")) {
+                    session.reset_dummy(1u, sim::Fixed32::from_int(ui.dummy_cfg.reset_damage_percent));
+                }
             }
-            ImGui::SliderInt("Reset %", &ui.dummy_cfg.reset_damage_percent, 0, 200);
-            if (session.is_damage_override_suspended()) {
-                ImGui::TextColored(
-                    ImVec4(0.98f, 0.78f, 0.22f, 1.0f),
-                    "Auto-Reset/Locked paused in Rollback Stress");
-            }
-            if (ImGui::Button("Reset Dummy Position & %")) {
-                session.reset_dummy(1u, sim::Fixed32::from_int(ui.dummy_cfg.reset_damage_percent));
-            }
+            ui::end_card();
         }
 
         // ---- Section 3: Timeline & Rewind (600 frames) ----
         if (ImGui::CollapsingHeader("Timeline & Rewind (10s)", ImGuiTreeNodeFlags_DefaultOpen)) {
-            if (ImGui::Button(session.is_paused() ? "Resume (F2)" : "Pause (F2)")) {
-                if (session.is_move_preview_active()) {
+            if (ui::begin_card("##RewindCard", nullptr, &ui.fonts)) {
+                if (ui::toggle_pill(session.is_paused() ? "Resume (F2)" : "Pause (F2)", session.is_paused(), false)) {
+                    if (session.is_move_preview_active()) {
+                        exit_move_preview(session, ui);
+                    } else {
+                        session.set_paused(!session.is_paused());
+                    }
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("-1f (F4)")) {
+                    request_step_back = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("+1f (F3)")) {
+                    request_step_forward = true;
+                }
+
+                const int max_off = session.history_count() > 0u
+                                        ? static_cast<int>(session.history_count() - 1u)
+                                        : 0;
+                int cur_off = static_cast<int>(session.history_cursor());
+                char scrub_fmt[64]{};
+                std::snprintf(
+                    scrub_fmt, sizeof(scrub_fmt), "Frame %u (%%d / %d)",
+                    st.frame, max_off);
+                if (ImGui::SliderInt("Scrub", &cur_off, 0, max_off, scrub_fmt)) {
                     exit_move_preview(session, ui);
-                } else {
-                    session.set_paused(!session.is_paused());
+                    session.set_paused(true);
+                    session.scrub_to_offset(static_cast<std::size_t>(cur_off));
                 }
             }
-            ImGui::SameLine();
-            if (ImGui::Button("-1f (F4)")) {
-                request_step_back = true;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("+1f (F3)")) {
-                request_step_forward = true;
-            }
-
-            const int max_off = session.history_count() > 0u
-                                    ? static_cast<int>(session.history_count() - 1u)
-                                    : 0;
-            int cur_off = static_cast<int>(session.history_cursor());
-            char scrub_fmt[64]{};
-            std::snprintf(
-                scrub_fmt, sizeof(scrub_fmt), "Frame %u (%%d / %d)",
-                st.frame, max_off);
-            if (ImGui::SliderInt("Scrub", &cur_off, 0, max_off, scrub_fmt)) {
-                exit_move_preview(session, ui);
-                session.set_paused(true);
-                session.scrub_to_offset(static_cast<std::size_t>(cur_off));
-            }
+            ui::end_card();
         }
 
         // ---- Section 4: Overlays & Camera ----
         if (ImGui::CollapsingHeader("Overlays & Camera", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Checkbox("Hitboxes (Red/Purple)", &ui.overlays.show_hitboxes);
-            ImGui::Checkbox("Hurtboxes (Green/Cyan)", &ui.overlays.show_hurtboxes);
-            ImGui::Checkbox("19-Bone Skeleton", &ui.overlays.show_bones);
-            ImGui::Checkbox("ECB & Ledge Snapbox", &ui.overlays.show_ecb_and_ledge);
-            ImGui::Checkbox("Velocity & KB Vectors", &ui.overlays.show_velocity_vectors);
-            ImGui::Checkbox("Blast Zones Perimeter", &ui.overlays.show_blast_zones);
-            ImGui::Checkbox("Hitbox Launch Arrows", &ui.highlights.show_launch_arrows);
-            ImGui::Separator();
-            ImGui::Checkbox("Manual Camera Lock", &ui.camera_cfg.manual_lock);
-            if (ui.camera_cfg.manual_lock) {
-                ImGui::SliderFloat("Cam X", &ui.camera_cfg.manual_x, -20.0f, 20.0f, "%.1f");
-                ImGui::SliderFloat("Cam Y", &ui.camera_cfg.manual_y, -6.0f, 18.0f, "%.1f");
-                ImGui::SliderFloat("Zoom Z", &ui.camera_cfg.manual_z, 8.0f, 52.0f, "%.1f");
+            if (ui::begin_card("##OverlaysCard", nullptr, &ui.fonts)) {
+                ImGui::Checkbox("Hitboxes (Red/Purple)", &ui.overlays.show_hitboxes);
+                ImGui::Checkbox("Hurtboxes (Green/Cyan)", &ui.overlays.show_hurtboxes);
+                ImGui::Checkbox("19-Bone Skeleton", &ui.overlays.show_bones);
+                ImGui::Checkbox("ECB & Ledge Snapbox", &ui.overlays.show_ecb_and_ledge);
+                ImGui::Checkbox("Velocity & KB Vectors", &ui.overlays.show_velocity_vectors);
+                ImGui::Checkbox("Blast Zones Perimeter", &ui.overlays.show_blast_zones);
+                ImGui::Checkbox("Hitbox Launch Arrows", &ui.highlights.show_launch_arrows);
+                ui::section_label("CAMERA", &ui.fonts);
+                ImGui::Checkbox("Manual Camera Lock", &ui.camera_cfg.manual_lock);
+                if (ui.camera_cfg.manual_lock) {
+                    ImGui::SliderFloat("Cam X", &ui.camera_cfg.manual_x, -20.0f, 20.0f, "%.1f");
+                    ImGui::SliderFloat("Cam Y", &ui.camera_cfg.manual_y, -6.0f, 18.0f, "%.1f");
+                    ImGui::SliderFloat("Zoom Z", &ui.camera_cfg.manual_z, 8.0f, 52.0f, "%.1f");
+                }
             }
+            ui::end_card();
         }
 
 #if EDGECASE_ENABLE_STUDIO
@@ -1481,106 +1590,115 @@ bool draw_match_hud_and_lab_ui(
         if (ImGui::CollapsingHeader("Live Physics Tuning")) {
             sim::SimRules edited = session.rules();
             bool changed = false;
-
-            if (ImGui::TreeNodeEx("Modernized Mechanics", ImGuiTreeNodeFlags_DefaultOpen)) {
-                bool ad_en = (edited.physics.air_dodge_enabled != 0u);
-                if (ImGui::Checkbox("Directional Air Dodge & Wavedash", &ad_en)) {
-                    edited.physics.air_dodge_enabled = ad_en ? 1u : 0u;
-                    changed = true;
-                }
-                bool ad_hlp = (edited.physics.air_dodge_helpless != 0u);
-                if (ImGui::Checkbox("Air Dodge Helpless (Melee)", &ad_hlp)) {
-                    edited.physics.air_dodge_helpless = ad_hlp ? 1u : 0u;
-                    changed = true;
-                }
-                bool lc_en = (edited.physics.l_cancel_enabled != 0u);
-                if (ImGui::Checkbox("L-Cancel / Z-Cancel (50% Lag)", &lc_en)) {
-                    edited.physics.l_cancel_enabled = lc_en ? 1u : 0u;
-                    changed = true;
-                }
-                bool tc_en = (edited.physics.teching_enabled != 0u);
-                if (ImGui::Checkbox("Ground Teching (In-Place / Roll)", &tc_en)) {
-                    edited.physics.teching_enabled = tc_en ? 1u : 0u;
-                    changed = true;
-                }
-                ImGui::TreePop();
-            }
-
-            if (ImGui::TreeNodeEx("Combat / KB / DI", ImGuiTreeNodeFlags_DefaultOpen)) {
-                changed |= slider_fixed("KB->Vel Scale", edited.physics.kb_to_vel_scale, 0.001f, 0.020f, "%.4f");
-                changed |= slider_fixed("Launch Decay/f", edited.physics.launch_decay_per_frame, 0.001f, 0.030f, "%.4f");
-                changed |= slider_fixed("Hitstun Mult", edited.physics.hitstun_multiplier, 0.10f, 1.00f, "%.3f");
-                changed |= slider_fixed("Hitlag Scale", edited.physics.hitlag_scale, 0.00f, 2.50f, "%.2f");
-                changed |= slider_fixed("Hitlag SDI Dist", edited.physics.sdi_distance, 0.00f, 1.00f, "%.2f");
-
-                int di_deg = static_cast<int>(std::lround(
-                    static_cast<double>(edited.physics.di_max_angle) * 360.0 / 65536.0));
-                if (ImGui::SliderInt("Traj DI Deg (0=S64)", &di_deg, 0, 35)) {
-                    edited.physics.di_max_angle = sim::degrees_to_bam(di_deg);
-                    changed = true;
-                }
-
-                changed |= slider_fixed("Crouch Cancel", edited.physics.crouch_cancel_ratio, 0.25f, 1.00f, "%.2f");
-                changed |= slider_fixed("Tumble KB", edited.physics.tumble_kb_threshold, 10.0f, 120.0f, "%.1f");
-                changed |= slider_fixed("Shield Drain/f", edited.physics.shield_drain_per_frame, 0.01f, 0.50f, "%.3f");
-                changed |= slider_fixed("Shield Regen/f", edited.physics.shield_regen_per_frame, 0.01f, 0.40f, "%.3f");
-                ImGui::TreePop();
-            }
-
             const std::size_t p1_cid = static_cast<std::size_t>(session.active_roster()[0]);
-            char move_hdr[80]{};
-            std::snprintf(
-                move_hdr, sizeof(move_hdr),
-                "P1 (%s) Movement & Jumps",
-                ui.content_meta.character_names[p1_cid].c_str());
-            if (ImGui::TreeNode(move_hdr)) {
-                sim::CharacterDef& ch = edited.characters[p1_cid];
-                changed |= slider_fixed("Weight Factor", ch.weight_factor, 0.50f, 1.60f, "%.2f");
-                changed |= slider_fixed("Gravity", ch.gravity, 0.005f, 0.080f, "%.4f");
-                changed |= slider_fixed("Max Fall", ch.max_fall_speed, 0.15f, 1.00f, "%.2f");
-                changed |= slider_fixed("Fast Fall", ch.fast_fall_speed, 0.25f, 1.40f, "%.2f");
-                changed |= slider_fixed("Walk Speed", ch.walk_speed, 0.05f, 0.40f, "%.2f");
-                changed |= slider_fixed("Run Speed", ch.run_speed, 0.10f, 0.65f, "%.2f");
-                changed |= slider_fixed("Ground Accel", ch.ground_accel, 0.01f, 0.15f, "%.3f");
-                changed |= slider_fixed("Ground Friction", ch.ground_friction, 0.005f, 0.12f, "%.3f");
-                changed |= slider_fixed("Air Speed", ch.air_speed, 0.05f, 0.50f, "%.2f");
-                changed |= slider_fixed("Air Accel", ch.air_accel, 0.005f, 0.10f, "%.3f");
-                changed |= slider_fixed("Air Friction", ch.air_friction, 0.000f, 0.05f, "%.4f");
-                changed |= slider_fixed("Full Hop Vel", ch.full_hop_vel, 0.25f, 1.00f, "%.2f");
-                changed |= slider_fixed("Short Hop Vel", ch.short_hop_vel, 0.15f, 0.75f, "%.2f");
-                changed |= slider_fixed("Double Jump Vel", ch.double_jump_vel, 0.25f, 1.00f, "%.2f");
 
-                int jsq = static_cast<int>(ch.jumpsquat_frames);
-                if (ImGui::SliderInt("Jumpsquat (f)", &jsq, 1, 8)) {
-                    ch.jumpsquat_frames = static_cast<uint8_t>(jsq);
+            if (ui::begin_card("##PhysicsCard", "SIMRULES TUNING", &ui.fonts)) {
+                if (ImGui::TreeNodeEx("Modernized Mechanics", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    bool ad_en = (edited.physics.air_dodge_enabled != 0u);
+                    if (ImGui::Checkbox("Directional Air Dodge & Wavedash", &ad_en)) {
+                        edited.physics.air_dodge_enabled = ad_en ? 1u : 0u;
+                        changed = true;
+                    }
+                    bool ad_hlp = (edited.physics.air_dodge_helpless != 0u);
+                    if (ImGui::Checkbox("Air Dodge Helpless (Melee)", &ad_hlp)) {
+                        edited.physics.air_dodge_helpless = ad_hlp ? 1u : 0u;
+                        changed = true;
+                    }
+                    bool lc_en = (edited.physics.l_cancel_enabled != 0u);
+                    if (ImGui::Checkbox("L-Cancel / Z-Cancel (50% Lag)", &lc_en)) {
+                        edited.physics.l_cancel_enabled = lc_en ? 1u : 0u;
+                        changed = true;
+                    }
+                    bool tc_en = (edited.physics.teching_enabled != 0u);
+                    if (ImGui::Checkbox("Ground Teching (In-Place / Roll)", &tc_en)) {
+                        edited.physics.teching_enabled = tc_en ? 1u : 0u;
+                        changed = true;
+                    }
+                    ImGui::TreePop();
+                }
+
+                if (ImGui::TreeNodeEx("Combat / KB / DI", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    changed |= slider_fixed("KB->Vel Scale", edited.physics.kb_to_vel_scale, 0.001f, 0.020f, "%.4f");
+                    changed |= slider_fixed("Launch Decay/f", edited.physics.launch_decay_per_frame, 0.001f, 0.030f, "%.4f");
+                    changed |= slider_fixed("Hitstun Mult", edited.physics.hitstun_multiplier, 0.10f, 1.00f, "%.3f");
+                    changed |= slider_fixed("Hitlag Scale", edited.physics.hitlag_scale, 0.00f, 2.50f, "%.2f");
+                    changed |= slider_fixed("Hitlag SDI Dist", edited.physics.sdi_distance, 0.00f, 1.00f, "%.2f");
+
+                    int di_deg = static_cast<int>(std::lround(
+                        static_cast<double>(edited.physics.di_max_angle) * 360.0 / 65536.0));
+                    if (ImGui::SliderInt("Traj DI Deg (0=S64)", &di_deg, 0, 35)) {
+                        edited.physics.di_max_angle = sim::degrees_to_bam(di_deg);
+                        changed = true;
+                    }
+
+                    changed |= slider_fixed("Crouch Cancel", edited.physics.crouch_cancel_ratio, 0.25f, 1.00f, "%.2f");
+                    changed |= slider_fixed("Tumble KB", edited.physics.tumble_kb_threshold, 10.0f, 120.0f, "%.1f");
+                    changed |= slider_fixed("Shield Drain/f", edited.physics.shield_drain_per_frame, 0.01f, 0.50f, "%.3f");
+                    changed |= slider_fixed("Shield Regen/f", edited.physics.shield_regen_per_frame, 0.01f, 0.40f, "%.3f");
+                    ImGui::TreePop();
+                }
+
+                char move_hdr[80]{};
+                std::snprintf(
+                    move_hdr, sizeof(move_hdr),
+                    "P1 (%s) Movement & Jumps",
+                    ui.content_meta.character_names[p1_cid].c_str());
+                if (ImGui::TreeNode(move_hdr)) {
+                    sim::CharacterDef& ch = edited.characters[p1_cid];
+                    changed |= slider_fixed("Weight Factor", ch.weight_factor, 0.50f, 1.60f, "%.2f");
+                    changed |= slider_fixed("Gravity", ch.gravity, 0.005f, 0.080f, "%.4f");
+                    changed |= slider_fixed("Max Fall", ch.max_fall_speed, 0.15f, 1.00f, "%.2f");
+                    changed |= slider_fixed("Fast Fall", ch.fast_fall_speed, 0.25f, 1.40f, "%.2f");
+                    changed |= slider_fixed("Walk Speed", ch.walk_speed, 0.05f, 0.40f, "%.2f");
+                    changed |= slider_fixed("Run Speed", ch.run_speed, 0.10f, 0.65f, "%.2f");
+                    changed |= slider_fixed("Ground Accel", ch.ground_accel, 0.01f, 0.15f, "%.3f");
+                    changed |= slider_fixed("Ground Friction", ch.ground_friction, 0.005f, 0.12f, "%.3f");
+                    changed |= slider_fixed("Air Speed", ch.air_speed, 0.05f, 0.50f, "%.2f");
+                    changed |= slider_fixed("Air Accel", ch.air_accel, 0.005f, 0.10f, "%.3f");
+                    changed |= slider_fixed("Air Friction", ch.air_friction, 0.000f, 0.05f, "%.4f");
+                    changed |= slider_fixed("Full Hop Vel", ch.full_hop_vel, 0.25f, 1.00f, "%.2f");
+                    changed |= slider_fixed("Short Hop Vel", ch.short_hop_vel, 0.15f, 0.75f, "%.2f");
+                    changed |= slider_fixed("Double Jump Vel", ch.double_jump_vel, 0.25f, 1.00f, "%.2f");
+
+                    int jsq = static_cast<int>(ch.jumpsquat_frames);
+                    if (ImGui::SliderInt("Jumpsquat (f)", &jsq, 1, 8)) {
+                        ch.jumpsquat_frames = static_cast<uint8_t>(jsq);
+                        changed = true;
+                    }
+                    int mj = static_cast<int>(ch.max_jumps);
+                    if (ImGui::SliderInt("Max Jumps", &mj, 1, 8)) {
+                        ch.max_jumps = static_cast<uint8_t>(mj);
+                        changed = true;
+                    }
+                    ImGui::TreePop();
+                }
+
+                if (ImGui::TreeNode("P1 Ledge Snapbox")) {
+                    sim::CharacterDef& ch = edited.characters[p1_cid];
+                    changed |= slider_fixed("Ledge Offset X", ch.ledge_grab_offset_x, 0.0f, 1.50f, "%.2f");
+                    changed |= slider_fixed("Ledge Offset Y", ch.ledge_grab_offset_y, 0.2f, 2.20f, "%.2f");
+                    changed |= slider_fixed("Ledge Half W", ch.ledge_grab_half_w, 0.1f, 1.20f, "%.2f");
+                    changed |= slider_fixed("Ledge Half H", ch.ledge_grab_half_h, 0.1f, 1.20f, "%.2f");
+                    ImGui::TreePop();
+                }
+
+                ImGui::Spacing();
+                if (ui::danger_button("Reset All Rules to Defaults")) {
+                    edited = sim::SimRules::defaults();
+                    ui.content_meta = ContentMetadata::defaults();
+                    auto empty_bank = std::make_unique<sim::AnimBank>();
+                    session.set_anim_bank(*empty_bank);
                     changed = true;
                 }
-                int mj = static_cast<int>(ch.max_jumps);
-                if (ImGui::SliderInt("Max Jumps", &mj, 1, 8)) {
-                    ch.max_jumps = static_cast<uint8_t>(mj);
-                    changed = true;
+                {
+                    ui::ScopedFont mf(ui.fonts.mono);
+                    ImGui::TextColored(
+                        ui::to_imvec4(ui::kTextMuted),
+                        "Rules CHK: 0x%016llX",
+                        static_cast<unsigned long long>(sim::checksum_rules(edited)));
                 }
-                ImGui::TreePop();
             }
-
-            if (ImGui::TreeNode("P1 Ledge Snapbox")) {
-                sim::CharacterDef& ch = edited.characters[p1_cid];
-                changed |= slider_fixed("Ledge Offset X", ch.ledge_grab_offset_x, 0.0f, 1.50f, "%.2f");
-                changed |= slider_fixed("Ledge Offset Y", ch.ledge_grab_offset_y, 0.2f, 2.20f, "%.2f");
-                changed |= slider_fixed("Ledge Half W", ch.ledge_grab_half_w, 0.1f, 1.20f, "%.2f");
-                changed |= slider_fixed("Ledge Half H", ch.ledge_grab_half_h, 0.1f, 1.20f, "%.2f");
-                ImGui::TreePop();
-            }
-
-            if (ImGui::Button("Reset All Rules to Defaults")) {
-                edited = sim::SimRules::defaults();
-                ui.content_meta = ContentMetadata::defaults();
-                auto empty_bank = std::make_unique<sim::AnimBank>();
-                session.set_anim_bank(*empty_bank);
-                changed = true;
-            }
-            ImGui::TextDisabled("Rules CHK: 0x%016llX",
-                                static_cast<unsigned long long>(sim::checksum_rules(edited)));
+            ui::end_card();
 
             if (changed) {
                 sim::sanitize_character_def(edited.characters[p1_cid]);
@@ -1591,88 +1709,102 @@ bool draw_match_hud_and_lab_ui(
 
         // ---- Section 6: Live Fighter Telemetry ----
         if (ImGui::CollapsingHeader("Live Fighter Telemetry")) {
-            const int max_p = std::max(0, static_cast<int>(session.player_count()) - 1);
-            ui.selected_telemetry_player = std::clamp(ui.selected_telemetry_player, 0, max_p);
-            ImGui::SliderInt("Inspect Player", &ui.selected_telemetry_player, 0, max_p, "P%d");
-            const sim::FighterState& f = st.fighters[static_cast<std::size_t>(ui.selected_telemetry_player)];
-            const std::size_t cid_idx =
-                std::min<std::size_t>(static_cast<std::size_t>(f.character_id), sim::kCharacterCount - 1u);
-            ImGui::Text("Fighter: %s (%s)",
-                        ui.content_meta.character_names[cid_idx].c_str(),
-                        anim_style_name(session.rules().character(f.character_id).anim_style));
-            ImGui::Text("State: %s (f=%u)", action_state_name(f.action_state), f.state_frame);
-            ImGui::Text("Move:  %s", move_id_name(f.active_move_id));
-            ImGui::Text("Pos:   (%.3f, %.3f) %s",
-                        static_cast<double>(fx_to_f(f.pos.x)),
-                        static_cast<double>(fx_to_f(f.pos.y)),
-                        f.grounded ? "GND" : "AIR");
-            ImGui::Text("Vel:   (%.3f, %.3f)",
-                        static_cast<double>(fx_to_f(f.vel.x)),
-                        static_cast<double>(fx_to_f(f.vel.y)));
-            ImGui::Text("KB:    (%.3f, %.3f)",
-                        static_cast<double>(fx_to_f(f.knockback_vel.x)),
-                        static_cast<double>(fx_to_f(f.knockback_vel.y)));
-            ImGui::Text("Dmg: %.1f%% | Shield: %.1f",
-                        static_cast<double>(fx_to_f(f.damage)),
-                        static_cast<double>(fx_to_f(f.shield_hp)));
-            ImGui::Text("Hitstun:%u Hitlag:%u Invuln:%u Jumps:%u",
+            if (ui::begin_card("##TelemetryCard", nullptr, &ui.fonts)) {
+                const int max_p = std::max(0, static_cast<int>(session.player_count()) - 1);
+                ui.selected_telemetry_player = std::clamp(ui.selected_telemetry_player, 0, max_p);
+                ImGui::SliderInt("Inspect Player", &ui.selected_telemetry_player, 0, max_p, "P%d");
+                const sim::FighterState& f = st.fighters[static_cast<std::size_t>(ui.selected_telemetry_player)];
+                const std::size_t cid_idx =
+                    std::min<std::size_t>(static_cast<std::size_t>(f.character_id), sim::kCharacterCount - 1u);
+                {
+                    ui::ScopedFont mf(ui.fonts.mono);
+                    ImGui::Text("Fighter: %s (%s)",
+                                ui.content_meta.character_names[cid_idx].c_str(),
+                                anim_style_name(session.rules().character(f.character_id).anim_style));
+                    ImGui::Text("State:   %s (f=%u)", action_state_name(f.action_state), f.state_frame);
+                    ImGui::Text("Move:    %s", move_id_name(f.active_move_id));
+                    ImGui::Text("Pos:     (%.3f, %.3f) %s",
+                                static_cast<double>(fx_to_f(f.pos.x)),
+                                static_cast<double>(fx_to_f(f.pos.y)),
+                                f.grounded ? "GND" : "AIR");
+                    ImGui::Text("Vel:     (%.3f, %.3f)",
+                                static_cast<double>(fx_to_f(f.vel.x)),
+                                static_cast<double>(fx_to_f(f.vel.y)));
+                    ImGui::Text("KB:      (%.3f, %.3f)",
+                                static_cast<double>(fx_to_f(f.knockback_vel.x)),
+                                static_cast<double>(fx_to_f(f.knockback_vel.y)));
+                    ImGui::Text("Dmg: %.1f%%  |  Shield: %.1f",
+                                static_cast<double>(fx_to_f(f.damage)),
+                                static_cast<double>(fx_to_f(f.shield_hp)));
+                    ImGui::TextColored(
+                        ui::to_imvec4(ui::kTextSecondary),
+                        "Hitstun:%u  Hitlag:%u  Invuln:%u  Jumps:%u",
                         f.hitstun_frames, f.hitlag_frames, f.invuln_frames, f.jumps_remaining);
+                }
+            }
+            ui::end_card();
         }
 
 #if EDGECASE_ENABLE_STUDIO
         // ---- Section 7: Rollback Latency Simulator ----
         if (ImGui::CollapsingHeader("Rollback Latency Simulator")) {
-            RollbackSimConfig rb = session.rollback_config();
-            bool rb_changed = false;
+            if (ui::begin_card("##RollbackCard", "NETPLAY STRESS", &ui.fonts)) {
+                RollbackSimConfig rb = session.rollback_config();
+                bool rb_changed = false;
 
-            rb_changed |= ImGui::Checkbox("Enable Rollback Stress Mode", &rb.enabled);
+                rb_changed |= ImGui::Checkbox("Enable Rollback Stress Mode", &rb.enabled);
 
-            int ping_rtt = static_cast<int>(rb.ping_rtt_ms);
-            if (ImGui::SliderInt("Ping RTT (ms)", &ping_rtt, 0, 240)) {
-                rb.ping_rtt_ms = static_cast<uint32_t>(ping_rtt);
-                rb_changed = true;
-            }
-            int jit = static_cast<int>(rb.jitter_ms);
-            if (ImGui::SliderInt("One-Way Jitter (ms)", &jit, 0, 30)) {
-                rb.jitter_ms = static_cast<uint32_t>(jit);
-                rb_changed = true;
-            }
-            int drop = static_cast<int>(rb.packet_drop_percent);
-            if (ImGui::SliderInt("Packet Loss (%)", &drop, 0, 15)) {
-                rb.packet_drop_percent = static_cast<uint32_t>(drop);
-                rb_changed = true;
-            }
-            int delay = static_cast<int>(rb.input_delay);
-            if (ImGui::SliderInt("Input Delay (f)", &delay, 0, 4)) {
-                rb.input_delay = static_cast<uint32_t>(delay);
-                rb_changed = true;
-            }
-            if (rb_changed) {
-                ui.rollback_cfg = rb;
-                session.set_rollback_config(rb);
-            }
+                int ping_rtt = static_cast<int>(rb.ping_rtt_ms);
+                if (ImGui::SliderInt("Ping RTT (ms)", &ping_rtt, 0, 240)) {
+                    rb.ping_rtt_ms = static_cast<uint32_t>(ping_rtt);
+                    rb_changed = true;
+                }
+                int jit = static_cast<int>(rb.jitter_ms);
+                if (ImGui::SliderInt("One-Way Jitter (ms)", &jit, 0, 30)) {
+                    rb.jitter_ms = static_cast<uint32_t>(jit);
+                    rb_changed = true;
+                }
+                int drop = static_cast<int>(rb.packet_drop_percent);
+                if (ImGui::SliderInt("Packet Loss (%)", &drop, 0, 15)) {
+                    rb.packet_drop_percent = static_cast<uint32_t>(drop);
+                    rb_changed = true;
+                }
+                int delay = static_cast<int>(rb.input_delay);
+                if (ImGui::SliderInt("Input Delay (f)", &delay, 0, 4)) {
+                    rb.input_delay = static_cast<uint32_t>(delay);
+                    rb_changed = true;
+                }
+                if (rb_changed) {
+                    ui.rollback_cfg = rb;
+                    session.set_rollback_config(rb);
+                }
 
-            if (ImGui::Button("Force 6-Frame Spike")) {
-                session.trigger_rollback_spike(6u);
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Clear Net Stats")) {
-                session.clear_rollback_stats();
-            }
+                if (ImGui::Button("Force 6-Frame Spike")) {
+                    session.trigger_rollback_spike(6u);
+                }
+                ImGui::SameLine();
+                if (ui::ghost_button("Clear Net Stats")) {
+                    session.clear_rollback_stats();
+                }
 
-            const net::RollbackStats stats = session.rollback_stats();
-            ImGui::Text("Rollbacks: %llu | Resim: %llu | MaxDepth: %u",
-                        static_cast<unsigned long long>(stats.rollback_count),
-                        static_cast<unsigned long long>(stats.frames_resimulated),
-                        stats.max_rollback_depth);
-            ImGui::Text("Stalls: %llu | Pkts Tx:%llu Rx:%llu",
-                        static_cast<unsigned long long>(stats.stall_frames),
-                        static_cast<unsigned long long>(stats.packets_sent),
-                        static_cast<unsigned long long>(stats.packets_received));
-            const ImVec4 dcol = (stats.desync_count == 0u)
-                                    ? ImVec4(0.25f, 0.92f, 0.45f, 1.0f)
-                                    : ImVec4(1.0f, 0.25f, 0.25f, 1.0f);
-            ImGui::TextColored(dcol, "Desyncs: %llu", static_cast<unsigned long long>(stats.desync_count));
+                const net::RollbackStats stats = session.rollback_stats();
+                {
+                    ui::ScopedFont mf(ui.fonts.mono);
+                    ImGui::Text("Rollbacks: %llu | Resim: %llu | Max: %u",
+                                static_cast<unsigned long long>(stats.rollback_count),
+                                static_cast<unsigned long long>(stats.frames_resimulated),
+                                stats.max_rollback_depth);
+                    ImGui::Text("Stalls: %llu | Tx:%llu Rx:%llu",
+                                static_cast<unsigned long long>(stats.stall_frames),
+                                static_cast<unsigned long long>(stats.packets_sent),
+                                static_cast<unsigned long long>(stats.packets_received));
+                    const ui::UiColor dcol = (stats.desync_count == 0u) ? ui::kStatusSuccess : ui::kStatusDanger;
+                    ImGui::TextColored(
+                        ui::to_imvec4(dcol), "Desyncs: %llu",
+                        static_cast<unsigned long long>(stats.desync_count));
+                }
+            }
+            ui::end_card();
         }
 #endif
     }
