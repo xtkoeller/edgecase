@@ -1,3 +1,5 @@
+#include "net/account_store.hpp"
+#include "net/crypto.hpp"
 #include "net/online_client.hpp"
 #include "net/online_server.hpp"
 #include "net/protocol.hpp"
@@ -10,7 +12,10 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -970,6 +975,331 @@ EDGECASE_TEST(test_pro_review_edge_cases_grace_leave_reliability_phantom_lobby_a
             now_ms += 10u;
         }
     }
+}
+
+EDGECASE_TEST(test_crypto_rfc_vectors_and_rng) {
+    // 1. FIPS 180-4 / RFC 6234 SHA-256 test vectors
+    {
+        const Bytes32 h_empty = sha256(nullptr, 0u);
+        EXPECT_EQ(
+            to_hex(h_empty.data(), h_empty.size()),
+            std::string("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+
+        const std::string abc = "abc";
+        const Bytes32 h_abc = sha256(reinterpret_cast<const uint8_t*>(abc.data()), abc.size());
+        EXPECT_EQ(
+            to_hex(h_abc.data(), h_abc.size()),
+            std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    }
+
+    // 2. RFC 4231 HMAC-SHA256 Test Case 1 & Test Case 2
+    {
+        std::array<uint8_t, 20> key1{};
+        key1.fill(0x0bu);
+        const std::string msg1 = "Hi There";
+        const Bytes32 mac1 = hmac_sha256(
+            key1.data(), key1.size(),
+            reinterpret_cast<const uint8_t*>(msg1.data()), msg1.size());
+        EXPECT_EQ(
+            to_hex(mac1.data(), mac1.size()),
+            std::string("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"));
+
+        const std::string key2 = "Jefe";
+        const std::string msg2 = "what do ya want for nothing?";
+        const Bytes32 mac2 = hmac_sha256(
+            reinterpret_cast<const uint8_t*>(key2.data()), key2.size(),
+            reinterpret_cast<const uint8_t*>(msg2.data()), msg2.size());
+        EXPECT_EQ(
+            to_hex(mac2.data(), mac2.size()),
+            std::string("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
+    }
+
+    // 3. RFC 6070 / PBKDF2-HMAC-SHA256 ("password", "salt", c=1 and c=2) + Bytes16 overload
+    {
+        const std::string salt = "salt";
+        const Bytes32 dk1 = pbkdf2_hmac_sha256(
+            "password",
+            reinterpret_cast<const uint8_t*>(salt.data()),
+            salt.size(),
+            1u);
+        EXPECT_EQ(
+            to_hex(dk1.data(), dk1.size()),
+            std::string("120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"));
+
+        const Bytes32 dk2 = pbkdf2_hmac_sha256(
+            "password",
+            reinterpret_cast<const uint8_t*>(salt.data()),
+            salt.size(),
+            2u);
+        EXPECT_EQ(
+            to_hex(dk2.data(), dk2.size()),
+            std::string("ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"));
+
+        Bytes16 salt16{};
+        for (std::size_t i = 0; i < 16u; ++i) salt16[i] = static_cast<uint8_t>(i + 1u);
+        const Bytes32 dk_a = pbkdf2_hmac_sha256("edgecase-pass", salt16, 16u);
+        const Bytes32 dk_b = pbkdf2_hmac_sha256("edgecase-pass", salt16, 16u);
+        const Bytes32 dk_c = pbkdf2_hmac_sha256("edgecase-other", salt16, 16u);
+        EXPECT_TRUE(ct_equal_32(dk_a, dk_b));
+        EXPECT_TRUE(!ct_equal_32(dk_a, dk_c));
+    }
+
+    // 4. Hex roundtrip, OS CSPRNG non-identical entropy, secure_wipe, and username validation
+    {
+        Bytes32 r1{}, r2{};
+        EXPECT_TRUE(random_bytes(r1.data(), r1.size()));
+        EXPECT_TRUE(random_bytes(r2.data(), r2.size()));
+        EXPECT_TRUE(!ct_equal_32(r1, r2));
+
+        const std::string hex = to_hex(r1.data(), r1.size());
+        EXPECT_EQ(hex.size(), static_cast<std::size_t>(64u));
+        Bytes32 decoded{};
+        EXPECT_TRUE(from_hex(hex, decoded.data(), decoded.size()));
+        EXPECT_TRUE(ct_equal_32(r1, decoded));
+        EXPECT_TRUE(!from_hex("zz", decoded.data(), 1u));
+        EXPECT_TRUE(!from_hex("abcd", decoded.data(), 4u));
+
+        std::string secret = "SuperSecret123!";
+        secure_wipe(secret);
+        EXPECT_TRUE(secret.empty());
+
+        EXPECT_TRUE(!is_valid_username("ab"));                      // < 3
+        EXPECT_TRUE(is_valid_username("abc"));                      // == 3
+        EXPECT_TRUE(is_valid_username("Valid_Name-20Chars01"));     // == 20
+        EXPECT_TRUE(!is_valid_username("TooLongUsername_21Chr"));   // > 20
+        EXPECT_TRUE(!is_valid_username("bad space"));
+        EXPECT_TRUE(!is_valid_username("bad\ttab"));
+        EXPECT_TRUE(!is_valid_username("bad!bang"));
+        EXPECT_EQ(lowercase_ascii("AlEx_99-Z"), std::string("alex_99-z"));
+    }
+}
+
+EDGECASE_TEST(test_pairwise_elo_and_account_store_persistence) {
+    // 1. Pairwise ELO calculations: 1v1 equal, 1v1 draw, 1v1 upset, 6P FFA, 4P tied-1st
+    {
+        std::array<int32_t, sim::kMaxPlayers> r{1000, 1000, 1000, 1000, 1000, 1000};
+        std::array<uint8_t, sim::kMaxPlayers> p{1u, 2u, 0u, 0u, 0u, 0u};
+        const auto d_eq = compute_pairwise_elo_deltas(2u, r, p);
+        EXPECT_EQ(d_eq[0], static_cast<int16_t>(16));
+        EXPECT_EQ(d_eq[1], static_cast<int16_t>(-16));
+
+        std::array<uint8_t, sim::kMaxPlayers> p_draw{1u, 1u, 0u, 0u, 0u, 0u};
+        const auto d_draw = compute_pairwise_elo_deltas(2u, r, p_draw);
+        EXPECT_EQ(d_draw[0], static_cast<int16_t>(0));
+        EXPECT_EQ(d_draw[1], static_cast<int16_t>(0));
+
+        std::array<int32_t, sim::kMaxPlayers> r_upset{900, 1200, 1000, 1000, 1000, 1000};
+        const auto d_upset = compute_pairwise_elo_deltas(2u, r_upset, p);
+        EXPECT_EQ(d_upset[0], static_cast<int16_t>(27));
+        EXPECT_EQ(d_upset[1], static_cast<int16_t>(-27));
+
+        std::array<uint8_t, sim::kMaxPlayers> p6{1u, 2u, 3u, 4u, 5u, 6u};
+        const auto d6 = compute_pairwise_elo_deltas(6u, r, p6);
+        EXPECT_EQ(d6[0], static_cast<int16_t>(16));
+        EXPECT_EQ(d6[1], static_cast<int16_t>(10));
+        EXPECT_EQ(d6[2], static_cast<int16_t>(3));
+        EXPECT_EQ(d6[3], static_cast<int16_t>(-3));
+        EXPECT_EQ(d6[4], static_cast<int16_t>(-10));
+        EXPECT_EQ(d6[5], static_cast<int16_t>(-16));
+
+        std::array<uint8_t, sim::kMaxPlayers> p4_tie{1u, 1u, 3u, 4u, 0u, 0u};
+        const auto d4_tie = compute_pairwise_elo_deltas(4u, r, p4_tie);
+        EXPECT_EQ(d4_tie[0], static_cast<int16_t>(11));
+        EXPECT_EQ(d4_tie[1], static_cast<int16_t>(11));
+        EXPECT_EQ(d4_tie[2], static_cast<int16_t>(-5));
+        EXPECT_EQ(d4_tie[3], static_cast<int16_t>(-16));
+    }
+
+    // 2. AccountStore registration, uniqueness, auth tokens, ranked/casual/tie W-L-D, floor clamp, and atomic reload
+    const std::filesystem::path tmp_dir =
+        std::filesystem::temp_directory_path() / "edgecase_test_account_store_3_2";
+    std::error_code ec{};
+    std::filesystem::remove_all(tmp_dir, ec);
+
+    Bytes32 alice_tok{};
+    Bytes16 alice_salt{};
+    Bytes32 alice_verifier{};
+    uint32_t alice_id = 0u;
+    uint32_t bob_id = 0u;
+    uint32_t cara_id = 0u;
+    uint32_t dave_id = 0u;
+    const std::string alice_pw = "PlaintextSecretMustNeverAppear!";
+
+    {
+        AccountStore store{};
+        EXPECT_TRUE(store.init(tmp_dir.string()));
+
+        EXPECT_TRUE(random_bytes(alice_salt.data(), alice_salt.size()));
+        alice_verifier = pbkdf2_hmac_sha256(alice_pw, alice_salt, 16u);
+        AccountRecord rec{};
+        std::string err{};
+        EXPECT_TRUE(store.register_account("Alice", alice_salt, alice_verifier, rec, alice_tok, err));
+        alice_id = rec.account_id;
+        EXPECT_EQ(rec.elo, kDefaultElo);
+        EXPECT_TRUE(store.verify_token("alice", alice_tok) != nullptr);
+
+        // Case-insensitive duplicate rejected
+        AccountRecord dup{};
+        Bytes32 dup_tok{};
+        EXPECT_TRUE(!store.register_account("ALICE", alice_salt, alice_verifier, dup, dup_tok, err));
+
+        // Register Bob, Cara, Dave
+        Bytes16 s{};
+        Bytes32 v{}, t{};
+        EXPECT_TRUE(store.register_account("Bob", s, v, rec, t, err));
+        bob_id = rec.account_id;
+        EXPECT_TRUE(store.register_account("Cara", s, v, rec, t, err));
+        cara_id = rec.account_id;
+        EXPECT_TRUE(store.register_account("Dave", s, v, rec, t, err));
+        dave_id = rec.account_id;
+
+        // Verify challenge-response HMAC matches stored verifier
+        Bytes16 nonce{};
+        EXPECT_TRUE(random_bytes(nonce.data(), nonce.size()));
+        const Bytes32 client_proof = hmac_sha256(
+            alice_verifier.data(), alice_verifier.size(), nonce.data(), nonce.size());
+        const AccountRecord* found = store.find_by_username("ALICE");
+        EXPECT_TRUE(found != nullptr);
+        const Bytes32 server_expected = hmac_sha256(
+            found->verifier.data(), found->verifier.size(), nonce.data(), nonce.size());
+        EXPECT_TRUE(ct_equal_32(client_proof, server_expected));
+
+        // Issue new token and ensure old token is invalidated
+        Bytes32 new_tok{};
+        EXPECT_TRUE(store.issue_new_token(alice_id, new_tok));
+        EXPECT_TRUE(store.verify_token("Alice", alice_tok) == nullptr);
+        EXPECT_TRUE(store.verify_token("Alice", new_tok) != nullptr);
+        alice_tok = new_tok;
+
+        // Casual match: appears in Recent Matches & updates char_picks, MUST NOT change ELO/wins/losses/draws!
+        MatchRecordInput casual{};
+        casual.timestamp_unix_s = 1700000001u;
+        casual.stage_id = 1u;
+        casual.stocks = 4u;
+        casual.ranked = 0u;
+        casual.player_count = 2u;
+        casual.winner_slot = 0u;
+        casual.final_frame = 300u;
+        casual.slots[0] = MatchRecordSlotInput{0u, alice_id, "Alice", 2u, 1u, 3u};
+        casual.slots[1] = MatchRecordSlotInput{1u, bob_id, "Bob", 3u, 2u, 0u};
+        MatchRatedBroadcastData rated{};
+        EXPECT_TRUE(store.record_completed_match(casual, rated));
+        EXPECT_EQ(rated.ranked, 0u);
+        EXPECT_EQ(rated.slots[0].elo_delta, static_cast<int16_t>(0));
+        EXPECT_EQ(store.find_by_id(alice_id)->elo, kDefaultElo);
+        EXPECT_EQ(store.find_by_id(alice_id)->wins, 0u);
+        EXPECT_EQ(store.find_by_id(alice_id)->matches_played, 0u);
+        EXPECT_EQ(store.find_by_id(alice_id)->favorite_character(), static_cast<uint8_t>(2u));
+
+        // Ranked 4P simultaneous 1st-place KO tie [1, 1, 3, 4]:
+        // Alice & Bob tied 1st -> draws++ (+11), Cara 3rd -> losses++ (-5), Dave 4th -> losses++ (-16)
+        MatchRecordInput tie4{};
+        tie4.timestamp_unix_s = 1700000002u;
+        tie4.stage_id = 0u;
+        tie4.stocks = 4u;
+        tie4.ranked = 1u;
+        tie4.player_count = 4u;
+        tie4.winner_slot = kDrawWinnerSlot;
+        tie4.final_frame = 900u;
+        tie4.slots[0] = MatchRecordSlotInput{0u, alice_id, "Alice", 2u, 1u, 0u};
+        tie4.slots[1] = MatchRecordSlotInput{1u, bob_id, "Bob", 1u, 1u, 0u};
+        tie4.slots[2] = MatchRecordSlotInput{2u, cara_id, "Cara", 4u, 3u, 0u};
+        tie4.slots[3] = MatchRecordSlotInput{3u, dave_id, "Dave", 0u, 4u, 0u};
+        EXPECT_TRUE(store.record_completed_match(tie4, rated));
+        EXPECT_EQ(rated.ranked, 1u);
+        EXPECT_EQ(store.find_by_id(alice_id)->elo, 1011);
+        EXPECT_EQ(store.find_by_id(alice_id)->draws, 1u);
+        EXPECT_EQ(store.find_by_id(alice_id)->wins, 0u);
+        EXPECT_EQ(store.find_by_id(bob_id)->elo, 1011);
+        EXPECT_EQ(store.find_by_id(bob_id)->draws, 1u);
+        EXPECT_EQ(store.find_by_id(cara_id)->elo, 995);
+        EXPECT_EQ(store.find_by_id(cara_id)->losses, 1u);
+        EXPECT_EQ(store.find_by_id(cara_id)->draws, 0u);
+        EXPECT_EQ(store.find_by_id(dave_id)->elo, 984);
+        EXPECT_EQ(store.find_by_id(dave_id)->losses, 1u);
+
+        // Ranked 1v1: Alice beats Bob
+        MatchRecordInput m1v1{};
+        m1v1.timestamp_unix_s = 1700000003u;
+        m1v1.stage_id = 2u;
+        m1v1.stocks = 4u;
+        m1v1.ranked = 1u;
+        m1v1.player_count = 2u;
+        m1v1.winner_slot = 0u;
+        m1v1.final_frame = 650u;
+        m1v1.slots[0] = MatchRecordSlotInput{0u, alice_id, "Alice", 2u, 1u, 2u};
+        m1v1.slots[1] = MatchRecordSlotInput{1u, bob_id, "Bob", 1u, 2u, 0u};
+        EXPECT_TRUE(store.record_completed_match(m1v1, rated));
+        EXPECT_EQ(store.find_by_id(alice_id)->elo, 1027);
+        EXPECT_EQ(store.find_by_id(alice_id)->wins, 1u);
+        EXPECT_EQ(store.find_by_id(bob_id)->elo, 995);
+        EXPECT_EQ(store.find_by_id(bob_id)->losses, 1u);
+
+        // Floor clamp test: repeatedly beat Dave until his ELO hits kMinElo (100) and never drops below
+        for (int k = 0; k < 80; ++k) {
+            MatchRecordInput stomp{};
+            stomp.timestamp_unix_s = static_cast<uint64_t>(1700000100 + k);
+            stomp.stage_id = 0u;
+            stomp.stocks = 4u;
+            stomp.ranked = 1u;
+            stomp.player_count = 2u;
+            stomp.winner_slot = 0u;
+            stomp.final_frame = 120u;
+            stomp.slots[0] = MatchRecordSlotInput{0u, cara_id, "Cara", 4u, 1u, 4u};
+            stomp.slots[1] = MatchRecordSlotInput{1u, dave_id, "Dave", 0u, 2u, 0u};
+            EXPECT_TRUE(store.record_completed_match(stomp, rated));
+        }
+        EXPECT_TRUE(store.find_by_id(dave_id)->elo >= kMinElo);
+
+        // Disk hygiene: accounts.tsv MUST NOT contain plaintext password or raw session token hex!
+        std::ifstream acc_in(tmp_dir / "accounts.tsv");
+        std::stringstream acc_buf;
+        acc_buf << acc_in.rdbuf();
+        const std::string acc_text = acc_buf.str();
+        EXPECT_TRUE(acc_text.find(alice_pw) == std::string::npos);
+        EXPECT_TRUE(acc_text.find(to_hex(alice_tok.data(), alice_tok.size())) == std::string::npos);
+    }
+
+    // Reload from disk in a brand-new AccountStore and verify exact state survival
+    {
+        AccountStore reloaded{};
+        EXPECT_TRUE(reloaded.init(tmp_dir.string()));
+        EXPECT_EQ(reloaded.account_count(), static_cast<std::size_t>(4u));
+        EXPECT_TRUE(reloaded.verify_token("Alice", alice_tok) != nullptr);
+        const AccountRecord* a = reloaded.find_by_username("alice");
+        EXPECT_TRUE(a != nullptr);
+        EXPECT_EQ(a->elo, 1027);
+        EXPECT_EQ(a->wins, 1u);
+        EXPECT_EQ(a->draws, 1u);
+        EXPECT_EQ(a->losses, 0u);
+        EXPECT_EQ(a->favorite_character(), static_cast<uint8_t>(2u));
+
+        const auto lb = reloaded.top_leaderboard(16u);
+        EXPECT_EQ(lb.size(), static_cast<std::size_t>(4u));
+        EXPECT_EQ(lb[0].rank, static_cast<uint16_t>(1u));
+        // Cara beat Dave 80 times, Alice is 1027, Bob is 995, Dave is floored
+        EXPECT_TRUE(lb[0].elo >= lb[1].elo);
+        EXPECT_TRUE(lb[1].elo >= lb[2].elo);
+        EXPECT_TRUE(lb[2].elo >= lb[3].elo);
+
+        StoreProfileSummary prof{};
+        std::vector<StoreRecentMatch> recent{};
+        EXPECT_TRUE(reloaded.get_profile("Alice", prof, recent, 10u));
+        EXPECT_EQ(prof.username, std::string("Alice"));
+        EXPECT_EQ(prof.elo, 1027);
+        EXPECT_EQ(prof.wins, 1u);
+        EXPECT_EQ(prof.draws, 1u);
+        // Alice participated in 3 matches (1 casual + 1 4P tie + 1 1v1 ranked), newest first
+        EXPECT_EQ(recent.size(), static_cast<std::size_t>(3u));
+        EXPECT_EQ(recent[0].ranked, 1u);
+        EXPECT_EQ(recent[0].elo_delta, static_cast<int16_t>(16));
+        EXPECT_EQ(recent[1].ranked, 1u);
+        EXPECT_EQ(recent[1].elo_delta, static_cast<int16_t>(11));
+        EXPECT_EQ(recent[2].ranked, 0u);
+        EXPECT_EQ(recent[2].elo_delta, static_cast<int16_t>(0));
+    }
+
+    std::filesystem::remove_all(tmp_dir, ec);
 }
 
 int main() {

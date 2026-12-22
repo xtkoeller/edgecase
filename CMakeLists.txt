@@ -25,6 +25,8 @@ target_link_libraries(edgecase_sim PRIVATE edgecase_warnings)
 
 # Rollback & online netcode static library
 add_library(edgecase_net STATIC
+    net/account_store.cpp
+    net/crypto.cpp
     net/online_client.cpp
     net/online_server.cpp
     net/protocol.cpp
@@ -40,7 +42,7 @@ target_link_libraries(edgecase_net
     PRIVATE edgecase_warnings
 )
 if(WIN32)
-    target_link_libraries(edgecase_net PRIVATE ws2_32)
+    target_link_libraries(edgecase_net PRIVATE ws2_32 bcrypt)
 endif()
 
 # Headless Battle.net lobby & UDP relay server (builds even with EDGECASE_BUILD_APP=OFF)
