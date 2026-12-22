@@ -421,4 +421,95 @@ CalloutSplashSample CalloutSplashState::sample() const noexcept {
     return out;
 }
 
+OffscreenIndicator compute_offscreen_indicator(
+    uint8_t player_slot,
+    uint8_t color_slot,
+    float proj_sx,
+    float proj_sy,
+    bool in_front_of_camera,
+    float damage_pct,
+    float disp_w,
+    float disp_h,
+    float margin,
+    float bottom_safe_margin,
+    float right_safe_margin) noexcept {
+    OffscreenIndicator out{};
+    out.player_slot = player_slot;
+    out.color_slot = static_cast<uint8_t>(color_slot % sim::kMaxPlayers);
+    out.damage_pct = std::max(0.0f, sanitize_finite(damage_pct, 0.0f));
+
+    if (!std::isfinite(disp_w) || !std::isfinite(disp_h) || disp_w <= 1.0f || disp_h <= 1.0f) {
+        return out;
+    }
+    if (!std::isfinite(proj_sx) || !std::isfinite(proj_sy)) {
+        return out;
+    }
+
+    if (in_front_of_camera &&
+        proj_sx >= 0.0f && proj_sx <= disp_w &&
+        proj_sy >= 0.0f && proj_sy <= disp_h) {
+        return out;
+    }
+
+    const float m_l = std::max(0.0f, sanitize_finite(margin, 38.0f));
+    const float m_t = m_l;
+    const float m_b = std::max(m_l, sanitize_finite(bottom_safe_margin, 140.0f));
+    const float m_r = std::max(m_l, sanitize_finite(right_safe_margin, 38.0f));
+
+    float x_min = m_l;
+    float x_max = disp_w - m_r;
+    if (x_min > x_max) {
+        x_min = x_max = disp_w * 0.5f;
+    }
+    float y_min = m_t;
+    float y_max = disp_h - m_b;
+    if (y_min > y_max) {
+        y_min = y_max = disp_h * 0.5f;
+    }
+
+    const float ox = std::clamp(disp_w * 0.5f, x_min, x_max);
+    const float oy = std::clamp(disp_h * 0.5f, y_min, y_max);
+
+    float vx = proj_sx - ox;
+    float vy = proj_sy - oy;
+    if (!in_front_of_camera) {
+        vx = -vx;
+        vy = -vy;
+    }
+    const float dist = std::hypot(vx, vy);
+    float dx = 0.0f;
+    float dy = -1.0f;
+    if (dist > 1e-4f) {
+        dx = vx / dist;
+        dy = vy / dist;
+    }
+
+    float t_hit = 1e30f;
+    if (dx > 1e-6f) {
+        t_hit = std::min(t_hit, (x_max - ox) / dx);
+    } else if (dx < -1e-6f) {
+        t_hit = std::min(t_hit, (x_min - ox) / dx);
+    }
+    if (dy > 1e-6f) {
+        t_hit = std::min(t_hit, (y_max - oy) / dy);
+    } else if (dy < -1e-6f) {
+        t_hit = std::min(t_hit, (y_min - oy) / dy);
+    }
+    if (!std::isfinite(t_hit) || t_hit > 1e29f || t_hit < 0.0f) {
+        t_hit = 0.0f;
+    }
+
+    out.visible = true;
+    out.screen_x = std::clamp(ox + dx * t_hit, x_min, x_max);
+    out.screen_y = std::clamp(oy + dy * t_hit, y_min, y_max);
+    out.dir_x = dx;
+    out.dir_y = dy;
+
+    const float far_x = std::max(0.0f, std::max(-proj_sx, proj_sx - disp_w));
+    const float far_y = std::max(0.0f, std::max(-proj_sy, proj_sy - disp_h));
+    const bool far_offscreen = !in_front_of_camera || (far_x > disp_w * 0.25f) || (far_y > disp_h * 0.25f);
+    out.urgent = (out.damage_pct >= 100.0f) || far_offscreen;
+    return out;
+}
+
 }  // namespace edgecase::app

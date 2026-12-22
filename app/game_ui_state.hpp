@@ -163,4 +163,29 @@ private:
     float duration_{1.05f};
 };
 
+struct OffscreenIndicator {
+    bool visible{false};
+    uint8_t player_slot{0u};
+    uint8_t color_slot{0u};
+    float screen_x{0.0f};
+    float screen_y{0.0f};
+    float dir_x{0.0f};
+    float dir_y{0.0f};
+    float damage_pct{0.0f};
+    bool urgent{false};
+};
+
+[[nodiscard]] OffscreenIndicator compute_offscreen_indicator(
+    uint8_t player_slot,
+    uint8_t color_slot,
+    float proj_sx,
+    float proj_sy,
+    bool in_front_of_camera,
+    float damage_pct,
+    float disp_w,
+    float disp_h,
+    float margin = 38.0f,
+    float bottom_safe_margin = 140.0f,
+    float right_safe_margin = 38.0f) noexcept;
+
 }  // namespace edgecase::app

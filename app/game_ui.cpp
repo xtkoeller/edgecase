@@ -741,4 +741,145 @@ void draw_callout_splash_overlay(const LabUiState& ui) {
     ui::draw_callout_ribbon(ImGui::GetForegroundDrawList(), center, sample, ui.fonts);
 }
 
+void draw_offscreen_indicators_overlay(
+    const SessionController& session,
+    const ArenaCamera& camera,
+    const LabUiState& ui) {
+    if (ui.frontend.screen != FrontEndScreen::InMatch ||
+        ui.frontend.pause_menu_open ||
+        session.is_move_preview_active() ||
+        ui.online.modal_open) {
+        return;
+    }
+    const bool results_visible =
+        session.match_result().match_over &&
+        (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed);
+    if (results_visible) {
+        return;
+    }
+#if EDGECASE_ENABLE_STUDIO
+    if (ui.anim_tab_was_open || ui.music_tab_was_open) {
+        return;
+    }
+#endif
+
+    const ImGuiIO& io = ImGui::GetIO();
+    const float disp_w = io.DisplaySize.x;
+    const float disp_h = io.DisplaySize.y;
+    if (disp_w <= 1.0f || disp_h <= 1.0f) {
+        return;
+    }
+
+    const float right_safe_margin = ui.show_lab_drawer ? (376.0f + 48.0f) : 38.0f;
+    constexpr float kBottomSafeMargin = 140.0f;
+    constexpr float kEdgeMargin = 38.0f;
+    constexpr float kBadgeRadius = 22.0f;
+
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    ImFont* bold_f = (ui.fonts.heading != nullptr) ? ui.fonts.heading : ImGui::GetFont();
+    ImFont* mono_f = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
+    const float tag_px = std::max(11.0f, bold_f->FontSize * 0.72f * io.FontGlobalScale);
+    const float dmg_px = std::max(10.0f, mono_f->FontSize * 0.80f * io.FontGlobalScale);
+
+    const sim::GameState& st = session.state();
+    const std::size_t count = std::min<std::size_t>(session.player_count(), sim::kMaxPlayers);
+    const float pulse = 0.5f + 0.5f * std::sin(ui.ui_anim_time * 12.0f);
+
+    for (std::size_t i = 0u; i < count; ++i) {
+        const sim::FighterState& f = st.fighters[i];
+        if (f.active == 0u ||
+            f.action_state == sim::ActionState::Inactive ||
+            f.action_state == sim::ActionState::Respawn) {
+            continue;
+        }
+
+        const Vec3f chest{
+            static_cast<float>(f.pos.x.raw) / 65536.0f,
+            static_cast<float>(f.pos.y.raw) / 65536.0f + 0.95f,
+            0.0f,
+        };
+        float sx = 0.0f;
+        float sy = 0.0f;
+        const bool in_front = camera.world_to_screen(
+            chest, static_cast<int>(disp_w), static_cast<int>(disp_h), sx, sy);
+        const float dmg_pct = static_cast<float>(f.damage.raw) / 65536.0f;
+        const uint8_t color_slot = ui.highlights.player_color_slots[i];
+
+        const OffscreenIndicator ind = compute_offscreen_indicator(
+            static_cast<uint8_t>(i),
+            color_slot,
+            sx,
+            sy,
+            in_front,
+            dmg_pct,
+            disp_w,
+            disp_h,
+            kEdgeMargin,
+            kBottomSafeMargin,
+            right_safe_margin);
+        if (!ind.visible) {
+            continue;
+        }
+
+        const auto acc = player_accent_color(ind.color_slot);
+        const ui::UiColor p_col{acc[0], acc[1], acc[2], 1.0f};
+        ui::UiColor rim_col = p_col;
+        if (ind.urgent) {
+            const ui::UiColor warn = (ind.damage_pct >= 100.0f) ? ui::kStatusDanger : ui::kAccentAmber;
+            rim_col = ui::UiColor{
+                p_col.r + (warn.r - p_col.r) * (0.35f + 0.55f * pulse),
+                p_col.g + (warn.g - p_col.g) * (0.35f + 0.55f * pulse),
+                p_col.b + (warn.b - p_col.b) * (0.35f + 0.55f * pulse),
+                1.0f,
+            };
+        }
+
+        const ImVec2 center(ind.screen_x, ind.screen_y);
+        const float perp_x = -ind.dir_y;
+        const float perp_y = ind.dir_x;
+
+        // Soft outer glow halo + obsidian circular badge + glowing rim
+        fg->AddCircleFilled(
+            center,
+            kBadgeRadius + (ind.urgent ? (4.5f + 2.5f * pulse) : 3.5f),
+            ui::to_col32(rim_col.with_alpha(ind.urgent ? (0.28f + 0.16f * pulse) : 0.22f)),
+            28);
+        fg->AddCircleFilled(center, kBadgeRadius, ui::to_col32(ui::kBgVoid.with_alpha(0.92f)), 28);
+        fg->AddCircle(center, kBadgeRadius, ui::to_col32(rim_col), 28, ind.urgent ? 3.0f : 2.4f);
+
+        // Outward directional chevron triangle pointing toward off-screen fighter
+        const ImVec2 tip(
+            center.x + ind.dir_x * (kBadgeRadius + 12.0f),
+            center.y + ind.dir_y * (kBadgeRadius + 12.0f));
+        const ImVec2 wing_a(
+            center.x + ind.dir_x * (kBadgeRadius + 2.0f) + perp_x * 8.5f,
+            center.y + ind.dir_y * (kBadgeRadius + 2.0f) + perp_y * 8.5f);
+        const ImVec2 wing_b(
+            center.x + ind.dir_x * (kBadgeRadius + 2.0f) - perp_x * 8.5f,
+            center.y + ind.dir_y * (kBadgeRadius + 2.0f) - perp_y * 8.5f);
+        fg->AddTriangleFilled(tip, wing_a, wing_b, ui::to_col32(rim_col));
+        fg->AddTriangle(tip, wing_a, wing_b, ui::to_col32(ui::kBgVoid.with_alpha(0.85f)), 1.2f);
+
+        // Centered P<n> tag + <dmg>% readout
+        char p_lbl[8]{};
+        std::snprintf(p_lbl, sizeof(p_lbl), "P%u", static_cast<unsigned>(ind.player_slot + 1u));
+        char d_lbl[16]{};
+        std::snprintf(d_lbl, sizeof(d_lbl), "%d%%", static_cast<int>(std::round(ind.damage_pct)));
+
+        const ImVec2 psz = bold_f->CalcTextSizeA(tag_px, FLT_MAX, 0.0f, p_lbl, nullptr);
+        const ImVec2 dsz = mono_f->CalcTextSizeA(dmg_px, FLT_MAX, 0.0f, d_lbl, nullptr);
+        fg->AddText(
+            bold_f, tag_px,
+            ImVec2(center.x - psz.x * 0.5f, center.y - psz.y * 0.92f),
+            ui::to_col32(p_col), p_lbl);
+        const ui::UiColor dmg_col =
+            (ind.damage_pct >= 100.0f) ? ui::kStatusDanger
+                                       : ((ind.damage_pct >= 60.0f) ? ui::kAccentAmber : ui::kTextPrimary);
+        fg->AddText(
+            mono_f, dmg_px,
+            ImVec2(center.x - dsz.x * 0.5f, center.y + 1.5f),
+            ui::to_col32(dmg_col), d_lbl);
+    }
+}
+
 }  // namespace edgecase::app

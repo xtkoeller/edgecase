@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/audio.hpp"
+#include "app/camera.hpp"
 #include "app/debug_ui.hpp"
 #include "app/input_driver.hpp"
 #include "app/session_controller.hpp"
@@ -20,5 +21,11 @@ bool draw_frontend_and_pause_overlays(
 
 // Renders foreground center-screen animated neon announcer callout splashes (non-interactive).
 void draw_callout_splash_overlay(const LabUiState& ui);
+
+// Renders viewport-clamped directional edge indicators for active off-screen fighters.
+void draw_offscreen_indicators_overlay(
+    const SessionController& session,
+    const ArenaCamera& camera,
+    const LabUiState& ui);
 
 }  // namespace edgecase::app

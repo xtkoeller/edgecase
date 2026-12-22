@@ -4070,6 +4070,93 @@ EDGECASE_TEST(test_vfx_multi_beam_ko_heavy_starburst_and_projectile_trails) {
     }
 }
 
+EDGECASE_TEST(test_offscreen_indicator_clamping_hud_and_drawer_clearance) {
+    // 1. On-screen fighter in front of camera -> hidden
+    {
+        const OffscreenIndicator ind = compute_offscreen_indicator(
+            0u, 2u, 640.0f, 360.0f, true, 42.0f, 1280.0f, 720.0f);
+        EXPECT_TRUE(!ind.visible);
+    }
+
+    // 2. Off-screen left -> clamped to left margin with outward left vector
+    {
+        const OffscreenIndicator ind = compute_offscreen_indicator(
+            0u, 1u, -250.0f, 360.0f, true, 35.0f, 1280.0f, 720.0f);
+        EXPECT_TRUE(ind.visible);
+        EXPECT_EQ(ind.player_slot, 0u);
+        EXPECT_EQ(ind.color_slot, 1u);
+        EXPECT_TRUE(std::fabs(ind.screen_x - 38.0f) < 0.05f);
+        EXPECT_TRUE(std::fabs(ind.screen_y - 360.0f) < 0.05f);
+        EXPECT_TRUE(ind.dir_x < -0.95f);
+        EXPECT_TRUE(std::fabs(std::hypot(ind.dir_x, ind.dir_y) - 1.0f) < 1e-3f);
+    }
+
+    // 3. Off-screen right -> respects default margin (38px) and open Lab drawer right_safe_margin (424px)
+    {
+        const OffscreenIndicator ind_closed = compute_offscreen_indicator(
+            1u, 3u, 1550.0f, 360.0f, true, 50.0f, 1280.0f, 720.0f);
+        EXPECT_TRUE(ind_closed.visible);
+        EXPECT_TRUE(std::fabs(ind_closed.screen_x - (1280.0f - 38.0f)) < 0.05f);
+        EXPECT_TRUE(ind_closed.dir_x > 0.95f);
+
+        const OffscreenIndicator ind_drawer = compute_offscreen_indicator(
+            1u, 3u, 1550.0f, 360.0f, true, 50.0f, 1280.0f, 720.0f, 38.0f, 140.0f, 424.0f);
+        EXPECT_TRUE(ind_drawer.visible);
+        EXPECT_TRUE(std::fabs(ind_drawer.screen_x - 856.0f) < 0.05f);
+        EXPECT_TRUE(ind_drawer.dir_x > 0.95f);
+    }
+
+    // 4. Off-screen bottom -> clamped cleanly above shaking bottom HUD cards (720 - 140 = 580px)
+    {
+        const OffscreenIndicator ind = compute_offscreen_indicator(
+            2u, 4u, 640.0f, 920.0f, true, 65.0f, 1280.0f, 720.0f);
+        EXPECT_TRUE(ind.visible);
+        EXPECT_TRUE(std::fabs(ind.screen_y - 580.0f) < 0.05f);
+        EXPECT_TRUE(ind.dir_y > 0.95f);
+    }
+
+    // 5. Off-screen top with high damage -> clamped to top margin & marked urgent
+    {
+        const OffscreenIndicator ind = compute_offscreen_indicator(
+            3u, 5u, 640.0f, -180.0f, true, 118.0f, 1280.0f, 720.0f);
+        EXPECT_TRUE(ind.visible);
+        EXPECT_TRUE(std::fabs(ind.screen_y - 38.0f) < 0.05f);
+        EXPECT_TRUE(ind.dir_y < -0.95f);
+        EXPECT_TRUE(ind.urgent);
+    }
+
+    // 6. Behind camera flips vector outward; exact center behind camera, NaN, tiny & zero viewports stay safe
+    {
+        const OffscreenIndicator behind = compute_offscreen_indicator(
+            0u, 0u, 1000.0f, 360.0f, false, 40.0f, 1280.0f, 720.0f);
+        EXPECT_TRUE(behind.visible);
+        EXPECT_TRUE(behind.dir_x < -0.95f);
+        EXPECT_TRUE(std::fabs(std::hypot(behind.dir_x, behind.dir_y) - 1.0f) < 1e-3f);
+
+        const OffscreenIndicator center_behind = compute_offscreen_indicator(
+            0u, 0u, 640.0f, 360.0f, false, 40.0f, 1280.0f, 720.0f);
+        EXPECT_TRUE(center_behind.visible);
+        EXPECT_TRUE(std::isfinite(center_behind.screen_x) && std::isfinite(center_behind.screen_y));
+        EXPECT_TRUE(std::fabs(std::hypot(center_behind.dir_x, center_behind.dir_y) - 1.0f) < 1e-3f);
+
+        const float nan_v = std::numeric_limits<float>::quiet_NaN();
+        const OffscreenIndicator nan_ind = compute_offscreen_indicator(
+            0u, 0u, nan_v, nan_v, true, nan_v, 1280.0f, 720.0f);
+        EXPECT_TRUE(!nan_ind.visible);
+        EXPECT_TRUE(std::isfinite(nan_ind.screen_x) && std::isfinite(nan_ind.screen_y));
+
+        const OffscreenIndicator tiny = compute_offscreen_indicator(
+            0u, 0u, -100.0f, 20.0f, true, 10.0f, 40.0f, 40.0f);
+        EXPECT_TRUE(tiny.visible);
+        EXPECT_TRUE(std::isfinite(tiny.screen_x) && std::isfinite(tiny.screen_y));
+        EXPECT_TRUE(std::fabs(std::hypot(tiny.dir_x, tiny.dir_y) - 1.0f) < 1e-3f);
+
+        const OffscreenIndicator zero_vp = compute_offscreen_indicator(
+            0u, 0u, -100.0f, 20.0f, true, 10.0f, 0.0f, 0.0f);
+        EXPECT_TRUE(!zero_vp.visible);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }
