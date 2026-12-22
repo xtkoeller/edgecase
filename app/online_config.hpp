@@ -16,6 +16,7 @@ namespace edgecase::app {
 struct OnlineConfig {
     std::string player_name{"Player"};
     std::string server_address{EDGECASE_DEFAULT_SERVER};
+    bool custom_server_address{false};
     int preferred_character{0};
     int preferred_color{0};
     bool use_default_online_rules{true};
@@ -52,6 +53,7 @@ enum class BrowserAutoFetch : uint8_t {
     std::string_view lookup_text,
     std::string& out_profile_target);
 
+void apply_default_server_migration(OnlineConfig& cfg, std::string_view build_default_server);
 void sanitize_online_config(OnlineConfig& cfg);
 void clear_saved_auth_token(OnlineConfig& cfg) noexcept;
 [[nodiscard]] bool has_saved_token_for_server(const OnlineConfig& cfg, net::Bytes32& out_token) noexcept;

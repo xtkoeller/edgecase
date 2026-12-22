@@ -1,9 +1,15 @@
 cmake_minimum_required(VERSION 3.20)
-project(edgecase LANGUAGES CXX)
+project(edgecase VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(EDGECASE_STATIC_MSVC_RUNTIME "Statically link MSVC runtime (/MT) for portable Windows release packages" OFF)
+option(EDGECASE_STATIC_LINUX_STDLIB "Statically link libstdc++/libgcc on Linux for portable AppImage releases" OFF)
+if(MSVC AND EDGECASE_STATIC_MSVC_RUNTIME)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 add_library(edgecase_warnings INTERFACE)
 if(MSVC)
@@ -50,6 +56,9 @@ add_executable(edgecase_server
     server/main.cpp
 )
 target_link_libraries(edgecase_server PRIVATE edgecase_net edgecase_warnings)
+if(UNIX AND NOT APPLE AND EDGECASE_STATIC_LINUX_STDLIB)
+    target_link_options(edgecase_server PRIVATE -static-libstdc++ -static-libgcc)
+endif()
 
 # Zero-dependency unit tests via CTest
 enable_testing()
@@ -99,7 +108,9 @@ add_test(NAME online_tests COMMAND edgecase_online_tests)
 
 option(EDGECASE_BUILD_APP "Build SDL3 + OpenGL + Dear ImGui desktop app" ON)
 option(EDGECASE_BUILD_STUDIO "Include Content Studio & Animation Editor in edgecase_app" ON)
+set(EDGECASE_APP_VERSION "${PROJECT_VERSION}" CACHE STRING "Semantic version string (major.minor.patch)")
 set(EDGECASE_DEFAULT_SERVER "127.0.0.1:7777" CACHE STRING "Default Battle.net lobby/relay server address (host:port)")
+set(EDGECASE_UPDATE_MANIFEST_URL "https://github.com/xtkoeller/edgecase/releases/latest/download/manifest.json" CACHE STRING "Default HTTPS release manifest URL")
 
 if(EDGECASE_BUILD_APP)
     include(FetchContent)
@@ -157,13 +168,16 @@ if(EDGECASE_BUILD_APP)
         app/controls_config.cpp
         app/content_io.cpp
         app/online_config.cpp
+        app/user_paths.cpp
         app/anim_gizmo.cpp
         app/dummy_driver.cpp
         app/session_controller.cpp
     )
     target_include_directories(edgecase_app_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(edgecase_app_core PUBLIC
+        EDGECASE_APP_VERSION="${EDGECASE_APP_VERSION}"
         EDGECASE_DEFAULT_SERVER="${EDGECASE_DEFAULT_SERVER}"
+        EDGECASE_UPDATE_MANIFEST_URL="${EDGECASE_UPDATE_MANIFEST_URL}"
     )
     target_link_libraries(edgecase_app_core
         PUBLIC edgecase_net SDL3::SDL3-static OpenGL::GL nlohmann_json::nlohmann_json
@@ -226,6 +240,9 @@ if(EDGECASE_BUILD_APP)
     target_link_libraries(edgecase_app
         PRIVATE edgecase_app_core edgecase_imgui edgecase_warnings
     )
+    if(UNIX AND NOT APPLE AND EDGECASE_STATIC_LINUX_STDLIB)
+        target_link_options(edgecase_app PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
 
     add_executable(edgecase_app_helpers_tests
         tests/test_app_helpers.cpp

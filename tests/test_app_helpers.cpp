@@ -7,6 +7,8 @@
 #include "app/renderer.hpp"
 #include "app/online_config.hpp"
 #include "app/ui_theme_tokens.hpp"
+#include "app/user_paths.hpp"
+#include "app/version.hpp"
 #include "sim/anim.hpp"
 #include "sim/anim_bank.hpp"
 #include "sim/fixed.hpp"
@@ -1481,6 +1483,160 @@ EDGECASE_TEST(test_fighter_silhouettes_and_stage_visual_themes) {
                 color_dist(builtins[i].deck_rim, builtins[j].deck_rim) > 0.25f ||
                 color_dist(builtins[i].plat_rim, builtins[j].plat_rim) > 0.25f);
         }
+    }
+}
+
+EDGECASE_TEST(test_semver_user_paths_and_server_migration) {
+    // 1. SemVer parsing & comparison
+    {
+        SemVer v{};
+        EXPECT_TRUE(parse_semver("0.3.0", v));
+        EXPECT_EQ(v.major, 0u);
+        EXPECT_EQ(v.minor, 3u);
+        EXPECT_EQ(v.patch, 0u);
+
+        EXPECT_TRUE(parse_semver("v1.2.15", v));
+        EXPECT_EQ(v.major, 1u);
+        EXPECT_EQ(v.minor, 2u);
+        EXPECT_EQ(v.patch, 15u);
+
+        EXPECT_TRUE(parse_semver("V10.0.1", v));
+        EXPECT_EQ(v.major, 10u);
+        EXPECT_EQ(v.minor, 0u);
+        EXPECT_EQ(v.patch, 1u);
+
+        EXPECT_TRUE(!parse_semver("", v));
+        EXPECT_TRUE(!parse_semver("0.3", v));
+        EXPECT_TRUE(!parse_semver("0.3.0.1", v));
+        EXPECT_TRUE(!parse_semver("v-1.0.0", v));
+        EXPECT_TRUE(!parse_semver("1.2.abc", v));
+        EXPECT_TRUE(!parse_semver("99999999999.0.0", v));
+        EXPECT_TRUE(!parse_semver("1..0", v));
+
+        EXPECT_EQ(compare_semver(SemVer{0u, 3u, 0u}, SemVer{0u, 3u, 1u}), -1);
+        EXPECT_EQ(compare_semver(SemVer{0u, 3u, 1u}, SemVer{0u, 3u, 1u}), 0);
+        EXPECT_EQ(compare_semver(SemVer{1u, 0u, 0u}, SemVer{0u, 99u, 99u}), 1);
+        EXPECT_EQ(compare_semver(SemVer{0u, 4u, 0u}, SemVer{0u, 3u, 9u}), 1);
+
+        SemVer cur{};
+        EXPECT_TRUE(parse_semver(current_app_version(), cur));
+#if defined(_WIN32)
+        EXPECT_EQ(current_platform_key(), std::string_view("windows-x64"));
+#elif defined(__linux__)
+        EXPECT_EQ(current_platform_key(), std::string_view("linux-x64"));
+#endif
+    }
+
+    // 2. Per-user config paths & non-destructive legacy migration + stale backup cleanup
+    {
+        const std::filesystem::path root =
+            std::filesystem::temp_directory_path() / "edgecase_test_user_paths_3_3";
+        std::error_code ec{};
+        std::filesystem::remove_all(root, ec);
+        std::filesystem::create_directories(root / "legacy", ec);
+
+        const std::filesystem::path pref = root / "pref";
+        const UserConfigPaths paths = build_user_config_paths(pref.string());
+        EXPECT_TRUE(!paths.config_dir.empty());
+        EXPECT_TRUE(paths.controls_json.find("edgecase_controls.json") != std::string::npos);
+        EXPECT_TRUE(paths.online_json.find("edgecase_online.json") != std::string::npos);
+        EXPECT_TRUE(paths.imgui_ini.find("imgui.ini") != std::string::npos);
+        EXPECT_TRUE(paths.updates_dir.find("updates") != std::string::npos);
+
+        const std::filesystem::path legacy_file = root / "legacy" / "edgecase_controls.json";
+        // Missing legacy file -> false
+        EXPECT_TRUE(!migrate_legacy_file_if_missing(legacy_file.string(), paths.controls_json));
+
+        {
+            std::ofstream ofs(legacy_file, std::ios::binary | std::ios::trunc);
+            ofs << "{\"legacy\":true}\n";
+        }
+        // First migration copies legacy -> target while preserving legacy
+        EXPECT_TRUE(migrate_legacy_file_if_missing(legacy_file.string(), paths.controls_json));
+        EXPECT_TRUE(std::filesystem::exists(legacy_file));
+        EXPECT_TRUE(std::filesystem::exists(paths.controls_json));
+
+        // Second migration does NOT overwrite existing target
+        {
+            std::ofstream ofs(paths.controls_json, std::ios::binary | std::ios::trunc);
+            ofs << "{\"updated\":true}\n";
+        }
+        EXPECT_TRUE(!migrate_legacy_file_if_missing(legacy_file.string(), paths.controls_json));
+        {
+            std::ifstream ifs(paths.controls_json, std::ios::binary);
+            std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            EXPECT_TRUE(content.find("updated") != std::string::npos);
+        }
+
+        // Identical source & target -> false
+        EXPECT_TRUE(!migrate_legacy_file_if_missing(paths.controls_json, paths.controls_json));
+
+        // Stale backup cleanup removes <exe>.old without touching <exe>
+        const std::filesystem::path fake_exe = root / "edgecase_app.exe";
+        const std::filesystem::path fake_old = root / "edgecase_app.exe.old";
+        {
+            std::ofstream ofs1(fake_exe, std::ios::binary);
+            ofs1 << "MZ";
+            std::ofstream ofs2(fake_old, std::ios::binary);
+            ofs2 << "MZ";
+        }
+        cleanup_stale_backup_binary(fake_exe.string());
+        EXPECT_TRUE(std::filesystem::exists(fake_exe));
+        EXPECT_TRUE(!std::filesystem::exists(fake_old));
+
+        std::filesystem::remove_all(root, ec);
+    }
+
+    // 3. Smart default-server migration & OnlineConfig persistence
+    {
+        OnlineConfig c1 = OnlineConfig::defaults();
+        c1.server_address = "127.0.0.1:7777";
+        c1.custom_server_address = false;
+        apply_default_server_migration(c1, "edgecase.fly.dev:7777");
+        EXPECT_EQ(c1.server_address, std::string("edgecase.fly.dev:7777"));
+        EXPECT_TRUE(!c1.custom_server_address);
+
+        // User explicitly typed 127.0.0.1:7777 -> preserved!
+        OnlineConfig c2 = OnlineConfig::defaults();
+        c2.server_address = "127.0.0.1:7777";
+        c2.custom_server_address = true;
+        apply_default_server_migration(c2, "edgecase.fly.dev:7777");
+        EXPECT_EQ(c2.server_address, std::string("127.0.0.1:7777"));
+        EXPECT_TRUE(c2.custom_server_address);
+
+        // Non-loopback custom server -> preserved even if flag was false (legacy custom config)
+        OnlineConfig c3 = OnlineConfig::defaults();
+        c3.server_address = "lan.box:7777";
+        c3.custom_server_address = false;
+        apply_default_server_migration(c3, "edgecase.fly.dev:7777");
+        EXPECT_EQ(c3.server_address, std::string("lan.box:7777"));
+
+        // Save/load round-trip preserves custom_server_address and treats pre-3.3 JSON as false
+        const std::filesystem::path cfg_path =
+            std::filesystem::temp_directory_path() / "edgecase_test_online_cfg_3_3.json";
+        std::error_code ec{};
+        std::filesystem::remove(cfg_path, ec);
+
+        OnlineConfig saved = OnlineConfig::defaults();
+        saved.server_address = "127.0.0.1:7777";
+        saved.custom_server_address = true;
+        EXPECT_TRUE(save_online_config_file(cfg_path.string(), saved));
+
+        OnlineConfig loaded{};
+        EXPECT_TRUE(load_online_config_file(cfg_path.string(), loaded));
+        EXPECT_TRUE(loaded.custom_server_address);
+        EXPECT_EQ(loaded.server_address, std::string("127.0.0.1:7777"));
+
+        // Legacy v2 JSON without custom_server_address field defaults to false
+        {
+            std::ofstream ofs(cfg_path, std::ios::binary | std::ios::trunc);
+            ofs << "{\"version\":2,\"player_name\":\"Old\",\"server_address\":\"127.0.0.1:7777\"}\n";
+        }
+        OnlineConfig legacy_loaded{};
+        EXPECT_TRUE(load_online_config_file(cfg_path.string(), legacy_loaded));
+        EXPECT_TRUE(!legacy_loaded.custom_server_address);
+
+        std::filesystem::remove(cfg_path, ec);
     }
 }
 

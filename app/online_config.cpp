@@ -41,6 +41,7 @@ OnlineConfig OnlineConfig::defaults() {
     OnlineConfig cfg{};
     cfg.player_name = "Player";
     cfg.server_address = EDGECASE_DEFAULT_SERVER;
+    cfg.custom_server_address = false;
     cfg.preferred_character = 0;
     cfg.preferred_color = 0;
     cfg.use_default_online_rules = true;
@@ -96,6 +97,17 @@ BrowserAutoFetch consume_browser_tab_auto_fetch(
 void clear_saved_auth_token(OnlineConfig& cfg) noexcept {
     net::secure_wipe(cfg.auth_token_hex);
     cfg.auth_token_server.clear();
+}
+
+void apply_default_server_migration(OnlineConfig& cfg, std::string_view build_default_server) {
+    const std::string clean_default = trim_ascii(net::sanitize_wire_text(build_default_server, 96u));
+    if (cfg.custom_server_address || clean_default.empty() || clean_default == "127.0.0.1:7777") {
+        return;
+    }
+    const std::string cur = trim_ascii(cfg.server_address);
+    if (cur.empty() || cur == "127.0.0.1:7777") {
+        cfg.server_address = clean_default;
+    }
 }
 
 void sanitize_online_config(OnlineConfig& cfg) {
@@ -157,9 +169,10 @@ bool save_online_config_file(const std::string& path, const OnlineConfig& cfg) {
     sanitize_online_config(clean);
 
     nlohmann::json root = {
-        {"version", 2},
+        {"version", 3},
         {"player_name", clean.player_name},
         {"server_address", clean.server_address},
+        {"custom_server_address", clean.custom_server_address},
         {"preferred_character", clean.preferred_character},
         {"preferred_color", clean.preferred_color},
         {"use_default_online_rules", clean.use_default_online_rules},
@@ -169,6 +182,12 @@ bool save_online_config_file(const std::string& path, const OnlineConfig& cfg) {
         {"prefer_guest", clean.prefer_guest},
     };
     const std::string text = root.dump(2);
+
+    const std::filesystem::path target_p(path);
+    if (target_p.has_parent_path()) {
+        std::error_code dir_ec;
+        std::filesystem::create_directories(target_p.parent_path(), dir_ec);
+    }
 
     const std::string tmp_path = path + ".tmp";
     {
@@ -220,6 +239,11 @@ bool load_online_config_file(const std::string& path, OnlineConfig& out_cfg) {
         if (auto it = root.find("server_address"); it != root.end() && it->is_string()) {
             out_cfg.server_address = it->get<std::string>();
         }
+        if (auto it = root.find("custom_server_address"); it != root.end() && it->is_boolean()) {
+            out_cfg.custom_server_address = it->get<bool>();
+        } else {
+            out_cfg.custom_server_address = false;
+        }
         if (auto it = root.find("preferred_character"); it != root.end() && it->is_number_integer()) {
             out_cfg.preferred_character = it->get<int>();
         }
@@ -241,6 +265,7 @@ bool load_online_config_file(const std::string& path, OnlineConfig& out_cfg) {
         if (auto it = root.find("prefer_guest"); it != root.end() && it->is_boolean()) {
             out_cfg.prefer_guest = it->get<bool>();
         }
+        apply_default_server_migration(out_cfg, EDGECASE_DEFAULT_SERVER);
         sanitize_online_config(out_cfg);
         return true;
     } catch (...) {
