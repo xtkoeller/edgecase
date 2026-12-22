@@ -106,19 +106,33 @@ enum class StageBackdropStyle : uint8_t {
 };
 
 struct StageVisualTheme {
-    std::array<float, 3> clear_color{0.043f, 0.047f, 0.055f};
-    std::array<float, 3> grid_color{0.20f, 0.22f, 0.26f};
-    std::array<float, 3> deck_base{0.10f, 0.145f, 0.205f};
-    std::array<float, 3> deck_rim{0.20f, 0.38f, 0.52f};
-    std::array<float, 3> deck_trim{0.70f, 0.84f, 0.94f};
-    std::array<float, 3> plat_base{0.12f, 0.30f, 0.44f};
-    std::array<float, 3> plat_rim{0.25f, 0.78f, 0.96f};
-    std::array<float, 3> plat_rail{0.28f, 0.82f, 0.98f};
-    std::array<float, 3> ledge_default{0.13f, 0.83f, 0.93f};
+    std::array<float, 3> clear_color{0.027f, 0.043f, 0.067f};
+    std::array<float, 3> grid_color{0.11f, 0.16f, 0.22f};
+    std::array<float, 3> deck_base{0.070f, 0.100f, 0.140f};
+    std::array<float, 3> under_base{0.052f, 0.062f, 0.078f};   // Secondary architectural understructure hue
+    std::array<float, 3> deck_rim{0.18f, 0.52f, 0.72f};
+    std::array<float, 3> deck_trim{0.58f, 0.76f, 0.88f};
+    std::array<float, 3> accent_micro{0.86f, 0.52f, 0.14f};    // Sparing decorative micro-highlight hue
+    std::array<float, 3> plat_base{0.085f, 0.145f, 0.205f};
+    std::array<float, 3> plat_rim{0.22f, 0.62f, 0.82f};
+    std::array<float, 3> plat_rail{0.34f, 0.72f, 0.88f};
+    std::array<float, 3> ledge_default{0.18f, 0.72f, 0.84f};
     StageBackdropStyle backdrop_style{StageBackdropStyle::BlueprintGrid};
 };
 
 [[nodiscard]] StageVisualTheme stage_visual_theme_for(sim::StageId id) noexcept;
+
+enum class ProjectileVisualStyle : uint8_t {
+    CyberCrystal = 0,  // Vanguard (Base) — faceted glowing crystal + dual orthogonal rings
+    PlasmaDart = 1,    // Striker (Rushdown) — elongated forward-aimed plasma bolt + tail ring
+    LaserLance = 2,    // Blitz (Spacie) — razor-thin twin-fin high-speed energy lance
+    SeismicCore = 3,   // Titan (Heavy) — dense spinning armored core + orbiting gyro ring
+    VortexStar = 4,    // Zephyr (Floaty) — twin crossed spinning star blades + outer halo
+};
+
+[[nodiscard]] ProjectileVisualStyle projectile_visual_style_for(
+    sim::CharacterId cid,
+    sim::AnimStyle anim_style) noexcept;
 
 enum class BackdropShape : uint8_t {
     ChamferBox = 0,

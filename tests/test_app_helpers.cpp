@@ -3768,6 +3768,92 @@ EDGECASE_TEST(test_review_fix_password_wipe_updater_restart_pause_gate_truncatio
     EXPECT_EQ(fe.settings_tab, 0);
 }
 
+EDGECASE_TEST(test_stage_themes_multi_hue_dark_value_contrast_against_players) {
+    auto rgb_lum = [](const std::array<float, 3>& c) -> float {
+        return ui::relative_luminance(ui::UiColor{c[0], c[1], c[2], 1.0f});
+    };
+    auto color_dist = [](const std::array<float, 3>& a, const std::array<float, 3>& b) -> float {
+        return std::fabs(a[0] - b[0]) + std::fabs(a[1] - b[1]) + std::fabs(a[2] - b[2]);
+    };
+
+    float min_player_lum = 1.0f;
+    for (std::size_t s = 0u; s < kMaxPlayers; ++s) {
+        const auto acc = player_accent_color(s);
+        const float plum = rgb_lum({acc[0], acc[1], acc[2]});
+        EXPECT_TRUE(plum >= 0.16f);
+        min_player_lum = std::min(min_player_lum, plum);
+    }
+
+    const std::array<StageId, 8> all_stages = {
+        StageId::Arena,
+        StageId::Dreamscape,
+        StageId::FinalGrid,
+        StageId::Spire,
+        StageId::Custom1,
+        StageId::Custom2,
+        StageId::Custom3,
+        StageId::Custom4,
+    };
+    for (StageId sid : all_stages) {
+        const StageVisualTheme t = stage_visual_theme_for(sid);
+        const float deck_lum = rgb_lum(t.deck_base);
+        const float plat_lum = rgb_lum(t.plat_base);
+        EXPECT_TRUE(deck_lum <= 0.055f);
+        EXPECT_TRUE(plat_lum <= 0.085f);
+        EXPECT_TRUE(min_player_lum > deck_lum);
+        EXPECT_TRUE(min_player_lum > plat_lum);
+
+        // Multi-hue architectural separation: distinct understructure & sparing decorative micro-accent
+        EXPECT_TRUE(color_dist(t.under_base, t.deck_base) > 0.04f);
+        EXPECT_TRUE(color_dist(t.accent_micro, t.deck_rim) > 0.35f);
+    }
+
+    // Distant backdrop elements stay atmospherically fogged and restrain large-solid emissives
+    const std::array<StageId, 5> backdrop_stages = {
+        StageId::Arena,
+        StageId::Dreamscape,
+        StageId::FinalGrid,
+        StageId::Spire,
+        StageId::Custom1,
+    };
+    for (StageId sid : backdrop_stages) {
+        const std::vector<BackdropElement> bg = compute_stage_backdrop_elements(sid, 2.25f);
+        EXPECT_TRUE(!bg.empty());
+        for (const BackdropElement& el : bg) {
+            EXPECT_TRUE(el.fog_weight >= 0.68f);
+            const float max_dim = std::max(el.scale.x, std::max(el.scale.y, el.scale.z));
+            if (el.shape != BackdropShape::Ring && max_dim >= 1.5f) {
+                EXPECT_TRUE(el.emissive <= 0.35f);
+            }
+        }
+    }
+}
+
+EDGECASE_TEST(test_archetype_projectile_visual_styles) {
+    // Built-in archetypes map deterministically to their signature 3D silhouette regardless of AnimStyle
+    EXPECT_EQ(projectile_visual_style_for(CharacterId::Base, AnimStyle::Heavy), ProjectileVisualStyle::CyberCrystal);
+    EXPECT_EQ(projectile_visual_style_for(CharacterId::Striker, AnimStyle::Balanced), ProjectileVisualStyle::PlasmaDart);
+    EXPECT_EQ(projectile_visual_style_for(CharacterId::Blitz, AnimStyle::Floaty), ProjectileVisualStyle::LaserLance);
+    EXPECT_EQ(projectile_visual_style_for(CharacterId::Titan, AnimStyle::Spacie), ProjectileVisualStyle::SeismicCore);
+    EXPECT_EQ(projectile_visual_style_for(CharacterId::Zephyr, AnimStyle::Rushdown), ProjectileVisualStyle::VortexStar);
+
+    // Custom slots and out-of-range CharacterId dispatch cleanly via AnimStyle
+    const std::array<CharacterId, 4> custom_ids = {
+        CharacterId::Custom1,
+        CharacterId::Custom2,
+        CharacterId::Custom3,
+        static_cast<CharacterId>(99),
+    };
+    for (CharacterId cid : custom_ids) {
+        EXPECT_EQ(projectile_visual_style_for(cid, AnimStyle::Balanced), ProjectileVisualStyle::CyberCrystal);
+        EXPECT_EQ(projectile_visual_style_for(cid, AnimStyle::Rushdown), ProjectileVisualStyle::PlasmaDart);
+        EXPECT_EQ(projectile_visual_style_for(cid, AnimStyle::Spacie), ProjectileVisualStyle::LaserLance);
+        EXPECT_EQ(projectile_visual_style_for(cid, AnimStyle::Heavy), ProjectileVisualStyle::SeismicCore);
+        EXPECT_EQ(projectile_visual_style_for(cid, AnimStyle::Floaty), ProjectileVisualStyle::VortexStar);
+        EXPECT_EQ(projectile_visual_style_for(cid, static_cast<AnimStyle>(99)), ProjectileVisualStyle::CyberCrystal);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

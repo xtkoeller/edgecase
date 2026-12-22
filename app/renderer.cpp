@@ -889,74 +889,116 @@ StageVisualTheme stage_visual_theme_for(sim::StageId id) noexcept {
     StageVisualTheme t{};
     switch (id) {
         case sim::StageId::Arena:
-            // Obsidian & Signal Orange Forge
-            t.clear_color = {0.043f, 0.045f, 0.055f};
-            t.grid_color = {0.26f, 0.21f, 0.18f};
-            t.deck_base = {0.13f, 0.14f, 0.17f};
-            t.deck_rim = {0.88f, 0.44f, 0.12f};
-            t.deck_trim = {0.98f, 0.72f, 0.28f};
-            t.plat_base = {0.26f, 0.16f, 0.10f};
-            t.plat_rim = {0.98f, 0.56f, 0.16f};
-            t.plat_rail = {1.00f, 0.74f, 0.28f};
-            t.ledge_default = {0.98f, 0.48f, 0.12f};
+            // Forge Tri-Deck: Midnight-Graphite, Dark Iron-Slate Deck, Cool Steel-Blue Struts, Burnt-Amber Rim, Sparing Cyan Nodes
+            t.clear_color = {0.030f, 0.032f, 0.042f};
+            t.grid_color = {0.16f, 0.14f, 0.15f};
+            t.deck_base = {0.095f, 0.100f, 0.120f};
+            t.under_base = {0.062f, 0.092f, 0.148f};
+            t.deck_rim = {0.82f, 0.40f, 0.10f};
+            t.deck_trim = {0.92f, 0.66f, 0.26f};
+            t.accent_micro = {0.16f, 0.78f, 0.90f};
+            t.plat_base = {0.185f, 0.118f, 0.082f};
+            t.plat_rim = {0.90f, 0.48f, 0.14f};
+            t.plat_rail = {0.94f, 0.68f, 0.28f};
+            t.ledge_default = {0.92f, 0.46f, 0.14f};
             t.backdrop_style = StageBackdropStyle::ForgeStruts;
             return t;
 
         case sim::StageId::Dreamscape:
-            // Emerald & Teal Floating Sky Island
-            t.clear_color = {0.028f, 0.066f, 0.088f};
-            t.grid_color = {0.14f, 0.34f, 0.38f};
-            t.deck_base = {0.09f, 0.24f, 0.22f};
-            t.deck_rim = {0.20f, 0.88f, 0.62f};
-            t.deck_trim = {0.62f, 0.98f, 0.82f};
-            t.plat_base = {0.10f, 0.36f, 0.30f};
-            t.plat_rim = {0.28f, 0.96f, 0.72f};
-            t.plat_rail = {0.58f, 1.00f, 0.86f};
-            t.ledge_default = {0.22f, 0.92f, 0.66f};
+            // Skyward Sanctuary: Deep Twilight-Indigo, Dark Sea-Slate Stone, Muted Plum-Indigo Hull, Jade-Teal Rim, Sparing Rose-Gold
+            t.clear_color = {0.022f, 0.048f, 0.072f};
+            t.grid_color = {0.10f, 0.22f, 0.28f};
+            t.deck_base = {0.068f, 0.165f, 0.160f};
+            t.under_base = {0.112f, 0.084f, 0.168f};
+            t.deck_rim = {0.18f, 0.72f, 0.56f};
+            t.deck_trim = {0.52f, 0.86f, 0.74f};
+            t.accent_micro = {0.92f, 0.56f, 0.60f};
+            t.plat_base = {0.078f, 0.235f, 0.205f};
+            t.plat_rim = {0.24f, 0.80f, 0.64f};
+            t.plat_rail = {0.50f, 0.90f, 0.78f};
+            t.ledge_default = {0.20f, 0.78f, 0.60f};
             t.backdrop_style = StageBackdropStyle::FloatingIsle;
             return t;
 
         case sim::StageId::FinalGrid:
-            // Deep Indigo & Neon Violet Competitive Synth Deck
-            t.clear_color = {0.048f, 0.026f, 0.082f};
-            t.grid_color = {0.38f, 0.16f, 0.52f};
-            t.deck_base = {0.12f, 0.08f, 0.22f};
-            t.deck_rim = {0.78f, 0.32f, 1.00f};
-            t.deck_trim = {0.74f, 0.86f, 1.00f};
-            t.plat_base = {0.26f, 0.12f, 0.44f};
-            t.plat_rim = {0.86f, 0.40f, 1.00f};
-            t.plat_rail = {0.94f, 0.64f, 1.00f};
-            t.ledge_default = {0.94f, 0.28f, 0.86f};
+            // Hexgrid Core: Nocturnal Obsidian-Violet, Dark Indigo Deck, Midnight Petrol-Teal Hull, Electric-Violet Rim, Sparing Ice-Cyan
+            t.clear_color = {0.036f, 0.018f, 0.068f};
+            t.grid_color = {0.24f, 0.11f, 0.36f};
+            t.deck_base = {0.088f, 0.058f, 0.175f};
+            t.under_base = {0.046f, 0.112f, 0.145f};
+            t.deck_rim = {0.68f, 0.28f, 0.88f};
+            t.deck_trim = {0.68f, 0.78f, 0.94f};
+            t.accent_micro = {0.20f, 0.82f, 0.94f};
+            t.plat_base = {0.165f, 0.085f, 0.295f};
+            t.plat_rim = {0.76f, 0.36f, 0.92f};
+            t.plat_rail = {0.84f, 0.58f, 0.94f};
+            t.ledge_default = {0.82f, 0.26f, 0.78f};
             t.backdrop_style = StageBackdropStyle::SynthFins;
             return t;
 
         case sim::StageId::Spire:
-            // Warm Sandstone & Burnished Gold Citadel
-            t.clear_color = {0.072f, 0.056f, 0.038f};
-            t.grid_color = {0.34f, 0.28f, 0.18f};
-            t.deck_base = {0.28f, 0.22f, 0.15f};
-            t.deck_rim = {0.96f, 0.76f, 0.26f};
-            t.deck_trim = {0.98f, 0.90f, 0.64f};
-            t.plat_base = {0.38f, 0.28f, 0.14f};
-            t.plat_rim = {0.98f, 0.82f, 0.28f};
-            t.plat_rail = {1.00f, 0.90f, 0.52f};
-            t.ledge_default = {0.98f, 0.78f, 0.22f};
+            // Obsidian & Bronze Citadel: Deep Volcanic Dusk, Dark Basalt-Umber Deck, Weathered Gunmetal-Slate Masonry, Burnished-Gold Rim, Crimson-Ember Braziers
+            t.clear_color = {0.054f, 0.036f, 0.026f};
+            t.grid_color = {0.22f, 0.17f, 0.12f};
+            t.deck_base = {0.195f, 0.145f, 0.102f};
+            t.under_base = {0.105f, 0.115f, 0.135f};
+            t.deck_rim = {0.84f, 0.64f, 0.22f};
+            t.deck_trim = {0.92f, 0.82f, 0.56f};
+            t.accent_micro = {0.90f, 0.24f, 0.20f};
+            t.plat_base = {0.245f, 0.178f, 0.105f};
+            t.plat_rim = {0.88f, 0.70f, 0.24f};
+            t.plat_rail = {0.94f, 0.82f, 0.46f};
+            t.ledge_default = {0.88f, 0.68f, 0.20f};
             t.backdrop_style = StageBackdropStyle::CitadelPillars;
             return t;
 
         default:
-            // Custom1..4 & fallback: Steel / Cyan Blueprint
-            t.clear_color = {0.038f, 0.050f, 0.068f};
-            t.grid_color = {0.18f, 0.27f, 0.36f};
-            t.deck_base = {0.10f, 0.145f, 0.205f};
-            t.deck_rim = {0.22f, 0.62f, 0.86f};
-            t.deck_trim = {0.72f, 0.88f, 0.98f};
-            t.plat_base = {0.12f, 0.30f, 0.44f};
-            t.plat_rim = {0.25f, 0.78f, 0.96f};
-            t.plat_rail = {0.36f, 0.88f, 1.00f};
-            t.ledge_default = {0.13f, 0.83f, 0.93f};
+            // Custom1..4 & fallback: Carbon Blueprint — Deep Carbon-Navy, Dark Slate-Blue Deck, Graphite Understructure, Steel-Cyan Rim, Signal-Amber Callouts
+            t.clear_color = {0.027f, 0.043f, 0.067f};
+            t.grid_color = {0.11f, 0.16f, 0.22f};
+            t.deck_base = {0.070f, 0.100f, 0.140f};
+            t.under_base = {0.052f, 0.062f, 0.078f};
+            t.deck_rim = {0.18f, 0.52f, 0.72f};
+            t.deck_trim = {0.58f, 0.76f, 0.88f};
+            t.accent_micro = {0.86f, 0.52f, 0.14f};
+            t.plat_base = {0.085f, 0.145f, 0.205f};
+            t.plat_rim = {0.22f, 0.62f, 0.82f};
+            t.plat_rail = {0.34f, 0.72f, 0.88f};
+            t.ledge_default = {0.18f, 0.72f, 0.84f};
             t.backdrop_style = StageBackdropStyle::BlueprintGrid;
             return t;
+    }
+}
+
+ProjectileVisualStyle projectile_visual_style_for(
+    sim::CharacterId cid,
+    sim::AnimStyle anim_style) noexcept {
+    switch (cid) {
+        case sim::CharacterId::Base:
+            return ProjectileVisualStyle::CyberCrystal;
+        case sim::CharacterId::Striker:
+            return ProjectileVisualStyle::PlasmaDart;
+        case sim::CharacterId::Blitz:
+            return ProjectileVisualStyle::LaserLance;
+        case sim::CharacterId::Titan:
+            return ProjectileVisualStyle::SeismicCore;
+        case sim::CharacterId::Zephyr:
+            return ProjectileVisualStyle::VortexStar;
+        default:
+            break;
+    }
+    switch (anim_style) {
+        case sim::AnimStyle::Rushdown:
+            return ProjectileVisualStyle::PlasmaDart;
+        case sim::AnimStyle::Spacie:
+            return ProjectileVisualStyle::LaserLance;
+        case sim::AnimStyle::Heavy:
+            return ProjectileVisualStyle::SeismicCore;
+        case sim::AnimStyle::Floaty:
+            return ProjectileVisualStyle::VortexStar;
+        case sim::AnimStyle::Balanced:
+        default:
+            return ProjectileVisualStyle::CyberCrystal;
     }
 }
 
@@ -969,33 +1011,33 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
     out.reserve(16u);
 
     const std::array<float, 3> deep_base = {
-        theme.deck_base[0] * 0.70f,
-        theme.deck_base[1] * 0.70f,
-        theme.deck_base[2] * 0.70f,
+        theme.under_base[0] * 0.78f,
+        theme.under_base[1] * 0.78f,
+        theme.under_base[2] * 0.78f,
     };
 
     switch (theme.backdrop_style) {
         case StageBackdropStyle::ForgeStruts: {
-            // Counter-rotating distant reactor rings + chamfered industrial monoliths + slow-rising ember motes
+            // Counter-rotating distant reactor rings + steel-blue monoliths + slow-rising ember & cyan conduit motes
             out.push_back(BackdropElement{
                 BackdropShape::Ring, Vec3f{0.0f, 3.5f, -18.5f}, Vec3f{13.5f, 13.5f, 1.0f},
                 0.22f * std::sin(t * 0.24f), 0.26f * std::cos(t * 0.18f), t * 0.14f,
-                deep_base, theme.deck_rim, 0.36f, 0.28f, 0.72f});
+                deep_base, theme.deck_rim, 0.34f, 0.24f, 0.74f});
             out.push_back(BackdropElement{
                 BackdropShape::Ring, Vec3f{0.0f, 3.5f, -22.5f}, Vec3f{19.5f, 19.5f, 1.0f},
                 -0.18f * std::cos(t * 0.20f), -0.22f * std::sin(t * 0.15f), -t * 0.10f,
-                deep_base, theme.deck_trim, 0.28f, 0.22f, 0.76f});
+                deep_base, theme.accent_micro, 0.26f, 0.20f, 0.78f});
 
             for (int k = 0; k < 4; ++k) {
                 const float x = (k < 2) ? (-21.0f + static_cast<float>(k) * 10.5f)
                                         : (10.5f + static_cast<float>(k - 2) * 10.5f);
-                const float pulse = 0.18f + 0.14f * (0.5f + 0.5f * std::sin(t * 0.9f + static_cast<float>(k) * 1.4f));
+                const float pulse = 0.14f + 0.12f * (0.5f + 0.5f * std::sin(t * 0.9f + static_cast<float>(k) * 1.4f));
                 out.push_back(BackdropElement{
                     BackdropShape::ChamferBox,
                     Vec3f{x, -1.0f + std::sin(t * 0.25f + static_cast<float>(k)) * 0.35f, -20.5f - static_cast<float>(k % 2) * 3.0f},
                     Vec3f{2.6f, 24.0f, 2.6f},
                     0.0f, 0.35f * (k % 2 == 0 ? 1.0f : -1.0f), 0.0f,
-                    deep_base, theme.deck_rim, 1.0f, pulse, 0.74f});
+                    deep_base, theme.deck_rim, 1.0f, pulse, 0.76f});
             }
 
             for (int m = 0; m < 6; ++m) {
@@ -1004,15 +1046,16 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
                 const float mx = -22.0f + static_cast<float>(m) * 8.8f + std::sin(t * 0.45f + phase) * 1.6f;
                 const float my = -10.0f + cycle;
                 const float mz = -15.5f - static_cast<float>(m % 3) * 2.4f;
+                const auto& mote_col = (m % 2 == 0) ? theme.accent_micro : theme.deck_rim;
                 out.push_back(BackdropElement{
-                    BackdropShape::Octa, Vec3f{mx, my, mz}, Vec3f{0.34f, 0.46f, 0.34f},
+                    BackdropShape::Octa, Vec3f{mx, my, mz}, Vec3f{0.32f, 0.44f, 0.32f},
                     t * 0.4f, t * 0.7f + phase, 0.0f,
-                    theme.deck_rim, theme.deck_trim, 1.0f, 0.58f, 0.68f});
+                    mote_col, theme.deck_trim, 1.0f, 0.48f, 0.72f});
             }
             break;
         }
         case StageBackdropStyle::FloatingIsle: {
-            // Distant floating crystalline monoliths bobbing out-of-phase + drifting tilted orbital rings
+            // Distant plum-indigo floating monoliths bobbing out-of-phase + jade & rose-gold orbital rings
             for (int k = 0; k < 5; ++k) {
                 const float phase = static_cast<float>(k) * 1.35f;
                 const float x = -22.0f + static_cast<float>(k) * 11.0f;
@@ -1024,20 +1067,20 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
                     Vec3f{x, base_y + bob, z},
                     (k % 2 == 0) ? Vec3f{2.4f, 6.2f, 2.4f} : Vec3f{1.8f, 3.4f, 1.8f},
                     0.08f * std::sin(t * 0.35f + phase), t * 0.20f + phase, 0.0f,
-                    deep_base, theme.deck_rim, 1.0f, 0.24f, 0.72f});
+                    deep_base, (k % 2 == 0) ? theme.deck_rim : theme.accent_micro, 1.0f, 0.20f, 0.74f});
             }
             out.push_back(BackdropElement{
                 BackdropShape::Ring, Vec3f{0.0f, 2.0f, -19.5f}, Vec3f{13.5f, 13.5f, 1.0f},
                 0.42f + 0.08f * std::sin(t * 0.35f), 0.20f * std::cos(t * 0.25f), t * 0.16f,
-                deep_base, theme.deck_rim, 0.34f, 0.26f, 0.72f});
+                deep_base, theme.deck_rim, 0.32f, 0.24f, 0.74f});
             out.push_back(BackdropElement{
                 BackdropShape::Ring, Vec3f{0.0f, 6.5f, -23.5f}, Vec3f{16.5f, 16.5f, 1.0f},
                 0.46f, -0.20f * std::sin(t * 0.20f), -t * 0.12f,
-                deep_base, theme.deck_trim, 0.26f, 0.20f, 0.76f});
+                deep_base, theme.accent_micro, 0.24f, 0.20f, 0.78f});
             break;
         }
         case StageBackdropStyle::SynthFins: {
-            // Receding synth horizon rings + slowly pulsing violet perimeter light pylons
+            // Receding synth horizon rings (violet + ice-cyan) + petrol-teal perimeter pylons
             for (int r = 0; r < 3; ++r) {
                 const float rf = static_cast<float>(r);
                 out.push_back(BackdropElement{
@@ -1047,23 +1090,23 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
                     0.18f * std::sin(t * 0.30f + rf),
                     0.22f * std::cos(t * 0.22f + rf * 1.1f),
                     (r % 2 == 0 ? 1.0f : -1.0f) * t * (0.14f - rf * 0.02f),
-                    deep_base, (r == 1) ? theme.deck_trim : theme.deck_rim, 0.34f, 0.30f, 0.70f + rf * 0.04f});
+                    deep_base, (r == 1) ? theme.accent_micro : theme.deck_rim, 0.32f, 0.26f, 0.72f + rf * 0.04f});
             }
             for (int k = 0; k < 4; ++k) {
                 const float side = (k < 2) ? -1.0f : 1.0f;
                 const float dist = (k % 2 == 0) ? 14.5f : 24.5f;
-                const float pulse = 0.20f + 0.24f * (0.5f + 0.5f * std::sin(t * 1.05f + static_cast<float>(k) * 1.6f));
+                const float pulse = 0.16f + 0.14f * (0.5f + 0.5f * std::sin(t * 1.05f + static_cast<float>(k) * 1.6f));
                 out.push_back(BackdropElement{
                     BackdropShape::ChamferBox,
                     Vec3f{side * dist, 1.0f, -18.0f - static_cast<float>(k % 2) * 4.5f},
                     Vec3f{1.6f, 22.0f, 1.6f},
                     0.0f, side * 0.42f, 0.0f,
-                    deep_base, theme.plat_rim, 1.0f, pulse, 0.73f});
+                    deep_base, (k % 2 == 0) ? theme.deck_rim : theme.accent_micro, 1.0f, pulse, 0.75f});
             }
             break;
         }
         case StageBackdropStyle::CitadelPillars: {
-            // Towering silhouette obelisks + slow upward-climbing gold energy conduit bands
+            // Towering weathered gunmetal-slate obelisks + slow upward-climbing crimson-ember conduit bands
             const std::array<float, 4> xs = {-22.0f, -9.5f, 9.5f, 22.0f};
             for (int k = 0; k < 4; ++k) {
                 const float z = -18.0f - static_cast<float>(k % 2) * 4.5f;
@@ -1072,7 +1115,7 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
                     Vec3f{xs[static_cast<std::size_t>(k)], 0.0f, z},
                     Vec3f{3.4f, 28.0f, 3.4f},
                     0.0f, 0.20f * static_cast<float>(k), 0.0f,
-                    deep_base, theme.deck_rim, 1.0f, 0.10f, 0.74f});
+                    deep_base, theme.deck_rim, 1.0f, 0.10f, 0.76f});
 
                 const float climb = std::fmod(std::fabs(t * 1.45f + static_cast<float>(k) * 5.5f), 24.0f) - 10.0f;
                 out.push_back(BackdropElement{
@@ -1080,21 +1123,21 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
                     Vec3f{xs[static_cast<std::size_t>(k)], climb, z + 0.2f},
                     Vec3f{4.2f, 0.55f, 4.2f},
                     0.0f, t * 0.25f + static_cast<float>(k), 0.0f,
-                    theme.deck_rim, theme.deck_trim, 1.0f, 0.52f, 0.68f});
+                    theme.accent_micro, theme.deck_trim, 1.0f, 0.32f, 0.72f});
             }
             break;
         }
         case StageBackdropStyle::BlueprintGrid:
         default: {
-            // Clean slowly rotating drafting rings + subtle sweeping cyan scanline beam
+            // Clean slowly rotating steel-cyan & signal-amber drafting rings + subtle sweeping callout scanline
             out.push_back(BackdropElement{
                 BackdropShape::Ring, Vec3f{0.0f, 3.0f, -16.5f}, Vec3f{13.0f, 13.0f, 1.0f},
                 0.16f * std::sin(t * 0.28f), 0.22f * std::cos(t * 0.21f), t * 0.15f,
-                deep_base, theme.deck_rim, 0.34f, 0.25f, 0.72f});
+                deep_base, theme.deck_rim, 0.32f, 0.24f, 0.74f});
             out.push_back(BackdropElement{
                 BackdropShape::Ring, Vec3f{0.0f, 3.0f, -21.5f}, Vec3f{18.5f, 18.5f, 1.0f},
                 -0.18f * std::cos(t * 0.24f), -0.20f * std::sin(t * 0.17f), -t * 0.11f,
-                deep_base, theme.deck_trim, 0.26f, 0.20f, 0.76f});
+                deep_base, theme.accent_micro, 0.24f, 0.20f, 0.78f});
 
             const float scan_y = 3.0f + std::sin(t * 0.48f) * 11.0f;
             out.push_back(BackdropElement{
@@ -1102,7 +1145,7 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
                 Vec3f{0.0f, scan_y, -15.0f},
                 Vec3f{48.0f, 0.22f, 0.22f},
                 0.0f, 0.0f, 0.0f,
-                theme.deck_rim, theme.deck_trim, 1.0f, 0.46f, 0.70f});
+                theme.accent_micro, theme.deck_trim, 1.0f, 0.32f, 0.72f});
 
             for (float side : {-1.0f, 1.0f}) {
                 out.push_back(BackdropElement{
@@ -1110,7 +1153,7 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
                     Vec3f{side * 22.0f, 2.0f, -22.0f},
                     Vec3f{1.8f, 24.0f, 1.8f},
                     0.0f, side * 0.3f, 0.0f,
-                    deep_base, theme.deck_rim, 1.0f, 0.14f, 0.75f});
+                    deep_base, theme.deck_rim, 1.0f, 0.14f, 0.76f});
             }
             break;
         }
@@ -1868,22 +1911,18 @@ void TelemetryRenderer::render(
         push_rect_xy(overlay_lines_, bx0, by0, bx1, by1, 0.0f, 0.96f, 0.25f, 0.35f, 0.85f);
     }
 
-    // 2. Main solid Arena deck + stage-themed underside architecture + glowing ledge caps
+    // 2. Main solid Arena deck + multi-hue underside architecture + glowing ledge caps
     {
         const float deck_w = fx1 - fx0;
         const float deck_h = fy - by;
         const float deck_cx = 0.5f * (fx0 + fx1);
         const float deck_cy = 0.5f * (fy + by);
-        const std::array<float, 3> sub_base = {
-            theme.deck_base[0] * 0.72f,
-            theme.deck_base[1] * 0.72f,
-            theme.deck_base[2] * 0.72f,
-        };
+        const std::array<float, 3> sub_base = theme.under_base;
 
         const std::array<float, 3> cap_base = {
-            std::min(1.0f, theme.deck_base[0] * 1.18f + 0.02f),
-            std::min(1.0f, theme.deck_base[1] * 1.18f + 0.02f),
-            std::min(1.0f, theme.deck_base[2] * 1.18f + 0.02f),
+            std::min(1.0f, theme.deck_base[0] * 1.12f + 0.015f),
+            std::min(1.0f, theme.deck_base[1] * 1.12f + 0.015f),
+            std::min(1.0f, theme.deck_base[2] * 1.12f + 0.015f),
         };
         const float cap_h = std::min(0.36f, deck_h * 0.14f);
         const float body_h = std::max(0.25f, deck_h - cap_h);
@@ -1895,8 +1934,8 @@ void TelemetryRenderer::render(
             cap_base,
             theme.deck_trim,
             1.0f,
-            0.80f,
-            0.06f,
+            0.72f,
+            0.04f,
             0.0f,
         });
         // Sleek flat-top beveled main deck chassis tapering inward underneath
@@ -1906,15 +1945,15 @@ void TelemetryRenderer::render(
             theme.deck_base,
             theme.deck_rim,
             1.0f,
-            0.62f,
+            0.58f,
             0.0f,
             0.0f,
         });
 
-        // Stage-specific architectural silhouettes beneath and framing the main deck
+        // Stage-specific multi-hue architectural silhouettes & sparing decorative micro-accents
         switch (theme.backdrop_style) {
             case StageBackdropStyle::ForgeStruts: {
-                // Beveled industrial forge chassis + angled structural V-struts + glowing core beam
+                // Steel-blue forge chassis + angled structural V-struts + restrained core beam & cyan conduit nodes
                 opaque_solids_.push_back(SolidDraw{
                     &bevel_slab_,
                     make_trs(Vec3f{deck_cx, by - 0.85f, 0.0f}, Vec3f{deck_w * 0.68f, 1.7f, 2.3f}),
@@ -1942,17 +1981,28 @@ void TelemetryRenderer::render(
                 });
                 opaque_solids_.push_back(SolidDraw{
                     &chamfer_box_,
-                    make_trs(Vec3f{deck_cx, deck_cy, 1.54f}, Vec3f{deck_w * 0.78f, 0.24f, 0.12f}),
+                    make_trs(Vec3f{deck_cx, deck_cy, 1.54f}, Vec3f{deck_w * 0.72f, 0.22f, 0.12f}),
                     theme.deck_rim,
                     theme.deck_trim,
                     1.0f,
-                    0.85f,
-                    0.62f,
+                    0.82f,
+                    0.42f,
                 });
+                for (float side : {-1.0f, 1.0f}) {
+                    opaque_solids_.push_back(SolidDraw{
+                        &chamfer_box_,
+                        make_trs(Vec3f{deck_cx + side * (deck_w * 0.42f), deck_cy, 1.55f}, Vec3f{0.38f, 0.24f, 0.14f}),
+                        theme.accent_micro,
+                        {1.0f, 1.0f, 1.0f},
+                        1.0f,
+                        0.85f,
+                        0.52f,
+                    });
+                }
                 break;
             }
             case StageBackdropStyle::FloatingIsle: {
-                // Dramatic inverted tapered crystalline rock underside + flanking hovering emerald crystals
+                // Muted plum-indigo inverted tapered underside + flanking rose-gold rimmed crystals
                 opaque_solids_.push_back(SolidDraw{
                     &unit_taper_,
                     make_segment_mat(
@@ -1963,7 +2013,7 @@ void TelemetryRenderer::render(
                     sub_base,
                     theme.deck_rim,
                     1.0f,
-                    0.62f,
+                    0.58f,
                 });
                 for (float side : {-1.0f, 1.0f}) {
                     const Vec3f cr_p{deck_cx + side * (deck_w * 0.42f), by - 2.6f, -1.2f};
@@ -1971,19 +2021,22 @@ void TelemetryRenderer::render(
                         &unit_octa_,
                         make_trs(cr_p, Vec3f{1.3f, 2.2f, 1.3f}),
                         theme.plat_base,
-                        theme.deck_rim,
+                        theme.accent_micro,
                         1.0f,
-                        0.85f,
-                        0.30f,
+                        0.82f,
+                        0.26f,
                     });
                 }
                 push_circle_xz(
                     opaque_lines_, deck_cx, by - 1.4f, 0.0f, deck_w * 0.56f, 28,
-                    theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.42f);
+                    theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.38f);
+                push_circle_xz(
+                    opaque_lines_, deck_cx, by - 1.4f, 0.0f, deck_w * 0.36f, 24,
+                    theme.accent_micro[0], theme.accent_micro[1], theme.accent_micro[2], 0.30f);
                 break;
             }
             case StageBackdropStyle::SynthFins: {
-                // Sleek neon-violet energy keel + symmetric flank wing fins + synth horizon glow lines
+                // Midnight petrol-teal keel + symmetric flank wing fins + subtle violet/ice-cyan horizon lines
                 opaque_solids_.push_back(SolidDraw{
                     &unit_taper_,
                     make_segment_mat(
@@ -1994,33 +2047,35 @@ void TelemetryRenderer::render(
                     sub_base,
                     theme.deck_rim,
                     1.0f,
-                    0.68f,
+                    0.64f,
                 });
                 for (float side : {-1.0f, 1.0f}) {
                     const Vec3f fin_p{deck_cx + side * (deck_w * 0.53f), fy - 1.3f, 0.0f};
                     opaque_solids_.push_back(SolidDraw{
                         &bevel_slab_,
                         make_trs(fin_p, Vec3f{2.8f, 0.36f, 2.4f}),
-                        theme.plat_base,
-                        theme.deck_rim,
+                        theme.under_base,
+                        theme.accent_micro,
                         1.0f,
-                        0.80f,
-                        0.28f,
+                        0.76f,
+                        0.22f,
                     });
                 }
-                push_line(opaque_lines_, Vec3f{-38.0f, 1.5f, -5.8f}, Vec3f{38.0f, 1.5f, -5.8f}, 0.88f, 0.32f, 1.0f, 0.55f);
-                push_line(opaque_lines_, Vec3f{-38.0f, 5.5f, -5.8f}, Vec3f{38.0f, 5.5f, -5.8f}, 0.48f, 0.24f, 0.96f, 0.38f);
+                push_line(opaque_lines_, Vec3f{-38.0f, 1.5f, -5.8f}, Vec3f{38.0f, 1.5f, -5.8f},
+                          theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.44f);
+                push_line(opaque_lines_, Vec3f{-38.0f, 5.5f, -5.8f}, Vec3f{38.0f, 5.5f, -5.8f},
+                          theme.accent_micro[0], theme.accent_micro[1], theme.accent_micro[2], 0.32f);
                 break;
             }
             case StageBackdropStyle::CitadelPillars: {
-                // Stepped sandstone temple plinth + 3 monumental stone columns descending below
+                // Weathered gunmetal-slate temple plinth + 3 monumental columns + crimson-ember brazier micro-ticks
                 opaque_solids_.push_back(SolidDraw{
                     &bevel_slab_,
                     make_trs(Vec3f{deck_cx, by - 0.65f, 0.0f}, Vec3f{deck_w * 0.86f, 1.3f, 2.6f}),
                     sub_base,
                     theme.deck_rim,
                     1.0f,
-                    0.50f,
+                    0.48f,
                 });
                 for (float frac : {-0.34f, 0.0f, 0.34f}) {
                     const float px = deck_cx + deck_w * frac;
@@ -2030,7 +2085,7 @@ void TelemetryRenderer::render(
                         sub_base,
                         theme.deck_rim,
                         1.0f,
-                        0.48f,
+                        0.46f,
                     });
                     opaque_solids_.push_back(SolidDraw{
                         &chamfer_box_,
@@ -2038,18 +2093,32 @@ void TelemetryRenderer::render(
                         theme.plat_base,
                         theme.deck_trim,
                         1.0f,
-                        0.72f,
-                        0.18f,
+                        0.68f,
+                        0.14f,
+                    });
+                    opaque_solids_.push_back(SolidDraw{
+                        &chamfer_box_,
+                        make_trs(Vec3f{px, by - 1.2f, 1.08f}, Vec3f{0.44f, 0.22f, 0.16f}),
+                        theme.accent_micro,
+                        theme.deck_trim,
+                        1.0f,
+                        0.82f,
+                        0.48f,
                     });
                 }
                 break;
             }
             case StageBackdropStyle::BlueprintGrid:
             default: {
-                // Clean technical blueprint trim brackets on underside
+                // Clean technical blueprint trim brackets + signal-amber corner alignment ticks
                 push_rect_xy(
                     opaque_lines_, fx0 + 0.4f, by + 0.4f, fx1 - 0.4f, fy - 0.4f, 1.54f,
-                    theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.60f);
+                    theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.55f);
+                const float mk = 0.85f;
+                push_line(opaque_lines_, Vec3f{fx0 + 0.35f, fy - 0.35f, 1.56f}, Vec3f{fx0 + 0.35f + mk, fy - 0.35f, 1.56f},
+                          theme.accent_micro[0], theme.accent_micro[1], theme.accent_micro[2], 0.85f);
+                push_line(opaque_lines_, Vec3f{fx1 - 0.35f, fy - 0.35f, 1.56f}, Vec3f{fx1 - 0.35f - mk, fy - 0.35f, 1.56f},
+                          theme.accent_micro[0], theme.accent_micro[1], theme.accent_micro[2], 0.85f);
                 break;
             }
         }
@@ -2103,9 +2172,9 @@ void TelemetryRenderer::render(
             make_trs(Vec3f{0.5f * (px0 + px1), py - 0.09f, 0.0f}, Vec3f{px1 - px0, 0.18f, 2.25f}),
             p_base,
             p_rim,
-            is_sel ? 0.70f : 0.56f,
-            0.80f,
-            is_sel ? 0.45f : 0.24f,
+            is_sel ? 0.70f : 0.52f,
+            0.76f,
+            is_sel ? 0.45f : 0.18f,
         });
         if (is_sel) {
             push_rect_xy(overlay_lines_, px0, py - 0.18f, px1, py + 0.02f, 1.16f, 1.0f, 0.85f, 0.15f, 1.0f);
@@ -2835,33 +2904,185 @@ void TelemetryRenderer::render(
         }
     }
 
-    // 5. Active Projectiles
+    // 5. Active Projectiles (5 Archetype-Distinct 3D Silhouettes oriented along flight velocity)
     for (std::size_t p = 0; p < sim::kMaxProjectiles; ++p) {
         const sim::ProjectileState& proj = state.projectiles[p];
         if (proj.active == 0u) {
             continue;
         }
+        const sim::CharacterId owner_cid =
+            (proj.owner >= 0 && static_cast<std::size_t>(proj.owner) < sim::kMaxPlayers)
+                ? state.fighters[static_cast<std::size_t>(proj.owner)].character_id
+                : sim::CharacterId::Base;
+        const sim::AnimStyle owner_style = rules.character(owner_cid).anim_style;
+        const ProjectileVisualStyle pstyle = projectile_visual_style_for(owner_cid, owner_style);
+
         const auto acc = player_accent_color(
             resolve_projectile_color_slot(proj.owner, highlights.player_color_slots));
+        const std::array<float, 3> p_col{acc[0], acc[1], acc[2]};
+        const std::array<float, 3> core_col{
+            std::min(1.0f, acc[0] * 0.35f + 0.65f),
+            std::min(1.0f, acc[1] * 0.35f + 0.65f),
+            std::min(1.0f, acc[2] * 0.35f + 0.65f),
+        };
         const Vec3f pp = interpolate_projectile_pos(prev_state.projectiles[p], proj, interp_alpha);
         const Vec3f sim_pp{to_f(proj.pos.x), to_f(proj.pos.y), 0.0f};
-        const float spin = static_cast<float>(render_tick) * 0.18f;
-        opaque_solids_.push_back(SolidDraw{
-            &unit_octa_,
-            make_rot_y_trs(pp, spin, Vec3f{0.26f, 0.22f, 0.26f}),
-            {acc[0], acc[1], acc[2]},
-            {1.0f, 1.0f, 1.0f},
-            1.0f,
-            0.92f,
-            0.80f,
-        });
-        push_circle_xy(opaque_lines_, pp.x, pp.y, 0.0f, 0.32f, 16, acc[0], acc[1], acc[2], 0.85f);
+        const float vx = to_f(proj.vel.x);
+        const float vy = to_f(proj.vel.y);
+        const float spd = std::hypot(vx, vy);
+        const float flight_angle = (spd > 1e-4f) ? std::atan2(vy, vx) : ((proj.facing < 0) ? kPi : 0.0f);
+        const Vec3f dir{std::cos(flight_angle), std::sin(flight_angle), 0.0f};
+        const Vec3f perp{-dir.y, dir.x, 0.0f};
+        const float spin = static_cast<float>(render_tick) * 0.22f;
+
+        switch (pstyle) {
+            case ProjectileVisualStyle::PlasmaDart: {
+                // Striker: elongated forward-aimed tapered plasma bolt + white core + rear wake ring
+                const Vec3f tail = sub(pp, scale_v(dir, 0.36f));
+                const Vec3f nose = add(pp, scale_v(dir, 0.42f));
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_taper_,
+                    make_segment_mat(tail, nose, 0.22f, 0.22f),
+                    p_col,
+                    {1.0f, 1.0f, 1.0f},
+                    1.0f,
+                    0.92f,
+                    0.82f,
+                });
+                additive_solids_.push_back(SolidDraw{
+                    &unit_taper_,
+                    make_segment_mat(sub(pp, scale_v(dir, 0.20f)), add(pp, scale_v(dir, 0.46f)), 0.11f, 0.11f),
+                    core_col,
+                    {1.0f, 1.0f, 1.0f},
+                    0.92f,
+                    0.95f,
+                    1.0f,
+                });
+                push_ring_3d(additive_lines_, tail, perp, Vec3f{0.0f, 0.0f, 1.0f}, 0.26f, 16,
+                             p_col[0], p_col[1], p_col[2], 0.88f);
+                push_line(additive_lines_, sub(tail, scale_v(dir, 0.30f)), nose,
+                          core_col[0], core_col[1], core_col[2], 0.92f);
+                break;
+            }
+            case ProjectileVisualStyle::LaserLance: {
+                // Blitz: razor-thin high-speed energy lance + swept twin chevron fins + white filament
+                opaque_solids_.push_back(SolidDraw{
+                    &chamfer_box_,
+                    make_euler_trs(pp, Vec3f{spin * 0.9f, 0.0f, flight_angle}, Vec3f{0.82f, 0.10f, 0.10f}),
+                    p_col,
+                    {1.0f, 1.0f, 1.0f},
+                    1.0f,
+                    0.96f,
+                    0.92f,
+                });
+                additive_solids_.push_back(SolidDraw{
+                    &unit_box_,
+                    make_euler_trs(pp, Vec3f{0.0f, 0.0f, flight_angle}, Vec3f{0.92f, 0.045f, 0.045f}),
+                    core_col,
+                    {1.0f, 1.0f, 1.0f},
+                    0.95f,
+                    1.0f,
+                    1.0f,
+                });
+                for (float side : {-1.0f, 1.0f}) {
+                    const Vec3f fin_p = add(sub(pp, scale_v(dir, 0.14f)), scale_v(perp, side * 0.13f));
+                    opaque_solids_.push_back(SolidDraw{
+                        &chamfer_box_,
+                        make_euler_trs(fin_p, Vec3f{0.0f, 0.0f, flight_angle - side * 0.42f}, Vec3f{0.34f, 0.06f, 0.09f}),
+                        p_col,
+                        core_col,
+                        1.0f,
+                        0.90f,
+                        0.85f,
+                    });
+                }
+                push_line(additive_lines_, sub(pp, scale_v(dir, 0.62f)), add(pp, scale_v(dir, 0.56f)),
+                          core_col[0], core_col[1], core_col[2], 0.95f);
+                break;
+            }
+            case ProjectileVisualStyle::SeismicCore: {
+                // Titan: dense tumbling faceted armored core + glowing inner orb + orbiting tilted gyro ring
+                opaque_solids_.push_back(SolidDraw{
+                    &faceted_armor_,
+                    make_euler_trs(pp, Vec3f{spin * 0.75f, spin * 1.15f, flight_angle}, Vec3f{0.38f, 0.38f, 0.38f}),
+                    {p_col[0] * 0.55f + 0.08f, p_col[1] * 0.55f + 0.08f, p_col[2] * 0.55f + 0.08f},
+                    p_col,
+                    1.0f,
+                    0.85f,
+                    0.55f,
+                });
+                additive_solids_.push_back(SolidDraw{
+                    &unit_sphere_,
+                    make_trs(pp, Vec3f{0.21f, 0.21f, 0.21f}),
+                    core_col,
+                    {1.0f, 1.0f, 1.0f},
+                    0.88f,
+                    0.92f,
+                    1.0f,
+                });
+                const Mat4 gyro = make_euler_trs(Vec3f{}, Vec3f{0.55f, spin * 1.3f, flight_angle}, Vec3f{1.0f, 1.0f, 1.0f});
+                push_ring_3d(additive_lines_, pp, Vec3f{gyro.m[0], gyro.m[1], gyro.m[2]},
+                             Vec3f{gyro.m[4], gyro.m[5], gyro.m[6]}, 0.46f, 20,
+                             p_col[0], p_col[1], p_col[2], 0.92f);
+                break;
+            }
+            case ProjectileVisualStyle::VortexStar: {
+                // Zephyr: twin crossed spinning star blades + luminous spherical core + outer halo
+                const float star_rot = spin * 1.75f;
+                for (float off : {0.0f, kPi * 0.5f}) {
+                    opaque_solids_.push_back(SolidDraw{
+                        &chamfer_box_,
+                        make_euler_trs(pp, Vec3f{0.22f, 0.18f, star_rot + off}, Vec3f{0.58f, 0.11f, 0.12f}),
+                        p_col,
+                        core_col,
+                        1.0f,
+                        0.92f,
+                        0.82f,
+                    });
+                }
+                additive_solids_.push_back(SolidDraw{
+                    &unit_sphere_,
+                    make_trs(pp, Vec3f{0.15f, 0.15f, 0.15f}),
+                    core_col,
+                    {1.0f, 1.0f, 1.0f},
+                    0.95f,
+                    1.0f,
+                    1.0f,
+                });
+                push_circle_xy(additive_lines_, pp.x, pp.y, 0.0f, 0.38f, 20, p_col[0], p_col[1], p_col[2], 0.88f);
+                break;
+            }
+            case ProjectileVisualStyle::CyberCrystal:
+            default: {
+                // Vanguard: faceted glowing crystal + hot white core + dual orthogonal holo rings
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_octa_,
+                    make_euler_trs(pp, Vec3f{spin * 0.65f, spin * 1.05f, flight_angle}, Vec3f{0.34f, 0.24f, 0.24f}),
+                    p_col,
+                    {1.0f, 1.0f, 1.0f},
+                    1.0f,
+                    0.92f,
+                    0.82f,
+                });
+                additive_solids_.push_back(SolidDraw{
+                    &unit_octa_,
+                    make_euler_trs(pp, Vec3f{-spin * 0.5f, spin * 0.8f, flight_angle}, Vec3f{0.16f, 0.12f, 0.12f}),
+                    core_col,
+                    {1.0f, 1.0f, 1.0f},
+                    0.94f,
+                    1.0f,
+                    1.0f,
+                });
+                push_circle_xy(additive_lines_, pp.x, pp.y, 0.0f, 0.34f, 18, p_col[0], p_col[1], p_col[2], 0.88f);
+                const Mat4 tilt = make_euler_trs(Vec3f{}, Vec3f{kPi * 0.38f, spin * 0.85f, flight_angle}, Vec3f{1.0f, 1.0f, 1.0f});
+                push_ring_3d(additive_lines_, pp, Vec3f{tilt.m[0], tilt.m[1], tilt.m[2]},
+                             Vec3f{tilt.m[4], tilt.m[5], tilt.m[6]}, 0.32f, 16,
+                             core_col[0], core_col[1], core_col[2], 0.78f);
+                break;
+            }
+        }
 
         if (overlays.show_hitboxes) {
-            const sim::CharacterId owner_cid =
-                (proj.owner >= 0 && static_cast<std::size_t>(proj.owner) < sim::kMaxPlayers)
-                    ? state.fighters[static_cast<std::size_t>(proj.owner)].character_id
-                    : sim::CharacterId::Base;
             const sim::MoveDef& pm = rules.move(owner_cid, static_cast<sim::MoveId>(proj.move_id));
             if (pm.hitbox_count > 0u) {
                 const float r = to_f(pm.hitboxes[0].radius);
