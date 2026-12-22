@@ -213,6 +213,71 @@ bool combo_character_slot(
 }
 #endif
 
+void draw_audio_controls_block(FeelAudio& audio, LabUiState& ui) {
+    bool changed = false;
+    if (ImGui::Checkbox("Mute All", &ui.audio_settings.master_muted)) {
+        changed = true;
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(130.0f);
+    if (ImGui::SliderFloat("Master", &ui.audio_settings.master_volume, 0.0f, 1.0f, "%.2f")) {
+        changed = true;
+    }
+
+    ImGui::SetNextItemWidth(130.0f);
+    if (ImGui::SliderFloat("SFX Vol", &ui.audio_settings.sfx_volume, 0.0f, 1.0f, "%.2f")) {
+        changed = true;
+    }
+
+    if (ImGui::Checkbox("Music", &ui.audio_settings.music_enabled)) {
+        changed = true;
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(130.0f);
+    ImGui::BeginDisabled(!ui.audio_settings.music_enabled);
+    if (ImGui::SliderFloat("Music Vol", &ui.audio_settings.music_volume, 0.0f, 1.0f, "%.2f")) {
+        changed = true;
+    }
+    ImGui::EndDisabled();
+
+    if (ImGui::Checkbox("Announcer", &ui.audio_settings.announcer_enabled)) {
+        changed = true;
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(118.0f);
+    ImGui::BeginDisabled(!ui.audio_settings.announcer_enabled);
+    if (ImGui::SliderFloat("Voice Vol", &ui.audio_settings.announcer_volume, 0.0f, 1.0f, "%.2f")) {
+        changed = true;
+    }
+    ImGui::EndDisabled();
+
+    if (changed) {
+        sanitize_audio_settings(ui.audio_settings);
+        audio.set_settings(ui.audio_settings);
+        ui.audio_settings_dirty = true;
+    }
+
+    const MusicPlaybackSnapshot snap = audio.music_playback_snapshot();
+    {
+        ui::ScopedFont mf(ui.fonts.mono);
+        if (!ui.audio_settings.music_enabled || ui.audio_settings.master_muted) {
+            ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "Track: Music Off");
+        } else {
+            const ui::UiColor mode_col =
+                (snap.intensity == MusicIntensity::Climax)
+                    ? ui::kAccentOrange
+                    : (snap.intensity == MusicIntensity::Tension ? ui::kAccentAmber : ui::kTextSecondary);
+            ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "Track: %s ", music_track_name(snap.track));
+            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::TextColored(ui::to_imvec4(mode_col), "[%s]", music_intensity_name(snap.intensity));
+        }
+    }
+}
+
+void draw_online_disp_audio_separator() {
+    ImGui::Separator();
+}
+
 }  // namespace
 
 void exit_move_preview(SessionController& session, LabUiState& ui) noexcept {
@@ -554,14 +619,8 @@ bool draw_match_hud_and_lab_ui(
                 }
                 ImGui::Checkbox("Smooth Interp (120Hz+)", &ui.render_interpolation);
                 ImGui::Checkbox("Visual FX (Particles & Trails)", &ui.vfx_enabled);
-                if (ImGui::Checkbox("Mute Audio", &ui.audio_muted)) {
-                    audio.set_muted(ui.audio_muted);
-                }
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth(130.0f);
-                if (ImGui::SliderFloat("Vol", &ui.audio_volume, 0.0f, 1.0f, "%.2f")) {
-                    audio.set_volume(ui.audio_volume);
-                }
+                draw_online_disp_audio_separator();
+                draw_audio_controls_block(audio, ui);
             }
             ui::end_card();
 
@@ -750,14 +809,8 @@ bool draw_match_hud_and_lab_ui(
                 }
                 ImGui::Checkbox("Smooth Interp (120Hz+)", &ui.render_interpolation);
                 ImGui::Checkbox("Visual FX (Particles & Trails)", &ui.vfx_enabled);
-                if (ImGui::Checkbox("Mute Audio", &ui.audio_muted)) {
-                    audio.set_muted(ui.audio_muted);
-                }
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth(130.0f);
-                if (ImGui::SliderFloat("Vol", &ui.audio_volume, 0.0f, 1.0f, "%.2f")) {
-                    audio.set_volume(ui.audio_volume);
-                }
+                draw_online_disp_audio_separator();
+                draw_audio_controls_block(audio, ui);
             }
             ui::end_card();
 

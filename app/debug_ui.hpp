@@ -30,8 +30,9 @@ struct LabUiState {
     bool vsync_enabled{true};
     bool render_interpolation{true};
     bool vfx_enabled{kDefaultVfxEnabled};
-    bool audio_muted{false};
-    float audio_volume{0.65f};
+    AudioSettings audio_settings{AudioSettings::defaults()};
+    bool audio_settings_dirty{false};
+    MusicBank music_bank{MusicBank::defaults()};
     int selected_controls_player{0};
     int selected_telemetry_player{0};
     int local_player_count{2};

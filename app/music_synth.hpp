@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 namespace edgecase::app {
 
@@ -110,7 +111,9 @@ public:
     static constexpr int kSampleRate = 48000;
     static constexpr std::size_t kDelayBufSize = 24000u;  // 500 ms max per channel @ 48 kHz
 
-    MusicSynth() noexcept;
+    MusicSynth();
+    MusicSynth(const MusicSynth&) = delete;
+    MusicSynth& operator=(const MusicSynth&) = delete;
 
     void set_bank(const MusicBank& bank) noexcept;
     void set_track_def(MusicTrackId id, const MusicTrackDef& def) noexcept;
@@ -194,8 +197,12 @@ private:
     float pluck_filt_env_{0.0f};
     Svf2 pluck_svf_l_{};
     Svf2 pluck_svf_r_{};
-    std::array<float, kDelayBufSize> delay_l_{};
-    std::array<float, kDelayBufSize> delay_r_{};
+    struct DelayLines {
+        std::array<float, kDelayBufSize> l{};
+        std::array<float, kDelayBufSize> r{};
+    };
+
+    std::unique_ptr<DelayLines> delay_{};
     std::size_t delay_write_{0u};
     float delay_lp_l_{0.0f};
     float delay_lp_r_{0.0f};

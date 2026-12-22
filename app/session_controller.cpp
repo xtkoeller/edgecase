@@ -659,6 +659,17 @@ int32_t SessionController::online_frame_advantage() const noexcept {
     return online_peer_->symmetric_frame_advantage();
 }
 
+const sim::GameState& SessionController::latest_confirmed_state() const noexcept {
+    if (mode_ == SessionMode::OnlineMatch && online_peer_ != nullptr) {
+        const sim::GameState* confirmed =
+            online_peer_->confirmed_state(online_peer_->last_synced_state_frame());
+        if (confirmed != nullptr) {
+            return *confirmed;
+        }
+    }
+    return current_state_;
+}
+
 net::RollbackStats SessionController::rollback_stats() const noexcept {
     net::RollbackStats out = accumulated_stats_;
     if (online_peer_ != nullptr) {

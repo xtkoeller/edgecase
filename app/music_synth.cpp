@@ -327,12 +327,15 @@ MusicBank MusicBank::defaults() noexcept {
     return bank;
 }
 
-MusicSynth::MusicSynth() noexcept
-    : bank_(MusicBank::defaults()) {}
+MusicSynth::MusicSynth()
+    : bank_(MusicBank::defaults()),
+      delay_(std::make_unique<DelayLines>()) {}
 
 void MusicSynth::reset_delay_buffers() noexcept {
-    delay_l_.fill(0.0f);
-    delay_r_.fill(0.0f);
+    if (delay_ != nullptr) {
+        delay_->l.fill(0.0f);
+        delay_->r.fill(0.0f);
+    }
     delay_write_ = 0u;
     delay_lp_l_ = 0.0f;
     delay_lp_r_ = 0.0f;
@@ -801,19 +804,21 @@ void MusicSynth::render_frame(float& out_l, float& out_r) noexcept {
         pluck_filt_env_ *= 0.99905f;
     }
 
-    // Dotted-8th (3x 16th-step) Stereo Ping-Pong Delay (fixed-size ring buffer, zero alloc)
+    // Dotted-8th (3x 16th-step) Stereo Ping-Pong Delay (pre-allocated ring buffer, zero callback alloc)
     const std::size_t d_samples = std::clamp<std::size_t>(
         static_cast<std::size_t>(samples_per_step * 3.0), 1024u, kDelayBufSize - 1u);
     const std::size_t read_idx = (delay_write_ + kDelayBufSize - d_samples) % kDelayBufSize;
-    const float tap_l = delay_l_[read_idx];
-    const float tap_r = delay_r_[read_idx];
+    const float tap_l = (delay_ != nullptr) ? delay_->l[read_idx] : 0.0f;
+    const float tap_r = (delay_ != nullptr) ? delay_->r[read_idx] : 0.0f;
     // Warm one-pole LP damping inside delay feedback so echoes stay lush & recessed
     delay_lp_l_ += (tap_l - delay_lp_l_) * 0.22f;
     delay_lp_r_ += (tap_r - delay_lp_r_) * 0.22f;
     const float fb = 0.34f;
     // Ping-pong cross-feed: dry L feeds L delay, L tap feeds R delay, R tap feeds L delay
-    delay_l_[delay_write_] = std::clamp(pluck_dry_l + delay_lp_r_ * fb, -1.2f, 1.2f);
-    delay_r_[delay_write_] = std::clamp(pluck_dry_r * 0.4f + delay_lp_l_ * fb, -1.2f, 1.2f);
+    if (delay_ != nullptr) {
+        delay_->l[delay_write_] = std::clamp(pluck_dry_l + delay_lp_r_ * fb, -1.2f, 1.2f);
+        delay_->r[delay_write_] = std::clamp(pluck_dry_r * 0.4f + delay_lp_l_ * fb, -1.2f, 1.2f);
+    }
     delay_write_ = (delay_write_ + 1u) % kDelayBufSize;
 
     const float echo_wet = (pg > 0.001f) ? tr.pluck_echo_mix : 0.0f;

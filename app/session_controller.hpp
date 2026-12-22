@@ -147,6 +147,7 @@ public:
         std::size_t dummy_slot = 1u);
 
     [[nodiscard]] const sim::GameState& state() const noexcept { return current_state_; }
+    [[nodiscard]] const sim::GameState& latest_confirmed_state() const noexcept;
     [[nodiscard]] const sim::SimRules& rules() const noexcept { return rules_; }
     [[nodiscard]] SessionMode mode() const noexcept { return mode_; }
     [[nodiscard]] uint8_t player_count() const noexcept { return player_count_; }

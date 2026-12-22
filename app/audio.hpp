@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/music_synth.hpp"
+#include "app/session_controller.hpp"
 #include "app/voice_synth.hpp"
 #include "sim/state.hpp"
 
@@ -50,7 +51,7 @@ public:
     static constexpr int kChannels = 2;
     static constexpr std::size_t kMaxVoices = 32;
 
-    FeelAudio() noexcept = default;
+    FeelAudio() = default;
     ~FeelAudio();
 
     FeelAudio(const FeelAudio&) = delete;
@@ -165,6 +166,56 @@ private:
     float ko_duck_{0.0f};
     uint32_t last_triggered_count_{0u};
     SDL_AudioStream* stream_{nullptr};
+};
+
+struct AudioDirectorContext {
+    SessionMode mode{SessionMode::TrainingLab};
+    bool paused{false};
+    bool in_preview{false};
+    bool modal_open{false};
+    bool match_over{false};
+    uint8_t starting_stocks{0u};
+
+    bool studio_music_override{false};
+    MusicTrackId studio_track{MusicTrackId::ForgePulse};
+    bool studio_override_intensity{false};
+    MusicIntensity studio_intensity{MusicIntensity::Normal};
+};
+
+class MatchAudioDirector {
+public:
+    MatchAudioDirector() noexcept = default;
+
+    void reset() noexcept;
+    void update(const sim::GameState& state, const AudioDirectorContext& ctx, FeelAudio& audio) noexcept;
+
+    [[nodiscard]] bool fired_announcer_this_update() const noexcept { return fired_this_update_; }
+    [[nodiscard]] AnnouncerCue last_announcer_fired() const noexcept { return last_announcer_; }
+    [[nodiscard]] MusicIntensity last_intensity() const noexcept { return last_intensity_; }
+    [[nodiscard]] MusicTrackId last_track() const noexcept { return last_track_; }
+
+private:
+    void reset_match_latches(const sim::GameState& state, SessionMode mode) noexcept;
+
+    bool initialized_{false};
+    SessionMode last_mode_{SessionMode::TrainingLab};
+    uint8_t last_stage_id_{0u};
+    uint32_t last_frame_{0u};
+
+    uint8_t peak_alive_count_{0u};
+    bool fight_announced_{false};
+    bool final_two_announced_{false};
+    bool last_stock_announced_{false};
+    bool game_announced_{false};
+
+    std::array<uint8_t, sim::kMaxPlayers> prev_active_{};
+    std::array<uint8_t, sim::kMaxPlayers> prev_stocks_{};
+    std::array<uint8_t, sim::kMaxPlayers> prev_respawn_{};
+
+    bool fired_this_update_{false};
+    AnnouncerCue last_announcer_{AnnouncerCue::Fight};
+    MusicIntensity last_intensity_{MusicIntensity::Mellow};
+    MusicTrackId last_track_{MusicTrackId::ForgePulse};
 };
 
 }  // namespace edgecase::app

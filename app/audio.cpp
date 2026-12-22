@@ -829,4 +829,213 @@ void FeelAudio::mix_samples(float* out_mono, std::size_t frame_count) noexcept {
     }
 }
 
+void MatchAudioDirector::reset() noexcept {
+    initialized_ = false;
+    peak_alive_count_ = 0u;
+    fight_announced_ = false;
+    final_two_announced_ = false;
+    last_stock_announced_ = false;
+    game_announced_ = false;
+    prev_active_.fill(0u);
+    prev_stocks_.fill(0u);
+    prev_respawn_.fill(0u);
+    fired_this_update_ = false;
+}
+
+void MatchAudioDirector::reset_match_latches(const sim::GameState& state, SessionMode mode) noexcept {
+    initialized_ = true;
+    last_mode_ = mode;
+    last_stage_id_ = state.stage.stage_id;
+    last_frame_ = state.frame;
+    peak_alive_count_ = 0u;
+    fight_announced_ = false;
+    final_two_announced_ = false;
+    last_stock_announced_ = false;
+    game_announced_ = false;
+    for (std::size_t i = 0u; i < sim::kMaxPlayers; ++i) {
+        const sim::FighterState& f = state.fighters[i];
+        const bool alive = (f.active != 0u && f.action_state != sim::ActionState::Inactive);
+        if (alive) {
+            ++peak_alive_count_;
+        }
+        prev_active_[i] = alive ? 1u : 0u;
+        prev_stocks_[i] = f.stocks;
+        prev_respawn_[i] = (f.action_state == sim::ActionState::Respawn) ? 1u : 0u;
+    }
+}
+
+void MatchAudioDirector::update(
+    const sim::GameState& state,
+    const AudioDirectorContext& ctx,
+    FeelAudio& audio) noexcept {
+    fired_this_update_ = false;
+
+    const bool new_match =
+        !initialized_ ||
+        (ctx.mode != last_mode_) ||
+        (state.stage.stage_id != last_stage_id_) ||
+        (state.frame == 0u && last_frame_ > 0u) ||
+        (state.frame < last_frame_);
+    if (new_match) {
+        reset_match_latches(state, ctx.mode);
+    }
+
+    // Gather live survivor / stock / damage stats + detect confirmed KOs
+    uint8_t alive_count = 0u;
+    uint8_t min_stocks = 255u;
+    uint8_t max_stocks = 0u;
+    float max_damage = 0.0f;
+    float max_last_stock_damage = 0.0f;
+    bool ko_detected = false;
+
+    for (std::size_t i = 0u; i < sim::kMaxPlayers; ++i) {
+        const sim::FighterState& f = state.fighters[i];
+        const bool alive = (f.active != 0u && f.action_state != sim::ActionState::Inactive);
+        const bool in_respawn = (f.action_state == sim::ActionState::Respawn);
+
+        if (!new_match) {
+            if ((prev_active_[i] != 0u && !alive) ||
+                (prev_active_[i] != 0u && f.stocks < prev_stocks_[i]) ||
+                (in_respawn && prev_respawn_[i] == 0u)) {
+                ko_detected = true;
+            }
+        }
+
+        if (alive) {
+            ++alive_count;
+            min_stocks = std::min(min_stocks, f.stocks);
+            max_stocks = std::max(max_stocks, f.stocks);
+            const float dmg = to_f(f.damage);
+            max_damage = std::max(max_damage, dmg);
+            if (f.stocks == 1u) {
+                max_last_stock_damage = std::max(max_last_stock_damage, dmg);
+            }
+        }
+
+        prev_active_[i] = alive ? 1u : 0u;
+        prev_stocks_[i] = f.stocks;
+        prev_respawn_[i] = in_respawn ? 1u : 0u;
+    }
+
+    peak_alive_count_ = std::max(peak_alive_count_, alive_count);
+    last_frame_ = state.frame;
+    last_mode_ = ctx.mode;
+    last_stage_id_ = state.stage.stage_id;
+
+    // 1. Track & Adaptive Intensity selection (with Studio Music Editor override)
+    const bool studio_override =
+        ctx.studio_music_override &&
+        (ctx.mode != SessionMode::OnlineMatch) &&
+        !ctx.modal_open;
+
+    const auto stage_id = static_cast<sim::StageId>(state.stage.stage_id);
+    const MusicTrackId stage_track = music_track_for_stage(stage_id);
+    const uint8_t stage_variant =
+        (state.stage.stage_id >= static_cast<uint8_t>(sim::StageId::Custom1))
+            ? static_cast<uint8_t>((state.stage.stage_id - static_cast<uint8_t>(sim::StageId::Custom1)) & 3u)
+            : 0u;
+
+    const MusicTrackId chosen_track = studio_override ? ctx.studio_track : stage_track;
+    const uint8_t chosen_variant = studio_override ? 0u : stage_variant;
+
+    MusicIntensity computed_intensity = MusicIntensity::Normal;
+    if (ctx.paused || ctx.in_preview || ctx.modal_open || ctx.mode == SessionMode::TrainingLab) {
+        computed_intensity = MusicIntensity::Mellow;
+    } else if (ctx.match_over) {
+        computed_intensity = MusicIntensity::Victory;
+    } else if (ctx.starting_stocks > 0u) {
+        const bool final_two_climax = (peak_alive_count_ >= 3u && alive_count == 2u && max_stocks <= 2u);
+        const bool last_stock_showdown =
+            (alive_count == 2u && max_stocks == 1u &&
+             (ctx.starting_stocks >= 2u || max_damage >= 70.0f));
+        const bool near_death_last_stock =
+            (alive_count >= 2u && min_stocks == 1u && max_last_stock_damage >= 100.0f);
+
+        if (final_two_climax || last_stock_showdown || near_death_last_stock) {
+            computed_intensity = MusicIntensity::Climax;
+        } else if (max_damage >= 90.0f ||
+                   (ctx.starting_stocks >= 2u && min_stocks == 1u) ||
+                   (peak_alive_count_ >= 3u && alive_count == 2u)) {
+            computed_intensity = MusicIntensity::Tension;
+        } else {
+            computed_intensity = MusicIntensity::Normal;
+        }
+    } else {
+        if (max_damage >= 145.0f) {
+            computed_intensity = MusicIntensity::Climax;
+        } else if (max_damage >= 90.0f) {
+            computed_intensity = MusicIntensity::Tension;
+        } else {
+            computed_intensity = MusicIntensity::Normal;
+        }
+    }
+
+    const MusicIntensity chosen_intensity =
+        (studio_override && ctx.studio_override_intensity) ? ctx.studio_intensity : computed_intensity;
+
+    audio.set_music_playing(true);
+    audio.set_music_track(chosen_track, chosen_variant);
+    audio.set_music_intensity(chosen_intensity);
+    last_track_ = chosen_track;
+    last_intensity_ = chosen_intensity;
+
+    // 2. Rollback-proof Robot Announcer Triggers (LocalVersus & OnlineMatch only)
+    const bool allow_announcer =
+        (ctx.mode == SessionMode::LocalVersus || ctx.mode == SessionMode::OnlineMatch) &&
+        !ctx.in_preview &&
+        !ctx.modal_open;
+    if (!allow_announcer) {
+        return;
+    }
+
+    auto emit = [&](AnnouncerCue cue) noexcept {
+        audio.trigger_announcer(cue);
+        last_announcer_ = cue;
+        fired_this_update_ = true;
+    };
+
+    if (ctx.match_over) {
+        if (!game_announced_) {
+            game_announced_ = true;
+            emit(AnnouncerCue::Game);
+        }
+        return;
+    }
+
+    if (!fight_announced_ && state.frame >= 1u && state.frame <= 30u) {
+        fight_announced_ = true;
+        emit(AnnouncerCue::Fight);
+        return;
+    }
+
+    const bool trigger_last_stock =
+        (ctx.starting_stocks >= 2u) &&
+        (alive_count == 2u) &&
+        (max_stocks == 1u) &&
+        !last_stock_announced_;
+    const bool trigger_final_two =
+        (ctx.starting_stocks > 0u) &&
+        (peak_alive_count_ >= 3u) &&
+        (alive_count == 2u) &&
+        !final_two_announced_;
+
+    if (trigger_last_stock) {
+        last_stock_announced_ = true;
+        if (trigger_final_two) {
+            final_two_announced_ = true;
+        }
+        emit(AnnouncerCue::LastStock);
+        return;
+    }
+    if (trigger_final_two) {
+        final_two_announced_ = true;
+        emit(AnnouncerCue::FinalTwo);
+        return;
+    }
+
+    if (ko_detected && (ctx.starting_stocks == 0u || alive_count >= 2u)) {
+        emit(AnnouncerCue::KO);
+    }
+}
+
 }  // namespace edgecase::app

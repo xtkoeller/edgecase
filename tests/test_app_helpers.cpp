@@ -10,6 +10,7 @@
 #include "app/input_driver.hpp"
 #include "app/renderer.hpp"
 #include "app/online_config.hpp"
+#include "app/session_controller.hpp"
 #include "app/ui_theme_tokens.hpp"
 #include "app/updater.hpp"
 #include "app/user_paths.hpp"
@@ -3026,6 +3027,195 @@ EDGECASE_TEST(test_adaptive_music_synth_stereo_modes_beat_drop_and_music_io) {
         EXPECT_TRUE(std::fabs(preserved.bpm - 116.5f) < 1e-3f);
 
         std::filesystem::remove_all(tmp_dir, ec);
+    }
+}
+
+EDGECASE_TEST(test_match_audio_director_announcer_latches_intensity_and_studio_override) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. TrainingLab stays Mellow with zero announcer triggers
+    {
+        FeelAudio audio{};
+        MatchAudioDirector dir{};
+        GameState st = init_game_state(1u, 2u, roster, 0u, StageId::Arena, rules);
+        AudioDirectorContext ctx{};
+        ctx.mode = SessionMode::TrainingLab;
+        ctx.starting_stocks = 0u;
+
+        dir.update(st, ctx, audio);
+        EXPECT_EQ(dir.last_intensity(), MusicIntensity::Mellow);
+        EXPECT_TRUE(!dir.fired_announcer_this_update());
+
+        st.frame = 1u;
+        dir.update(st, ctx, audio);
+        EXPECT_EQ(dir.last_intensity(), MusicIntensity::Mellow);
+        EXPECT_TRUE(!dir.fired_announcer_this_update());
+
+        st.frame = 2u;
+        st.fighters[1].action_state = ActionState::Respawn;
+        dir.update(st, ctx, audio);
+        EXPECT_TRUE(!dir.fired_announcer_this_update());
+    }
+
+    // 2. LocalVersus 2P 4-stock lifecycle: Fight -> mid KO -> Tension -> LastStock+Climax -> Game+Victory
+    {
+        FeelAudio audio{};
+        MatchAudioDirector dir{};
+        GameState st = init_game_state(1u, 2u, roster, 4u, StageId::FinalGrid, rules);
+        AudioDirectorContext ctx{};
+        ctx.mode = SessionMode::LocalVersus;
+        ctx.starting_stocks = 4u;
+
+        dir.update(st, ctx, audio);
+        EXPECT_EQ(dir.last_track(), MusicTrackId::HexgridOverdrive);
+        EXPECT_EQ(dir.last_intensity(), MusicIntensity::Normal);
+        EXPECT_TRUE(!dir.fired_announcer_this_update());
+
+        // Frame 1 -> FIGHT! once
+        st.frame = 1u;
+        dir.update(st, ctx, audio);
+        EXPECT_TRUE(dir.fired_announcer_this_update());
+        EXPECT_EQ(dir.last_announcer_fired(), AnnouncerCue::Fight);
+
+        st.frame = 2u;
+        dir.update(st, ctx, audio);
+        EXPECT_TRUE(!dir.fired_announcer_this_update());
+
+        // Mid-match KO (4 -> 3 stocks) -> KO!
+        st.frame = 60u;
+        st.fighters[1].stocks = 3u;
+        st.fighters[1].action_state = ActionState::Respawn;
+        dir.update(st, ctx, audio);
+        EXPECT_TRUE(dir.fired_announcer_this_update());
+        EXPECT_EQ(dir.last_announcer_fired(), AnnouncerCue::KO);
+        EXPECT_EQ(dir.last_intensity(), MusicIntensity::Normal);
+
+        // P2 drops to 1 stock while P1 has 4 stocks -> Tension (not Climax!)
+        st.frame = 120u;
+        st.fighters[1].action_state = ActionState::Idle;
+        st.fighters[1].stocks = 1u;
+        dir.update(st, ctx, audio);
+        EXPECT_EQ(dir.last_intensity(), MusicIntensity::Tension);
+
+        // P1 also drops to 1 stock -> LastStock + Climax!
+        st.frame = 180u;
+        st.fighters[0].stocks = 1u;
+        dir.update(st, ctx, audio);
+        EXPECT_TRUE(dir.fired_announcer_this_update());
+        EXPECT_EQ(dir.last_announcer_fired(), AnnouncerCue::LastStock);
+        EXPECT_EQ(dir.last_intensity(), MusicIntensity::Climax);
+
+        // Speculative/pre-confirm final KO (alive_count <= 1 while match_over == false)
+        // MUST suppress KO AND NOT fire Game early!
+        st.frame = 240u;
+        st.fighters[1].stocks = 0u;
+        st.fighters[1].active = 0u;
+        st.fighters[1].action_state = ActionState::Inactive;
+        dir.update(st, ctx, audio);
+        EXPECT_TRUE(!dir.fired_announcer_this_update());
+
+        // Confirmed match_over -> GAME! (and Victory intensity)
+        st.frame = 241u;
+        ctx.match_over = true;
+        dir.update(st, ctx, audio);
+        EXPECT_TRUE(dir.fired_announcer_this_update());
+        EXPECT_EQ(dir.last_announcer_fired(), AnnouncerCue::Game);
+        EXPECT_EQ(dir.last_intensity(), MusicIntensity::Victory);
+
+        // F5 Reset (frame back to 0) re-arms latches cleanly
+        ctx.match_over = false;
+        st = init_game_state(2u, 2u, roster, 4u, StageId::FinalGrid, rules);
+        dir.update(st, ctx, audio);
+        st.frame = 1u;
+        dir.update(st, ctx, audio);
+        EXPECT_TRUE(dir.fired_announcer_this_update());
+        EXPECT_EQ(dir.last_announcer_fired(), AnnouncerCue::Fight);
+    }
+
+    // 3. 3P 3-stock dropping 3 -> 2 survivors fires FinalTwo (and Climax when max_stocks <= 2)
+    {
+        FeelAudio audio{};
+        MatchAudioDirector dir{};
+        GameState st = init_game_state(1u, 3u, roster, 3u, StageId::Arena, rules);
+        AudioDirectorContext ctx{};
+        ctx.mode = SessionMode::LocalVersus;
+        ctx.starting_stocks = 3u;
+        dir.update(st, ctx, audio);
+        st.frame = 1u;
+        dir.update(st, ctx, audio);
+        EXPECT_EQ(dir.last_announcer_fired(), AnnouncerCue::Fight);
+
+        st.frame = 100u;
+        st.fighters[0].stocks = 2u;
+        st.fighters[1].stocks = 2u;
+        st.fighters[2].stocks = 0u;
+        st.fighters[2].active = 0u;
+        st.fighters[2].action_state = ActionState::Inactive;
+        dir.update(st, ctx, audio);
+        EXPECT_TRUE(dir.fired_announcer_this_update());
+        EXPECT_EQ(dir.last_announcer_fired(), AnnouncerCue::FinalTwo);
+        EXPECT_EQ(dir.last_intensity(), MusicIntensity::Climax);
+    }
+
+    // 4. 2P 1-stock opens in Normal (no LastStock on frame 1) and enters Climax at >= 70%
+    {
+        FeelAudio audio{};
+        MatchAudioDirector dir{};
+        GameState st = init_game_state(1u, 2u, roster, 1u, StageId::Spire, rules);
+        AudioDirectorContext ctx{};
+        ctx.mode = SessionMode::LocalVersus;
+        ctx.starting_stocks = 1u;
+        dir.update(st, ctx, audio);
+        st.frame = 1u;
+        dir.update(st, ctx, audio);
+        EXPECT_EQ(dir.last_announcer_fired(), AnnouncerCue::Fight);
+        EXPECT_EQ(dir.last_intensity(), MusicIntensity::Normal);
+
+        st.frame = 40u;
+        st.fighters[0].damage = Fixed32::from_int(75);
+        dir.update(st, ctx, audio);
+        EXPECT_EQ(dir.last_intensity(), MusicIntensity::Climax);
+    }
+
+    // 5. Studio audition override respected in TrainingLab, suppressed by modal_open & OnlineMatch
+    {
+        FeelAudio audio{};
+        MatchAudioDirector dir{};
+        GameState st = init_game_state(1u, 2u, roster, 0u, StageId::Arena, rules);
+        AudioDirectorContext ctx{};
+        ctx.mode = SessionMode::TrainingLab;
+        ctx.studio_music_override = true;
+        ctx.studio_track = MusicTrackId::NeonDrift;
+        ctx.studio_override_intensity = true;
+        ctx.studio_intensity = MusicIntensity::Climax;
+
+        dir.update(st, ctx, audio);
+        EXPECT_EQ(dir.last_track(), MusicTrackId::NeonDrift);
+        EXPECT_EQ(dir.last_intensity(), MusicIntensity::Climax);
+
+        ctx.modal_open = true;
+        dir.update(st, ctx, audio);
+        EXPECT_EQ(dir.last_track(), MusicTrackId::ForgePulse);
+        EXPECT_EQ(dir.last_intensity(), MusicIntensity::Mellow);
+
+        ctx.modal_open = false;
+        ctx.mode = SessionMode::OnlineMatch;
+        ctx.starting_stocks = 4u;
+        dir.update(st, ctx, audio);
+        EXPECT_EQ(dir.last_track(), MusicTrackId::ForgePulse);
+        EXPECT_EQ(dir.last_intensity(), MusicIntensity::Normal);
+    }
+
+    // 6. SessionController::latest_confirmed_state() matches state() in local mode
+    {
+        SessionController sc{};
+        sc.reset_match(SessionMode::LocalVersus, 2u, 4u);
+        EXPECT_EQ(sc.latest_confirmed_state().frame, sc.state().frame);
+        EXPECT_EQ(sc.latest_confirmed_state().stage.stage_id, sc.state().stage.stage_id);
     }
 }
 

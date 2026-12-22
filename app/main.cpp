@@ -1,10 +1,12 @@
 #include "app/audio.hpp"
+#include "app/audio_config.hpp"
 #include "app/camera.hpp"
 #include "app/content_io.hpp"
 #include "app/controls_config.hpp"
 #include "app/debug_ui.hpp"
 #include "app/gl_loader.hpp"
 #include "app/input_driver.hpp"
+#include "app/music_io.hpp"
 #include "app/online_config.hpp"
 #include "app/online_ui.hpp"
 #include "app/renderer.hpp"
@@ -132,6 +134,7 @@ int main(int argc, char** argv) {
         user_paths = resolve_runtime_user_config_paths();
         (void)migrate_legacy_file_if_missing("edgecase_controls.json", user_paths.controls_json);
         (void)migrate_legacy_file_if_missing("edgecase_online.json", user_paths.online_json);
+        (void)migrate_legacy_file_if_missing("edgecase_audio.json", user_paths.audio_json);
         (void)migrate_legacy_file_if_missing("imgui.ini", user_paths.imgui_ini);
         imgui_ini_storage = user_paths.imgui_ini;
     }
@@ -162,6 +165,7 @@ int main(int argc, char** argv) {
     }
 
     ControlsSaveDebouncer controls_save_debouncer{0.25f};
+    ControlsSaveDebouncer audio_save_debouncer{0.25f};
 
     InputDriver input{};
     input.init();
@@ -197,7 +201,18 @@ int main(int argc, char** argv) {
     }
 
     FeelAudio audio{};
+    MatchAudioDirector audio_director{};
     if (smoke_test_frames == 0) {
+        AudioSettings loaded_audio = AudioSettings::defaults();
+        if (load_audio_config_file(user_paths.audio_json, loaded_audio)) {
+            ui.audio_settings = loaded_audio;
+        }
+        sanitize_audio_settings(ui.audio_settings);
+        audio.set_settings(ui.audio_settings);
+
+        ui.music_bank = MusicBank::defaults();
+        autoload_music_bank("data/music", ui.music_bank);
+        audio.set_music_bank(ui.music_bank);
         (void)audio.init();
     }
 
@@ -451,6 +466,23 @@ int main(int argc, char** argv) {
                 ui.online.config_dirty = false;
                 (void)save_online_config_file(user_paths.online_json, ui.online.config);
             }
+            if (ui.audio_settings_dirty) {
+                ui.audio_settings_dirty = false;
+                audio_save_debouncer.mark_dirty();
+            }
+            if (audio_save_debouncer.tick(static_cast<float>(frame_dt))) {
+                (void)save_audio_config_file(user_paths.audio_json, ui.audio_settings);
+            }
+            {
+                AudioDirectorContext dctx{};
+                dctx.mode = session.mode();
+                dctx.paused = session.is_paused();
+                dctx.in_preview = session.is_move_preview_active();
+                dctx.modal_open = ui.online.modal_open;
+                dctx.match_over = session.match_result().match_over;
+                dctx.starting_stocks = session.starting_stocks();
+                audio_director.update(session.latest_confirmed_state(), dctx, audio);
+            }
             if (should_apply_update_restart(
                     ui.request_update_restart,
                     user_requested_quit,
@@ -564,6 +596,9 @@ int main(int argc, char** argv) {
         }
         if (ui.online.config_dirty) {
             (void)save_online_config_file(user_paths.online_json, ui.online.config);
+        }
+        if (ui.audio_settings_dirty || audio_save_debouncer.is_dirty()) {
+            (void)save_audio_config_file(user_paths.audio_json, ui.audio_settings);
         }
         ui.online.client.disconnect();
         ui.updater.cancel_and_join();
