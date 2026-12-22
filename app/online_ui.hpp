@@ -23,6 +23,17 @@ struct OnlineUiState {
     bool match_end_reported{false};
     std::string status_banner_msg{};
 
+    // Auth header state (RAM-only password buffer wiped immediately after submit)
+    int auth_mode{0};  // 0 = Sign In, 1 = Register, 2 = Guest
+    bool auth_mode_initialized{false};
+    char auth_password[64]{""};
+
+    // Browser tab & query state
+    int browser_tab{0};  // 0 = Open Games, 1 = Leaderboard, 2 = Profile & History
+    bool leaderboard_fetched{false};
+    bool profile_fetched{false};
+    char profile_lookup[24]{""};
+
     // Server browser / create room form state
     char create_room_name[32]{"Edgecase Arena"};
     char create_password[32]{""};
@@ -30,6 +41,7 @@ struct OnlineUiState {
     int create_stocks{4};
     int create_max_players{6};
     int create_input_delay{2};
+    bool create_ranked{true};
 
     int selected_room_idx{-1};
     bool show_join_pw_prompt{false};

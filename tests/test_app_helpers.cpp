@@ -1224,11 +1224,31 @@ EDGECASE_TEST(test_online_config_roundtrip_and_sanitization) {
     cfg.preferred_character = 99;
     cfg.preferred_color = -4;
     cfg.use_default_online_rules = false;
+    cfg.auth_username = "Alice_01";
+    cfg.auth_token_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    cfg.auth_token_server = "EDGECASE.FLY.DEV:7777";
+    cfg.prefer_guest = true;
     sanitize_online_config(cfg);
     EXPECT_EQ(cfg.player_name.size(), static_cast<std::size_t>(20u));
     EXPECT_TRUE(cfg.player_name.find('\t') == std::string::npos);
     EXPECT_TRUE(cfg.preferred_character >= 0 && cfg.preferred_character < static_cast<int>(edgecase::sim::kCharacterCount));
     EXPECT_TRUE(cfg.preferred_color >= 0 && cfg.preferred_color < static_cast<int>(edgecase::sim::kMaxPlayers));
+
+    edgecase::net::Bytes32 tok{};
+    EXPECT_TRUE(has_saved_token_for_server(cfg, tok));
+
+    // Different server MUST NOT use saved bearer token
+    OnlineConfig other_srv = cfg;
+    other_srv.server_address = "127.0.0.1:7777";
+    EXPECT_TRUE(!has_saved_token_for_server(other_srv, tok));
+
+    // Corrupt / non-64-hex token wiped cleanly by sanitize_online_config
+    OnlineConfig corrupt = cfg;
+    corrupt.auth_token_hex = "not-valid-hex-token";
+    sanitize_online_config(corrupt);
+    EXPECT_TRUE(corrupt.auth_token_hex.empty());
+    EXPECT_TRUE(corrupt.auth_token_server.empty());
+    EXPECT_TRUE(!has_saved_token_for_server(corrupt, tok));
 
     const std::string path = "test_tmp_online_config.json";
     EXPECT_TRUE(save_online_config_file(path, cfg));
@@ -1239,6 +1259,17 @@ EDGECASE_TEST(test_online_config_roundtrip_and_sanitization) {
     EXPECT_EQ(loaded.preferred_character, cfg.preferred_character);
     EXPECT_EQ(loaded.preferred_color, cfg.preferred_color);
     EXPECT_EQ(loaded.use_default_online_rules, false);
+    EXPECT_EQ(loaded.auth_username, std::string("Alice_01"));
+    EXPECT_EQ(loaded.auth_token_hex, cfg.auth_token_hex);
+    EXPECT_EQ(loaded.auth_token_server, std::string("EDGECASE.FLY.DEV:7777"));
+    EXPECT_EQ(loaded.prefer_guest, true);
+    EXPECT_TRUE(has_saved_token_for_server(loaded, tok));
+
+    clear_saved_auth_token(loaded);
+    EXPECT_TRUE(loaded.auth_token_hex.empty());
+    EXPECT_TRUE(loaded.auth_token_server.empty());
+    EXPECT_TRUE(!has_saved_token_for_server(loaded, tok));
+
     std::error_code ec;
     std::filesystem::remove(path, ec);
 }
