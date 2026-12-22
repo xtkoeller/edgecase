@@ -77,6 +77,7 @@ target_link_libraries(edgecase_lab_tests PRIVATE edgecase_net edgecase_warnings)
 add_test(NAME lab_tests COMMAND edgecase_lab_tests)
 
 option(EDGECASE_BUILD_APP "Build SDL3 + OpenGL + Dear ImGui desktop app" ON)
+option(EDGECASE_BUILD_STUDIO "Include Content Studio & Animation Editor in edgecase_app" ON)
 
 if(EDGECASE_BUILD_APP)
     include(FetchContent)
@@ -143,10 +144,18 @@ if(EDGECASE_BUILD_APP)
         PRIVATE edgecase_warnings
     )
 
-    add_executable(edgecase_app
+    set(EDGECASE_APP_SOURCES
         app/main.cpp
         app/input_driver.cpp
         app/debug_ui.cpp
+    )
+    if(EDGECASE_BUILD_STUDIO)
+        list(APPEND EDGECASE_APP_SOURCES app/anim_editor_ui.cpp)
+    endif()
+
+    add_executable(edgecase_app ${EDGECASE_APP_SOURCES})
+    target_compile_definitions(edgecase_app PRIVATE
+        EDGECASE_ENABLE_STUDIO=$<BOOL:${EDGECASE_BUILD_STUDIO}>
     )
     target_link_libraries(edgecase_app
         PRIVATE edgecase_app_core edgecase_imgui edgecase_warnings

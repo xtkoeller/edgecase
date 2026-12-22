@@ -1,5 +1,13 @@
 #pragma once
 
+#ifndef EDGECASE_ENABLE_STUDIO
+#define EDGECASE_ENABLE_STUDIO 1
+#endif
+
+#if EDGECASE_ENABLE_STUDIO
+#include "app/anim_editor_ui.hpp"
+#endif
+
 #include "app/audio.hpp"
 #include "app/camera.hpp"
 #include "app/content_io.hpp"
@@ -32,6 +40,7 @@ struct LabUiState {
     ContentMetadata content_meta{ContentMetadata::defaults()};
     EditorVisualHighlights highlights{};
 
+#if EDGECASE_ENABLE_STUDIO
     int studio_stage_slot{0};
     int studio_stage_clone_src{0};
     int studio_platform_idx{0};
@@ -57,6 +66,10 @@ struct LabUiState {
     int selected_stage_file_idx{0};
     int selected_char_file_idx{0};
     std::string studio_status_msg{};
+
+    // Milestone 2.2b: 3D Animation Studio State
+    AnimEditorState anim_editor{};
+#endif
 };
 
 void apply_telemetry_imgui_style() noexcept;

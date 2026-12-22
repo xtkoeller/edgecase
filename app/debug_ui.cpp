@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <string>
 
 namespace edgecase::app {
@@ -20,6 +21,7 @@ namespace {
     return static_cast<float>(f.raw) / 65536.0f;
 }
 
+#if EDGECASE_ENABLE_STUDIO
 [[nodiscard]] sim::Fixed32 f_to_fx(float v) noexcept {
     const double scaled = static_cast<double>(v) * 65536.0;
     const double clamped = std::clamp(scaled, -2147483647.0, 2147483647.0);
@@ -39,6 +41,7 @@ namespace {
     }
     return false;
 }
+#endif
 
 [[nodiscard]] const char* action_state_name(sim::ActionState st) noexcept {
     switch (st) {
@@ -113,6 +116,7 @@ namespace {
     return ImVec4(0.95f, 0.98f, 1.0f, 1.0f);
 }
 
+#if EDGECASE_ENABLE_STUDIO
 [[nodiscard]] int mirrored_bone_partner(sim::BoneId b) noexcept {
     switch (b) {
         case sim::BoneId::ShoulderL: return static_cast<int>(sim::BoneId::ShoulderR);
@@ -130,6 +134,7 @@ namespace {
         default: return -1;
     }
 }
+#endif
 
 bool combo_stage_slot(
     const char* label,
@@ -183,6 +188,7 @@ bool combo_character_slot(
     return changed;
 }
 
+#if EDGECASE_ENABLE_STUDIO
 [[nodiscard]] bool combo_bone_id(const char* label, sim::BoneId& bone) {
     int idx = std::clamp(static_cast<int>(bone), 0, static_cast<int>(sim::kBoneCount) - 1);
     bool changed = false;
@@ -202,6 +208,7 @@ bool combo_character_slot(
     }
     return changed;
 }
+#endif
 
 }  // namespace
 
@@ -235,6 +242,10 @@ void apply_telemetry_imgui_style() noexcept {
 }
 
 void exit_move_preview(SessionController& session, LabUiState& ui) noexcept {
+#if EDGECASE_ENABLE_STUDIO
+    if (ui.anim_editor.active) {
+        exit_anim_studio(session, ui);
+    }
     if (ui.studio_move_preview || session.is_move_preview_active()) {
         session.end_move_preview();
         if (ui.studio_move_preview) {
@@ -243,6 +254,12 @@ void exit_move_preview(SessionController& session, LabUiState& ui) noexcept {
         }
         ui.studio_move_preview = false;
     }
+#else
+    (void)ui;
+    if (session.is_move_preview_active()) {
+        session.end_move_preview();
+    }
+#endif
 }
 
 bool draw_match_hud_and_lab_ui(
@@ -291,7 +308,15 @@ bool draw_match_hud_and_lab_ui(
                         static_cast<unsigned long long>(chk));
             if (session.is_move_preview_active()) {
                 ImGui::SameLine();
-                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.15f, 1.0f), "[MOVE PREVIEW - F2 EXIT]");
+#if EDGECASE_ENABLE_STUDIO
+                if (ui.anim_editor.active) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.15f, 1.0f), "[ANIM STUDIO - F2 EXIT]");
+                } else {
+                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.15f, 1.0f), "[MOVE PREVIEW - F2 EXIT]");
+                }
+#else
+                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.15f, 1.0f), "[PREVIEW - F2 EXIT]");
+#endif
             } else if (session.is_paused()) {
                 ImGui::SameLine();
                 ImGui::TextColored(ImVec4(0.98f, 0.75f, 0.18f, 1.0f), "[PAUSED]");
@@ -313,7 +338,10 @@ bool draw_match_hud_and_lab_ui(
         ImGui::End();
     }
 
-    // 2. Bottom-Center Minimal Telemetry Fighter Cards (always visible)
+    // 2. Bottom-Center Minimal Telemetry Fighter Cards (hidden while Animation Studio bottom timeline is active)
+#if EDGECASE_ENABLE_STUDIO
+    if (!ui.anim_editor.active)
+#endif
     {
         const uint8_t count = session.player_count();
         const float card_w = 166.0f;
@@ -395,12 +423,20 @@ bool draw_match_hud_and_lab_ui(
         }
     }
 
-    // 3. Collapsible Right-Side Lab Drawer (toggled via F1)
+    // 3. Collapsible Right-Side Drawer (toggled via F1)
     if (!ui.show_lab_drawer) {
+#if EDGECASE_ENABLE_STUDIO
+        if (ui.anim_editor.active) {
+            draw_anim_editor_bottom_timeline(session, ui, disp_w, disp_h, 0.0f);
+        }
+#endif
         return false;
     }
 
+#if EDGECASE_ENABLE_STUDIO
     bool moves_tab_open = false;
+    bool anim_tab_open = false;
+#endif
 
     const float drawer_w = 360.0f;
     ImGui::SetNextWindowPos(ImVec2(std::max(12.0f, disp_w - drawer_w - 10.0f), 10.0f), ImGuiCond_Always);
@@ -408,7 +444,12 @@ bool draw_match_hud_and_lab_ui(
 
     const ImGuiWindowFlags dflags =
         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse;
-    if (ImGui::Begin("EDGECASE LAB (F1 Hide)", &ui.show_lab_drawer, dflags)) {
+#if EDGECASE_ENABLE_STUDIO
+    constexpr const char* kDrawerTitle = "EDGECASE STUDIO (F1 Hide)";
+#else
+    constexpr const char* kDrawerTitle = "EDGECASE MENU (F1 Hide)";
+#endif
+    if (ImGui::Begin(kDrawerTitle, &ui.show_lab_drawer, dflags)) {
         // ---- Section 1: Session, Stage, Roster & Inputs ----
         if (ImGui::CollapsingHeader("Session & Inputs", ImGuiTreeNodeFlags_DefaultOpen)) {
             int mode_int = static_cast<int>(session.mode());
@@ -554,8 +595,9 @@ bool draw_match_hud_and_lab_ui(
             }
         }
 
-        // ---- Section 1c: Content Studio (Stage / Fighter / Moves) ----
-        if (ImGui::CollapsingHeader("Content Studio (Stage / Fighter / Moves)")) {
+#if EDGECASE_ENABLE_STUDIO
+        // ---- Section 1c: Content Studio (Stage / Fighter / Moves / Animation) ----
+        if (ImGui::CollapsingHeader("Content Studio (Stage / Fighter / Moves / Anim)")) {
             if (!ui.studio_status_msg.empty()) {
                 ImGui::TextColored(ImVec4(0.35f, 0.92f, 0.62f, 1.0f), "%s", ui.studio_status_msg.c_str());
             }
@@ -600,7 +642,7 @@ bool draw_match_hud_and_lab_ui(
                         ui.stage_files_loaded = true;
                     }
                     if (ImGui::SmallButton("Save Stage JSON")) {
-                        const int pref = (ui.studio_stage_slot >= 4) ? ui.studio_stage_slot : -1;
+                        const int pref = ui.studio_stage_slot;
                         std::string saved_path;
                         if (save_stage_file("data/stages", ui.content_meta.stage_names[sidx], st_def, pref, &saved_path)) {
                             ui.studio_status_msg = "Saved: " + saved_path;
@@ -775,15 +817,41 @@ bool draw_match_hud_and_lab_ui(
                     ImGui::SameLine();
                     if (ImGui::SmallButton("Clone##Ch")) {
                         ch = edited.characters[static_cast<std::size_t>(ui.studio_char_clone_src)];
+                        session.clone_character_anims(
+                            static_cast<sim::CharacterId>(ui.studio_char_clone_src),
+                            static_cast<sim::CharacterId>(cidx));
                         changed = true;
-                        ui.studio_status_msg = "Cloned fighter slot.";
+                        ui.studio_status_msg = "Cloned fighter slot (+ custom anims).";
                     }
                     ImGui::SameLine();
                     if (ImGui::SmallButton("Reset##Ch")) {
                         ch = sim::SimRules::defaults().characters[cidx];
                         ui.content_meta.character_names[cidx] = ContentMetadata::defaults().character_names[cidx];
+                        auto bank = std::make_unique<sim::AnimBank>(session.anim_bank());
+                        bank->characters[cidx] = sim::CharacterAnimOverrides{};
+                        session.set_anim_bank(*bank);
                         changed = true;
-                        ui.studio_status_msg = "Reset fighter slot to defaults.";
+                        ui.studio_status_msg = "Reset fighter slot & anims to defaults.";
+                    }
+
+                    // 1-click Clone current fighter (+ all custom anims) into Custom 1/2/3 slots
+                    ImGui::TextDisabled("Copy to Custom:");
+                    for (int dst = 5; dst <= 7; ++dst) {
+                        ImGui::SameLine(0.0f, 4.0f);
+                        char btn_lbl[20]{};
+                        std::snprintf(btn_lbl, sizeof(btn_lbl), "C%d##CopyC%d", dst - 4, dst);
+                        if (ImGui::SmallButton(btn_lbl)) {
+                            edited.characters[static_cast<std::size_t>(dst)] = ch;
+                            sim::sanitize_character_def(edited.characters[static_cast<std::size_t>(dst)]);
+                            session.set_rules(edited);
+                            session.clone_character_anims(
+                                static_cast<sim::CharacterId>(cidx),
+                                static_cast<sim::CharacterId>(dst));
+                            ui.content_meta.character_names[static_cast<std::size_t>(dst)] =
+                                ui.content_meta.character_names[cidx] + " Copy";
+                            ui.studio_char_slot = dst;
+                            ui.studio_status_msg = "Copied fighter (+ anims) -> Custom " + std::to_string(dst - 4);
+                        }
                     }
 
                     if (!ui.char_files_loaded) {
@@ -791,9 +859,15 @@ bool draw_match_hud_and_lab_ui(
                         ui.char_files_loaded = true;
                     }
                     if (ImGui::SmallButton("Save Fighter JSON")) {
-                        const int pref = (ui.studio_char_slot >= 5) ? ui.studio_char_slot : -1;
+                        const int pref = ui.studio_char_slot;
                         std::string saved_path;
-                        if (save_character_file("data/characters", ui.content_meta.character_names[cidx], ch, pref, &saved_path)) {
+                        if (save_character_file(
+                                "data/characters",
+                                ui.content_meta.character_names[cidx],
+                                ch,
+                                pref,
+                                &saved_path,
+                                &session.anim_bank().characters[cidx])) {
                             ui.studio_status_msg = "Saved: " + saved_path;
                             ui.cached_char_files = list_json_files("data/characters");
                         } else {
@@ -827,11 +901,15 @@ bool draw_match_hud_and_lab_ui(
                             std::string lname;
                             sim::CharacterDef lch{};
                             int lpref = -1;
-                            if (load_character_file(fpath, lname, lch, lpref)) {
+                            auto loaded_anims = std::make_unique<sim::CharacterAnimOverrides>();
+                            if (load_character_file(fpath, lname, lch, lpref, loaded_anims.get())) {
                                 ch = lch;
                                 ui.content_meta.character_names[cidx] = lname;
+                                auto bank = std::make_unique<sim::AnimBank>(session.anim_bank());
+                                bank->characters[cidx] = *loaded_anims;
+                                session.set_anim_bank(*bank);
                                 changed = true;
-                                ui.studio_status_msg = "Loaded fighter: " + lname;
+                                ui.studio_status_msg = "Loaded fighter (+ anims): " + lname;
                             } else {
                                 ui.studio_status_msg = "Failed to load fighter JSON!";
                             }
@@ -1132,9 +1210,15 @@ bool draw_match_hud_and_lab_ui(
                     }
 
                     if (ImGui::SmallButton("Save Fighter JSON##Mv")) {
-                        const int pref = (ui.studio_char_slot >= 5) ? ui.studio_char_slot : -1;
+                        const int pref = ui.studio_char_slot;
                         std::string saved_path;
-                        if (save_character_file("data/characters", ui.content_meta.character_names[cidx], ch, pref, &saved_path)) {
+                        if (save_character_file(
+                                "data/characters",
+                                ui.content_meta.character_names[cidx],
+                                ch,
+                                pref,
+                                &saved_path,
+                                &session.anim_bank().characters[cidx])) {
                             ui.studio_status_msg = "Saved: " + saved_path;
                             ui.cached_char_files = list_json_files("data/characters");
                         } else {
@@ -1155,14 +1239,25 @@ bool draw_match_hud_and_lab_ui(
                     ImGui::EndTabItem();
                 }
 
+                // ======== ANIMATION TAB (3D Keyframe & Bezier Motion Studio) ========
+                if (ImGui::BeginTabItem("Animation")) {
+                    anim_tab_open = true;
+                    draw_anim_editor_inspector_tab(session, ui);
+                    ImGui::EndTabItem();
+                }
+
                 ImGui::EndTabBar();
             }
         }
 
-        // Auto-exit Move Preview whenever the user collapses Content Studio or switches away from Moves tab.
+        // Auto-exit Move Preview / Animation Studio when user collapses Content Studio or switches tabs.
         if (ui.studio_move_preview && !moves_tab_open) {
             exit_move_preview(session, ui);
         }
+        if (ui.anim_editor.active && !anim_tab_open) {
+            exit_anim_studio(session, ui);
+        }
+#endif
 
         // ---- Section 1b: Controls & Rebinding (Per-Player P1..P6) ----
         if (ImGui::CollapsingHeader("Controls & Rebinding")) {
@@ -1402,6 +1497,7 @@ bool draw_match_hud_and_lab_ui(
             }
         }
 
+#if EDGECASE_ENABLE_STUDIO
         // ---- Section 5: Live Physics Tuning (SimRules) ----
         if (ImGui::CollapsingHeader("Live Physics Tuning")) {
             sim::SimRules edited = session.rules();
@@ -1500,6 +1596,8 @@ bool draw_match_hud_and_lab_ui(
             if (ImGui::Button("Reset All Rules to Defaults")) {
                 edited = sim::SimRules::defaults();
                 ui.content_meta = ContentMetadata::defaults();
+                auto empty_bank = std::make_unique<sim::AnimBank>();
+                session.set_anim_bank(*empty_bank);
                 changed = true;
             }
             ImGui::TextDisabled("Rules CHK: 0x%016llX",
@@ -1510,6 +1608,7 @@ bool draw_match_hud_and_lab_ui(
                 session.set_rules(edited);
             }
         }
+#endif
 
         // ---- Section 6: Live Fighter Telemetry ----
         if (ImGui::CollapsingHeader("Live Fighter Telemetry")) {
@@ -1541,6 +1640,7 @@ bool draw_match_hud_and_lab_ui(
                         f.hitstun_frames, f.hitlag_frames, f.invuln_frames, f.jumps_remaining);
         }
 
+#if EDGECASE_ENABLE_STUDIO
         // ---- Section 7: Rollback Latency Simulator ----
         if (ImGui::CollapsingHeader("Rollback Latency Simulator")) {
             RollbackSimConfig rb = session.rollback_config();
@@ -1595,8 +1695,15 @@ bool draw_match_hud_and_lab_ui(
                                     : ImVec4(1.0f, 0.25f, 0.25f, 1.0f);
             ImGui::TextColored(dcol, "Desyncs: %llu", static_cast<unsigned long long>(stats.desync_count));
         }
+#endif
     }
     ImGui::End();
+
+#if EDGECASE_ENABLE_STUDIO
+    if (ui.anim_editor.active) {
+        draw_anim_editor_bottom_timeline(session, ui, disp_w, disp_h, drawer_w);
+    }
+#endif
 
     return vsync_changed;
 }

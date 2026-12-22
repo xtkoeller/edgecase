@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 int main(int argc, char** argv) {
     using namespace edgecase::app;
@@ -54,12 +55,18 @@ int main(int argc, char** argv) {
         win_flags |= SDL_WINDOW_HIDDEN;
     }
 
-    SDL_Window* window = SDL_CreateWindow("Edgecase — Playable Lab", 1280, 720, win_flags);
+#if EDGECASE_ENABLE_STUDIO
+    constexpr const char* kWindowTitle = "Edgecase — Playable Studio";
+#else
+    constexpr const char* kWindowTitle = "Edgecase";
+#endif
+
+    SDL_Window* window = SDL_CreateWindow(kWindowTitle, 1280, 720, win_flags);
     if (window == nullptr) {
         // Retry without MSAA if driver rejects 4x samples
         SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
         SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
-        window = SDL_CreateWindow("Edgecase — Playable Lab", 1280, 720, win_flags);
+        window = SDL_CreateWindow(kWindowTitle, 1280, 720, win_flags);
     }
     if (window == nullptr) {
         std::fprintf(stderr, "[edgecase] SDL_CreateWindow failed: %s\n", SDL_GetError());
@@ -127,7 +134,9 @@ int main(int argc, char** argv) {
 
     if (smoke_test_frames == 0) {
         SimRules startup_rules = session.rules();
-        autoload_custom_content("data", startup_rules, ui.content_meta);
+        auto startup_bank = std::make_unique<AnimBank>();
+        autoload_custom_content("data", startup_rules, ui.content_meta, startup_bank.get());
+        session.set_anim_bank(*startup_bank);
         session.set_rules(startup_rules);
     }
 
@@ -274,6 +283,13 @@ int main(int argc, char** argv) {
             }
         }
 
+        // Advance Animation Studio timeline playback before drawing UI
+#if EDGECASE_ENABLE_STUDIO
+        if (smoke_test_frames == 0 && ui.anim_editor.active) {
+            tick_anim_studio_playback(session, ui, static_cast<float>(frame_dt));
+        }
+#endif
+
         // Start Dear ImGui frame and handle UI controls
         const uint32_t frame_before_ui = session.state().frame;
         const uint64_t chk_before_ui = checksum(session.state());
@@ -320,19 +336,29 @@ int main(int argc, char** argv) {
 
         camera.set_config(ui.camera_cfg);
         const GameState& render_curr = in_preview ? session.preview_state() : session.state();
-        const GameState& render_prev = in_preview ? render_curr : prev_render_state;
         const StageDef& stage = session.rules().stage(
             static_cast<StageId>(render_curr.stage.stage_id));
         camera.update(
             render_curr, stage,
             smoke_test_frames > 0 ? static_cast<float>(kFixedDt) : static_cast<float>(frame_dt));
 
+#if EDGECASE_ENABLE_STUDIO
+        if (smoke_test_frames == 0 && ui.anim_editor.active) {
+            handle_anim_viewport_input(session, ui, camera, vp_w, vp_h);
+            camera.set_config(ui.camera_cfg);
+            camera.update(session.preview_state(), stage, 0.0f);
+        }
+#endif
+
+        const bool final_in_preview = session.is_move_preview_active();
+        const GameState& final_curr = final_in_preview ? session.preview_state() : session.state();
+        const GameState& final_prev = final_in_preview ? final_curr : prev_render_state;
         const float interp_alpha =
-            (!in_preview && !session.is_paused() && ui.render_interpolation && smoke_test_frames == 0)
+            (!final_in_preview && !session.is_paused() && ui.render_interpolation && smoke_test_frames == 0)
                 ? std::clamp(static_cast<float>(sim_accum / kFixedDt), 0.0f, 1.0f)
                 : 1.0f;
         renderer.render(
-            render_prev, render_curr, interp_alpha,
+            final_prev, final_curr, interp_alpha,
             session.rules(), camera, vp_w, vp_h, ui.overlays, render_tick, ui.highlights);
 
         ImGui::Render();
