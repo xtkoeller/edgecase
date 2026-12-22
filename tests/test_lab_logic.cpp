@@ -1,5 +1,7 @@
 #include "app/dummy_driver.hpp"
 #include "app/session_controller.hpp"
+#include "sim/anim.hpp"
+#include "sim/anim_bank.hpp"
 #include "sim/fixed.hpp"
 #include "sim/input.hpp"
 #include "sim/rules.hpp"
@@ -471,6 +473,76 @@ EDGECASE_TEST(test_multislot_stage_roster_persistence_and_move_preview_isolation
     EXPECT_EQ(ctrl.preview_state().fighters[0].action_state, ActionState::LedgeAttack);
     ctrl.end_move_preview();
     EXPECT_TRUE(ctrl.is_paused());
+}
+
+EDGECASE_TEST(test_anim_bank_preview_isolation_cloning_and_rollback_sync) {
+    SessionController ctrl{};
+    EXPECT_TRUE(ctrl.rules().anim_bank == &ctrl.anim_bank());
+
+    // set_rules MUST keep rules().anim_bank pinned to SessionController's owned AnimBank!
+    ctrl.set_rules(SimRules::defaults());
+    EXPECT_TRUE(ctrl.rules().anim_bank == &ctrl.anim_bank());
+
+    // Set custom ForwardSmash override on Base, clone to Custom1 -> Custom1 inherits override identically
+    AnimClip custom_fs = get_builtin_clip(AnimStyle::Balanced, ActionState::Attack, MoveId::ForwardSmash);
+    custom_fs.keyframes[0].ease_out = EaseCurve::anticipate();
+    ctrl.set_character_move_anim(CharacterId::Base, MoveId::ForwardSmash, custom_fs);
+    EXPECT_EQ(
+        ctrl.anim_bank().characters[0].moves[static_cast<std::size_t>(MoveId::ForwardSmash)].has_override,
+        static_cast<uint8_t>(1));
+
+    ctrl.clone_character_anims(CharacterId::Base, CharacterId::Custom1);
+    const auto& c1_slot = ctrl.anim_bank()
+        .characters[static_cast<std::size_t>(CharacterId::Custom1)]
+        .moves[static_cast<std::size_t>(MoveId::ForwardSmash)];
+    EXPECT_EQ(c1_slot.has_override, static_cast<uint8_t>(1));
+    EXPECT_EQ(c1_slot.clip.keyframes[0].ease_out, EaseCurve::anticipate());
+
+    // Enable Rollback Stress, step 10 frames, enter isolated State Preview (Run, show_dummy = false)
+    RollbackSimConfig rb{};
+    rb.enabled = true;
+    rb.ping_rtt_ms = 60u;
+    rb.jitter_ms = 10u;
+    rb.input_delay = 2u;
+    ctrl.set_rollback_config(rb);
+    DummyConfig dummy_cfg{};
+    for (int f = 0; f < 10; ++f) {
+        FrameInputs in{};
+        in.players[0].stick_x = 127;
+        ctrl.advance_live_tick(in, dummy_cfg);
+    }
+    const uint64_t pre_chk = checksum(ctrl.state());
+    const std::size_t pre_hist = ctrl.history_count();
+    const uint64_t pre_rebuilds = ctrl.peer_rebuild_count();
+
+    ctrl.begin_anim_preview(CharacterId::Custom1, ActionState::Run, MoveId::None, 8u, false);
+    EXPECT_TRUE(ctrl.is_move_preview_active());
+    EXPECT_EQ(ctrl.preview_state().fighters[0].action_state, ActionState::Run);
+    EXPECT_EQ(ctrl.preview_state().fighters[0].state_frame, static_cast<uint16_t>(8u));
+    EXPECT_EQ(ctrl.preview_state().fighters[1].active, static_cast<uint8_t>(0));
+    EXPECT_EQ(checksum(ctrl.state()), pre_chk);
+    EXPECT_EQ(ctrl.history_count(), pre_hist);
+    EXPECT_EQ(ctrl.peer_rebuild_count(), pre_rebuilds);
+
+    ctrl.end_move_preview();
+    EXPECT_TRUE(!ctrl.is_move_preview_active());
+    EXPECT_EQ(checksum(ctrl.state()), pre_chk);
+
+    // Editing an AnimBank override during Rollback Stress rebuilds peers cleanly with 0 desyncs
+    ctrl.set_character_state_anim(
+        CharacterId::Base, EditableAnimState::Run,
+        get_builtin_clip(AnimStyle::Balanced, ActionState::Run, MoveId::None));
+    for (int f = 0; f < 25; ++f) {
+        FrameInputs in{};
+        in.players[0].stick_x = ((f % 12) < 6) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+        ctrl.advance_live_tick(in, dummy_cfg);
+    }
+    EXPECT_EQ(ctrl.rollback_stats().desync_count, 0u);
+
+    ctrl.clear_character_move_anim(CharacterId::Base, MoveId::ForwardSmash);
+    EXPECT_EQ(
+        ctrl.anim_bank().characters[0].moves[static_cast<std::size_t>(MoveId::ForwardSmash)].has_override,
+        static_cast<uint8_t>(0));
 }
 
 int main() {

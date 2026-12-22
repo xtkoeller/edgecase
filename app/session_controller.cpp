@@ -30,6 +30,7 @@ void merge_rollback_stats(net::RollbackStats& dst, const net::RollbackStats& src
 }  // namespace
 
 SessionController::SessionController() {
+    rules_.anim_bank = anim_bank_.get();
     reset_match(SessionMode::TrainingLab, 2u, 0u, 0xED6ECA5Eu);
 }
 
@@ -85,22 +86,59 @@ void SessionController::set_player_character(std::size_t slot, sim::CharacterId 
     }
 }
 
+namespace {
+
+[[nodiscard]] sim::ActionState action_state_for_move_preview(sim::MoveId move) noexcept {
+    if (move == sim::MoveId::Grab) {
+        return sim::ActionState::Grab;
+    }
+    if (move == sim::MoveId::LedgeAttack) {
+        return sim::ActionState::LedgeAttack;
+    }
+    if (move == sim::MoveId::None) {
+        return sim::ActionState::Idle;
+    }
+    return sim::ActionState::Attack;
+}
+
+}  // namespace
+
 void SessionController::begin_move_preview(sim::CharacterId ch, sim::MoveId move, uint16_t frame) noexcept {
+    begin_anim_preview(ch, action_state_for_move_preview(move), move, frame, true);
+}
+
+void SessionController::update_move_preview(sim::CharacterId ch, sim::MoveId move, uint16_t frame) noexcept {
+    update_anim_preview(ch, action_state_for_move_preview(move), move, frame, true);
+}
+
+void SessionController::begin_anim_preview(
+    sim::CharacterId ch,
+    sim::ActionState state_kind,
+    sim::MoveId move,
+    uint16_t frame,
+    bool show_dummy) noexcept {
     if (!move_preview_active_) {
         pre_preview_paused_ = paused_;
         move_preview_active_ = true;
     }
-    update_move_preview(ch, move, frame);
+    update_anim_preview(ch, state_kind, move, frame, show_dummy);
 }
 
-void SessionController::update_move_preview(sim::CharacterId ch, sim::MoveId move, uint16_t frame) noexcept {
+void SessionController::update_anim_preview(
+    sim::CharacterId ch,
+    sim::ActionState state_kind,
+    sim::MoveId move,
+    uint16_t frame,
+    bool show_dummy) noexcept {
     if (static_cast<std::size_t>(ch) < sim::kCharacterCount) {
         preview_char_ = ch;
     }
+    preview_state_kind_ = state_kind;
     if (static_cast<std::size_t>(move) < sim::kMoveCount) {
         preview_move_ = move;
     }
     preview_frame_ = frame;
+    preview_show_dummy_ = show_dummy;
     if (move_preview_active_) {
         rebuild_move_preview_state();
     }
@@ -111,6 +149,94 @@ void SessionController::end_move_preview() noexcept {
         move_preview_active_ = false;
         paused_ = pre_preview_paused_;
     }
+}
+
+void SessionController::notify_anim_bank_changed() {
+    rules_.anim_bank = anim_bank_.get();
+    if (move_preview_active_) {
+        rebuild_move_preview_state();
+    }
+    truncate_history_if_scrubbed();
+    if (rollback_cfg_.enabled) {
+        bank_active_peer_stats();
+        rebuild_rollback_peers();
+    }
+}
+
+void SessionController::set_anim_bank(const sim::AnimBank& bank) {
+    *anim_bank_ = bank;
+    for (auto& co : anim_bank_->characters) {
+        for (auto& ms : co.moves) {
+            if (ms.has_override != 0u) {
+                sim::sanitize_anim_clip(ms.clip);
+            }
+        }
+        for (auto& ss : co.states) {
+            if (ss.has_override != 0u) {
+                sim::sanitize_anim_clip(ss.clip);
+            }
+        }
+    }
+    notify_anim_bank_changed();
+}
+
+void SessionController::set_character_move_anim(sim::CharacterId cid, sim::MoveId mid, const sim::AnimClip& clip) {
+    const std::size_t cidx = static_cast<std::size_t>(cid);
+    const std::size_t midx = static_cast<std::size_t>(mid);
+    if (cidx >= sim::kCharacterCount || midx >= sim::kMoveCount || mid == sim::MoveId::None) {
+        return;
+    }
+    auto& slot = anim_bank_->characters[cidx].moves[midx];
+    slot.has_override = 1u;
+    slot.clip = clip;
+    sim::sanitize_anim_clip(slot.clip);
+    notify_anim_bank_changed();
+}
+
+void SessionController::clear_character_move_anim(sim::CharacterId cid, sim::MoveId mid) {
+    const std::size_t cidx = static_cast<std::size_t>(cid);
+    const std::size_t midx = static_cast<std::size_t>(mid);
+    if (cidx >= sim::kCharacterCount || midx >= sim::kMoveCount) {
+        return;
+    }
+    anim_bank_->characters[cidx].moves[midx] = sim::AnimClipSlot{};
+    notify_anim_bank_changed();
+}
+
+void SessionController::set_character_state_anim(
+    sim::CharacterId cid,
+    sim::EditableAnimState st,
+    const sim::AnimClip& clip) {
+    const std::size_t cidx = static_cast<std::size_t>(cid);
+    const std::size_t sidx = static_cast<std::size_t>(st);
+    if (cidx >= sim::kCharacterCount || sidx >= sim::kEditableAnimStateCount) {
+        return;
+    }
+    auto& slot = anim_bank_->characters[cidx].states[sidx];
+    slot.has_override = 1u;
+    slot.clip = clip;
+    sim::sanitize_anim_clip(slot.clip);
+    notify_anim_bank_changed();
+}
+
+void SessionController::clear_character_state_anim(sim::CharacterId cid, sim::EditableAnimState st) {
+    const std::size_t cidx = static_cast<std::size_t>(cid);
+    const std::size_t sidx = static_cast<std::size_t>(st);
+    if (cidx >= sim::kCharacterCount || sidx >= sim::kEditableAnimStateCount) {
+        return;
+    }
+    anim_bank_->characters[cidx].states[sidx] = sim::AnimClipSlot{};
+    notify_anim_bank_changed();
+}
+
+void SessionController::clone_character_anims(sim::CharacterId src, sim::CharacterId dst) {
+    const std::size_t sidx = static_cast<std::size_t>(src);
+    const std::size_t didx = static_cast<std::size_t>(dst);
+    if (sidx >= sim::kCharacterCount || didx >= sim::kCharacterCount || sidx == didx) {
+        return;
+    }
+    anim_bank_->characters[didx] = anim_bank_->characters[sidx];
+    notify_anim_bank_changed();
 }
 
 void SessionController::rebuild_move_preview_state() noexcept {
@@ -126,6 +252,10 @@ void SessionController::rebuild_move_preview_state() noexcept {
     const sim::Fixed32 p2_x =
         (min_x <= max_x) ? sim::clamp(deck_mid + sim::Fixed32::from_ratio(22, 10), min_x, max_x) : deck_mid;
 
+    const bool is_move_state =
+        preview_state_kind_ == sim::ActionState::Attack ||
+        preview_state_kind_ == sim::ActionState::Grab ||
+        preview_state_kind_ == sim::ActionState::LedgeAttack;
     const sim::MoveDef& mdef = rules_.move(preview_char_, preview_move_);
 
     sim::FighterState& p0 = preview_state_.fighters[0];
@@ -133,30 +263,33 @@ void SessionController::rebuild_move_preview_state() noexcept {
     p0.vel = sim::Vec2::zero();
     p0.knockback_vel = sim::Vec2::zero();
     p0.facing = 1;
-    p0.grounded = (mdef.is_aerial != 0u) ? 0u : 1u;
-    p0.active_move_id = static_cast<uint16_t>(preview_move_);
-    p0.state_frame = (mdef.total_frames > 0u)
+    p0.action_state = preview_state_kind_;
+    p0.active_move_id = is_move_state ? static_cast<uint16_t>(preview_move_) : 0u;
+    const bool airborne_state =
+        preview_state_kind_ == sim::ActionState::Jump ||
+        preview_state_kind_ == sim::ActionState::Fall ||
+        preview_state_kind_ == sim::ActionState::AirDodge ||
+        (is_move_state && mdef.is_aerial != 0u);
+    p0.grounded = airborne_state ? 0u : 1u;
+    p0.state_frame = (is_move_state && mdef.total_frames > 0u)
         ? std::min<uint16_t>(preview_frame_, mdef.total_frames)
         : preview_frame_;
-    if (preview_move_ == sim::MoveId::Grab) {
-        p0.action_state = sim::ActionState::Grab;
-    } else if (preview_move_ == sim::MoveId::LedgeAttack) {
-        p0.action_state = sim::ActionState::LedgeAttack;
-    } else if (preview_move_ == sim::MoveId::None) {
-        p0.action_state = sim::ActionState::Idle;
-    } else {
-        p0.action_state = sim::ActionState::Attack;
-    }
 
     sim::FighterState& p1 = preview_state_.fighters[1];
-    p1.pos = sim::Vec2{p2_x, st.floor_y};
-    p1.vel = sim::Vec2::zero();
-    p1.knockback_vel = sim::Vec2::zero();
-    p1.facing = -1;
-    p1.grounded = 1u;
-    p1.action_state = sim::ActionState::Idle;
-    p1.state_frame = 0u;
-    p1.active_move_id = 0u;
+    if (preview_show_dummy_) {
+        p1.pos = sim::Vec2{p2_x, st.floor_y};
+        p1.vel = sim::Vec2::zero();
+        p1.knockback_vel = sim::Vec2::zero();
+        p1.facing = -1;
+        p1.grounded = 1u;
+        p1.active = 1u;
+        p1.action_state = sim::ActionState::Idle;
+        p1.state_frame = 0u;
+        p1.active_move_id = 0u;
+    } else {
+        p1.active = 0u;
+        p1.action_state = sim::ActionState::Inactive;
+    }
 }
 
 void SessionController::reset_dummy(std::size_t dummy_slot, sim::Fixed32 reset_damage) {
@@ -232,6 +365,7 @@ void SessionController::truncate_history_if_scrubbed() noexcept {
 
 void SessionController::set_rules(const sim::SimRules& rules) {
     rules_ = rules;
+    rules_.anim_bank = anim_bank_.get();
     if (move_preview_active_) {
         rebuild_move_preview_state();
     }

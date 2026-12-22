@@ -3,6 +3,7 @@
 #include "app/dummy_driver.hpp"
 #include "net/rollback.hpp"
 #include "net/transport.hpp"
+#include "sim/anim_bank.hpp"
 #include "sim/fixed.hpp"
 #include "sim/input.hpp"
 #include "sim/rules.hpp"
@@ -50,9 +51,29 @@ public:
 
     void begin_move_preview(sim::CharacterId ch, sim::MoveId move, uint16_t frame) noexcept;
     void update_move_preview(sim::CharacterId ch, sim::MoveId move, uint16_t frame) noexcept;
+    void begin_anim_preview(
+        sim::CharacterId ch,
+        sim::ActionState state_kind,
+        sim::MoveId move,
+        uint16_t frame,
+        bool show_dummy = true) noexcept;
+    void update_anim_preview(
+        sim::CharacterId ch,
+        sim::ActionState state_kind,
+        sim::MoveId move,
+        uint16_t frame,
+        bool show_dummy = true) noexcept;
     void end_move_preview() noexcept;
     [[nodiscard]] bool is_move_preview_active() const noexcept { return move_preview_active_; }
     [[nodiscard]] const sim::GameState& preview_state() const noexcept { return preview_state_; }
+
+    [[nodiscard]] const sim::AnimBank& anim_bank() const noexcept { return *anim_bank_; }
+    void set_anim_bank(const sim::AnimBank& bank);
+    void set_character_move_anim(sim::CharacterId cid, sim::MoveId mid, const sim::AnimClip& clip);
+    void clear_character_move_anim(sim::CharacterId cid, sim::MoveId mid);
+    void set_character_state_anim(sim::CharacterId cid, sim::EditableAnimState st, const sim::AnimClip& clip);
+    void clear_character_state_anim(sim::CharacterId cid, sim::EditableAnimState st);
+    void clone_character_anims(sim::CharacterId src, sim::CharacterId dst);
 
     void reset_dummy(
         std::size_t dummy_slot = 1u,
@@ -99,11 +120,13 @@ private:
     void destroy_rollback_peers() noexcept;
     void rebuild_rollback_peers();
     void rebuild_move_preview_state() noexcept;
+    void notify_anim_bank_changed();
     void step_forward_internal(
         const sim::FrameInputs& live_inputs,
         const DummyConfig& dummy_cfg,
         std::size_t dummy_slot);
 
+    std::unique_ptr<sim::AnimBank> anim_bank_{std::make_unique<sim::AnimBank>()};
     sim::SimRules rules_{sim::SimRules::defaults()};
     sim::StageId active_stage_{sim::StageId::Arena};
     std::array<sim::CharacterId, sim::kMaxPlayers> active_roster_{
@@ -120,7 +143,9 @@ private:
 
     bool move_preview_active_{false};
     bool pre_preview_paused_{false};
+    bool preview_show_dummy_{true};
     sim::CharacterId preview_char_{sim::CharacterId::Base};
+    sim::ActionState preview_state_kind_{sim::ActionState::Attack};
     sim::MoveId preview_move_{sim::MoveId::Jab};
     uint16_t preview_frame_{0u};
     sim::GameState preview_state_{};

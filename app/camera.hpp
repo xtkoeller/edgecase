@@ -34,6 +34,12 @@ struct CameraConfig {
     float manual_y{3.5f};
     float manual_z{24.0f};
     float pitch_offset_y{-0.8f};
+
+    bool orbit_mode{false};
+    Vec3f orbit_target{0.0f, 1.0f, 0.0f};
+    float orbit_yaw_rad{0.32f};
+    float orbit_pitch_rad{0.18f};
+    float orbit_distance{5.6f};
 };
 
 class SmashCamera {
@@ -47,6 +53,16 @@ public:
     [[nodiscard]] Mat4 view_matrix() const noexcept;
     [[nodiscard]] Mat4 proj_matrix(int viewport_w, int viewport_h) const noexcept;
     [[nodiscard]] Mat4 view_proj(int viewport_w, int viewport_h) const noexcept;
+
+    void screen_point_to_ray(
+        float mouse_x, float mouse_y,
+        int viewport_w, int viewport_h,
+        Vec3f& out_origin, Vec3f& out_dir) const noexcept;
+
+    [[nodiscard]] bool world_to_screen(
+        Vec3f world_p,
+        int viewport_w, int viewport_h,
+        float& out_sx, float& out_sy) const noexcept;
 
     [[nodiscard]] Vec3f eye() const noexcept { return eye_; }
     [[nodiscard]] Vec3f target() const noexcept { return target_; }

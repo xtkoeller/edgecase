@@ -93,6 +93,21 @@ Mat4 Mat4::look_at(Vec3f eye, Vec3f target, Vec3f up) noexcept {
 }
 
 void SmashCamera::update(const sim::GameState& state, const sim::StageDef& stage, float dt_sec) noexcept {
+    if (cfg_.orbit_mode) {
+        const float pitch = std::clamp(cfg_.orbit_pitch_rad, -1.25f, 1.25f);
+        const float dist = std::clamp(cfg_.orbit_distance, 2.2f, 20.0f);
+        const float yaw = cfg_.orbit_yaw_rad;
+        const float cp = std::cos(pitch);
+        target_ = cfg_.orbit_target;
+        eye_ = Vec3f{
+            target_.x + dist * cp * std::sin(yaw),
+            target_.y + dist * std::sin(pitch),
+            target_.z + dist * cp * std::cos(yaw),
+        };
+        initialized_ = true;
+        return;
+    }
+
     if (cfg_.manual_lock) {
         const float z = std::clamp(cfg_.manual_z, 8.0f, 60.0f);
         eye_ = Vec3f{cfg_.manual_x, cfg_.manual_y, z};
@@ -174,6 +189,56 @@ Mat4 SmashCamera::proj_matrix(int viewport_w, int viewport_h) const noexcept {
 
 Mat4 SmashCamera::view_proj(int viewport_w, int viewport_h) const noexcept {
     return Mat4::mul(proj_matrix(viewport_w, viewport_h), view_matrix());
+}
+
+void SmashCamera::screen_point_to_ray(
+    float mouse_x, float mouse_y,
+    int viewport_w, int viewport_h,
+    Vec3f& out_origin, Vec3f& out_dir) const noexcept {
+    out_origin = eye_;
+    const Vec3f f = normalize(sub(target_, eye_));
+    const Vec3f s = normalize(cross(f, Vec3f{0.0f, 1.0f, 0.0f}));
+    const Vec3f u = cross(s, f);
+    if (viewport_w <= 0 || viewport_h <= 0) {
+        out_dir = f;
+        return;
+    }
+    const float ndc_x = (2.0f * mouse_x / static_cast<float>(viewport_w)) - 1.0f;
+    const float ndc_y = 1.0f - (2.0f * mouse_y / static_cast<float>(viewport_h));
+    const float aspect = static_cast<float>(viewport_w) / static_cast<float>(viewport_h);
+    const float tan_half = std::tan(kFovYRad * 0.5f);
+    const float rx = ndc_x * aspect * tan_half;
+    const float ry = ndc_y * tan_half;
+    out_dir = normalize(Vec3f{
+        f.x + s.x * rx + u.x * ry,
+        f.y + s.y * rx + u.y * ry,
+        f.z + s.z * rx + u.z * ry,
+    });
+}
+
+bool SmashCamera::world_to_screen(
+    Vec3f world_p,
+    int viewport_w, int viewport_h,
+    float& out_sx, float& out_sy) const noexcept {
+    out_sx = 0.0f;
+    out_sy = 0.0f;
+    if (viewport_w <= 0 || viewport_h <= 0) {
+        return false;
+    }
+    const Mat4 vp = view_proj(viewport_w, viewport_h);
+    const float cx = vp.m[0] * world_p.x + vp.m[4] * world_p.y + vp.m[8] * world_p.z + vp.m[12];
+    const float cy = vp.m[1] * world_p.x + vp.m[5] * world_p.y + vp.m[9] * world_p.z + vp.m[13];
+    const float cz = vp.m[2] * world_p.x + vp.m[6] * world_p.y + vp.m[10] * world_p.z + vp.m[14];
+    const float cw = vp.m[3] * world_p.x + vp.m[7] * world_p.y + vp.m[11] * world_p.z + vp.m[15];
+    if (!std::isfinite(cw) || cw <= 1e-5f) {
+        return false;
+    }
+    const float ndc_x = cx / cw;
+    const float ndc_y = cy / cw;
+    const float ndc_z = cz / cw;
+    out_sx = (ndc_x * 0.5f + 0.5f) * static_cast<float>(viewport_w);
+    out_sy = (0.5f - ndc_y * 0.5f) * static_cast<float>(viewport_h);
+    return (ndc_z >= -1.0f && ndc_z <= 1.0f);
 }
 
 }  // namespace edgecase::app

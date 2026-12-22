@@ -909,6 +909,63 @@ EDGECASE_TEST(test_content_io_character_animations_bezier_roundtrip_and_cpp_expo
     EXPECT_TRUE(cpp.find("EaseCurve") != std::string::npos);
 }
 
+EDGECASE_TEST(test_smash_camera_orbit_and_ray_projection_roundtrip) {
+    const SimRules rules = SimRules::defaults();
+    const StageDef& stage = rules.stage(StageId::Arena);
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const GameState s = init_game_state(1u, 2u, roster, 0u, rules);
+
+    SmashCamera cam{};
+    CameraConfig cfg{};
+    cfg.orbit_mode = true;
+    cfg.orbit_target = Vec3f{0.0f, 1.0f, 0.0f};
+    cfg.orbit_yaw_rad = 0.4f;
+    cfg.orbit_pitch_rad = 0.25f;
+    cfg.orbit_distance = 6.0f;
+    cam.set_config(cfg);
+    cam.update(s, stage, 1.0f / 60.0f);
+
+    const Vec3f eye = cam.eye();
+    const float dx = eye.x - cfg.orbit_target.x;
+    const float dy = eye.y - cfg.orbit_target.y;
+    const float dz = eye.z - cfg.orbit_target.z;
+    const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    EXPECT_TRUE(std::fabs(dist - 6.0f) < 0.01f);
+
+    // Round-trip world_to_screen -> screen_point_to_ray passes right through target world point
+    const Vec3f wp{0.35f, 1.40f, 0.22f};
+    float sx = 0.0f;
+    float sy = 0.0f;
+    EXPECT_TRUE(cam.world_to_screen(wp, 1280, 720, sx, sy));
+    EXPECT_TRUE(sx >= 0.0f && sx <= 1280.0f);
+    EXPECT_TRUE(sy >= 0.0f && sy <= 720.0f);
+
+    Vec3f ro{};
+    Vec3f rd{};
+    cam.screen_point_to_ray(sx, sy, 1280, 720, ro, rd);
+    const float rd_len = std::sqrt(rd.x * rd.x + rd.y * rd.y + rd.z * rd.z);
+    EXPECT_TRUE(std::fabs(rd_len - 1.0f) < 0.001f);
+
+    const float vx = wp.x - ro.x;
+    const float vy = wp.y - ro.y;
+    const float vz = wp.z - ro.z;
+    const float proj = vx * rd.x + vy * rd.y + vz * rd.z;
+    EXPECT_TRUE(proj > 0.0f);
+    const float px = ro.x + rd.x * proj - wp.x;
+    const float py = ro.y + rd.y * proj - wp.y;
+    const float pz = ro.z + rd.z * proj - wp.z;
+    const float ray_err = std::sqrt(px * px + py * py + pz * pz);
+    EXPECT_TRUE(ray_err < 0.005f);
+
+    // Zero viewport safety -> finite ray
+    cam.screen_point_to_ray(0.0f, 0.0f, 0, 0, ro, rd);
+    EXPECT_TRUE(std::isfinite(ro.x) && std::isfinite(rd.z));
+    EXPECT_TRUE(!cam.world_to_screen(wp, 0, 0, sx, sy));
+}
+
 int main() {
     return edgecase::test::run_all();
 }
