@@ -144,16 +144,55 @@ if(EDGECASE_BUILD_APP)
         PRIVATE edgecase_warnings
     )
 
+    # Build-time font compressor using Dear ImGui's bundled utility (zero external dependencies)
+    add_executable(edgecase_bin2c
+        ${imgui_SOURCE_DIR}/misc/fonts/binary_to_compressed_c.cpp
+    )
+
+    set(EDGECASE_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    file(MAKE_DIRECTORY "${EDGECASE_GEN_DIR}")
+    set(EDGECASE_ROBOTO_INL "${EDGECASE_GEN_DIR}/roboto_medium_font.inl")
+    set(EDGECASE_COUSINE_INL "${EDGECASE_GEN_DIR}/cousine_regular_font.inl")
+
+    add_custom_command(
+        OUTPUT "${EDGECASE_ROBOTO_INL}"
+        COMMAND ${CMAKE_COMMAND}
+            -DBIN2C=$<TARGET_FILE:edgecase_bin2c>
+            -DINPUT=${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf
+            -DSYMBOL=RobotoMedium
+            -DOUTPUT=${EDGECASE_ROBOTO_INL}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_font.cmake
+        DEPENDS edgecase_bin2c "${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_font.cmake"
+        COMMENT "Embedding Roboto-Medium.ttf into roboto_medium_font.inl"
+        VERBATIM
+    )
+    add_custom_command(
+        OUTPUT "${EDGECASE_COUSINE_INL}"
+        COMMAND ${CMAKE_COMMAND}
+            -DBIN2C=$<TARGET_FILE:edgecase_bin2c>
+            -DINPUT=${imgui_SOURCE_DIR}/misc/fonts/Cousine-Regular.ttf
+            -DSYMBOL=CousineRegular
+            -DOUTPUT=${EDGECASE_COUSINE_INL}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_font.cmake
+        DEPENDS edgecase_bin2c "${imgui_SOURCE_DIR}/misc/fonts/Cousine-Regular.ttf" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_font.cmake"
+        COMMENT "Embedding Cousine-Regular.ttf into cousine_regular_font.inl"
+        VERBATIM
+    )
+
     set(EDGECASE_APP_SOURCES
         app/main.cpp
         app/input_driver.cpp
+        app/ui_theme.cpp
         app/debug_ui.cpp
+        "${EDGECASE_ROBOTO_INL}"
+        "${EDGECASE_COUSINE_INL}"
     )
     if(EDGECASE_BUILD_STUDIO)
         list(APPEND EDGECASE_APP_SOURCES app/anim_editor_ui.cpp)
     endif()
 
     add_executable(edgecase_app ${EDGECASE_APP_SOURCES})
+    target_include_directories(edgecase_app PRIVATE "${EDGECASE_GEN_DIR}")
     target_compile_definitions(edgecase_app PRIVATE
         EDGECASE_ENABLE_STUDIO=$<BOOL:${EDGECASE_BUILD_STUDIO}>
     )

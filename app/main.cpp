@@ -7,6 +7,7 @@
 #include "app/input_driver.hpp"
 #include "app/renderer.hpp"
 #include "app/session_controller.hpp"
+#include "app/ui_theme.hpp"
 #include "sim/input.hpp"
 #include "sim/sim.hpp"
 #include "sim/stage.hpp"
@@ -50,7 +51,7 @@ int main(int argc, char** argv) {
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4);
 
-    SDL_WindowFlags win_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
+    SDL_WindowFlags win_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if (smoke_test_frames > 0) {
         win_flags |= SDL_WINDOW_HIDDEN;
     }
@@ -95,7 +96,11 @@ int main(int argc, char** argv) {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    apply_telemetry_imgui_style();
+    LabUiState ui{};
+    const float pixel_density = (smoke_test_frames > 0)
+                                    ? 1.0f
+                                    : std::clamp(SDL_GetWindowPixelDensity(window), 1.0f, 2.5f);
+    ui::apply_edgecase_theme(ui.fonts, pixel_density);
     ImGui_ImplSDL3_InitForOpenGL(window, gl_ctx);
     ImGui_ImplOpenGL3_Init("#version 330");
 
@@ -130,7 +135,6 @@ int main(int argc, char** argv) {
 
     SessionController session{};
     SmashCamera camera{};
-    LabUiState ui{};
 
     if (smoke_test_frames == 0) {
         SimRules startup_rules = session.rules();

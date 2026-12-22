@@ -212,35 +212,6 @@ bool combo_character_slot(
 
 }  // namespace
 
-void apply_telemetry_imgui_style() noexcept {
-    ImGui::StyleColorsDark();
-    ImGuiStyle& s = ImGui::GetStyle();
-    s.WindowRounding = 5.0f;
-    s.FrameRounding = 3.0f;
-    s.GrabRounding = 3.0f;
-    s.WindowBorderSize = 1.0f;
-    s.FrameBorderSize = 1.0f;
-    s.WindowPadding = ImVec2(10.0f, 8.0f);
-    s.ItemSpacing = ImVec2(8.0f, 5.0f);
-
-    ImVec4* c = s.Colors;
-    c[ImGuiCol_WindowBg] = ImVec4(0.043f, 0.071f, 0.125f, 0.90f);
-    c[ImGuiCol_Border] = ImVec4(0.14f, 0.24f, 0.36f, 0.85f);
-    c[ImGuiCol_Header] = ImVec4(0.09f, 0.21f, 0.31f, 0.85f);
-    c[ImGuiCol_HeaderHovered] = ImVec4(0.13f, 0.34f, 0.48f, 0.95f);
-    c[ImGuiCol_HeaderActive] = ImVec4(0.13f, 0.48f, 0.62f, 1.0f);
-    c[ImGuiCol_FrameBg] = ImVec4(0.07f, 0.12f, 0.20f, 0.90f);
-    c[ImGuiCol_FrameBgHovered] = ImVec4(0.11f, 0.20f, 0.32f, 0.95f);
-    c[ImGuiCol_SliderGrab] = ImVec4(0.13f, 0.83f, 0.93f, 0.90f);
-    c[ImGuiCol_SliderGrabActive] = ImVec4(0.40f, 0.92f, 0.99f, 1.0f);
-    c[ImGuiCol_CheckMark] = ImVec4(0.13f, 0.83f, 0.93f, 1.0f);
-    c[ImGuiCol_Button] = ImVec4(0.10f, 0.22f, 0.33f, 0.90f);
-    c[ImGuiCol_ButtonHovered] = ImVec4(0.14f, 0.36f, 0.50f, 1.0f);
-    c[ImGuiCol_ButtonActive] = ImVec4(0.13f, 0.52f, 0.68f, 1.0f);
-    c[ImGuiCol_TitleBg] = ImVec4(0.04f, 0.08f, 0.14f, 0.95f);
-    c[ImGuiCol_TitleBgActive] = ImVec4(0.07f, 0.16f, 0.26f, 0.98f);
-}
-
 void exit_move_preview(SessionController& session, LabUiState& ui) noexcept {
 #if EDGECASE_ENABLE_STUDIO
     if (ui.anim_editor.active) {

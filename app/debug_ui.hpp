@@ -15,6 +15,7 @@
 #include "app/input_driver.hpp"
 #include "app/renderer.hpp"
 #include "app/session_controller.hpp"
+#include "app/ui_theme.hpp"
 
 #include <string>
 #include <vector>
@@ -35,6 +36,9 @@ struct LabUiState {
     CameraConfig camera_cfg{};
     DummyConfig dummy_cfg{};
     RollbackSimConfig rollback_cfg{};
+
+    // Milestone 2.2c: Embedded UI typography & theme handles
+    ui::UiThemeFonts fonts{};
 
     // Milestone 2.2a: Content Metadata, Tabbed Content Studio & 3D Highlights
     ContentMetadata content_meta{ContentMetadata::defaults()};
@@ -72,8 +76,6 @@ struct LabUiState {
     AnimEditorState anim_editor{};
 #endif
 };
-
-void apply_telemetry_imgui_style() noexcept;
 
 void exit_move_preview(SessionController& session, LabUiState& ui) noexcept;
 
