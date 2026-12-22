@@ -1829,7 +1829,7 @@ bool draw_match_hud_and_lab_ui(
 
                     int di_deg = static_cast<int>(std::lround(
                         static_cast<double>(edited.physics.di_max_angle) * 360.0 / 65536.0));
-                    if (ImGui::SliderInt("Traj DI Deg (0=S64)", &di_deg, 0, 35)) {
+                    if (ImGui::SliderInt("Traj DI Deg (0=Off)", &di_deg, 0, 35)) {
                         edited.physics.di_max_angle = sim::degrees_to_bam(di_deg);
                         changed = true;
                     }

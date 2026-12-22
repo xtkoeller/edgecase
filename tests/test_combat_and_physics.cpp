@@ -1728,17 +1728,95 @@ EDGECASE_TEST(test_forgiving_ledge_grab_sweetspots_and_anti_magnet) {
         EXPECT_EQ(s.fighters[0].grabbed_ledge, static_cast<int8_t>(-1));
     }
 
-    // 6. On-stage fighter jumping outward near the left edge must NOT magnet-snap onto the ledge
+    // 6. Anti-magnet on-stage guards (using elevated custom ledge grab_pos.y = +1.0 so dy <= 0.70 holds on-stage!)
     {
-        GameState s = make_test_match(1);
-        s.fighters[0].pos = Vec2{Fixed32::from_ratio(-132, 10), Fixed32::from_ratio(10, 100)};
-        s.fighters[0].vel = Vec2{Fixed32::from_ratio(-22, 100), Fixed32::from_ratio(45, 100)};
-        s.fighters[0].facing = -1;
-        s.fighters[0].grounded = 0u;
-        s.fighters[0].action_state = ActionState::Jump;
-        step_frame(s, FrameInputs{});
-        EXPECT_TRUE(s.fighters[0].action_state != ActionState::LedgeHang);
-        EXPECT_EQ(s.fighters[0].grabbed_ledge, static_cast<int8_t>(-1));
+        SimRules custom_rules = SimRules::defaults();
+        StageDef& st = custom_rules.stages[static_cast<std::size_t>(StageId::Custom1)];
+        st.ledges[0].grab_pos = Vec2{Fixed32::from_int(-14), Fixed32::from_int(1)};
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+
+        // 6a. On-stage rising Jump near edge (vel.y = +0.15 <= 0.25, dy = 0.50 <= 0.70) must NOT grab
+        {
+            GameState s = init_game_state(1u, 1u, roster, 4u, StageId::Custom1, custom_rules);
+            s.fighters[0].pos = Vec2{Fixed32::from_ratio(-132, 10), Fixed32::from_ratio(10, 100)};
+            s.fighters[0].vel = Vec2{Fixed32::from_ratio(-10, 100), Fixed32::from_ratio(15, 100)};
+            s.fighters[0].facing = -1;
+            s.fighters[0].grounded = 0u;
+            s.fighters[0].action_state = ActionState::Jump;
+            step_frame(s, FrameInputs{}, custom_rules);
+            EXPECT_TRUE(s.fighters[0].action_state != ActionState::LedgeHang);
+            EXPECT_EQ(s.fighters[0].grabbed_ledge, static_cast<int8_t>(-1));
+        }
+
+        // 6b. On-stage descending Fall facing outward (-1) inside deck (x = -13.2 > -13.65, dy = 0.50 <= 0.70)
+        //     must NOT magnet-snap forward onto the ledge!
+        {
+            GameState s = init_game_state(1u, 1u, roster, 4u, StageId::Custom1, custom_rules);
+            s.fighters[0].pos = Vec2{Fixed32::from_ratio(-132, 10), Fixed32::from_ratio(10, 100)};
+            s.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-5, 100)};
+            s.fighters[0].facing = -1;
+            s.fighters[0].grounded = 0u;
+            s.fighters[0].action_state = ActionState::Fall;
+            step_frame(s, FrameInputs{}, custom_rules);
+            EXPECT_TRUE(s.fighters[0].action_state != ActionState::LedgeHang);
+            EXPECT_EQ(s.fighters[0].grabbed_ledge, static_cast<int8_t>(-1));
+        }
+
+        // 6c. On-stage descending Fall facing inward (+1) inside deck (rear_cx within 0.68 of ledge)
+        //     must NOT trigger rear sweetspot grab!
+        {
+            GameState s = init_game_state(1u, 1u, roster, 4u, StageId::Custom1, custom_rules);
+            s.fighters[0].pos = Vec2{Fixed32::from_ratio(-134, 10), Fixed32::from_ratio(10, 100)};
+            s.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-5, 100)};
+            s.fighters[0].facing = 1;
+            s.fighters[0].grounded = 0u;
+            s.fighters[0].action_state = ActionState::Fall;
+            step_frame(s, FrameInputs{}, custom_rules);
+            EXPECT_TRUE(s.fighters[0].action_state != ActionState::LedgeHang);
+            EXPECT_EQ(s.fighters[0].grabbed_ledge, static_cast<int8_t>(-1));
+        }
+    }
+
+    // 7. Early-frame UpSpecial / SideSpecial and fast-rising SideSpecial negative checks
+    {
+        // 7a. UpSpecial at state_frame = 1 (< 3) must NOT grab
+        GameState s1 = make_test_match(1);
+        s1.fighters[0].pos = Vec2{Fixed32::from_ratio(-146, 10), Fixed32::from_ratio(-14, 10)};
+        s1.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(40, 100)};
+        s1.fighters[0].facing = 1;
+        s1.fighters[0].grounded = 0u;
+        s1.fighters[0].action_state = ActionState::Attack;
+        s1.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+        s1.fighters[0].state_frame = 0u;
+        step_frame(s1, FrameInputs{});
+        EXPECT_TRUE(s1.fighters[0].action_state != ActionState::LedgeHang);
+
+        // 7b. SideSpecial at state_frame = 2 (< 4) must NOT grab
+        GameState s2 = make_test_match(1);
+        s2.fighters[0].pos = Vec2{Fixed32::from_ratio(-146, 10), Fixed32::from_ratio(-13, 10)};
+        s2.fighters[0].vel = Vec2{Fixed32::from_ratio(20, 100), Fixed32::zero()};
+        s2.fighters[0].facing = 1;
+        s2.fighters[0].grounded = 0u;
+        s2.fighters[0].action_state = ActionState::Attack;
+        s2.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::SideSpecial);
+        s2.fighters[0].state_frame = 1u;
+        step_frame(s2, FrameInputs{});
+        EXPECT_TRUE(s2.fighters[0].action_state != ActionState::LedgeHang);
+
+        // 7c. SideSpecial rising too fast (vel.y = +0.30 > 0.15) at state_frame = 5 must NOT grab
+        GameState s3 = make_test_match(1);
+        s3.fighters[0].pos = Vec2{Fixed32::from_ratio(-146, 10), Fixed32::from_ratio(-15, 10)};
+        s3.fighters[0].vel = Vec2{Fixed32::from_ratio(20, 100), Fixed32::from_ratio(30, 100)};
+        s3.fighters[0].facing = 1;
+        s3.fighters[0].grounded = 0u;
+        s3.fighters[0].action_state = ActionState::Attack;
+        s3.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::SideSpecial);
+        s3.fighters[0].state_frame = 5u;
+        step_frame(s3, FrameInputs{});
+        EXPECT_TRUE(s3.fighters[0].action_state != ActionState::LedgeHang);
     }
 }
 

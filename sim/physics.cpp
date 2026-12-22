@@ -405,12 +405,11 @@ void try_grab_ledge(GameState& state, std::size_t idx, const CharacterDef& def,
         const bool on_offstage_side =
             (ledge.facing > 0) ? (f.pos.x <= ledge.grab_pos.x + offstage_margin)
                                : (f.pos.x >= ledge.grab_pos.x - offstage_margin);
-        if (!on_offstage_side && f.vel.y > Fixed32::zero()) {
+        if (!on_offstage_side) {
             continue;
         }
         const bool hit_fwd = abs(fwd_cx - ledge.grab_pos.x) <= def.ledge_grab_half_w;
-        const bool hit_rear =
-            on_offstage_side && (abs(rear_cx - ledge.grab_pos.x) <= def.ledge_grab_half_w);
+        const bool hit_rear = abs(rear_cx - ledge.grab_pos.x) <= def.ledge_grab_half_w;
 
         if (hit_fwd || hit_rear) {
             state.stage.ledge_occupant[l] = static_cast<int8_t>(idx);

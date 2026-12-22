@@ -404,19 +404,20 @@ namespace detail {
             // Striker: low driving heel-slide poke
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::Pelvis, -6, -34, 0, 0, 26, 0),
+                bk(BoneId::Pelvis, -6, -30, 0, 0, 26, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 12, -22),
-                bk(BoneId::HipL, 0, 0, 0, 0, -18, 52),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -92),
+                bk(BoneId::Head, 0, 0, 0, 0, -34, 14),
+                bk(BoneId::HipL, 0, 0, 0, 0, -18, 54),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -104),
                 bk(BoneId::HipR, 0, 0, 0, 0, -14, 58),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -104),
-            }, 6, kEaseAnticipate};
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -108),
+            }, 7, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{5, {
-                bk(BoneId::Pelvis, 14, -40, 0, 0, -46, 0),
+                bk(BoneId::Pelvis, 14, -32, 0, 0, -46, 0),
                 bk(BoneId::Spine, 0, 0, 0, 8, 20, 10),
                 bk(BoneId::Head, 0, 0, 0, 0, 26, -6),
-                bk(BoneId::HipL, 0, 0, 0, -12, 28, 44),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -94),
+                bk(BoneId::HipL, 0, 0, 0, -12, 28, 54),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -106),
                 bk(BoneId::HipR, 0, 0, 0, 36, 0, 94),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -4),
                 bk(BoneId::ShoulderL, 0, 0, 0, -28, 0, -62),
@@ -427,10 +428,12 @@ namespace detail {
             c.keyframes[2].frame = 10;
             c.keyframes[2].ease_out = kEaseSmooth;
             c.keyframes[3] = AnimKeyframe{21, {
-                bk(BoneId::Pelvis, 0, -10, 0, 0, -12, 0),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -24),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -24),
-            }, 3, kEaseSmooth};
+                bk(BoneId::Pelvis, 0, -8, 0, 0, -12, 0),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 18),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -34),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 16),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -32),
+            }, 5, kEaseSmooth};
             return c;
         }
         if (move == MoveId::DashAttack) {
@@ -439,11 +442,12 @@ namespace detail {
             c.keyframes[0] = AnimKeyframe{0, {
                 bk(BoneId::Pelvis, -6, -14, 0, 0, -30, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, -14, -22),
+                bk(BoneId::Head, 0, 0, 0, 0, 38, 16),
                 bk(BoneId::HipR, 0, 0, 0, 0, 0, 62),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -96),
                 bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, -48),
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 96),
-            }, 6, kEaseAnticipate};
+            }, 7, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{5, {
                 bk(BoneId::Pelvis, 18, -10, 0, 0, 40, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 18, -22),
@@ -530,11 +534,16 @@ namespace detail {
             c.keyframes[0] = AnimKeyframe{0, {
                 bk(BoneId::Pelvis, -8, -18, 0, 0, -36, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, -16, -14),
+                bk(BoneId::Head, 0, 0, 0, 0, 46, 10),
                 bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 32),
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 96),
                 bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 48),
                 bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 74),
-            }, 6, kEaseAnticipate};
+                bk(BoneId::HipL, 0, 0, 0, 0, 20, 40),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -76),
+                bk(BoneId::HipR, 0, 0, 0, 0, 20, 34),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -68),
+            }, 11, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{8, {
                 bk(BoneId::Pelvis, 16, -2, 0, 0, 48, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 20, -12),
@@ -549,7 +558,9 @@ namespace detail {
             c.keyframes[2].ease_out = kEaseSmooth;
             c.keyframes[3] = AnimKeyframe{19, {
                 bk(BoneId::Pelvis, 0, -6, 0, 0, -14, 0),
-            }, 1, kEaseSmooth};
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -24),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -24),
+            }, 3, kEaseSmooth};
             return c;
         }
     }
@@ -566,9 +577,11 @@ namespace detail {
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 108),
                 bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 62),
                 bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 78),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -44),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -38),
-            }, 9, kEaseAnticipate};
+                bk(BoneId::HipL, 0, 0, 0, 0, 14, 34),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -68),
+                bk(BoneId::HipR, 0, 0, 0, 0, 14, 28),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -60),
+            }, 11, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{2, {
                 bk(BoneId::Pelvis, 10, -14, 0, 0, 36, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 14, -16),
@@ -578,17 +591,21 @@ namespace detail {
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 4),
                 bk(BoneId::ShoulderL, 0, 0, 0, 14, 0, -44),
                 bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 92),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -46),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -28),
-            }, 10, kEaseSnapOut};
+                bk(BoneId::HipL, 0, 0, 0, 0, -20, 36),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -68),
+                bk(BoneId::HipR, 0, 0, 0, 0, -20, -22),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -48),
+            }, 12, kEaseSnapOut};
             c.keyframes[2] = c.keyframes[1];
             c.keyframes[2].frame = 5;
             c.keyframes[2].ease_out = kEaseSmooth;
             c.keyframes[3] = AnimKeyframe{13, {
-                bk(BoneId::Pelvis, 0, -14, 0, 0, -24, 0),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -38),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -34),
-            }, 3, kEaseSmooth};
+                bk(BoneId::Pelvis, 0, -10, 0, 0, -24, 0),
+                bk(BoneId::HipL, 0, 0, 0, 0, 14, 26),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -52),
+                bk(BoneId::HipR, 0, 0, 0, 0, 14, 20),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -44),
+            }, 5, kEaseSmooth};
             return c;
         }
         if (move == MoveId::ForwardTilt) {
@@ -599,15 +616,15 @@ namespace detail {
                 bk(BoneId::Spine, 0, 0, 0, 0, 14, 8),
                 bk(BoneId::HipR, 0, 0, 0, 24, 0, 72),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -108),
-                bk(BoneId::HipL, 0, 0, 0, -10, 24, 18),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -38),
+                bk(BoneId::HipL, 0, 0, 0, -10, 24, 34),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -66),
             }, 6, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{6, {
                 bk(BoneId::Pelvis, 8, -12, 0, 0, -62, 0),
                 bk(BoneId::Spine, 0, 0, 0, 16, 24, 18),
                 bk(BoneId::Head, 0, 0, 0, -6, 36, -10),
-                bk(BoneId::HipL, 0, 0, 0, -20, 44, 12),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -28),
+                bk(BoneId::HipL, 0, 0, 0, -20, 44, 28),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -56),
                 bk(BoneId::HipR, 0, 0, 0, 48, 0, 94),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -4),
                 bk(BoneId::ShoulderL, 0, 0, 0, -22, 0, -44),
@@ -618,29 +635,32 @@ namespace detail {
             c.keyframes[2].frame = 10;
             c.keyframes[2].ease_out = kEaseSmooth;
             c.keyframes[3] = AnimKeyframe{21, {
-                bk(BoneId::Pelvis, 0, -14, 0, 0, -28, 0),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -38),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -34),
-            }, 3, kEaseSmooth};
+                bk(BoneId::Pelvis, 0, -10, 0, 0, -28, 0),
+                bk(BoneId::HipL, 0, 0, 0, 0, 14, 26),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -52),
+                bk(BoneId::HipR, 0, 0, 0, 0, 14, 20),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -44),
+            }, 5, kEaseSmooth};
             return c;
         }
         if (move == MoveId::DownTilt) {
             // Blitz: ultra-low sleek crouching trip-sweep
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::Pelvis, -4, -44, 0, 0, 36, 0),
+                bk(BoneId::Pelvis, -4, -28, 0, 0, 36, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 16, -24),
+                bk(BoneId::Head, 0, 0, 0, 0, -46, 16),
                 bk(BoneId::HipL, 0, 0, 0, 0, 0, 58),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -104),
-                bk(BoneId::HipR, 0, 0, 0, 0, 0, 64),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -108),
-            }, 6, kEaseAnticipate};
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -112),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 62),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -114),
+            }, 7, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{5, {
-                bk(BoneId::Pelvis, 10, -48, 0, 0, -56, 0),
+                bk(BoneId::Pelvis, 10, -30, 0, 0, -56, 0),
                 bk(BoneId::Spine, 0, 0, 0, 10, 24, 10),
                 bk(BoneId::Head, 0, 0, 0, 0, 32, -6),
-                bk(BoneId::HipL, 0, 0, 0, -16, 36, 52),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -102),
+                bk(BoneId::HipL, 0, 0, 0, -16, 36, 58),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -112),
                 bk(BoneId::HipR, 0, 0, 0, 44, 0, 86),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -4),
                 bk(BoneId::ShoulderL, 0, 0, 0, -28, 0, -52),
@@ -650,10 +670,13 @@ namespace detail {
             c.keyframes[2].frame = 9;
             c.keyframes[2].ease_out = kEaseSmooth;
             c.keyframes[3] = AnimKeyframe{20, {
-                bk(BoneId::Pelvis, 0, -16, 0, 0, -26, 0),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -42),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -38),
-            }, 3, kEaseSmooth};
+                bk(BoneId::Pelvis, 0, -10, 0, 0, -26, 0),
+                bk(BoneId::Head, 0, 0, 0, 0, 20, 0),
+                bk(BoneId::HipL, 0, 0, 0, 0, 14, 26),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -52),
+                bk(BoneId::HipR, 0, 0, 0, 0, 14, 20),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -44),
+            }, 6, kEaseSmooth};
             return c;
         }
         if (move == MoveId::DashAttack) {
@@ -662,11 +685,12 @@ namespace detail {
             c.keyframes[0] = AnimKeyframe{0, {
                 bk(BoneId::Pelvis, -4, -14, 0, 0, -28, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 10, -20),
+                bk(BoneId::Head, 0, 0, 0, 0, 18, 14),
                 bk(BoneId::HipR, 0, 0, 0, 18, 0, 80),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -108),
                 bk(BoneId::HipL, 0, 0, 0, 0, 0, -42),
                 bk(BoneId::KneeL, 0, 0, 0, 0, 0, -64),
-            }, 6, kEaseAnticipate};
+            }, 7, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{5, {
                 bk(BoneId::Pelvis, 16, -8, 0, 0, -48, 0),
                 bk(BoneId::Spine, 0, 0, 0, 12, 22, 10),
@@ -684,68 +708,82 @@ namespace detail {
             c.keyframes[2].frame = 13;
             c.keyframes[2].ease_out = kEaseSmooth;
             c.keyframes[3] = AnimKeyframe{26, {
-                bk(BoneId::Pelvis, 0, -14, 0, 0, -28, 0),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -38),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -34),
-            }, 3, kEaseSmooth};
+                bk(BoneId::Pelvis, 0, -10, 0, 0, -28, 0),
+                bk(BoneId::Head, 0, 0, 0, 0, 20, 0),
+                bk(BoneId::HipL, 0, 0, 0, 0, 14, 26),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -52),
+                bk(BoneId::HipR, 0, 0, 0, 0, 14, 20),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -44),
+            }, 6, kEaseSmooth};
             return c;
         }
         if (move == MoveId::NeutralSpecial) {
             // Blitz: quick-draw one-handed hip blaster (spawns laser on frame 8!)
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::Pelvis, -4, -18, 0, 0, -44, 0),
+                bk(BoneId::Pelvis, -4, -14, 0, 0, -44, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 12, -8),
                 bk(BoneId::Head, 0, 0, 0, 0, 32, 4),
                 bk(BoneId::ShoulderR, 0, 0, 0, 12, 0, -16),
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 104),
                 bk(BoneId::ShoulderL, 0, 0, 0, -12, 0, -26),
                 bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 74),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -44),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -38),
-            }, 9, kEaseAnticipate};
+                bk(BoneId::HipL, 0, 0, 0, 0, 20, 36),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -72),
+                bk(BoneId::HipR, 0, 0, 0, 0, 20, 30),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -64),
+            }, 11, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{8, {
-                bk(BoneId::Pelvis, 6, -16, 0, 0, -24, 0),
+                bk(BoneId::Pelvis, 6, -14, 0, 0, -24, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 10, -10),
                 bk(BoneId::Head, 0, 0, 0, 0, 16, 6),
                 bk(BoneId::ShoulderR, 0, 0, 0, 18, 0, 92),
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 6),
                 bk(BoneId::ShoulderL, 0, 0, 0, -18, 0, -46),
                 bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 68),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -42),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -34),
-            }, 9, kEaseSnapOut};
+                bk(BoneId::HipL, 0, 0, 0, 0, 14, 36),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -70),
+                bk(BoneId::HipR, 0, 0, 0, 0, 14, 28),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -60),
+            }, 11, kEaseSnapOut};
             c.keyframes[2] = AnimKeyframe{12, {
-                bk(BoneId::Pelvis, 2, -18, 0, 0, -28, 0),
+                bk(BoneId::Pelvis, 2, -15, 0, 0, -28, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 10, 6),
                 bk(BoneId::Head, 0, 0, 0, 0, 18, -4),
                 bk(BoneId::ShoulderR, 0, 0, 0, 20, 0, 110),
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 24),
                 bk(BoneId::ShoulderL, 0, 0, 0, -16, 0, -42),
                 bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 72),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -46),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -38),
-            }, 9, kEaseSmooth};
+                bk(BoneId::HipL, 0, 0, 0, 0, 14, 38),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -74),
+                bk(BoneId::HipR, 0, 0, 0, 0, 14, 30),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -64),
+            }, 11, kEaseSmooth};
             c.keyframes[3] = AnimKeyframe{22, {
-                bk(BoneId::Pelvis, 0, -14, 0, 0, -28, 0),
+                bk(BoneId::Pelvis, 0, -10, 0, 0, -28, 0),
                 bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 16),
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 56),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -38),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -34),
-            }, 5, kEaseSmooth};
+                bk(BoneId::HipL, 0, 0, 0, 0, 14, 26),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -52),
+                bk(BoneId::HipR, 0, 0, 0, 0, 14, 20),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -44),
+            }, 7, kEaseSmooth};
             return c;
         }
         if (move == MoveId::ForwardThrow) {
             // Blitz: crisp low martial judo flip
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::Pelvis, -6, -22, 0, 0, -42, 0),
+                bk(BoneId::Pelvis, -6, -18, 0, 0, -42, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, -16, -12),
+                bk(BoneId::Head, 0, 0, 0, 0, 52, 8),
                 bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 52),
                 bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 52),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -56),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -56),
-            }, 6, kEaseAnticipate};
+                bk(BoneId::HipL, 0, 0, 0, 0, 22, 44),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -84),
+                bk(BoneId::HipR, 0, 0, 0, 0, 22, 42),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -80),
+            }, 9, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{8, {
                 bk(BoneId::Pelvis, 14, -14, 0, 0, 52, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 22, -28),
@@ -754,13 +792,22 @@ namespace detail {
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 14),
                 bk(BoneId::ShoulderL, 0, 0, 0, -24, 0, 96),
                 bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 18),
-            }, 7, kEaseSnapOut};
+                bk(BoneId::HipL, 0, 0, 0, 0, -26, 38),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -72),
+                bk(BoneId::HipR, 0, 0, 0, 0, -26, -26),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -52),
+            }, 11, kEaseSnapOut};
             c.keyframes[2] = c.keyframes[1];
             c.keyframes[2].frame = 13;
             c.keyframes[2].ease_out = kEaseSmooth;
             c.keyframes[3] = AnimKeyframe{19, {
-                bk(BoneId::Pelvis, 0, -14, 0, 0, -28, 0),
-            }, 1, kEaseSmooth};
+                bk(BoneId::Pelvis, 0, -10, 0, 0, -28, 0),
+                bk(BoneId::Head, 0, 0, 0, 0, 20, 0),
+                bk(BoneId::HipL, 0, 0, 0, 0, 14, 26),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -52),
+                bk(BoneId::HipR, 0, 0, 0, 0, 14, 20),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -44),
+            }, 6, kEaseSmooth};
             return c;
         }
     }
@@ -834,19 +881,25 @@ namespace detail {
             // Zephyr: bouncy low spin ankle-poke
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::Pelvis, -2, -24, 0, 0, 24, 0),
+                bk(BoneId::Pelvis, -2, -16, 0, 0, 24, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 10, -12),
+                bk(BoneId::Head, 0, 0, 0, 0, -30, 8),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 52),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -100),
                 bk(BoneId::HipR, 0, 0, 0, 0, 0, 56),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -82),
-            }, 4, kEaseAnticipate};
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -104),
+            }, 7, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{5, {
-                bk(BoneId::Pelvis, 10, -28, 0, 0, -48, 8),
+                bk(BoneId::Pelvis, 10, -18, 0, 0, -48, 8),
                 bk(BoneId::Spine, 0, 0, 0, 10, 20, 16),
+                bk(BoneId::Head, 0, 0, 0, -6, 26, -12),
+                bk(BoneId::HipL, 0, 0, 0, -12, 26, 54),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -104),
                 bk(BoneId::HipR, 0, 0, 0, 38, 0, 88),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -4),
                 bk(BoneId::ShoulderL, 0, 0, 0, -56, 0, 48),
                 bk(BoneId::ShoulderR, 0, 0, 0, 56, 0, 48),
-            }, 6, kEaseSnapOut};
+            }, 9, kEaseSnapOut};
             c.keyframes[2] = c.keyframes[1];
             c.keyframes[2].frame = 9;
             c.keyframes[2].ease_out = kEaseSmooth;
@@ -861,15 +914,16 @@ namespace detail {
             c.keyframes[0] = AnimKeyframe{0, {
                 bk(BoneId::Pelvis, -4, 4, 0, 0, -24, -14),
                 bk(BoneId::Spine, 0, 0, 0, 0, 0, -16),
+                bk(BoneId::Head, 0, 0, 0, 0, 24, 24),
                 bk(BoneId::HipR, 0, 0, 0, 0, 0, 76),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -96),
                 bk(BoneId::ShoulderL, 0, 0, 0, -54, 0, 84),
                 bk(BoneId::ShoulderR, 0, 0, 0, 54, 0, 84),
-            }, 6, kEaseAnticipate};
+            }, 7, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{5, {
                 bk(BoneId::Pelvis, 16, -6, 0, 0, 54, -18),
                 bk(BoneId::Spine, 0, 0, 0, 0, 20, -10),
-                bk(BoneId::Head, 0, 0, 0, 0, -58, 10),
+                bk(BoneId::Head, 0, 0, 0, 0, -66, 22),
                 bk(BoneId::HipR, 0, 0, 0, -38, 0, 96),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -10),
                 bk(BoneId::HipL, 0, 0, 0, 0, 0, -44),
@@ -921,15 +975,17 @@ namespace detail {
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
                 bk(BoneId::Pelvis, -6, 2, 0, 0, -64, 8),
+                bk(BoneId::Head, 0, 0, 0, 0, 58, -6),
                 bk(BoneId::ShoulderL, 0, 0, 0, -44, 0, 74),
                 bk(BoneId::ShoulderR, 0, 0, 0, 44, 0, 74),
-            }, 3, kEaseAnticipate};
+            }, 4, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{8, {
                 bk(BoneId::Pelvis, 14, 8, 0, 0, 64, -10),
                 bk(BoneId::Spine, 0, 0, 0, 0, 16, -12),
+                bk(BoneId::Head, 0, 0, 0, 0, -72, 18),
                 bk(BoneId::ShoulderL, 0, 0, 0, -58, 0, 128),
                 bk(BoneId::ShoulderR, 0, 0, 0, 58, 0, 128),
-            }, 4, kEaseSnapOut};
+            }, 5, kEaseSnapOut};
             c.keyframes[2] = c.keyframes[1];
             c.keyframes[2].frame = 13;
             c.keyframes[2].ease_out = kEaseSmooth;
@@ -952,11 +1008,13 @@ namespace detail {
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 92),
                 bk(BoneId::ShoulderL, 0, 0, 0, -24, 0, 58),
                 bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 68),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -44),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -38),
-            }, 9, kEaseAnticipate};
+                bk(BoneId::HipL, 0, 0, 0, 0, 20, 34),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -68),
+                bk(BoneId::HipR, 0, 0, 0, 0, 20, 26),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -58),
+            }, 11, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{3, {
-                bk(BoneId::Pelvis, 14, -18, 0, 0, 46, 0),
+                bk(BoneId::Pelvis, 14, -16, 0, 0, 46, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 18, -24),
                 bk(BoneId::Chest, 0, 0, 0, 0, 16, 0),
                 bk(BoneId::Head, 0, 0, 0, 0, -72, 16),
@@ -964,39 +1022,43 @@ namespace detail {
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 16),
                 bk(BoneId::ShoulderL, 0, 0, 0, -18, 0, -56),
                 bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 74),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -48),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -26),
-            }, 10, kEaseSnapOut};
+                bk(BoneId::HipL, 0, 0, 0, 0, -24, 38),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -72),
+                bk(BoneId::HipR, 0, 0, 0, 0, -22, -24),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -52),
+            }, 12, kEaseSnapOut};
             c.keyframes[2] = c.keyframes[1];
             c.keyframes[2].frame = 6;
             c.keyframes[2].ease_out = kEaseSmooth;
             c.keyframes[3] = AnimKeyframe{15, {
-                bk(BoneId::Pelvis, 0, -14, 0, 0, -16, 0),
+                bk(BoneId::Pelvis, 0, -12, 0, 0, -16, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 0, -22),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -34),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -34),
-            }, 4, kEaseSmooth};
+                bk(BoneId::HipL, 0, 0, 0, 0, 10, 28),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -56),
+                bk(BoneId::HipR, 0, 0, 0, 0, 10, 24),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -52),
+            }, 6, kEaseSmooth};
             return c;
         }
         if (move == MoveId::ForwardTilt) {
             // Titan: titanic grounded stomp-plant -> colossal boot-kick
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::Pelvis, -8, -18, 0, 0, -22, 0),
+                bk(BoneId::Pelvis, -8, -16, 0, 0, -22, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 10, -16),
                 bk(BoneId::HipR, 0, 0, 0, 14, 0, 62),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -92),
-                bk(BoneId::HipL, 0, 0, 0, -8, 16, 20),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -44),
+                bk(BoneId::HipL, 0, 0, 0, -8, 16, 34),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -68),
                 bk(BoneId::ShoulderL, 0, 0, 0, -28, 0, 44),
                 bk(BoneId::ShoulderR, 0, 0, 0, 28, 0, -32),
             }, 8, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{6, {
-                bk(BoneId::Pelvis, 10, -16, 0, 0, -44, 0),
+                bk(BoneId::Pelvis, 10, -14, 0, 0, -44, 0),
                 bk(BoneId::Spine, 0, 0, 0, 10, 16, 12),
                 bk(BoneId::Head, 0, 0, 0, 0, 26, -6),
-                bk(BoneId::HipL, 0, 0, 0, -16, 30, 18),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -32),
+                bk(BoneId::HipL, 0, 0, 0, -16, 30, 32),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -62),
                 bk(BoneId::HipR, 0, 0, 0, 34, 0, 88),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -8),
                 bk(BoneId::ShoulderL, 0, 0, 0, -36, 0, -46),
@@ -1007,39 +1069,50 @@ namespace detail {
             c.keyframes[2].frame = 11;
             c.keyframes[2].ease_out = kEaseSmooth;
             c.keyframes[3] = AnimKeyframe{25, {
-                bk(BoneId::Pelvis, 0, -14, 0, 0, -16, 0),
+                bk(BoneId::Pelvis, 0, -12, 0, 0, -16, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 0, -22),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -34),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -34),
-            }, 4, kEaseSmooth};
+                bk(BoneId::HipL, 0, 0, 0, 0, 10, 28),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -56),
+                bk(BoneId::HipR, 0, 0, 0, 0, 10, 24),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -52),
+            }, 6, kEaseSmooth};
             return c;
         }
         if (move == MoveId::DownTilt) {
             // Titan: ground-rattling wide low sweep
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::Pelvis, -4, -32, 0, 0, 28, 0),
+                bk(BoneId::Pelvis, -4, -30, 0, 0, 28, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 12, -28),
-                bk(BoneId::HipL, 0, 0, 0, 0, 0, 48),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -86),
-                bk(BoneId::HipR, 0, 0, 0, 0, 0, 52),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -90),
-            }, 6, kEaseAnticipate};
+                bk(BoneId::Head, 0, 0, 0, 0, -36, 20),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 54),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -104),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 56),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -106),
+            }, 7, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{5, {
-                bk(BoneId::Pelvis, 12, -36, 0, 0, -40, 0),
+                bk(BoneId::Pelvis, 12, -32, 0, 0, -40, 0),
                 bk(BoneId::Spine, 0, 0, 0, 8, 18, -8),
+                bk(BoneId::Head, 0, 0, 0, 0, 20, 6),
+                bk(BoneId::HipL, 0, 0, 0, -14, 28, 56),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -108),
                 bk(BoneId::HipR, 0, 0, 0, 32, 0, 84),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -6),
                 bk(BoneId::ShoulderL, 0, 0, 0, -36, 0, -48),
                 bk(BoneId::ShoulderR, 0, 0, 0, 32, 0, 42),
-            }, 6, kEaseSnapOut};
+            }, 9, kEaseSnapOut};
             c.keyframes[2] = c.keyframes[1];
             c.keyframes[2].frame = 10;
             c.keyframes[2].ease_out = kEaseSmooth;
             c.keyframes[3] = AnimKeyframe{21, {
-                bk(BoneId::Pelvis, 0, -14, 0, 0, -16, 0),
+                bk(BoneId::Pelvis, 0, -12, 0, 0, -16, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 0, -22),
-            }, 2, kEaseSmooth};
+                bk(BoneId::Head, 0, 0, 0, 0, 14, 16),
+                bk(BoneId::HipL, 0, 0, 0, 0, 10, 28),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -56),
+                bk(BoneId::HipR, 0, 0, 0, 0, 10, 24),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -52),
+            }, 7, kEaseSmooth};
             return c;
         }
         if (move == MoveId::DashAttack) {
@@ -1048,11 +1121,12 @@ namespace detail {
             c.keyframes[0] = AnimKeyframe{0, {
                 bk(BoneId::Pelvis, -8, -20, 0, 0, -34, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, -16, -26),
+                bk(BoneId::Head, 0, 0, 0, 0, 46, 18),
                 bk(BoneId::ShoulderL, 0, 0, 0, -24, 0, 52),
                 bk(BoneId::ShoulderR, 0, 0, 0, 24, 0, -48),
                 bk(BoneId::HipR, 0, 0, 0, 0, 0, 58),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -86),
-            }, 6, kEaseAnticipate};
+            }, 7, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{5, {
                 bk(BoneId::Pelvis, 20, -16, 0, 0, 48, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 22, -24),
@@ -1071,24 +1145,31 @@ namespace detail {
             c.keyframes[2].frame = 14;
             c.keyframes[2].ease_out = kEaseSmooth;
             c.keyframes[3] = AnimKeyframe{27, {
-                bk(BoneId::Pelvis, 0, -14, 0, 0, -16, 0),
+                bk(BoneId::Pelvis, 0, -12, 0, 0, -16, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 0, -22),
-            }, 2, kEaseSmooth};
+                bk(BoneId::Head, 0, 0, 0, 0, 14, 16),
+                bk(BoneId::HipL, 0, 0, 0, 0, 10, 28),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -56),
+                bk(BoneId::HipR, 0, 0, 0, 0, 10, 24),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -52),
+            }, 7, kEaseSmooth};
             return c;
         }
         if (move == MoveId::NeutralSpecial) {
             // Titan: overhead thunder-clap hoist -> seismic forward shockwave (spawns on frame 16!)
             c.keyframe_count = 5;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::Pelvis, -6, -18, 0, 0, -24, 0),
+                bk(BoneId::Pelvis, -6, -16, 0, 0, -24, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, -10, -14),
                 bk(BoneId::ShoulderL, 0, 0, 0, -36, 0, 118),
                 bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 62),
                 bk(BoneId::ShoulderR, 0, 0, 0, 36, 0, 118),
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 62),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -48),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -48),
-            }, 8, kEaseSmooth};
+                bk(BoneId::HipL, 0, 0, 0, 0, 14, 36),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -72),
+                bk(BoneId::HipR, 0, 0, 0, 0, 14, 36),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -72),
+            }, 10, kEaseSmooth};
             c.keyframes[1] = AnimKeyframe{11, {
                 bk(BoneId::Pelvis, -8, 4, 0, 0, -38, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, -14, 18),
@@ -1101,41 +1182,52 @@ namespace detail {
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -24),
             }, 9, kEaseAnticipate};
             c.keyframes[2] = AnimKeyframe{16, {
-                bk(BoneId::Pelvis, 16, -24, 0, 0, 32, 0),
+                bk(BoneId::Pelvis, 16, -22, 0, 0, 32, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 14, -32),
                 bk(BoneId::Head, 0, 0, 0, 0, -38, 16),
                 bk(BoneId::ShoulderL, 0, 0, 0, -10, 0, 88),
                 bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 16),
                 bk(BoneId::ShoulderR, 0, 0, 0, -22, 0, 88),
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 16),
-                bk(BoneId::HipL, 0, 0, 0, 0, 0, 46),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -68),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 48),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -90),
                 bk(BoneId::HipR, 0, 0, 0, 0, 0, -34),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -32),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -56),
             }, 11, kEaseSnapOut};
             c.keyframes[3] = AnimKeyframe{22, {
-                bk(BoneId::Pelvis, 8, -20, 0, 0, 20, 0),
+                bk(BoneId::Pelvis, 8, -16, 0, 0, 20, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 8, -16),
                 bk(BoneId::ShoulderL, 0, 0, 0, -20, 0, 102),
                 bk(BoneId::ShoulderR, 0, 0, 0, 20, 0, 102),
-            }, 4, kEaseSmooth};
+                bk(BoneId::HipL, 0, 0, 0, 0, -12, 36),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -72),
+                bk(BoneId::HipR, 0, 0, 0, 0, -12, 30),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -64),
+            }, 8, kEaseSmooth};
             c.keyframes[4] = AnimKeyframe{35, {
-                bk(BoneId::Pelvis, 0, -14, 0, 0, -16, 0),
+                bk(BoneId::Pelvis, 0, -12, 0, 0, -16, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 0, -22),
-            }, 2, kEaseSmooth};
+                bk(BoneId::HipL, 0, 0, 0, 0, 10, 28),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -56),
+                bk(BoneId::HipR, 0, 0, 0, 0, 10, 24),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -52),
+            }, 6, kEaseSmooth};
             return c;
         }
         if (move == MoveId::ForwardThrow) {
             // Titan: colossal two-handed catapult heave
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::Pelvis, -12, -24, 0, 0, -56, 0),
+                bk(BoneId::Pelvis, -12, -22, 0, 0, -56, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, -20, 16),
+                bk(BoneId::Head, 0, 0, 0, 0, 68, -10),
                 bk(BoneId::ShoulderL, 0, 0, 0, -24, 0, 142),
                 bk(BoneId::ShoulderR, 0, 0, 0, 24, 0, 142),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -62),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -62),
-            }, 6, kEaseAnticipate};
+                bk(BoneId::HipL, 0, 0, 0, 0, 28, 46),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -88),
+                bk(BoneId::HipR, 0, 0, 0, 0, 28, 46),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -88),
+            }, 9, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{8, {
                 bk(BoneId::Pelvis, 18, -16, 0, 0, 54, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 24, -30),
@@ -1144,14 +1236,23 @@ namespace detail {
                 bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 14),
                 bk(BoneId::ShoulderR, 0, 0, 0, -40, 0, 106),
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 14),
-            }, 7, kEaseSnapOut};
+                bk(BoneId::HipL, 0, 0, 0, 0, -26, 38),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -72),
+                bk(BoneId::HipR, 0, 0, 0, 0, -24, -28),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -54),
+            }, 11, kEaseSnapOut};
             c.keyframes[2] = c.keyframes[1];
             c.keyframes[2].frame = 14;
             c.keyframes[2].ease_out = kEaseSmooth;
             c.keyframes[3] = AnimKeyframe{19, {
-                bk(BoneId::Pelvis, 0, -14, 0, 0, -16, 0),
+                bk(BoneId::Pelvis, 0, -12, 0, 0, -16, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 0, -22),
-            }, 2, kEaseSmooth};
+                bk(BoneId::Head, 0, 0, 0, 0, 14, 16),
+                bk(BoneId::HipL, 0, 0, 0, 0, 10, 28),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -56),
+                bk(BoneId::HipR, 0, 0, 0, 0, 10, 24),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -52),
+            }, 7, kEaseSmooth};
             return c;
         }
     }
@@ -1322,24 +1423,24 @@ namespace detail {
             // Coiled low crouch -> martial-arts sweeping floor shin-sweep with hip pivot & bracing hand
             c.keyframe_count = 4;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::Pelvis, -4, -38, 0, 0, 32, 0),
+                bk(BoneId::Pelvis, -4, -30, 0, 0, 32, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 14, -18),
-                bk(BoneId::Head, 0, 0, 0, 0, -38, 8),
-                bk(BoneId::HipL, 0, 0, 0, 0, -22, 54),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -96),
+                bk(BoneId::Head, 0, 0, 0, 0, -38, 12),
+                bk(BoneId::HipL, 0, 0, 0, 0, -22, 56),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -108),
                 bk(BoneId::HipR, 0, 0, 0, 0, -18, 60),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -104),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -112),
                 bk(BoneId::ShoulderL, 0, 0, 0, -10, 0, 34),
                 bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 72),
                 bk(BoneId::ShoulderR, 0, 0, 0, 10, 0, -24),
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 62),
             }, 11, kEaseAnticipate};
             c.keyframes[1] = AnimKeyframe{5, {
-                bk(BoneId::Pelvis, 10, -44, 0, 0, -52, 0),
+                bk(BoneId::Pelvis, 10, -32, 0, 0, -52, 0),
                 bk(BoneId::Spine, 0, 0, 0, 10, 22, 14),
                 bk(BoneId::Head, 0, 0, 0, -6, 30, -8),
-                bk(BoneId::HipL, 0, 0, 0, -14, 30, 48),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -96),
+                bk(BoneId::HipL, 0, 0, 0, -14, 30, 56),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -108),
                 bk(BoneId::HipR, 0, 0, 0, 40, 0, 88),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -4),
                 bk(BoneId::ShoulderL, 0, 0, 0, -26, 0, -56),
@@ -1348,11 +1449,11 @@ namespace detail {
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 74),
             }, 11, kEaseSnapOut};
             c.keyframes[2] = AnimKeyframe{10, {
-                bk(BoneId::Pelvis, 8, -42, 0, 0, -62, 0),
+                bk(BoneId::Pelvis, 8, -30, 0, 0, -62, 0),
                 bk(BoneId::Spine, 0, 0, 0, 12, 26, 12),
                 bk(BoneId::Head, 0, 0, 0, -6, 34, -8),
-                bk(BoneId::HipL, 0, 0, 0, -14, 36, 46),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -92),
+                bk(BoneId::HipL, 0, 0, 0, -14, 36, 56),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -108),
                 bk(BoneId::HipR, 0, 0, 0, 48, 0, 82),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -18),
                 bk(BoneId::ShoulderL, 0, 0, 0, -24, 0, -52),
@@ -1361,11 +1462,11 @@ namespace detail {
                 bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 72),
             }, 11, kEaseSmooth};
             c.keyframes[3] = AnimKeyframe{21, {
-                bk(BoneId::Pelvis, 0, -18, 0, 0, -10, 0),
-                bk(BoneId::HipL, 0, 0, 0, 0, 0, 28),
-                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -52),
-                bk(BoneId::HipR, 0, 0, 0, 0, 0, 20),
-                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -40),
+                bk(BoneId::Pelvis, 0, -12, 0, 0, -10, 0),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 32),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -64),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 26),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -54),
             }, 5, kEaseSmooth};
             break;
 

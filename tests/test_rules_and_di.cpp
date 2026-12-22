@@ -259,9 +259,9 @@ EDGECASE_TEST(test_trajectory_di_angle_floor_guard_and_symmetry) {
     EXPECT_NEAR_RAW(di_up.length().raw, speed.raw, 32);
 
     // Pure zero-DI mode (di_max_angle = 0) produces zero rotation.
-    SimRules s64 = rules;
-    s64.physics.di_max_angle = 0u;
-    const Vec2 no_di = exit_hitlag_with_di(kb_right, 0u, 0, 127, s64);
+    SimRules zero_di = rules;
+    zero_di.physics.di_max_angle = 0u;
+    const Vec2 no_di = exit_hitlag_with_di(kb_right, 0u, 0, 127, zero_di);
     EXPECT_EQ(no_di, kb_right);
 
     // Grounded downward DI cannot drive knockback_vel.y < 0 into the floor.
@@ -1092,6 +1092,61 @@ EDGECASE_TEST(test_archetype_animation_styles_and_idle_phase_offset) {
         const SkeletonWorldPose atk0 = sample_fighter_pose(f, rules, 0u);
         const SkeletonWorldPose atk1 = sample_fighter_pose(f, rules, kIdleSlotPhaseStep);
         EXPECT_TRUE(!world_pose_differs(atk0, atk1));
+    }
+}
+
+EDGECASE_TEST(test_review_fixes_fk_head_focus_and_floor_grounding) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, 5> chars = {
+        CharacterId::Base,
+        CharacterId::Striker,
+        CharacterId::Blitz,
+        CharacterId::Zephyr,
+        CharacterId::Titan,
+    };
+
+    // Important #2: ForwardThrow, DownTilt, and DashAttack keep Head aimed toward the fight (head_fwd.x >= 0.70)
+    for (CharacterId cid : chars) {
+        const AnimStyle style = rules.character(cid).anim_style;
+        for (MoveId mid : {MoveId::ForwardThrow, MoveId::DownTilt, MoveId::DashAttack}) {
+            const AnimClip clip = get_builtin_clip(style, ActionState::Attack, mid);
+            for (std::size_t k = 0; k < clip.keyframe_count; ++k) {
+                FighterState f{};
+                f.active = 1u;
+                f.character_id = cid;
+                f.facing = 1;
+                f.action_state = ActionState::Attack;
+                f.active_move_id = static_cast<uint16_t>(mid);
+                f.state_frame = clip.keyframes[k].frame;
+                const SkeletonWorldPose pose = sample_fighter_pose(f, rules, 0u);
+                const Vec3 head_fwd = pose.bones[static_cast<std::size_t>(BoneId::Head)].rot.transform_vec(
+                    Vec3{Fixed32::one(), Fixed32::zero(), Fixed32::zero()});
+                EXPECT_TRUE(head_fwd.x >= Fixed32::from_ratio(70, 100));
+            }
+        }
+    }
+
+    // Important #3: Grounded core moves never sink support feet more than 12 cm below floor y = 0
+    for (CharacterId cid : chars) {
+        const AnimStyle style = rules.character(cid).anim_style;
+        for (MoveId mid : {MoveId::Jab, MoveId::ForwardTilt, MoveId::DownTilt,
+                           MoveId::NeutralSpecial, MoveId::ForwardThrow}) {
+            const AnimClip clip = get_builtin_clip(style, ActionState::Attack, mid);
+            for (std::size_t k = 0; k < clip.keyframe_count; ++k) {
+                FighterState f{};
+                f.active = 1u;
+                f.character_id = cid;
+                f.facing = 1;
+                f.action_state = ActionState::Attack;
+                f.active_move_id = static_cast<uint16_t>(mid);
+                f.state_frame = clip.keyframes[k].frame;
+                const SkeletonWorldPose pose = sample_fighter_pose(f, rules, 0u);
+                EXPECT_TRUE(pose.bones[static_cast<std::size_t>(BoneId::FootL)].pos.y >=
+                            Fixed32::from_ratio(-12, 100));
+                EXPECT_TRUE(pose.bones[static_cast<std::size_t>(BoneId::FootR)].pos.y >=
+                            Fixed32::from_ratio(-12, 100));
+            }
+        }
     }
 }
 

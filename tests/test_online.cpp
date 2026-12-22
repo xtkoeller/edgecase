@@ -524,11 +524,11 @@ EDGECASE_TEST(test_server_lobby_lifecycle_rules_mismatch_and_host_migration) {
     }));
 
     // Lobby chat broadcasts to all room members
-    c1.send_chat("Ready for Battlefield!", now_ms);
+    c1.send_chat("Ready for Arena!", now_ms);
     EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
         return !c0.chat_log().empty() && !c1.chat_log().empty();
     }));
-    EXPECT_EQ(c0.chat_log().back().text, std::string("Ready for Battlefield!"));
+    EXPECT_EQ(c0.chat_log().back().text, std::string("Ready for Arena!"));
 
     // Host leaves -> Guest Bob automatically promoted to host
     c0.leave_room(now_ms);
