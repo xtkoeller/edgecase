@@ -216,33 +216,48 @@ namespace detail {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardAir)];
         m.total_frames = 34;
         m.landing_lag_frames = 14;
-        m.hitbox_count = 1;
+        m.hitbox_count = 2;
         m.hitboxes[0] = HitboxDef{
             BoneId::KneeR, Vec3{F::from_ratio(18, 100), F::zero(), F::zero()},
             F::from_ratio(44, 100), 10, 13,
             F::from_int(18), F::from_int(34), F::from_ratio(115, 100),
             degrees_to_bam(32), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::Pelvis, Vec3{F::from_ratio(10, 100), F::zero(), F::zero()},
+            F::from_ratio(40, 100), 10, 13,
+            F::from_int(12), F::from_int(24), F::from_ratio(90, 100),
+            degrees_to_bam(36), 1, 0, 0};
     }
     {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::DownAir)];
         m.total_frames = 36;
         m.landing_lag_frames = 14;
-        m.hitbox_count = 1;
+        m.hitbox_count = 2;
         m.hitboxes[0] = HitboxDef{
             BoneId::FootR, Vec3{F::zero(), F::from_ratio(-12, 100), F::zero()},
             F::from_ratio(46, 100), 10, 15,
             F::from_int(15), F::from_int(26), F::from_ratio(105, 100),
             degrees_to_bam(270), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::KneeR, Vec3{F::zero(), F::from_ratio(-6, 100), F::zero()},
+            F::from_ratio(42, 100), 10, 15,
+            F::from_int(13), F::from_int(24), F::from_ratio(96, 100),
+            degrees_to_bam(270), 1, 0, 0};
     }
     {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardStrong)];
         m.total_frames = 42;
-        m.hitbox_count = 1;
+        m.hitbox_count = 2;
         m.hitboxes[0] = HitboxDef{
             BoneId::ElbowR, Vec3{F::from_ratio(24, 100), F::zero(), F::zero()},
             F::from_ratio(48, 100), 14, 18,
             F::from_int(19), F::from_int(36), F::from_ratio(114, 100),
             degrees_to_bam(34), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::Chest, Vec3{F::from_ratio(14, 100), F::zero(), F::zero()},
+            F::from_ratio(44, 100), 14, 18,
+            F::from_int(16), F::from_int(32), F::from_ratio(104, 100),
+            degrees_to_bam(34), 1, 0, 0};
     }
     {
         // Power Punch melee burst (no projectile)
@@ -253,12 +268,17 @@ namespace detail {
         m.boost_frame = 24;
         m.boost_vel_x = F::from_ratio(28, 100);
         m.boost_vel_y = F::zero();
-        m.hitbox_count = 1;
+        m.hitbox_count = 2;
         m.hitboxes[0] = HitboxDef{
             BoneId::HandR, Vec3{F::from_ratio(26, 100), F::zero(), F::zero()},
             F::from_ratio(56, 100), 26, 31,
             F::from_int(25), F::from_int(44), F::from_ratio(122, 100),
             degrees_to_bam(36), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::Chest, Vec3{F::from_ratio(16, 100), F::zero(), F::zero()},
+            F::from_ratio(48, 100), 26, 31,
+            F::from_int(22), F::from_int(40), F::from_ratio(114, 100),
+            degrees_to_bam(36), 1, 0, 0};
     }
     {
         // Power Rush lunging vertical launcher
@@ -268,12 +288,17 @@ namespace detail {
         m.boost_frame = 6;
         m.boost_vel_x = F::from_ratio(44, 100);
         m.boost_vel_y = F::zero();
-        m.hitbox_count = 1;
+        m.hitbox_count = 2;
         m.hitboxes[0] = HitboxDef{
             BoneId::HandR, Vec3{F::from_ratio(18, 100), F::from_ratio(6, 100), F::zero()},
             F::from_ratio(48, 100), 8, 16,
             F::from_int(11), F::from_int(28), F::from_ratio(82, 100),
             degrees_to_bam(80), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::Chest, Vec3{F::from_ratio(12, 100), F::zero(), F::zero()},
+            F::from_ratio(46, 100), 8, 16,
+            F::from_int(11), F::from_int(28), F::from_ratio(82, 100),
+            degrees_to_bam(80), 1, 0, 0};
     }
     {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::UpSpecial)];
@@ -290,18 +315,25 @@ namespace detail {
         m.boost_frame = 5;
         m.boost_vel_x = F::from_ratio(52, 100);
         m.boost_vel_y = F::from_ratio(-18, 100);
-        m.hitbox_count = 1;
+        m.hitbox_count = 2;
         m.hitboxes[0] = HitboxDef{
             BoneId::FootR, Vec3{F::from_ratio(16, 100), F::zero(), F::zero()},
             F::from_ratio(48, 100), 6, 18,
             F::from_int(13), F::from_int(28), F::from_ratio(88, 100),
             degrees_to_bam(42), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::KneeR, Vec3{F::from_ratio(8, 100), F::zero(), F::zero()},
+            F::from_ratio(44, 100), 6, 18,
+            F::from_int(12), F::from_int(26), F::from_ratio(82, 100),
+            degrees_to_bam(42), 1, 0, 0};
     }
     {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::DashAttack)];
         m.boost_vel_x = F::from_ratio(46, 100);
         m.hitboxes[0].damage = F::from_int(10);
         m.hitboxes[0].kb_base = F::from_int(24);
+        m.hitboxes[1].damage = F::from_int(9);
+        m.hitboxes[1].kb_base = F::from_int(22);
     }
     return def;
 }
@@ -362,6 +394,8 @@ namespace detail {
         m.total_frames = 13;
         m.hitboxes[0].start_frame = 2;
         m.hitboxes[0].end_frame = 4;
+        m.hitboxes[1].start_frame = 2;
+        m.hitboxes[1].end_frame = 4;
     }
     {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::UpStrong)];
@@ -372,6 +406,12 @@ namespace detail {
         m.hitboxes[0].kb_base = F::from_int(32);
         m.hitboxes[0].kb_scaling = F::from_ratio(118, 100);
         m.hitboxes[0].launch_angle = degrees_to_bam(86);
+        m.hitboxes[1].start_frame = 7;
+        m.hitboxes[1].end_frame = 12;
+        m.hitboxes[1].damage = F::from_int(15);
+        m.hitboxes[1].kb_base = F::from_int(28);
+        m.hitboxes[1].kb_scaling = F::from_ratio(108, 100);
+        m.hitboxes[1].launch_angle = degrees_to_bam(86);
     }
     {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::BackAir)];
@@ -381,6 +421,10 @@ namespace detail {
         m.hitboxes[0].end_frame = 10;
         m.hitboxes[0].damage = F::from_int(14);
         m.hitboxes[0].kb_scaling = F::from_ratio(102, 100);
+        m.hitboxes[1].start_frame = 4;
+        m.hitboxes[1].end_frame = 10;
+        m.hitboxes[1].damage = F::from_int(12);
+        m.hitboxes[1].kb_scaling = F::from_ratio(94, 100);
     }
     {
         // Fast Blaster Laser
@@ -498,6 +542,10 @@ namespace detail {
         m.hitboxes[0].radius = F::from_ratio(48, 100);
         m.hitboxes[0].damage = F::from_int(9);
         m.hitboxes[0].launch_angle = degrees_to_bam(88);
+        m.hitboxes[1].start_frame = 4;
+        m.hitboxes[1].end_frame = 9;
+        m.hitboxes[1].damage = F::from_int(8);
+        m.hitboxes[1].launch_angle = degrees_to_bam(88);
     }
     {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::DownAir)];
@@ -506,18 +554,26 @@ namespace detail {
         m.hitboxes[0].start_frame = 7;
         m.hitboxes[0].end_frame = 15;
         m.hitboxes[0].launch_angle = degrees_to_bam(272);
+        m.hitboxes[1].start_frame = 7;
+        m.hitboxes[1].end_frame = 15;
+        m.hitboxes[1].launch_angle = degrees_to_bam(272);
     }
     {
         // Hammer Swing KO SideSpecial
         auto& m = def.moves[static_cast<std::size_t>(MoveId::SideSpecial)];
         m.total_frames = 40;
         m.boost_mode = MoveBoostMode::None;
-        m.hitbox_count = 1;
+        m.hitbox_count = 2;
         m.hitboxes[0] = HitboxDef{
             BoneId::HandR, Vec3{F::from_ratio(24, 100), F::zero(), F::zero()},
             F::from_ratio(52, 100), 14, 18,
             F::from_int(19), F::from_int(36), F::from_ratio(112, 100),
             degrees_to_bam(38), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::Chest, Vec3{F::from_ratio(14, 100), F::zero(), F::zero()},
+            F::from_ratio(46, 100), 14, 18,
+            F::from_int(16), F::from_int(32), F::from_ratio(102, 100),
+            degrees_to_bam(38), 1, 0, 0};
     }
     {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::UpSpecial)];
@@ -612,6 +668,8 @@ namespace detail {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardTilt)];
         m.hitboxes[0].radius = F::from_ratio(50, 100);
         m.hitboxes[0].damage = F::from_int(12);
+        m.hitboxes[1].radius = F::from_ratio(48, 100);
+        m.hitboxes[1].damage = F::from_int(11);
     }
     {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardStrong)];
@@ -622,6 +680,12 @@ namespace detail {
         m.hitboxes[0].damage = F::from_int(22);
         m.hitboxes[0].kb_base = F::from_int(38);
         m.hitboxes[0].kb_scaling = F::from_ratio(115, 100);
+        m.hitboxes[1].start_frame = 15;
+        m.hitboxes[1].end_frame = 19;
+        m.hitboxes[1].radius = F::from_ratio(52, 100);
+        m.hitboxes[1].damage = F::from_int(19);
+        m.hitboxes[1].kb_base = F::from_int(34);
+        m.hitboxes[1].kb_scaling = F::from_ratio(105, 100);
     }
     {
         // Heavy slow shockwave projectile
@@ -645,12 +709,17 @@ namespace detail {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::SideSpecial)];
         m.total_frames = 36;
         m.boost_mode = MoveBoostMode::None;
-        m.hitbox_count = 1;
+        m.hitbox_count = 2;
         m.hitboxes[0] = HitboxDef{
             BoneId::Head, Vec3{F::from_ratio(22, 100), F::zero(), F::zero()},
             F::from_ratio(54, 100), 12, 16,
             F::from_int(14), F::from_int(26), F::from_ratio(72, 100),
             degrees_to_bam(65), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::Chest, Vec3{F::from_ratio(16, 100), F::zero(), F::zero()},
+            F::from_ratio(48, 100), 12, 16,
+            F::from_int(12), F::from_int(24), F::from_ratio(66, 100),
+            degrees_to_bam(65), 1, 0, 0};
     }
     {
         // Wide horizontal Spinning Lariat UpSpecial

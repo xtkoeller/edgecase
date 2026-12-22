@@ -1301,6 +1301,108 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
         }
     }
 
+    // Soft symmetric grounded fighter-to-fighter body pushbox (allows dashing/rolling/jumping through,
+    // prevents overlapping idle/standing bodies from stacking at dx = 0, and never pushes off ledges).
+    {
+        auto can_pushbox = [](const FighterState& f) noexcept -> bool {
+            if (f.active == 0u || f.grounded == 0u) {
+                return false;
+            }
+            switch (f.action_state) {
+                case ActionState::Inactive:
+                case ActionState::Respawn:
+                case ActionState::LedgeHang:
+                case ActionState::LedgeClimb:
+                case ActionState::LedgeDrop:
+                case ActionState::LedgeRoll:
+                case ActionState::Roll:
+                case ActionState::SpotDodge:
+                case ActionState::AirDodge:
+                case ActionState::Grabbed:
+                case ActionState::GrabHold:
+                case ActionState::Hitlag:
+                case ActionState::Hitstun:
+                    return false;
+                default:
+                    return true;
+            }
+        };
+
+        auto support_x_bounds = [&](const FighterState& f, Fixed32& out_min, Fixed32& out_max) noexcept -> bool {
+            const Fixed32 tol = Fixed32::from_ratio(15, 100);
+            if (abs(f.pos.y - stage.floor_y) <= tol &&
+                f.pos.x >= stage.floor_x_min && f.pos.x <= stage.floor_x_max) {
+                out_min = stage.floor_x_min;
+                out_max = stage.floor_x_max;
+                return true;
+            }
+            for (uint8_t p = 0u; p < stage.platform_count && p < kMaxPlatforms; ++p) {
+                const PlatformDef& pl = stage.platforms[p];
+                if (abs(f.pos.y - pl.y) <= tol && f.pos.x >= pl.x_min && f.pos.x <= pl.x_max) {
+                    out_min = pl.x_min;
+                    out_max = pl.x_max;
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        std::array<Fixed32, kMaxPlayers> push_dx{};
+        const Fixed32 push_scale = Fixed32::from_ratio(85, 100);
+        const Fixed32 max_push = Fixed32::from_ratio(7, 100);
+        for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+            if (!can_pushbox(state.fighters[i])) {
+                continue;
+            }
+            const Fixed32 ri = rules.character(state.fighters[i].character_id).ecb_half_width * push_scale;
+            for (std::size_t j = i + 1u; j < kMaxPlayers; ++j) {
+                if (!can_pushbox(state.fighters[j])) {
+                    continue;
+                }
+                if (abs(state.fighters[i].pos.y - state.fighters[j].pos.y) >= Fixed32::one()) {
+                    continue;
+                }
+                const Fixed32 rj = rules.character(state.fighters[j].character_id).ecb_half_width * push_scale;
+                const Fixed32 min_dist = ri + rj;
+                const Fixed32 dx = state.fighters[j].pos.x - state.fighters[i].pos.x;
+                const Fixed32 adx = abs(dx);
+                if (adx >= min_dist) {
+                    continue;
+                }
+                const Fixed32 overlap = min_dist - adx;
+                const Fixed32 half_ov = Fixed32::from_raw((overlap.raw + 1) >> 1);
+                const Fixed32 push = (half_ov < max_push) ? half_ov : max_push;
+
+                int32_t dir_j = 1;
+                if (dx.raw > 0) {
+                    dir_j = 1;
+                } else if (dx.raw < 0) {
+                    dir_j = -1;
+                } else if (state.fighters[i].facing != state.fighters[j].facing) {
+                    // Exact overlap facing each other: push each backward away from the other
+                    dir_j = (state.fighters[j].facing < 0) ? 1 : -1;
+                } else {
+                    dir_j = 1;
+                }
+
+                const Fixed32 signed_push = (dir_j > 0) ? push : -push;
+                push_dx[i] -= signed_push;
+                push_dx[j] += signed_push;
+            }
+        }
+
+        for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+            if (push_dx[i].raw == 0) {
+                continue;
+            }
+            FighterState& f = state.fighters[i];
+            Fixed32 sup_min{}, sup_max{};
+            if (support_x_bounds(f, sup_min, sup_max)) {
+                f.pos.x = clamp(f.pos.x + push_dx[i], sup_min, sup_max);
+            }
+        }
+    }
+
     step_projectiles(state, stage);
 }
 

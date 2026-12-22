@@ -1820,6 +1820,117 @@ EDGECASE_TEST(test_forgiving_ledge_grab_sweetspots_and_anti_magnet) {
     }
 }
 
+EDGECASE_TEST(test_grounded_pushbox_separation_and_point_blank_hitboxes) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, 5> chars = {
+        CharacterId::Base,
+        CharacterId::Striker,
+        CharacterId::Blitz,
+        CharacterId::Zephyr,
+        CharacterId::Titan,
+    };
+
+    // 1. Point-blank strikes & Grab MUST connect at dx = 0.00 and dx = +0.25 across ALL 5 archetypes
+    const std::array<MoveId, 8> close_moves = {
+        MoveId::Jab,
+        MoveId::ForwardTilt,
+        MoveId::UpTilt,
+        MoveId::DownTilt,
+        MoveId::ForwardStrong,
+        MoveId::UpStrong,
+        MoveId::DashAttack,
+        MoveId::Grab,
+    };
+    for (CharacterId cid : chars) {
+        for (MoveId mid : close_moves) {
+            const MoveDef& m = rules.move(cid, mid);
+            const uint16_t active_f = m.hitboxes[0].start_frame;
+            for (int dx_cm : {0, 25}) {
+                GameState s = make_test_match(2);
+                s.fighters[0].character_id = cid;
+                s.fighters[1].character_id = CharacterId::Base;
+                s.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+                s.fighters[1].pos = Vec2{Fixed32::from_ratio(dx_cm, 100), Fixed32::zero()};
+                s.fighters[0].facing = 1;
+                s.fighters[1].facing = -1;
+                s.fighters[0].grounded = 1u;
+                s.fighters[1].grounded = 1u;
+                s.fighters[0].action_state = (mid == MoveId::Grab) ? ActionState::Grab : ActionState::Attack;
+                s.fighters[0].active_move_id = static_cast<uint16_t>(mid);
+                s.fighters[0].state_frame = active_f;
+                s.fighters[0].hit_targets_mask = 0u;
+                s.fighters[1].action_state = ActionState::Idle;
+                s.fighters[1].invuln_frames = 0u;
+
+                step_combat(s, rules);
+                if (mid == MoveId::Grab) {
+                    EXPECT_EQ(s.fighters[1].action_state, ActionState::Grabbed);
+                } else {
+                    EXPECT_TRUE(s.fighters[1].damage > Fixed32::zero());
+                }
+            }
+        }
+    }
+
+    // 2. Soft grounded pushbox smoothly separates overlapping fighters shoulder-to-shoulder
+    {
+        GameState s = make_test_match(2);
+        s.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        s.fighters[1].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        s.fighters[0].facing = 1;
+        s.fighters[1].facing = -1;
+        s.fighters[0].grounded = 1u;
+        s.fighters[1].grounded = 1u;
+
+        for (int f = 0; f < 10; ++f) {
+            step_frame(s, FrameInputs{}, rules);
+        }
+        const Fixed32 sep = abs(s.fighters[1].pos.x - s.fighters[0].pos.x);
+        EXPECT_TRUE(sep >= Fixed32::from_ratio(55, 100));
+        // Facing each other at dx=0 pushes P0 left (-facing) and P1 right (-facing) symmetrically
+        EXPECT_TRUE(s.fighters[0].pos.x < Fixed32::zero());
+        EXPECT_TRUE(s.fighters[1].pos.x > Fixed32::zero());
+    }
+
+    // 3. Pushbox NEVER pushes a grounded fighter off the stage edge
+    {
+        const StageDef& st = rules.stage(StageId::Arena);
+        GameState s = make_test_match(2);
+        s.fighters[0].pos = Vec2{st.floor_x_max - Fixed32::from_ratio(20, 100), st.floor_y};
+        s.fighters[1].pos = Vec2{st.floor_x_max - Fixed32::from_ratio(5, 100), st.floor_y};
+        s.fighters[0].grounded = 1u;
+        s.fighters[1].grounded = 1u;
+        for (int f = 0; f < 10; ++f) {
+            step_frame(s, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(s.fighters[0].grounded, static_cast<uint8_t>(1));
+        EXPECT_EQ(s.fighters[1].grounded, static_cast<uint8_t>(1));
+        EXPECT_TRUE(s.fighters[1].pos.x <= st.floor_x_max);
+    }
+
+    // 4. Airborne fighters and different platform heights exert zero pushbox force
+    {
+        GameState s = make_test_match(2);
+        s.fighters[0].pos = Vec2{Fixed32::from_int(-7), Fixed32::zero()};
+        s.fighters[1].pos = Vec2{Fixed32::from_int(-7), Fixed32::from_int(4)};
+        s.fighters[0].grounded = 1u;
+        s.fighters[1].grounded = 1u;
+        step_frame(s, FrameInputs{}, rules);
+        EXPECT_EQ(s.fighters[0].pos.x, Fixed32::from_int(-7));
+        EXPECT_EQ(s.fighters[1].pos.x, Fixed32::from_int(-7));
+
+        GameState air = make_test_match(2);
+        air.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        air.fighters[0].grounded = 1u;
+        air.fighters[1].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(50, 100)};
+        air.fighters[1].grounded = 0u;
+        air.fighters[1].action_state = ActionState::Fall;
+        step_frame(air, FrameInputs{}, rules);
+        EXPECT_EQ(air.fighters[0].pos.x, Fixed32::zero());
+        EXPECT_EQ(air.fighters[1].pos.x, Fixed32::zero());
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }
