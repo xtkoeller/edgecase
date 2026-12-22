@@ -2159,6 +2159,241 @@ EDGECASE_TEST(test_sloped_multi_solid_terrain_seams_cavern_4ledges_and_sanitizer
     }
 }
 
+EDGECASE_TEST(test_stage_hazards_telegraph_damage_waterfall_invuln_and_toggle_off) {
+    const SimRules rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 0. Non-hazard vs hazard stage classification
+    EXPECT_TRUE(!stage_has_hazards(rules.stage(StageId::Arena)));
+    EXPECT_TRUE(!stage_has_hazards(rules.stage(StageId::Dreamscape)));
+    EXPECT_TRUE(!stage_has_hazards(rules.stage(StageId::FinalGrid)));
+    EXPECT_TRUE(!stage_has_hazards(rules.stage(StageId::Spire)));
+    EXPECT_TRUE(stage_has_hazards(rules.stage(StageId::StarshipCruiser)));
+    EXPECT_TRUE(stage_has_hazards(rules.stage(StageId::NeonOverpass)));
+    EXPECT_TRUE(stage_has_hazards(rules.stage(StageId::CalderaForge)));
+    EXPECT_TRUE(stage_has_hazards(rules.stage(StageId::CascadeGorge)));
+
+    // 1. NeonOverpass PassingVehicle: Dormant -> Warning -> Active hit + hl+16 escape invuln (no double-hit)
+    {
+        GameState st = init_game_state(201u, 2u, roster, 3u, StageId::NeonOverpass, rules, true);
+        const StageDef& sd = rules.stage(StageId::NeonOverpass);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].vel = Vec2::zero();
+        st.fighters[0].grounded = 1u;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(0), Fixed32::from_ratio(78, 10)};
+        st.fighters[1].grounded = 1u;
+
+        bool saw_dormant = false;
+        bool saw_warning = false;
+        bool hit_during_active = false;
+        Fixed32 damage_at_hit = Fixed32::zero();
+        uint32_t hit_frame = 0u;
+
+        FrameInputs neutral{};
+        for (uint32_t t = 0u; t < 440u; ++t) {
+            const HazardRuntimeState hrs1 = evaluate_stage_hazard(sd.hazards[1], st.stage.stage_timer);
+            if (hrs1.phase == HazardPhase::Dormant) {
+                saw_dormant = true;
+            } else if (hrs1.phase == HazardPhase::Warning) {
+                saw_warning = true;
+            }
+            if (!hit_during_active) {
+                // Keep P0 standing on the highway center deck until struck
+                st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+                st.fighters[0].vel = Vec2::zero();
+                st.fighters[0].grounded = 1u;
+                st.fighters[0].action_state = ActionState::Idle;
+            }
+            step_frame(st, neutral, rules);
+            if (!hit_during_active && st.fighters[0].damage > Fixed32::zero()) {
+                hit_during_active = true;
+                hit_frame = t;
+                damage_at_hit = st.fighters[0].damage;
+                EXPECT_TRUE(st.fighters[0].knockback_vel != Vec2::zero());
+                EXPECT_TRUE(st.fighters[0].invuln_frames >=
+                            static_cast<uint16_t>(st.fighters[0].hitlag_frames + 16u));
+                break;
+            }
+        }
+        EXPECT_TRUE(saw_dormant);
+        EXPECT_TRUE(saw_warning);
+        EXPECT_TRUE(hit_during_active);
+        EXPECT_TRUE(hit_frame > 100u);
+
+        // Consecutive active frames while pinned back into the vehicle path must not double-hit during escape invuln
+        for (int k = 0; k < 10; ++k) {
+            st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+            step_frame(st, neutral, rules);
+        }
+        EXPECT_EQ(st.fighters[0].damage, damage_at_hit);
+    }
+
+    // 2. CalderaForge LavaZone (always active) & MagmaGeyser (active window only)
+    {
+        GameState st = init_game_state(202u, 2u, roster, 3u, StageId::CalderaForge, rules, true);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(-32, 10)};
+        st.fighters[0].vel = Vec2::zero();
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::Fall;
+
+        FrameInputs neutral{};
+        step_frame(st, neutral, rules);
+        EXPECT_TRUE(st.fighters[0].damage > Fixed32::zero());
+        EXPECT_TRUE(st.fighters[0].knockback_vel.y > Fixed32::zero());
+        EXPECT_TRUE(st.fighters[0].invuln_frames >=
+                    static_cast<uint16_t>(st.fighters[0].hitlag_frames + 16u));
+
+        // MagmaGeyser above lava trench: Dormant -> 0 damage, Active -> hits
+        GameState sg = init_game_state(203u, 2u, roster, 3u, StageId::CalderaForge, rules, true);
+        sg.stage.stage_timer = 10u;  // cyc = (10+90)%360 = 100 (Dormant; active_start = 310)
+        sg.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(4)};
+        sg.fighters[0].vel = Vec2::zero();
+        sg.fighters[0].grounded = 0u;
+        sg.fighters[0].action_state = ActionState::Fall;
+        step_frame(sg, neutral, rules);
+        EXPECT_EQ(sg.fighters[0].damage, Fixed32::zero());
+
+        sg.stage.stage_timer = 240u;  // +1 in step_frame -> 241; cyc = (241+90)%360 = 331 (peak eruption, full height 8.8)
+        sg.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(4)};
+        sg.fighters[0].vel = Vec2::zero();
+        sg.fighters[0].grounded = 0u;
+        sg.fighters[0].action_state = ActionState::Fall;
+        step_frame(sg, neutral, rules);
+        EXPECT_TRUE(sg.fighters[0].damage > Fixed32::zero());
+        EXPECT_TRUE(sg.fighters[0].knockback_vel.y > Fixed32::zero());
+    }
+
+    // 3. StarshipCruiser ThrusterBlast: active window only, blasts outward (-X)
+    {
+        GameState st = init_game_state(204u, 2u, roster, 3u, StageId::StarshipCruiser, rules, true);
+        FrameInputs neutral{};
+        // Dormant: period=390, warn=85, act=65, offset=40 -> active_start=325
+        st.stage.stage_timer = 5u;
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-19), Fixed32::from_int(-2)};
+        st.fighters[0].vel = Vec2::zero();
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::Fall;
+        step_frame(st, neutral, rules);
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::zero());
+
+        // Warning: cyc = 260 (warn_start = 240, active_start = 325)
+        st.stage.stage_timer = 219u;
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-19), Fixed32::from_int(-2)};
+        st.fighters[0].vel = Vec2::zero();
+        step_frame(st, neutral, rules);
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::zero());
+
+        // Active: stage_timer becomes 290 -> cyc = 330 >= 325
+        st.stage.stage_timer = 289u;
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-19), Fixed32::from_int(-2)};
+        st.fighters[0].vel = Vec2::zero();
+        step_frame(st, neutral, rules);
+        EXPECT_TRUE(st.fighters[0].damage > Fixed32::zero());
+        EXPECT_TRUE(st.fighters[0].knockback_vel.x < Fixed32::zero());
+    }
+
+    // 4. CascadeGorge WaterfallCurrent: airborne faster fall + surge + cap + pinned immunity
+    {
+        const CharacterDef& cdef = rules.character(CharacterId::Base);
+        GameState st = init_game_state(205u, 2u, roster, 3u, StageId::CascadeGorge, rules, true);
+        st.stage.stage_timer = 10u;  // Dormant normal waterfall flow
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(12)};
+        st.fighters[0].vel = Vec2::zero();
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::Fall;
+
+        st.fighters[1].pos = Vec2{Fixed32::from_int(10), Fixed32::from_int(12)};
+        st.fighters[1].vel = Vec2::zero();
+        st.fighters[1].grounded = 0u;
+        st.fighters[1].action_state = ActionState::Fall;
+
+        FrameInputs neutral{};
+        step_frame(st, neutral, rules);
+        const Fixed32 vel_normal_in_wf = st.fighters[0].vel.y;
+        const Fixed32 vel_outside_wf = st.fighters[1].vel.y;
+        EXPECT_TRUE(vel_normal_in_wf < vel_outside_wf);
+
+        // Surge window (period=300, active=75 -> active_start=225) pulls even stronger than normal flow
+        GameState surge = init_game_state(206u, 2u, roster, 3u, StageId::CascadeGorge, rules, true);
+        surge.stage.stage_timer = 230u;
+        surge.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(12)};
+        surge.fighters[0].vel = Vec2::zero();
+        surge.fighters[0].grounded = 0u;
+        surge.fighters[0].action_state = ActionState::Fall;
+        step_frame(surge, neutral, rules);
+        EXPECT_TRUE(surge.fighters[0].vel.y < vel_normal_in_wf);
+
+        // Clamped safely to -max_fall_speed over sustained fall
+        for (int f = 0; f < 30; ++f) {
+            surge.fighters[0].pos.y = Fixed32::from_int(12);
+            step_frame(surge, neutral, rules);
+            EXPECT_TRUE(surge.fighters[0].vel.y >= -cdef.max_fall_speed);
+        }
+
+        // Pinned states (LedgeHang, Respawn, Hitlag) inside waterfall are NOT displaced
+        GameState pinned = init_game_state(207u, 2u, roster, 3u, StageId::CascadeGorge, rules, true);
+        pinned.stage.stage_timer = 230u;
+        pinned.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(10)};
+        pinned.fighters[0].vel = Vec2::zero();
+        pinned.fighters[0].grounded = 0u;
+        pinned.fighters[0].action_state = ActionState::Respawn;
+        pinned.fighters[0].state_frame = 1u;
+
+        pinned.fighters[1].pos = Vec2{Fixed32::zero(), Fixed32::from_int(10)};
+        pinned.fighters[1].vel = Vec2::zero();
+        pinned.fighters[1].grounded = 0u;
+        pinned.fighters[1].action_state = ActionState::Hitlag;
+        pinned.fighters[1].hitlag_frames = 5u;
+
+        step_frame(pinned, neutral, rules);
+        EXPECT_EQ(pinned.fighters[0].pos, (Vec2{Fixed32::zero(), Fixed32::from_int(10)}));
+        EXPECT_EQ(pinned.fighters[0].vel, Vec2::zero());
+        EXPECT_EQ(pinned.fighters[1].pos, (Vec2{Fixed32::zero(), Fixed32::from_int(10)}));
+        EXPECT_EQ(pinned.fighters[1].vel, Vec2::zero());
+    }
+
+    // 5. hazards_enabled == false -> 0 damage, 0 knockback, 0 waterfall pull across full 500f cycle on ALL 4 hazard stages
+    {
+        struct Probe {
+            StageId sid;
+            Vec2 pos;
+            uint8_t grounded;
+        };
+        const std::array<Probe, 4> probes = {{
+            {StageId::StarshipCruiser, Vec2{Fixed32::from_int(-19), Fixed32::from_int(-2)}, 0u},
+            {StageId::NeonOverpass, Vec2{Fixed32::zero(), Fixed32::zero()}, 1u},
+            {StageId::CalderaForge, Vec2{Fixed32::zero(), Fixed32::from_ratio(-32, 10)}, 0u},
+            {StageId::CascadeGorge, Vec2{Fixed32::zero(), Fixed32::from_int(12)}, 0u},
+        }};
+        FrameInputs neutral{};
+        for (const Probe& pr : probes) {
+            GameState st = init_game_state(210u, 2u, roster, 3u, pr.sid, rules, false);
+            EXPECT_EQ(st.stage.hazards_enabled, static_cast<uint8_t>(0u));
+            for (int f = 0; f < 500; ++f) {
+                st.fighters[0].pos = pr.pos;
+                st.fighters[0].vel = Vec2::zero();
+                st.fighters[0].grounded = pr.grounded;
+                st.fighters[0].action_state = pr.grounded ? ActionState::Idle : ActionState::Fall;
+
+                st.fighters[1].pos = Vec2{Fixed32::from_int(10), Fixed32::from_int(12)};
+                st.fighters[1].vel = Vec2::zero();
+                st.fighters[1].grounded = 0u;
+                st.fighters[1].action_state = ActionState::Fall;
+
+                step_frame(st, neutral, rules);
+                EXPECT_EQ(st.fighters[0].damage, Fixed32::zero());
+                EXPECT_EQ(st.fighters[0].knockback_vel, Vec2::zero());
+                if (pr.sid == StageId::CascadeGorge) {
+                    EXPECT_EQ(st.fighters[0].vel.y, st.fighters[1].vel.y);
+                }
+            }
+        }
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

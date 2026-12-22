@@ -254,6 +254,47 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         }
     }
 
+    // 5b. Active damaging stage hazards (when enabled on this match).
+    if (state.stage.hazards_enabled != 0u) {
+        const StageDef& stage = rules.stage(static_cast<StageId>(state.stage.stage_id));
+        const uint8_t hc = stage.hazard_count > static_cast<uint8_t>(kMaxStageHazards)
+                               ? static_cast<uint8_t>(kMaxStageHazards)
+                               : stage.hazard_count;
+        for (uint8_t hi = 0u; hi < hc; ++hi) {
+            const StageHazardDef& h = stage.hazards[hi];
+            if (h.kind == HazardKind::None || h.kind == HazardKind::WaterfallCurrent) {
+                continue;
+            }
+            const HazardRuntimeState hrs = evaluate_stage_hazard(h, state.stage.stage_timer);
+            if (hrs.phase != HazardPhase::Active) {
+                continue;
+            }
+            HitboxDef hazard_hb{};
+            hazard_hb.damage = h.damage;
+            hazard_hb.kb_base = h.kb_base;
+            hazard_hb.kb_scaling = h.kb_scaling;
+            hazard_hb.launch_angle = h.launch_angle;
+            hazard_hb.unblockable = h.unblockable;
+            const int8_t hazard_facing = (h.dir_x < 0) ? static_cast<int8_t>(-1) : static_cast<int8_t>(1);
+
+            for (std::size_t d = 0; d < kMaxPlayers; ++d) {
+                if (!vulnerable[d] || pending[d].valid) {
+                    continue;
+                }
+                const FighterState& def_f = state.fighters[d];
+                const CharacterDef& def_char = rules.character(def_f.character_id);
+                const bool overlaps =
+                    (def_f.pos.x + def_char.ecb_half_width) >= hrs.cur_x_min &&
+                    (def_f.pos.x - def_char.ecb_half_width) <= hrs.cur_x_max &&
+                    (def_f.pos.y + def_char.ecb_height) >= hrs.cur_y_min &&
+                    def_f.pos.y <= hrs.cur_y_max;
+                if (overlaps) {
+                    pending[d] = PendingHit{true, -1, hazard_facing, -1, hazard_hb};
+                }
+            }
+        }
+    }
+
     // 6. Apply all collected hits symmetrically.
     for (std::size_t d = 0; d < kMaxPlayers; ++d) {
         if (!pending[d].valid) {
@@ -383,6 +424,12 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         def_f.hitstun_frames = static_cast<uint16_t>(stun_i);
         if (def_f.hitlag_frames < hl) {
             def_f.hitlag_frames = hl;
+        }
+        if (hit.attacker < 0) {
+            const uint16_t escape_invuln = static_cast<uint16_t>(def_f.hitlag_frames + 16u);
+            if (def_f.invuln_frames < escape_invuln) {
+                def_f.invuln_frames = escape_invuln;
+            }
         }
         def_f.fast_falling = 0u;
         def_f.helpless = 0u;

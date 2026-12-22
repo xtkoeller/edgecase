@@ -1495,6 +1495,35 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             f.action_state != ActionState::LedgeHang &&
             f.action_state != ActionState::LedgeClimb &&
             f.action_state != ActionState::Grabbed) {
+            if (state.stage.hazards_enabled != 0u && f.grounded == 0u) {
+                const uint8_t hc = stage.hazard_count > static_cast<uint8_t>(kMaxStageHazards)
+                                       ? static_cast<uint8_t>(kMaxStageHazards)
+                                       : stage.hazard_count;
+                const Fixed32 max_fall = f.fast_falling != 0u ? def.fast_fall_speed : def.max_fall_speed;
+                for (uint8_t hi = 0u; hi < hc; ++hi) {
+                    const StageHazardDef& h = stage.hazards[hi];
+                    if (h.kind != HazardKind::WaterfallCurrent) {
+                        continue;
+                    }
+                    const HazardRuntimeState hrs = evaluate_stage_hazard(h, state.stage.stage_timer);
+                    const bool overlaps =
+                        (f.pos.x + def.ecb_half_width) >= hrs.cur_x_min &&
+                        (f.pos.x - def.ecb_half_width) <= hrs.cur_x_max &&
+                        (f.pos.y + def.ecb_height) >= hrs.cur_y_min &&
+                        f.pos.y <= hrs.cur_y_max;
+                    if (!overlaps) {
+                        continue;
+                    }
+                    const Fixed32 mult =
+                        (hrs.phase == HazardPhase::Active) ? Fixed32::from_ratio(21, 10) : Fixed32::one();
+                    f.vel.x += h.push_x * mult;
+                    f.vel.y += h.push_y * mult;
+                    if (h.push_y < Fixed32::zero() && f.vel.y < -max_fall) {
+                        f.vel.y = -max_fall;
+                    }
+                }
+            }
+
             f.pos += f.vel + f.knockback_vel;
             apply_linear_knockback_decay(f, phys.launch_decay_per_frame);
 
