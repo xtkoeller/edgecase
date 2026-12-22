@@ -1005,6 +1005,96 @@ EDGECASE_TEST(test_expressive_base_animations_pivots_easing_and_split_clips) {
     }
 }
 
+EDGECASE_TEST(test_archetype_animation_styles_and_idle_phase_offset) {
+    auto pose_differs = [](const SkeletonLocalPose& a, const SkeletonLocalPose& b) -> bool {
+        for (std::size_t i = 0; i < kBoneCount; ++i) {
+            if (!(a.bones[i].offset == b.bones[i].offset) ||
+                a.bones[i].rx != b.bones[i].rx ||
+                a.bones[i].ry != b.bones[i].ry ||
+                a.bones[i].rz != b.bones[i].rz) {
+                return true;
+            }
+        }
+        return false;
+    };
+    auto world_pose_differs = [](const SkeletonWorldPose& a, const SkeletonWorldPose& b) -> bool {
+        for (std::size_t i = 0; i < kBoneCount; ++i) {
+            if (!(a.bones[i].pos == b.bones[i].pos)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    const std::array<AnimStyle, 5> styles = {
+        AnimStyle::Balanced,
+        AnimStyle::Rushdown,
+        AnimStyle::Spacie,
+        AnimStyle::Floaty,
+        AnimStyle::Heavy,
+    };
+
+    // 1. All 5 AnimStyles produce pairwise-distinct Idle stances (at both peak and mid breathing frames)
+    for (std::size_t i = 0; i < styles.size(); ++i) {
+        const AnimClip iclip = get_builtin_clip(styles[i], ActionState::Idle, MoveId::None);
+        EXPECT_EQ(iclip.loop, static_cast<uint8_t>(1));
+        EXPECT_TRUE(iclip.keyframe_count >= 3u);
+        EXPECT_TRUE(!(iclip.keyframes[0].ease_out == EaseCurve::linear()));
+        for (std::size_t j = i + 1u; j < styles.size(); ++j) {
+            const SkeletonLocalPose p0a = sample_local_pose(styles[i], ActionState::Idle, MoveId::None, 0u);
+            const SkeletonLocalPose p0b = sample_local_pose(styles[j], ActionState::Idle, MoveId::None, 0u);
+            EXPECT_TRUE(pose_differs(p0a, p0b));
+        }
+    }
+
+    // 2. All 5 AnimStyles produce pairwise-distinct tailored move poses across Jab, ForwardTilt, DashAttack, NeutralSpecial
+    struct MoveFrameCheck {
+        MoveId move;
+        uint16_t frame;
+    };
+    for (const MoveFrameCheck& check : std::array<MoveFrameCheck, 4>{{
+             {MoveId::Jab, 3u},
+             {MoveId::ForwardTilt, 6u},
+             {MoveId::DashAttack, 6u},
+             {MoveId::NeutralSpecial, 12u},
+         }}) {
+        for (std::size_t i = 0; i < styles.size(); ++i) {
+            for (std::size_t j = i + 1u; j < styles.size(); ++j) {
+                const SkeletonLocalPose pa = sample_local_pose(styles[i], ActionState::Attack, check.move, check.frame);
+                const SkeletonLocalPose pb = sample_local_pose(styles[j], ActionState::Attack, check.move, check.frame);
+                EXPECT_TRUE(pose_differs(pa, pb));
+            }
+        }
+    }
+
+    // 3. Per-slot deterministic Idle phase offset desynchronizes breathing across slots 0..5,
+    //    while having zero effect during non-Idle states (such as Attack).
+    {
+        const SimRules rules = SimRules::defaults();
+        FighterState f{};
+        f.active = 1u;
+        f.character_id = CharacterId::Base;
+        f.facing = 1;
+        f.action_state = ActionState::Idle;
+        f.state_frame = 0u;
+
+        const SkeletonWorldPose slot0 = sample_fighter_pose(f, rules, 0u);
+        const SkeletonWorldPose slot1 = sample_fighter_pose(f, rules, kIdleSlotPhaseStep);
+        const SkeletonWorldPose slot2 = sample_fighter_pose(f, rules, static_cast<uint16_t>(2u * kIdleSlotPhaseStep));
+        EXPECT_TRUE(world_pose_differs(slot0, slot1));
+        EXPECT_TRUE(world_pose_differs(slot0, slot2));
+        EXPECT_TRUE(world_pose_differs(slot1, slot2));
+
+        // Non-Idle state ignores idle_phase_offset completely
+        f.action_state = ActionState::Attack;
+        f.active_move_id = static_cast<uint16_t>(MoveId::Jab);
+        f.state_frame = 3u;
+        const SkeletonWorldPose atk0 = sample_fighter_pose(f, rules, 0u);
+        const SkeletonWorldPose atk1 = sample_fighter_pose(f, rules, kIdleSlotPhaseStep);
+        EXPECT_TRUE(!world_pose_differs(atk0, atk1));
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

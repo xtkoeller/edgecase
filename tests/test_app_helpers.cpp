@@ -378,6 +378,30 @@ EDGECASE_TEST(test_high_refresh_render_interpolation_and_snap_guards) {
         const Vec3f p_spawn = interpolate_projectile_pos(inactive_prev, curr_p, 0.5f);
         EXPECT_TRUE(std::fabs(p_spawn.x - 1.60f) < 0.001f);
     }
+
+    // 6. Idle phase offset propagation matches sim::sample_fighter_pose identically for slots 0 & 1
+    {
+        FighterState idle_f{};
+        idle_f.active = 1u;
+        idle_f.character_id = CharacterId::Base;
+        idle_f.facing = 1;
+        idle_f.action_state = ActionState::Idle;
+        idle_f.state_frame = 0u;
+
+        const RenderSkeletonPose r0 = interpolate_fighter_pose(idle_f, idle_f, rules, 1.0f, 0u);
+        const RenderSkeletonPose r1 =
+            interpolate_fighter_pose(idle_f, idle_f, rules, 1.0f, kIdleSlotPhaseStep);
+        const SkeletonWorldPose s1 =
+            sample_fighter_pose(idle_f, rules, kIdleSlotPhaseStep);
+        const std::size_t pelvis = static_cast<std::size_t>(BoneId::Pelvis);
+        const std::size_t hand_r = static_cast<std::size_t>(BoneId::HandR);
+        const float s1_hand_y = static_cast<float>(s1.bones[hand_r].pos.y.raw) / 65536.0f;
+        EXPECT_TRUE(std::fabs(r1.bones[hand_r].pos.y - s1_hand_y) < 0.0005f);
+        const bool differs =
+            std::fabs(r0.bones[pelvis].pos.y - r1.bones[pelvis].pos.y) > 0.001f ||
+            std::fabs(r0.bones[hand_r].pos.y - r1.bones[hand_r].pos.y) > 0.001f;
+        EXPECT_TRUE(differs);
+    }
 }
 
 EDGECASE_TEST(test_controls_config_json_roundtrip_and_corrupt_fallback) {

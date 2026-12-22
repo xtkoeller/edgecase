@@ -68,7 +68,8 @@ struct RenderSkeletonPose {
     const sim::FighterState& prev,
     const sim::FighterState& curr,
     const sim::SimRules& rules,
-    float alpha) noexcept;
+    float alpha,
+    uint16_t idle_phase_offset = 0u) noexcept;
 
 [[nodiscard]] Vec3f interpolate_projectile_pos(
     const sim::ProjectileState& prev,

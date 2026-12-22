@@ -104,7 +104,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         if (f.active == 0u) {
             continue;
         }
-        poses[i] = sample_fighter_pose(f, rules);
+        poses[i] = sample_fighter_pose(f, rules, static_cast<uint16_t>(i * kIdleSlotPhaseStep));
         vulnerable[i] =
             f.invuln_frames == 0u &&
             f.action_state != ActionState::Respawn &&

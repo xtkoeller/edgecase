@@ -712,7 +712,8 @@ RenderSkeletonPose interpolate_fighter_pose(
     const sim::FighterState& prev,
     const sim::FighterState& curr,
     const sim::SimRules& rules,
-    float alpha) noexcept {
+    float alpha,
+    uint16_t idle_phase_offset) noexcept {
     const float a = std::isfinite(alpha) ? std::clamp(alpha, 0.0f, 1.0f) : 1.0f;
     const Vec3f curr_root{to_f(curr.pos.x), to_f(curr.pos.y), 0.0f};
     const Vec3f prev_root{to_f(prev.pos.x), to_f(prev.pos.y), 0.0f};
@@ -731,12 +732,12 @@ RenderSkeletonPose interpolate_fighter_pose(
         (curr.action_state == sim::ActionState::LedgeHang && prev.action_state != sim::ActionState::LedgeHang) ||
         (dist_sq > kTeleportDist * kTeleportDist);
 
-    const sim::SkeletonWorldPose curr_pose = sim::sample_fighter_pose(curr, rules);
+    const sim::SkeletonWorldPose curr_pose = sim::sample_fighter_pose(curr, rules, idle_phase_offset);
     if (teleport_guard) {
         return to_render_pose(curr_pose, curr_root, true);
     }
 
-    const sim::SkeletonWorldPose prev_pose = sim::sample_fighter_pose(prev, rules);
+    const sim::SkeletonWorldPose prev_pose = sim::sample_fighter_pose(prev, rules, idle_phase_offset);
     RenderSkeletonPose out{};
     out.root_pos = lerp_v(prev_root, curr_root, a);
     out.snapped = false;
@@ -1379,10 +1380,11 @@ void TelemetryRenderer::render(
 
         const sim::CharacterDef& def = rules.character(f.character_id);
         const FighterSilhouetteSpec sil = fighter_silhouette_for(def.anim_style);
+        const uint16_t slot_idle_phase = static_cast<uint16_t>(i * sim::kIdleSlotPhaseStep);
         const RenderSkeletonPose pose =
             (i == 0u && highlights.override_p0_pose)
                 ? to_render_pose(highlights.p0_override_pose, Vec3f{to_f(f.pos.x), to_f(f.pos.y), 0.0f}, true)
-                : interpolate_fighter_pose(prev_state.fighters[i], f, rules, interp_alpha);
+                : interpolate_fighter_pose(prev_state.fighters[i], f, rules, interp_alpha, slot_idle_phase);
         const auto acc = player_accent_color(highlights.player_color_slots[i]);
 
         Vec3f jitter{0.0f, 0.0f, 0.0f};
@@ -1788,7 +1790,7 @@ void TelemetryRenderer::render(
             (i == 0u && highlights.show_bone_gizmo)) {
             sim_pose = (i == 0u && highlights.override_p0_pose)
                            ? highlights.p0_override_pose
-                           : sim::sample_fighter_pose(f, rules);
+                           : sim::sample_fighter_pose(f, rules, slot_idle_phase);
         }
 
         // Animation Studio: Onion-skin prev (cyan) & next (magenta) keyframe ghosts on P0.
