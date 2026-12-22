@@ -60,6 +60,7 @@ struct OnlineUiState {
     const OnlineUiState& online) noexcept;
 
 void wipe_online_password_buffer(OnlineUiState& online) noexcept;
+void wipe_all_online_passwords(OnlineUiState& online) noexcept;
 
 void sync_online_client_and_session(
     SessionController& session,

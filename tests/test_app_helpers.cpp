@@ -3680,6 +3680,94 @@ EDGECASE_TEST(test_projectile_color_slot_resolution_and_sanitization) {
     }
 }
 
+EDGECASE_TEST(test_review_fix_callout_splash_transition_and_online_rollback_preservation) {
+    // 1. Just-triggered splash (e.g. FIGHT! on match frame 1 after frame rewind from Title/Rematch) must NOT be cleared
+    EXPECT_TRUE(!should_clear_callout_splash_on_transition(
+        SessionMode::LocalVersus, false, false, false, true, true, true, true));
+    EXPECT_TRUE(!should_clear_callout_splash_on_transition(
+        SessionMode::OnlineMatch, false, false, false, true, true, true, true));
+
+    // 2. Online rollback frame rewind without stage/mode/preview change must NOT wipe active KO / Final Two splash
+    EXPECT_TRUE(!should_clear_callout_splash_on_transition(
+        SessionMode::OnlineMatch, false, false, false, false, false, true, false));
+
+    // 3. Real stage/mode/preview change or local rewind/step-back clears stale splash when not just triggered
+    EXPECT_TRUE(should_clear_callout_splash_on_transition(
+        SessionMode::OnlineMatch, false, false, false, true, false, false, false));
+    EXPECT_TRUE(should_clear_callout_splash_on_transition(
+        SessionMode::LocalVersus, false, false, false, false, false, true, false));
+    EXPECT_TRUE(should_clear_callout_splash_on_transition(
+        SessionMode::TrainingLab, false, false, true, false, false, false, false));
+    EXPECT_TRUE(should_clear_callout_splash_on_transition(
+        SessionMode::TrainingLab, true, false, false, false, false, false, false));
+}
+
+EDGECASE_TEST(test_review_fix_local_input_defaults_preserve_manual_slots) {
+    InputDriver drv{};
+    drv.configure_defaults_for_local(2u, false);
+    // Manually set P1 to Gamepad 2 and P2 to KeyboardP1
+    drv.slots()[0] = PlayerInputSlot{InputSourceKind::Gamepad, 2, true};
+    drv.mark_slot_manually_edited(0u);
+    drv.slots()[1] = PlayerInputSlot{InputSourceKind::KeyboardP1, 0, false};
+    drv.mark_slot_manually_edited(1u);
+
+    // Expanding to 4 players with preserve_manual = true must keep P1 and P2 intact & avoid duplicating KeyboardP1
+    drv.configure_defaults_for_local(4u, true);
+    EXPECT_EQ(drv.slots()[0].kind, InputSourceKind::Gamepad);
+    EXPECT_EQ(drv.slots()[0].gamepad_slot, 2);
+    EXPECT_EQ(drv.slots()[1].kind, InputSourceKind::KeyboardP1);
+    EXPECT_TRUE(drv.slots()[2].kind != InputSourceKind::KeyboardP1);
+    EXPECT_EQ(drv.slots()[4].kind, InputSourceKind::None);
+    EXPECT_EQ(drv.slots()[5].kind, InputSourceKind::None);
+
+    // Shrinking back to 2 players on FIGHT! keeps P1 and P2 and clears P3/P4
+    drv.configure_defaults_for_local(2u, true);
+    EXPECT_EQ(drv.slots()[0].kind, InputSourceKind::Gamepad);
+    EXPECT_EQ(drv.slots()[0].gamepad_slot, 2);
+    EXPECT_EQ(drv.slots()[1].kind, InputSourceKind::KeyboardP1);
+    EXPECT_EQ(drv.slots()[2].kind, InputSourceKind::None);
+    EXPECT_EQ(drv.slots()[3].kind, InputSourceKind::None);
+}
+
+EDGECASE_TEST(test_review_fix_password_wipe_updater_restart_pause_gate_truncation_and_settings_tab) {
+    // 1. Secure wipe zeroes all bytes including trailing bytes after an embedded NUL
+    char secret[16] = {'a', 'b', '\0', 's', 'e', 'c', 'r', 'e', 't', '!', '1', '2', '3', '4', '5', '\0'};
+    secure_wipe_char_buffer(secret, sizeof(secret));
+    for (char ch : secret) {
+        EXPECT_EQ(ch, '\0');
+    }
+
+    // 2. Updater ReadyToRestart only requests restart outside live OnlineMatch
+    EXPECT_TRUE(should_request_restart_from_updater(UpdaterPhase::ReadyToRestart, SessionMode::TrainingLab));
+    EXPECT_TRUE(should_request_restart_from_updater(UpdaterPhase::ReadyToRestart, SessionMode::LocalVersus));
+    EXPECT_TRUE(!should_request_restart_from_updater(UpdaterPhase::ReadyToRestart, SessionMode::OnlineMatch));
+    EXPECT_TRUE(!should_request_restart_from_updater(UpdaterPhase::Downloading, SessionMode::LocalVersus));
+
+    // 3. Pause Menu toggle blocked whenever Match Results overlay is visible or OnlineMatch or non-InMatch
+    EXPECT_TRUE(can_toggle_local_pause_menu(FrontEndScreen::InMatch, SessionMode::LocalVersus, false));
+    EXPECT_TRUE(can_toggle_local_pause_menu(FrontEndScreen::InMatch, SessionMode::TrainingLab, false));
+    EXPECT_TRUE(!can_toggle_local_pause_menu(FrontEndScreen::InMatch, SessionMode::LocalVersus, true));
+    EXPECT_TRUE(!can_toggle_local_pause_menu(FrontEndScreen::InMatch, SessionMode::OnlineMatch, false));
+    EXPECT_TRUE(!can_toggle_local_pause_menu(FrontEndScreen::Title, SessionMode::LocalVersus, false));
+
+    // 4. Label truncation respects max_chars cleanly with "..." ellipsis
+    EXPECT_EQ(truncate_ui_label("Arena", 12u), std::string("Arena"));
+    EXPECT_EQ(truncate_ui_label("SuperLongRoomNameForPlaytestNight", 14u), std::string("SuperLongRo..."));
+    EXPECT_EQ(truncate_ui_label("ABCDEF", 3u), std::string("ABC"));
+    EXPECT_EQ(truncate_ui_label("ABCDEF", 0u), std::string(""));
+
+    // 5. open_settings selects requested tab (0 = Display & Audio, 1 = Controls)
+    FrontEndState fe{};
+    fe.screen = FrontEndScreen::LocalSetup;
+    open_settings(fe, 1);
+    EXPECT_EQ(fe.screen, FrontEndScreen::Settings);
+    EXPECT_EQ(fe.settings_return_screen, FrontEndScreen::LocalSetup);
+    EXPECT_EQ(fe.settings_tab, 1);
+    close_settings(fe);
+    open_settings(fe);
+    EXPECT_EQ(fe.settings_tab, 0);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

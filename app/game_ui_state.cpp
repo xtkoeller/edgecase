@@ -45,10 +45,11 @@ bool is_frontend_blocking_gameplay(
     return (fe.screen != FrontEndScreen::InMatch) || fe.pause_menu_open || online_modal_open;
 }
 
-void open_settings(FrontEndState& fe) noexcept {
+void open_settings(FrontEndState& fe, int initial_tab) noexcept {
     if (fe.screen != FrontEndScreen::Settings) {
         fe.settings_return_screen = fe.screen;
     }
+    fe.settings_tab = std::clamp(initial_tab, 0, 1);
     fe.screen = FrontEndScreen::Settings;
 }
 
@@ -79,6 +80,69 @@ OnlineEscapeAction evaluate_online_escape(net::OnlineClientState state) noexcept
             return OnlineEscapeAction::None;
     }
     return OnlineEscapeAction::CloseToTitleWipePassword;
+}
+
+bool should_clear_callout_splash_on_transition(
+    SessionMode mode,
+    bool in_preview,
+    bool prev_in_preview,
+    bool req_step_back,
+    bool stage_changed,
+    bool mode_changed,
+    bool frame_rewound,
+    bool just_triggered_this_frame) noexcept {
+    if (just_triggered_this_frame) {
+        return false;
+    }
+    if (in_preview != prev_in_preview || stage_changed || mode_changed) {
+        return true;
+    }
+    if (mode == SessionMode::OnlineMatch) {
+        // Online rollback rewinds must not wipe active KO / Final Two / Last Life splashes.
+        return false;
+    }
+    return req_step_back || frame_rewound;
+}
+
+bool can_toggle_local_pause_menu(
+    FrontEndScreen screen,
+    SessionMode mode,
+    bool match_results_visible) noexcept {
+    return (screen == FrontEndScreen::InMatch) &&
+           (mode != SessionMode::OnlineMatch) &&
+           !match_results_visible;
+}
+
+bool should_request_restart_from_updater(
+    UpdaterPhase phase,
+    SessionMode mode) noexcept {
+    return (phase == UpdaterPhase::ReadyToRestart) &&
+           (mode != SessionMode::OnlineMatch);
+}
+
+void secure_wipe_char_buffer(char* buf, std::size_t len) noexcept {
+    if (buf == nullptr || len == 0u) {
+        return;
+    }
+    volatile char* p = buf;
+    for (std::size_t i = 0u; i < len; ++i) {
+        p[i] = '\0';
+    }
+}
+
+std::string truncate_ui_label(std::string_view text, std::size_t max_chars) {
+    if (max_chars == 0u) {
+        return {};
+    }
+    if (text.size() <= max_chars) {
+        return std::string(text);
+    }
+    if (max_chars <= 3u) {
+        return std::string(text.substr(0u, max_chars));
+    }
+    std::string out(text.substr(0u, max_chars - 3u));
+    out += "...";
+    return out;
 }
 
 std::size_t resolve_projectile_color_slot(

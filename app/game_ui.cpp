@@ -160,7 +160,7 @@ void draw_title_screen(
                 SessionMode::LocalVersus,
                 static_cast<uint8_t>(ui.local_player_count),
                 static_cast<uint8_t>(ui.local_stocks));
-            input.configure_defaults_for_local(static_cast<uint8_t>(ui.local_player_count));
+            input.configure_defaults_for_local(static_cast<uint8_t>(ui.local_player_count), true);
             sync_local_presentation_colors(session, ui);
             ui.frontend.pause_menu_open = false;
             ui.show_lab_drawer = false;
@@ -319,7 +319,7 @@ void draw_local_setup_screen(
                         SessionMode::LocalVersus,
                         static_cast<uint8_t>(ui.local_player_count),
                         static_cast<uint8_t>(ui.local_stocks));
-                    input.configure_defaults_for_local(static_cast<uint8_t>(ui.local_player_count));
+                    input.configure_defaults_for_local(static_cast<uint8_t>(ui.local_player_count), true);
                     sync_local_presentation_colors(session, ui);
                 }
             }
@@ -487,7 +487,7 @@ void draw_local_setup_screen(
         if (ui::cyber_button("FIGHT!##LocalStartMatch", ImVec2(fight_w, 46.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
             exit_move_preview(session, ui);
             sync_local_presentation_colors(session, ui);
-            input.configure_defaults_for_local(static_cast<uint8_t>(pcount));
+            input.configure_defaults_for_local(static_cast<uint8_t>(pcount), true);
             session.reset_match(
                 SessionMode::LocalVersus,
                 static_cast<uint8_t>(pcount),
@@ -501,7 +501,7 @@ void draw_local_setup_screen(
         }
         ImGui::SameLine(0.0f, 14.0f);
         if (ui::cyber_button("CONTROLS##LocalCtrl", ImVec2(148.0f, 46.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
-            open_settings(ui.frontend);
+            open_settings(ui.frontend, 1);
         }
         if (active_input_count < 2) {
             ImGui::SameLine(0.0f, 14.0f);
@@ -522,7 +522,8 @@ bool draw_settings_screen(
     FeelAudio& audio,
     LabUiState& ui) {
     bool vsync_changed = false;
-    static int settings_tab = 0;
+    int& settings_tab = ui.frontend.settings_tab;
+    settings_tab = std::clamp(settings_tab, 0, 1);
 
     const ImGuiIO& io = ImGui::GetIO();
     const float disp_w = io.DisplaySize.x;

@@ -318,16 +318,19 @@ int main(int argc, char** argv) {
                             } else if (ui.frontend.screen == FrontEndScreen::Online || ui.online.modal_open) {
                                 const OnlineEscapeAction act = evaluate_online_escape(ui.online.client.state());
                                 if (act == OnlineEscapeAction::CloseToTitleWipePassword) {
-                                    wipe_online_password_buffer(ui.online);
+                                    wipe_all_online_passwords(ui.online);
                                     leave_online_screen(ui.frontend, ui.online.modal_open);
                                 } else if (act == OnlineEscapeAction::DisconnectAndCloseToTitle) {
-                                    wipe_online_password_buffer(ui.online);
+                                    wipe_all_online_passwords(ui.online);
                                     ui.online.client.disconnect();
                                     leave_online_screen(ui.frontend, ui.online.modal_open);
                                 } else if (act == OnlineEscapeAction::CloseToTitleKeepConnection) {
+                                    wipe_all_online_passwords(ui.online);
                                     leave_online_screen(ui.frontend, ui.online.modal_open);
                                 }
                             } else if (in_match_screen) {
+                                const bool results_visible =
+                                    session.match_result().match_over && !session.match_result().dismissed;
                                 if (in_online_match) {
                                     ui.show_lab_drawer = !ui.show_lab_drawer;
                                 } else if (session.is_move_preview_active()) {
@@ -336,7 +339,7 @@ int main(int argc, char** argv) {
                                     sim_accum = 0.0;
                                 } else if (ui.show_lab_drawer) {
                                     ui.show_lab_drawer = false;
-                                } else {
+                                } else if (can_toggle_local_pause_menu(ui.frontend.screen, session.mode(), results_visible)) {
                                     ui.frontend.pause_menu_open = !ui.frontend.pause_menu_open;
                                     session.set_paused(ui.frontend.pause_menu_open);
                                 }
@@ -393,17 +396,20 @@ int main(int argc, char** argv) {
         if (frontend_blocked) {
             live_inputs = FrameInputs{};
         }
+        const bool results_visible_start =
+            session.match_result().match_over && !session.match_result().dismissed;
         if (input.consume_start_pressed() &&
             session.mode() != SessionMode::OnlineMatch &&
             ui.frontend.screen == FrontEndScreen::InMatch &&
-            !ui.online.modal_open) {
+            !ui.online.modal_open &&
+            !results_visible_start) {
             if (session.is_move_preview_active()) {
                 exit_move_preview(session, ui);
                 prev_render_state = session.state();
                 sim_accum = 0.0;
             } else if (ui.show_lab_drawer) {
                 session.set_paused(!session.is_paused());
-            } else {
+            } else if (can_toggle_local_pause_menu(ui.frontend.screen, session.mode(), results_visible_start)) {
                 ui.frontend.pause_menu_open = !ui.frontend.pause_menu_open;
                 session.set_paused(ui.frontend.pause_menu_open);
             }
@@ -508,6 +514,23 @@ int main(int argc, char** argv) {
             SDL_GL_SetSwapInterval(ui.vsync_enabled ? 1 : 0);
         }
 
+        // Clear stale VFX/HUD/splash transitions BEFORE audio_director triggers new match callouts (e.g. FIGHT!)
+        const bool in_preview_pre = session.is_move_preview_active();
+        const bool stage_changed_pre = (session.state().stage.stage_id != prev_stage_id);
+        const bool mode_changed_pre = (session.mode() != prev_session_mode);
+        const bool frame_rewound_pre = (session.state().frame < prev_vfx_sim_frame);
+        if (should_clear_vfx_on_transition(
+                in_preview_pre, prev_in_preview, req_step_back, stage_changed_pre, mode_changed_pre, frame_rewound_pre)) {
+            vfx.clear();
+            ui.hud_impact.reset();
+        }
+        if (should_clear_callout_splash_on_transition(
+                session.mode(), in_preview_pre, prev_in_preview, req_step_back,
+                stage_changed_pre, mode_changed_pre, frame_rewound_pre, false)) {
+            ui.callout_splash.clear();
+        }
+
+        bool triggered_callout_this_frame = false;
         if (smoke_test_frames == 0) {
             if (input.consume_controls_dirty()) {
                 controls_save_debouncer.mark_dirty();
@@ -547,6 +570,7 @@ int main(int argc, char** argv) {
                     ui.frontend.screen == FrontEndScreen::InMatch &&
                     !ui.frontend.pause_menu_open) {
                     ui.callout_splash.trigger(audio_director.last_announcer_fired());
+                    triggered_callout_this_frame = true;
                 }
             }
             if (ui.frontend.request_quit) {
@@ -565,6 +589,8 @@ int main(int argc, char** argv) {
             session.set_paused(true);
             (void)session.step_back_one_frame();
             vfx.clear();
+            ui.hud_impact.reset();
+            ui.callout_splash.clear();
         }
         if (req_step_fwd && !session.is_move_preview_active()) {
             session.set_paused(true);
@@ -576,15 +602,14 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Snap render history cleanly whenever paused, previewing, stepped, scrubbed, or reset via UI
+        // Update transition baselines cleanly after step controls (preserving callouts just triggered this frame)
         const bool in_preview = session.is_move_preview_active();
         const bool stage_changed = (session.state().stage.stage_id != prev_stage_id);
         const bool mode_changed = (session.mode() != prev_session_mode);
         const bool frame_rewound = (session.state().frame < prev_vfx_sim_frame);
-        if (should_clear_vfx_on_transition(
-                in_preview, prev_in_preview, req_step_back, stage_changed, mode_changed, frame_rewound)) {
-            vfx.clear();
-            ui.hud_impact.reset();
+        if (should_clear_callout_splash_on_transition(
+                session.mode(), in_preview, prev_in_preview, req_step_back,
+                stage_changed, mode_changed, frame_rewound, triggered_callout_this_frame)) {
             ui.callout_splash.clear();
         }
         prev_in_preview = in_preview;
@@ -684,6 +709,7 @@ int main(int argc, char** argv) {
         if (ui.audio_settings_dirty || audio_save_debouncer.is_dirty()) {
             (void)save_audio_config_file(user_paths.audio_json, ui.audio_settings);
         }
+        wipe_all_online_passwords(ui.online);
         ui.online.client.disconnect();
         ui.updater.cancel_and_join();
     }

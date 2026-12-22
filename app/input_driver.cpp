@@ -282,25 +282,49 @@ void InputDriver::configure_defaults_for_lab(bool preserve_manual) noexcept {
     sync_all_slot_tap_jumps();
 }
 
-void InputDriver::configure_defaults_for_local(uint8_t player_count) noexcept {
-    slot_manual_.fill(false);
-    std::size_t next_gp_search = 0u;
+void InputDriver::configure_defaults_for_local(uint8_t player_count, bool preserve_manual) noexcept {
+    if (!preserve_manual) {
+        slot_manual_.fill(false);
+    }
+
+    std::array<bool, GamepadSlotTable::kMaxSlots> used_gp{};
     bool assigned_kb1 = false;
     bool assigned_kb2 = false;
 
+    if (preserve_manual) {
+        for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
+            if (i >= static_cast<std::size_t>(player_count) || !slot_manual_[i]) {
+                continue;
+            }
+            if (slots_[i].kind == InputSourceKind::Gamepad &&
+                slots_[i].gamepad_slot >= 0 &&
+                static_cast<std::size_t>(slots_[i].gamepad_slot) < GamepadSlotTable::kMaxSlots) {
+                used_gp[static_cast<std::size_t>(slots_[i].gamepad_slot)] = true;
+            } else if (slots_[i].kind == InputSourceKind::KeyboardP1) {
+                assigned_kb1 = true;
+            } else if (slots_[i].kind == InputSourceKind::KeyboardP2) {
+                assigned_kb2 = true;
+            }
+        }
+    }
+
+    std::size_t next_gp_search = 0u;
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         if (i >= static_cast<std::size_t>(player_count)) {
             slots_[i] = PlayerInputSlot{InputSourceKind::None, 0, false};
             continue;
         }
+        if (preserve_manual && slot_manual_[i]) {
+            continue;
+        }
         int found_gp = -1;
         while (next_gp_search < GamepadSlotTable::kMaxSlots) {
-            if (slot_table_.is_connected(next_gp_search)) {
-                found_gp = static_cast<int>(next_gp_search);
-                ++next_gp_search;
+            const std::size_t cand = next_gp_search++;
+            if (slot_table_.is_connected(cand) && !used_gp[cand]) {
+                used_gp[cand] = true;
+                found_gp = static_cast<int>(cand);
                 break;
             }
-            ++next_gp_search;
         }
         if (found_gp >= 0) {
             slots_[i] = PlayerInputSlot{InputSourceKind::Gamepad, found_gp, true};

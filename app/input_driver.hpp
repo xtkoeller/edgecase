@@ -66,7 +66,7 @@ public:
 
     void handle_event(const SDL_Event& ev);
     void configure_defaults_for_lab(bool preserve_manual = false) noexcept;
-    void configure_defaults_for_local(uint8_t player_count) noexcept;
+    void configure_defaults_for_local(uint8_t player_count, bool preserve_manual = false) noexcept;
 
     [[nodiscard]] sim::FrameInputs poll_frame_inputs(bool suppress_keyboard);
     [[nodiscard]] bool consume_start_pressed() noexcept;

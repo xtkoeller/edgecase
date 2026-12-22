@@ -1,6 +1,8 @@
 #pragma once
 
+#include "app/session_controller.hpp"
 #include "app/ui_theme_tokens.hpp"
+#include "app/updater.hpp"
 #include "app/voice_synth.hpp"
 #include "net/online_client.hpp"
 #include "sim/state.hpp"
@@ -8,6 +10,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <string_view>
 
 namespace edgecase::app {
 
@@ -29,6 +33,7 @@ enum class OnlineEscapeAction : uint8_t {
 struct FrontEndState {
     FrontEndScreen screen{FrontEndScreen::Title};
     FrontEndScreen settings_return_screen{FrontEndScreen::Title};
+    int settings_tab{0};
     bool pause_menu_open{false};
     bool show_perf_telemetry{false};
     bool show_server_editor{false};
@@ -40,11 +45,34 @@ struct FrontEndState {
     const FrontEndState& fe,
     bool online_modal_open) noexcept;
 
-void open_settings(FrontEndState& fe) noexcept;
+void open_settings(FrontEndState& fe, int initial_tab = 0) noexcept;
 void close_settings(FrontEndState& fe) noexcept;
 void enter_online_screen(FrontEndState& fe, bool& online_modal_open) noexcept;
 void leave_online_screen(FrontEndState& fe, bool& online_modal_open) noexcept;
 [[nodiscard]] OnlineEscapeAction evaluate_online_escape(net::OnlineClientState state) noexcept;
+
+[[nodiscard]] bool should_clear_callout_splash_on_transition(
+    SessionMode mode,
+    bool in_preview,
+    bool prev_in_preview,
+    bool req_step_back,
+    bool stage_changed,
+    bool mode_changed,
+    bool frame_rewound,
+    bool just_triggered_this_frame) noexcept;
+
+[[nodiscard]] bool can_toggle_local_pause_menu(
+    FrontEndScreen screen,
+    SessionMode mode,
+    bool match_results_visible) noexcept;
+
+[[nodiscard]] bool should_request_restart_from_updater(
+    UpdaterPhase phase,
+    SessionMode mode) noexcept;
+
+void secure_wipe_char_buffer(char* buf, std::size_t len) noexcept;
+
+[[nodiscard]] std::string truncate_ui_label(std::string_view text, std::size_t max_chars);
 
 [[nodiscard]] std::size_t resolve_projectile_color_slot(
     int8_t owner,

@@ -290,6 +290,79 @@ void draw_audio_controls_block(FeelAudio& audio, LabUiState& ui) {
     }
 }
 
+void draw_version_update_block(SessionController& session, LabUiState& ui, const char* id_suffix) {
+    const UpdateStatusSnapshot upd = ui.updater.snapshot();
+    {
+        ui::ScopedFont mf(ui.fonts.mono);
+        ImGui::TextColored(
+            ui::to_imvec4(ui::kTextSecondary),
+            "Edgecase v%.*s (%.*s)",
+            static_cast<int>(current_app_version().size()), current_app_version().data(),
+            static_cast<int>(current_platform_key().size()), current_platform_key().data());
+    }
+    const bool busy =
+        upd.phase == UpdaterPhase::Checking ||
+        upd.phase == UpdaterPhase::Downloading ||
+        upd.phase == UpdaterPhase::Verifying ||
+        upd.phase == UpdaterPhase::Staging ||
+        upd.phase == UpdaterPhase::ReadyToRestart;
+    char chk_lbl[48]{};
+    std::snprintf(chk_lbl, sizeof(chk_lbl), "Check for Updates##%s", id_suffix);
+    ImGui::BeginDisabled(busy);
+    if (ui::ghost_button(chk_lbl, ImVec2(0.0f, 0.0f), true)) {
+        ui.updater.start_check(true);
+    }
+    ImGui::EndDisabled();
+    if (upd.phase == UpdaterPhase::UpdateAvailable) {
+        ImGui::SameLine(0.0f, 6.0f);
+        const bool in_online_match = (session.mode() == SessionMode::OnlineMatch);
+        if (upd.apply_mode == UpdateApplyMode::SelfReplace && upd.manifest.has_platform_artifact) {
+            char upd_lbl[48]{};
+            std::snprintf(upd_lbl, sizeof(upd_lbl), "Update & Restart##%s", id_suffix);
+            ImGui::BeginDisabled(in_online_match);
+            if (ui::primary_button(upd_lbl, ImVec2(0.0f, 0.0f), true)) {
+                ui.updater.start_download_and_stage();
+            }
+            ImGui::EndDisabled();
+            if (in_online_match && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("Finish the online match before updating.");
+            }
+        } else if (!upd.manifest.release_url.empty()) {
+            char dl_lbl[48]{};
+            std::snprintf(dl_lbl, sizeof(dl_lbl), "Download Update##%s", id_suffix);
+            if (ui::primary_button(dl_lbl, ImVec2(0.0f, 0.0f), true)) {
+                (void)SDL_OpenURL(upd.manifest.release_url.c_str());
+            }
+            if (!upd.apply_mode_reason.empty() && ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", upd.apply_mode_reason.c_str());
+            }
+        }
+        ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "v%s available!", upd.manifest.version_str.c_str());
+    } else if (upd.phase == UpdaterPhase::Downloading) {
+        const float frac = (upd.bytes_total > 0u)
+                               ? std::clamp(
+                                     static_cast<float>(upd.bytes_downloaded) /
+                                         static_cast<float>(upd.bytes_total),
+                                     0.0f, 1.0f)
+                               : 0.0f;
+        ImGui::ProgressBar(frac, ImVec2(-1.0f, 16.0f), "Downloading...");
+    } else if (upd.phase == UpdaterPhase::Verifying || upd.phase == UpdaterPhase::Staging) {
+        ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "Verifying SHA-256 & staging...");
+    } else if (upd.phase == UpdaterPhase::ReadyToRestart) {
+        if (should_request_restart_from_updater(upd.phase, session.mode())) {
+            ui.request_update_restart = true;
+            ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "Restarting Edgecase...");
+        } else {
+            ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "Update ready - restarts after match.");
+        }
+    } else if (upd.phase == UpdaterPhase::UpToDate && upd.manual_check) {
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::TextColored(ui::to_imvec4(ui::kStatusSuccess), "Up to date");
+    } else if (upd.phase == UpdaterPhase::Error && upd.manual_check && !upd.error_message.empty()) {
+        ImGui::TextWrapped("%s", upd.error_message.c_str());
+    }
+}
+
 void draw_display_and_version_block(
     SessionController& session,
     FeelAudio& audio,
@@ -306,48 +379,7 @@ void draw_display_and_version_block(
     draw_online_disp_audio_separator();
     draw_audio_controls_block(audio, ui);
     draw_online_disp_audio_separator();
-
-    const UpdateStatusSnapshot upd = ui.updater.snapshot();
-    {
-        ui::ScopedFont mf(ui.fonts.mono);
-        ImGui::TextColored(
-            ui::to_imvec4(ui::kTextSecondary),
-            "Edgecase v%.*s (%.*s)",
-            static_cast<int>(current_app_version().size()), current_app_version().data(),
-            static_cast<int>(current_platform_key().size()), current_platform_key().data());
-    }
-    const bool busy =
-        upd.phase == UpdaterPhase::Checking ||
-        upd.phase == UpdaterPhase::Downloading ||
-        upd.phase == UpdaterPhase::Verifying ||
-        upd.phase == UpdaterPhase::Staging ||
-        upd.phase == UpdaterPhase::ReadyToRestart;
-    ImGui::BeginDisabled(busy);
-    if (ui::ghost_button("Check for Updates##SetUpd", ImVec2(0.0f, 0.0f), true)) {
-        ui.updater.start_check(true);
-    }
-    ImGui::EndDisabled();
-    if (upd.phase == UpdaterPhase::UpdateAvailable) {
-        ImGui::SameLine(0.0f, 6.0f);
-        const bool in_online_match = (session.mode() == SessionMode::OnlineMatch);
-        if (upd.apply_mode == UpdateApplyMode::SelfReplace && upd.manifest.has_platform_artifact) {
-            ImGui::BeginDisabled(in_online_match);
-            if (ui::primary_button("Update & Restart##SetUpd", ImVec2(0.0f, 0.0f), true)) {
-                ui.updater.start_download_and_stage();
-            }
-            ImGui::EndDisabled();
-        } else if (!upd.manifest.release_url.empty()) {
-            if (ui::primary_button("Download Update##SetUpd", ImVec2(0.0f, 0.0f), true)) {
-                (void)SDL_OpenURL(upd.manifest.release_url.c_str());
-            }
-        }
-        ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "v%s available!", upd.manifest.version_str.c_str());
-    } else if (upd.phase == UpdaterPhase::UpToDate && upd.manual_check) {
-        ImGui::SameLine(0.0f, 8.0f);
-        ImGui::TextColored(ui::to_imvec4(ui::kStatusSuccess), "Up to date");
-    } else if (upd.phase == UpdaterPhase::Error && upd.manual_check && !upd.error_message.empty()) {
-        ImGui::TextWrapped("%s", upd.error_message.c_str());
-    }
+    draw_version_update_block(session, ui, "SetUpd");
 }
 
 void draw_controls_editor_block(InputDriver& input, LabUiState& ui) {
@@ -618,17 +650,21 @@ bool draw_match_hud_and_lab_ui(
                     static_cast<unsigned long long>(chk));
             }
 
-            // Quick clickable Menu & Lab/Studio pills
-            ImGui::SameLine(0.0f, 12.0f);
-            if (ui::ghost_button("MENU [ESC]##TopMenuBtn", ImVec2(0.0f, 0.0f), true)) {
-                if (is_online_match) {
-                    ui.show_lab_drawer = !ui.show_lab_drawer;
-                } else {
-                    if (session.is_move_preview_active()) {
-                        exit_move_preview(session, ui);
+            // Quick clickable Menu & Lab/Studio pills (hide Pause toggle while Match Results overlay is visible)
+            const bool results_visible =
+                session.match_result().match_over && !session.match_result().dismissed;
+            if (!results_visible) {
+                ImGui::SameLine(0.0f, 12.0f);
+                if (ui::ghost_button("MENU [ESC]##TopMenuBtn", ImVec2(0.0f, 0.0f), true)) {
+                    if (is_online_match) {
+                        ui.show_lab_drawer = !ui.show_lab_drawer;
+                    } else if (can_toggle_local_pause_menu(ui.frontend.screen, session.mode(), results_visible)) {
+                        if (session.is_move_preview_active()) {
+                            exit_move_preview(session, ui);
+                        }
+                        ui.frontend.pause_menu_open = !ui.frontend.pause_menu_open;
+                        session.set_paused(ui.frontend.pause_menu_open);
                     }
-                    ui.frontend.pause_menu_open = !ui.frontend.pause_menu_open;
-                    session.set_paused(ui.frontend.pause_menu_open);
                 }
             }
             if (!is_online_match) {
@@ -1175,71 +1211,7 @@ bool draw_match_hud_and_lab_ui(
 
 #if !EDGECASE_ENABLE_STUDIO
             if (ui::begin_card("##PlayerClientVersionCard", "VERSION & UPDATES", &ui.fonts)) {
-                const UpdateStatusSnapshot upd = ui.updater.snapshot();
-                {
-                    ui::ScopedFont mf(ui.fonts.mono);
-                    ImGui::TextColored(
-                        ui::to_imvec4(ui::kTextSecondary),
-                        "Edgecase v%.*s (%.*s)",
-                        static_cast<int>(current_app_version().size()), current_app_version().data(),
-                        static_cast<int>(current_platform_key().size()), current_platform_key().data());
-                }
-                const bool busy =
-                    upd.phase == UpdaterPhase::Checking ||
-                    upd.phase == UpdaterPhase::Downloading ||
-                    upd.phase == UpdaterPhase::Verifying ||
-                    upd.phase == UpdaterPhase::Staging ||
-                    upd.phase == UpdaterPhase::ReadyToRestart;
-                ImGui::BeginDisabled(busy);
-                if (ui::ghost_button("Check for Updates", ImVec2(0.0f, 0.0f), true)) {
-                    ui.updater.start_check(true);
-                }
-                ImGui::EndDisabled();
-                if (upd.phase == UpdaterPhase::UpdateAvailable) {
-                    ImGui::SameLine(0.0f, 6.0f);
-                    const bool in_online_match = (session.mode() == SessionMode::OnlineMatch);
-                    if (upd.apply_mode == UpdateApplyMode::SelfReplace && upd.manifest.has_platform_artifact) {
-                        ImGui::BeginDisabled(in_online_match);
-                        if (ui::primary_button("Update & Restart", ImVec2(0.0f, 0.0f), true)) {
-                            ui.updater.start_download_and_stage();
-                        }
-                        ImGui::EndDisabled();
-                        if (in_online_match && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                            ImGui::SetTooltip("Finish the online match before updating.");
-                        }
-                    } else if (!upd.manifest.release_url.empty()) {
-                        if (ui::primary_button("Download Update", ImVec2(0.0f, 0.0f), true)) {
-                            (void)SDL_OpenURL(upd.manifest.release_url.c_str());
-                        }
-                        if (!upd.apply_mode_reason.empty() && ImGui::IsItemHovered()) {
-                            ImGui::SetTooltip("%s", upd.apply_mode_reason.c_str());
-                        }
-                    }
-                    ImGui::TextColored(
-                        ui::to_imvec4(ui::kAccentAmber),
-                        "v%s available!", upd.manifest.version_str.c_str());
-                } else if (upd.phase == UpdaterPhase::Downloading) {
-                    const float frac = (upd.bytes_total > 0u)
-                                           ? std::clamp(
-                                                 static_cast<float>(upd.bytes_downloaded) /
-                                                     static_cast<float>(upd.bytes_total),
-                                                 0.0f, 1.0f)
-                                           : 0.0f;
-                    ImGui::ProgressBar(frac, ImVec2(-1.0f, 16.0f), "Downloading...");
-                } else if (upd.phase == UpdaterPhase::Verifying || upd.phase == UpdaterPhase::Staging) {
-                    ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "Verifying SHA-256 & staging...");
-                } else if (upd.phase == UpdaterPhase::ReadyToRestart) {
-                    if (session.mode() == SessionMode::OnlineMatch) {
-                        ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "Update ready — restarts after match.");
-                    } else {
-                        ui.request_update_restart = true;
-                    }
-                } else if (upd.phase == UpdaterPhase::UpToDate && upd.manual_check) {
-                    ImGui::SameLine(0.0f, 8.0f);
-                    ImGui::TextColored(ui::to_imvec4(ui::kStatusSuccess), "Up to date");
-                } else if (upd.phase == UpdaterPhase::Error && upd.manual_check && !upd.error_message.empty()) {
-                    ImGui::TextWrapped("%s", upd.error_message.c_str());
-                }
+                draw_version_update_block(session, ui, "DrwUpd");
             }
             ui::end_card();
 #endif
