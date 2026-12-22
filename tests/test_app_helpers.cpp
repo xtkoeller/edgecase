@@ -234,7 +234,13 @@ EDGECASE_TEST(test_procedural_mesh_outward_winding_and_normals) {
     check_mesh_outward(build_unit_prism_mesh());
     check_mesh_outward(build_unit_sphere_mesh());
     check_mesh_outward(build_unit_octa_mesh());
-    check_mesh_outward(build_unit_taper_mesh());
+    const std::vector<MeshVertex> taper = build_unit_taper_mesh();
+    EXPECT_EQ(taper.size(), static_cast<std::size_t>(96));
+    check_mesh_outward(taper);
+    for (const MeshVertex& v : taper) {
+        const float nlen = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+        EXPECT_TRUE(std::fabs(nlen - 1.0f) < 1e-4f);
+    }
 }
 
 EDGECASE_TEST(test_gamepad_slot_table_non_compacting_unplug_and_6_slots) {
@@ -1353,29 +1359,77 @@ EDGECASE_TEST(test_fighter_silhouettes_and_stage_visual_themes) {
 
     for (const FighterSilhouetteSpec& s : {s_bal, s_rush, s_spac, s_flt, s_hvy}) {
         EXPECT_TRUE(std::isfinite(s.torso_rx) && s.torso_rx > 0.05f);
+        EXPECT_TRUE(std::isfinite(s.torso_rz) && s.torso_rz > 0.05f);
         EXPECT_TRUE(std::isfinite(s.chest_rx) && s.chest_rx > 0.05f);
+        EXPECT_TRUE(std::isfinite(s.chest_rz) && s.chest_rz > 0.05f);
         EXPECT_TRUE(std::isfinite(s.upper_arm_r) && s.upper_arm_r > 0.03f);
         EXPECT_TRUE(std::isfinite(s.forearm_r) && s.forearm_r > 0.03f);
         EXPECT_TRUE(std::isfinite(s.hand_scale) && s.hand_scale > 0.05f);
+        EXPECT_TRUE(std::isfinite(s.thigh_r) && s.thigh_r > 0.03f);
+        EXPECT_TRUE(std::isfinite(s.shin_r) && s.shin_r > 0.03f);
         EXPECT_TRUE(std::isfinite(s.foot_len) && s.foot_len > 0.10f);
+        EXPECT_TRUE(std::isfinite(s.foot_h) && s.foot_h > 0.05f);
+        EXPECT_TRUE(std::isfinite(s.foot_w) && s.foot_w > 0.05f);
         EXPECT_TRUE(std::isfinite(s.head_sx) && s.head_sx > 0.10f);
+        EXPECT_TRUE(std::isfinite(s.head_sy) && s.head_sy > 0.10f);
+        EXPECT_TRUE(std::isfinite(s.head_sz) && s.head_sz > 0.10f);
+        EXPECT_TRUE(std::isfinite(s.visor_w) && s.visor_w > 0.05f);
+        EXPECT_TRUE(std::isfinite(s.visor_h) && s.visor_h > 0.03f);
+        EXPECT_TRUE(std::isfinite(s.shoulder_pad_scale) && s.shoulder_pad_scale >= 0.0f);
     }
 
-    // Titan (Heavy): largest chest, forearms, blocky giant fists, and shoulder pauldrons
+    // Rendered full-extent helpers: unit_box_ has extent 1.0, unit_sphere_ has diameter 2.0
+    auto rendered_hand_width = [](const FighterSilhouetteSpec& s, float mod) -> float {
+        const auto sc = fighter_hand_draw_scale(s, mod);
+        return s.hand_boxy ? sc[0] : (sc[0] * 2.0f);
+    };
+    auto rendered_foot_len = [](const FighterSilhouetteSpec& s, float mod) -> float {
+        const auto sc = fighter_foot_draw_scale(s, mod);
+        return s.foot_round ? (sc[0] * 2.0f) : sc[0];
+    };
+    auto rendered_foot_height = [](const FighterSilhouetteSpec& s, float mod) -> float {
+        const auto sc = fighter_foot_draw_scale(s, mod);
+        return s.foot_round ? (sc[1] * 2.0f) : sc[1];
+    };
+
+    // Titan (Heavy): largest chest, forearms, blocky giant fists (even at mod=1.0 custom slot), and pauldrons
     EXPECT_TRUE(s_hvy.hand_boxy);
     EXPECT_EQ(s_hvy.accessory, HeadAccessory::HeavyHorns);
     EXPECT_TRUE(s_hvy.chest_rx > s_bal.chest_rx * 1.25f);
     EXPECT_TRUE(s_hvy.forearm_r > s_bal.forearm_r * 1.30f);
     EXPECT_TRUE(s_hvy.hand_scale > s_bal.hand_scale * 1.45f);
+    EXPECT_TRUE(rendered_hand_width(s_hvy, 1.0f) > rendered_hand_width(s_bal, 1.0f) * 1.60f);
     EXPECT_TRUE(s_hvy.shoulder_pad_scale > s_bal.shoulder_pad_scale * 1.30f);
 
-    // Zephyr (Floaty): plump round core, stubby arms, oversized round shoes
+    // Zephyr (Floaty): plump round core, stubby arms, oversized round shoes, and unoccluded visor
     EXPECT_TRUE(s_flt.round_core);
     EXPECT_TRUE(s_flt.foot_round);
     EXPECT_EQ(s_flt.accessory, HeadAccessory::RoundBody);
     EXPECT_TRUE(s_flt.upper_arm_r < s_bal.upper_arm_r);
-    EXPECT_TRUE(s_flt.foot_len > s_bal.foot_len * 1.15f);
-    EXPECT_TRUE((s_flt.foot_len / s_flt.upper_arm_r) > (s_bal.foot_len / s_bal.upper_arm_r) * 1.3f);
+    EXPECT_TRUE(s_flt.foot_len > s_bal.foot_len * 1.30f);
+    EXPECT_TRUE(rendered_foot_len(s_flt, 1.0f) > rendered_foot_len(s_bal, 1.0f) * 1.30f);
+    EXPECT_TRUE(rendered_foot_len(s_flt, 1.0f) > rendered_foot_len(s_hvy, 1.0f));
+    EXPECT_TRUE(std::fabs(rendered_foot_height(s_flt, 1.0f) - s_flt.foot_h) < 1e-4f);
+    EXPECT_TRUE((s_flt.foot_len / s_flt.upper_arm_r) > (s_bal.foot_len / s_bal.upper_arm_r) * 1.5f);
+
+    for (float test_mod : {0.9618f, 1.0f}) {
+        const RoundCoreLayout rc = compute_round_core_layout(s_flt, test_mod);
+        const float visor_front_x = rc.visor_center_x + 0.5f * rc.visor_depth_x;
+        const float visor_back_x = rc.visor_center_x - 0.5f * rc.visor_depth_x;
+        const float vh_half = 0.5f * s_flt.visor_h * test_mod;
+        const float vw_half = 0.5f * s_flt.visor_w * test_mod;
+
+        // Visor front face must cleanly protrude past the ellipsoid apex (zero occlusion anywhere)
+        EXPECT_TRUE(visor_front_x > rc.radius_x + 0.02f * test_mod);
+
+        // Visor back face must embed inside the ellipsoid even at the extreme top-outer visor corner
+        const float y_top = rc.visor_rel_y + vh_half;
+        const float radicand =
+            1.0f - (y_top * y_top) / (rc.radius_y * rc.radius_y) - (vw_half * vw_half) / (rc.radius_z * rc.radius_z);
+        EXPECT_TRUE(radicand > 0.0f);
+        const float corner_sphere_x = rc.radius_x * std::sqrt(radicand);
+        EXPECT_TRUE(visor_back_x < corner_sphere_x);
+    }
 
     // Striker (Rushdown): sleek aerodynamic knee/shin greaves + swept helmet fin
     EXPECT_TRUE(s_rush.knee_guard);
@@ -1399,6 +1453,8 @@ EDGECASE_TEST(test_fighter_silhouettes_and_stage_visual_themes) {
     const StageVisualTheme t_final = stage_visual_theme_for(StageId::FinalGrid);
     const StageVisualTheme t_spire = stage_visual_theme_for(StageId::Spire);
     const StageVisualTheme t_cust1 = stage_visual_theme_for(StageId::Custom1);
+    const StageVisualTheme t_cust2 = stage_visual_theme_for(StageId::Custom2);
+    const StageVisualTheme t_cust3 = stage_visual_theme_for(StageId::Custom3);
     const StageVisualTheme t_cust4 = stage_visual_theme_for(StageId::Custom4);
     const StageVisualTheme t_oor = stage_visual_theme_for(static_cast<StageId>(99));
 
@@ -1407,6 +1463,8 @@ EDGECASE_TEST(test_fighter_silhouettes_and_stage_visual_themes) {
     EXPECT_EQ(t_final.backdrop_style, StageBackdropStyle::SynthFins);
     EXPECT_EQ(t_spire.backdrop_style, StageBackdropStyle::CitadelPillars);
     EXPECT_EQ(t_cust1.backdrop_style, StageBackdropStyle::BlueprintGrid);
+    EXPECT_EQ(t_cust2.backdrop_style, StageBackdropStyle::BlueprintGrid);
+    EXPECT_EQ(t_cust3.backdrop_style, StageBackdropStyle::BlueprintGrid);
     EXPECT_EQ(t_cust4.backdrop_style, StageBackdropStyle::BlueprintGrid);
     EXPECT_EQ(t_oor.backdrop_style, StageBackdropStyle::BlueprintGrid);
 
@@ -1417,6 +1475,8 @@ EDGECASE_TEST(test_fighter_silhouettes_and_stage_visual_themes) {
     for (std::size_t i = 0; i < builtins.size(); ++i) {
         for (std::size_t j = i + 1u; j < builtins.size(); ++j) {
             EXPECT_TRUE(builtins[i].backdrop_style != builtins[j].backdrop_style);
+            EXPECT_TRUE(color_dist(builtins[i].clear_color, builtins[j].clear_color) > 0.015f);
+            EXPECT_TRUE(color_dist(builtins[i].deck_base, builtins[j].deck_base) > 0.05f);
             EXPECT_TRUE(
                 color_dist(builtins[i].deck_rim, builtins[j].deck_rim) > 0.25f ||
                 color_dist(builtins[i].plat_rim, builtins[j].plat_rim) > 0.25f);

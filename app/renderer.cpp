@@ -526,13 +526,13 @@ FighterSilhouetteSpec fighter_silhouette_for(sim::AnimStyle style) noexcept {
             s.chest_rz = 0.45f;
             s.upper_arm_r = 0.11f;
             s.forearm_r = 0.10f;
-            s.hand_scale = 0.115f;
+            s.hand_scale = 0.20f;
             s.hand_boxy = false;
             s.thigh_r = 0.13f;
             s.shin_r = 0.125f;
-            s.foot_len = 0.32f;
-            s.foot_h = 0.09f;
-            s.foot_w = 0.13f;
+            s.foot_len = 0.34f;
+            s.foot_h = 0.11f;
+            s.foot_w = 0.14f;
             s.foot_round = false;
             s.head_sx = 0.30f;
             s.head_sy = 0.32f;
@@ -554,12 +554,12 @@ FighterSilhouetteSpec fighter_silhouette_for(sim::AnimStyle style) noexcept {
             s.chest_rz = 0.38f;
             s.upper_arm_r = 0.11f;
             s.forearm_r = 0.10f;
-            s.hand_scale = 0.11f;
+            s.hand_scale = 0.19f;
             s.hand_boxy = false;
             s.thigh_r = 0.13f;
             s.shin_r = 0.11f;
-            s.foot_len = 0.26f;
-            s.foot_h = 0.095f;
+            s.foot_len = 0.27f;
+            s.foot_h = 0.11f;
             s.foot_w = 0.14f;
             s.foot_round = false;
             s.head_sx = 0.31f;
@@ -582,13 +582,13 @@ FighterSilhouetteSpec fighter_silhouette_for(sim::AnimStyle style) noexcept {
             s.chest_rz = 0.46f;
             s.upper_arm_r = 0.095f;
             s.forearm_r = 0.095f;
-            s.hand_scale = 0.125f;
+            s.hand_scale = 0.21f;
             s.hand_boxy = false;
             s.thigh_r = 0.11f;
             s.shin_r = 0.10f;
-            s.foot_len = 0.36f;
-            s.foot_h = 0.16f;
-            s.foot_w = 0.24f;
+            s.foot_len = 0.44f;
+            s.foot_h = 0.21f;
+            s.foot_w = 0.27f;
             s.foot_round = true;
             s.head_sx = 0.42f;
             s.head_sy = 0.42f;
@@ -610,13 +610,13 @@ FighterSilhouetteSpec fighter_silhouette_for(sim::AnimStyle style) noexcept {
             s.chest_rz = 0.68f;
             s.upper_arm_r = 0.18f;
             s.forearm_r = 0.22f;
-            s.hand_scale = 0.25f;
+            s.hand_scale = 0.39f;
             s.hand_boxy = true;
             s.thigh_r = 0.21f;
             s.shin_r = 0.19f;
-            s.foot_len = 0.35f;
-            s.foot_h = 0.15f;
-            s.foot_w = 0.23f;
+            s.foot_len = 0.38f;
+            s.foot_h = 0.17f;
+            s.foot_w = 0.24f;
             s.foot_round = false;
             s.head_sx = 0.38f;
             s.head_sy = 0.35f;
@@ -639,12 +639,12 @@ FighterSilhouetteSpec fighter_silhouette_for(sim::AnimStyle style) noexcept {
             s.chest_rz = 0.46f;
             s.upper_arm_r = 0.13f;
             s.forearm_r = 0.12f;
-            s.hand_scale = 0.13f;
+            s.hand_scale = 0.22f;
             s.hand_boxy = false;
             s.thigh_r = 0.15f;
             s.shin_r = 0.13f;
-            s.foot_len = 0.28f;
-            s.foot_h = 0.11f;
+            s.foot_len = 0.30f;
+            s.foot_h = 0.13f;
             s.foot_w = 0.16f;
             s.foot_round = false;
             s.head_sx = 0.33f;
@@ -659,6 +659,41 @@ FighterSilhouetteSpec fighter_silhouette_for(sim::AnimStyle style) noexcept {
             s.accessory = HeadAccessory::Crest;
             return s;
     }
+}
+
+RoundCoreLayout compute_round_core_layout(const FighterSilhouetteSpec& sil, float mod) noexcept {
+    const float core_r = (sil.chest_rx > 0.05f ? sil.chest_rx * 1.045f : 0.46f) * mod;
+    RoundCoreLayout out{};
+    out.core_offset_y = -0.06f * mod;
+    out.radius_x = core_r * 1.06f;
+    out.radius_y = core_r * 1.02f;
+    out.radius_z = core_r * 1.04f;
+    out.visor_rel_y = 0.11f * mod;
+    out.visor_depth_x = 0.11f * mod;
+    // Front face clears radius_x by ~0.04*mod while back face stays embedded even at outer corners.
+    out.visor_center_x = out.radius_x * 0.97f;
+    return out;
+}
+
+std::array<float, 3> fighter_hand_draw_scale(const FighterSilhouetteSpec& sil, float mod) noexcept {
+    const float hs = sil.hand_scale * mod;
+    if (sil.hand_boxy) {
+        return {hs * 1.12f, hs * 0.98f, hs * 1.02f};
+    }
+    // unit_sphere_ has radius 1.0 (diameter 2.0), so half-extent yields full diameter == hs.
+    const float r = hs * 0.50f;
+    return {r, r, r};
+}
+
+std::array<float, 3> fighter_foot_draw_scale(const FighterSilhouetteSpec& sil, float mod) noexcept {
+    const float fl = sil.foot_len * mod;
+    const float fh = sil.foot_h * mod;
+    const float fw = sil.foot_w * mod;
+    if (sil.foot_round) {
+        // unit_sphere_ has diameter 2.0, so half-extents match full (fl, fh, fw).
+        return {fl * 0.50f, fh * 0.50f, fw * 0.50f};
+    }
+    return {fl, fh, fw};
 }
 
 std::array<float, 4> player_accent_color(std::size_t slot) noexcept {
@@ -1412,23 +1447,25 @@ void TelemetryRenderer::render(
         const auto& pelvis_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::Pelvis)];
 
         if (sil.round_core) {
-            // Zephyr (Floaty): big plump spherical body core enveloping torso + head
-            const Vec3f core_p = lerp_v(bone_pos(sim::BoneId::Spine), bone_pos(sim::BoneId::Head), 0.38f);
-            const float core_r = 0.46f * mod;
+            // Zephyr (Floaty): big plump spherical body core + protruding visor locked to Chest local frame
+            const RoundCoreLayout rc = compute_round_core_layout(sil, mod);
             target_solids.push_back(SolidDraw{
                 &unit_sphere_,
-                make_trs(core_p, Vec3f{core_r * 1.06f, core_r * 1.02f, core_r * 1.04f}),
+                make_bone_mat(
+                    chest_bt, jitter,
+                    Vec3f{0.0f, rc.core_offset_y, 0.0f},
+                    Vec3f{rc.radius_x, rc.radius_y, rc.radius_z}),
                 armor_base,
                 body_rim,
                 body_alpha,
             });
-            // Wide bright glowing eyes/visor bar on front of the round body
+            // Wide bright glowing eyes/visor bar cleanly proud of the front sphere surface
             opaque_solids_.push_back(SolidDraw{
                 &unit_box_,
                 make_bone_mat(
                     chest_bt, jitter,
-                    Vec3f{core_r * 0.88f, 0.14f * mod, 0.0f},
-                    Vec3f{0.07f * mod, sil.visor_h * mod, sil.visor_w * mod}),
+                    Vec3f{rc.visor_center_x, rc.core_offset_y + rc.visor_rel_y, 0.0f},
+                    Vec3f{rc.visor_depth_x, sil.visor_h * mod, sil.visor_w * mod}),
                 {std::min(1.0f, acc[0] + 0.40f), std::min(1.0f, acc[1] + 0.40f), std::min(1.0f, acc[2] + 0.40f)},
                 {1.0f, 1.0f, 1.0f},
                 1.0f,
@@ -1549,13 +1586,22 @@ void TelemetryRenderer::render(
             }
         }
 
-        // Blitz crisp back tail anchored on Pelvis
+        // Blitz crisp back tail anchored on Pelvis, tapering rearward along local -X
         if (sil.has_tail) {
+            const auto& r = pelvis_bt.rot;
+            const Vec3f p_pelvis = add(pelvis_bt.pos, jitter);
+            auto pelvis_local = [&](Vec3f lo) -> Vec3f {
+                return Vec3f{
+                    p_pelvis.x + r[0] * lo.x + r[1] * lo.y + r[2] * lo.z,
+                    p_pelvis.y + r[3] * lo.x + r[4] * lo.y + r[5] * lo.z,
+                    p_pelvis.z + r[6] * lo.x + r[7] * lo.y + r[8] * lo.z,
+                };
+            };
+            const Vec3f tail_base = pelvis_local(Vec3f{-0.12f * mod, -0.02f * mod, 0.0f});
+            const Vec3f tail_tip = pelvis_local(Vec3f{-0.54f * mod, -0.08f * mod, 0.0f});
             target_solids.push_back(SolidDraw{
                 &unit_taper_,
-                make_bone_mat(
-                    pelvis_bt, jitter, Vec3f{-0.26f * mod, -0.02f * mod, 0.0f},
-                    Vec3f{0.34f * mod, 0.14f * mod, 0.14f * mod}),
+                make_segment_mat(tail_base, tail_tip, 0.16f * mod, 0.16f * mod),
                 armor_base,
                 body_rim,
                 body_alpha,
@@ -1594,14 +1640,14 @@ void TelemetryRenderer::render(
         add_limb_mesh(forearm_mesh, sim::BoneId::ElbowR, sim::BoneId::HandR,
                       sil.forearm_r * mod, sil.forearm_r * mod, armor_base);
 
-        // Hands / Fists (blocky giant fists on Titan, sculpted rounded gloves/mitts on others)
+        // Hands / Fists (normalized full-extent scaling across blocky Titan fists and rounded gloves)
+        const std::array<float, 3> hand_sc = fighter_hand_draw_scale(sil, mod);
         for (sim::BoneId hand_id : {sim::BoneId::HandL, sim::BoneId::HandR}) {
-            const float hs = sil.hand_scale * mod;
             if (sil.hand_boxy) {
                 const auto& hbt = pose.bones[static_cast<std::size_t>(hand_id)];
                 target_solids.push_back(SolidDraw{
                     &unit_box_,
-                    make_bone_mat(hbt, jitter, Vec3f{0.0f, 0.0f, 0.0f}, Vec3f{hs * 1.18f, hs * 1.10f, hs * 1.10f}),
+                    make_bone_mat(hbt, jitter, Vec3f{0.0f, 0.0f, 0.0f}, Vec3f{hand_sc[0], hand_sc[1], hand_sc[2]}),
                     armor_base,
                     body_rim,
                     body_alpha,
@@ -1609,7 +1655,7 @@ void TelemetryRenderer::render(
             } else {
                 target_solids.push_back(SolidDraw{
                     &unit_sphere_,
-                    make_trs(bone_pos(hand_id), Vec3f{hs, hs, hs}),
+                    make_trs(bone_pos(hand_id), Vec3f{hand_sc[0], hand_sc[1], hand_sc[2]}),
                     armor_base,
                     body_rim,
                     body_alpha,
@@ -1617,22 +1663,20 @@ void TelemetryRenderer::render(
             }
         }
 
-        // Legs & optional knee/shin greaves (Striker & Titan)
-        if (!sil.round_core) {
-            add_limb_mesh(&unit_prism_, sim::BoneId::Pelvis, sim::BoneId::HipL,
-                          sil.thigh_r * 0.92f * mod, sil.thigh_r * 0.92f * mod, body_base);
-            add_limb_mesh(&unit_prism_, sim::BoneId::HipL, sim::BoneId::KneeL,
-                          sil.thigh_r * mod, sil.thigh_r * mod, body_base);
-            add_limb_mesh(&unit_prism_, sim::BoneId::KneeL, sim::BoneId::FootL,
-                          sil.shin_r * mod, sil.shin_r * mod, armor_base);
+        // Legs (including stubby legs connecting Zephyr's round core to its oversized shoes)
+        add_limb_mesh(&unit_prism_, sim::BoneId::Pelvis, sim::BoneId::HipL,
+                      sil.thigh_r * 0.92f * mod, sil.thigh_r * 0.92f * mod, body_base);
+        add_limb_mesh(&unit_prism_, sim::BoneId::HipL, sim::BoneId::KneeL,
+                      sil.thigh_r * mod, sil.thigh_r * mod, body_base);
+        add_limb_mesh(&unit_prism_, sim::BoneId::KneeL, sim::BoneId::FootL,
+                      sil.shin_r * mod, sil.shin_r * mod, armor_base);
 
-            add_limb_mesh(&unit_prism_, sim::BoneId::Pelvis, sim::BoneId::HipR,
-                          sil.thigh_r * 0.92f * mod, sil.thigh_r * 0.92f * mod, body_base);
-            add_limb_mesh(&unit_prism_, sim::BoneId::HipR, sim::BoneId::KneeR,
-                          sil.thigh_r * mod, sil.thigh_r * mod, body_base);
-            add_limb_mesh(&unit_prism_, sim::BoneId::KneeR, sim::BoneId::FootR,
-                          sil.shin_r * mod, sil.shin_r * mod, armor_base);
-        }
+        add_limb_mesh(&unit_prism_, sim::BoneId::Pelvis, sim::BoneId::HipR,
+                      sil.thigh_r * 0.92f * mod, sil.thigh_r * 0.92f * mod, body_base);
+        add_limb_mesh(&unit_prism_, sim::BoneId::HipR, sim::BoneId::KneeR,
+                      sil.thigh_r * mod, sil.thigh_r * mod, body_base);
+        add_limb_mesh(&unit_prism_, sim::BoneId::KneeR, sim::BoneId::FootR,
+                      sil.shin_r * mod, sil.shin_r * mod, armor_base);
 
         if (sil.knee_guard) {
             for (sim::BoneId kn_id : {sim::BoneId::KneeL, sim::BoneId::KneeR}) {
@@ -1648,29 +1692,21 @@ void TelemetryRenderer::render(
             }
         }
 
-        // Feet / Shoes (oversized plump rounded shoes for Zephyr, heavy boots for Titan, speed boots for Striker)
+        // Feet / Shoes (normalized full-extent scaling; bottom sits flush at y = 0 on the deck)
+        const std::array<float, 3> foot_sc = fighter_foot_draw_scale(sil, mod);
+        const float fl = sil.foot_len * mod;
+        const float fh = sil.foot_h * mod;
         for (sim::BoneId foot_id : {sim::BoneId::FootL, sim::BoneId::FootR}) {
             const auto& fbt = pose.bones[static_cast<std::size_t>(foot_id)];
-            const float fl = sil.foot_len * mod;
-            const float fh = sil.foot_h * mod;
-            const float fw = sil.foot_w * mod;
-            if (sil.foot_round) {
-                target_solids.push_back(SolidDraw{
-                    &unit_sphere_,
-                    make_bone_mat(fbt, jitter, Vec3f{fl * 0.24f, fh * 0.42f, 0.0f}, Vec3f{fl * 0.58f, fh * 0.62f, fw * 0.58f}),
-                    armor_base,
-                    body_rim,
-                    body_alpha,
-                });
-            } else {
-                target_solids.push_back(SolidDraw{
-                    &unit_box_,
-                    make_bone_mat(fbt, jitter, Vec3f{fl * 0.26f, fh * 0.45f, 0.0f}, Vec3f{fl, fh, fw}),
-                    armor_base,
-                    body_rim,
-                    body_alpha,
-                });
-            }
+            const Mesh* foot_mesh = sil.foot_round ? &unit_sphere_ : &unit_box_;
+            const float x_off = sil.foot_round ? (fl * 0.22f) : (fl * 0.24f);
+            target_solids.push_back(SolidDraw{
+                foot_mesh,
+                make_bone_mat(fbt, jitter, Vec3f{x_off, fh * 0.50f, 0.0f}, Vec3f{foot_sc[0], foot_sc[1], foot_sc[2]}),
+                armor_base,
+                body_rim,
+                body_alpha,
+            });
         }
 
         // Shield bubble when shielding

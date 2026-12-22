@@ -128,12 +128,12 @@ struct FighterSilhouetteSpec {
     float chest_rz{0.46f};
     float upper_arm_r{0.13f};
     float forearm_r{0.12f};
-    float hand_scale{0.13f};
+    float hand_scale{0.22f};  // Full world diameter/extent at mod = 1.0
     bool hand_boxy{false};
     float thigh_r{0.15f};
     float shin_r{0.13f};
-    float foot_len{0.28f};
-    float foot_h{0.11f};
+    float foot_len{0.30f};    // Full world length/height/width at mod = 1.0
+    float foot_h{0.13f};
     float foot_w{0.16f};
     bool foot_round{false};
     float head_sx{0.33f};
@@ -148,7 +148,20 @@ struct FighterSilhouetteSpec {
     HeadAccessory accessory{HeadAccessory::Crest};
 };
 
+struct RoundCoreLayout {
+    float core_offset_y{0.0f};
+    float radius_x{0.0f};
+    float radius_y{0.0f};
+    float radius_z{0.0f};
+    float visor_center_x{0.0f};
+    float visor_rel_y{0.0f};
+    float visor_depth_x{0.0f};
+};
+
 [[nodiscard]] FighterSilhouetteSpec fighter_silhouette_for(sim::AnimStyle style) noexcept;
+[[nodiscard]] RoundCoreLayout compute_round_core_layout(const FighterSilhouetteSpec& sil, float mod) noexcept;
+[[nodiscard]] std::array<float, 3> fighter_hand_draw_scale(const FighterSilhouetteSpec& sil, float mod) noexcept;
+[[nodiscard]] std::array<float, 3> fighter_foot_draw_scale(const FighterSilhouetteSpec& sil, float mod) noexcept;
 
 [[nodiscard]] std::array<float, 4> player_accent_color(std::size_t slot) noexcept;
 
