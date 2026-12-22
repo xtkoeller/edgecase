@@ -3,6 +3,7 @@
 #include "app/content_io.hpp"
 #include "app/debug_ui.hpp"
 #include "app/session_controller.hpp"
+#include "app/ui_theme.hpp"
 #include "sim/anim.hpp"
 #include "sim/moves.hpp"
 
@@ -323,7 +324,7 @@ void draw_2d_rig_picker(AnimEditorState& ae, const sim::AnimKeyframe& active_kf)
         {sim::BoneId::Extra, 0.50f, 0.36f},
     }};
 
-    const ImVec2 canvas_size(156.0f, 178.0f);
+    const ImVec2 canvas_size(148.0f, 172.0f);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##RigPicker2D", canvas_size);
     const bool hovered = ImGui::IsItemHovered();
@@ -333,24 +334,24 @@ void draw_2d_rig_picker(AnimEditorState& ae, const sim::AnimKeyframe& active_kf)
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(
         origin, ImVec2(origin.x + canvas_size.x, origin.y + canvas_size.y),
-        IM_COL32(10, 18, 30, 235), 4.0f);
+        ui::to_col32(ui::kBgVoid), 5.0f);
     dl->AddRect(
         origin, ImVec2(origin.x + canvas_size.x, origin.y + canvas_size.y),
-        IM_COL32(38, 68, 98, 220), 4.0f);
+        ui::to_col32(ui::kBorderSubtle), 5.0f);
 
     auto node_pos = [&](sim::BoneId bid) -> ImVec2 {
         const Node2D& n = kNodes[static_cast<std::size_t>(bid)];
         return ImVec2(origin.x + n.nx * canvas_size.x, origin.y + n.ny * canvas_size.y);
     };
 
-    // Draw parent->child schematic lines
+    // Draw parent->child schematic lines in neutral graphite
     for (std::size_t b = 1; b < sim::kBoneCount; ++b) {
         const int8_t p = sim::kBoneParents[b];
         if (p >= 0 && b != static_cast<std::size_t>(sim::BoneId::Extra)) {
             dl->AddLine(
                 node_pos(static_cast<sim::BoneId>(p)),
                 node_pos(static_cast<sim::BoneId>(b)),
-                IM_COL32(82, 128, 165, 200), 2.0f);
+                IM_COL32(78, 86, 100, 220), 2.0f);
         }
     }
 
@@ -377,21 +378,21 @@ void draw_2d_rig_picker(AnimEditorState& ae, const sim::AnimKeyframe& active_kf)
         const bool is_hov = (static_cast<int>(b) == hovered_bone);
         const bool keyed = is_bone_keyed_in_kf(active_kf, bid);
 
-        const float rad = is_sel ? 6.5f : (bid == sim::BoneId::Head ? 7.0f : 4.8f);
-        ImU32 fill = IM_COL32(95, 118, 140, 230);
+        const float rad = is_sel ? 6.5f : (bid == sim::BoneId::Head ? 6.8f : 4.6f);
+        ImU32 fill = IM_COL32(92, 99, 112, 235);
         if (is_sel) {
-            fill = IM_COL32(255, 214, 48, 255);
+            fill = ui::to_col32(ui::kAccentAmber);
         } else if (keyed) {
-            fill = IM_COL32(34, 211, 238, 255);
+            fill = ui::to_col32(ui::kAccentOrange);
         }
         dl->AddCircleFilled(pt, rad, fill);
         if (is_sel || is_hov) {
-            dl->AddCircle(pt, rad + 2.5f, IM_COL32(255, 240, 140, 240), 16, 1.6f);
+            dl->AddCircle(pt, rad + 2.5f, ui::to_col32(ui::kAccentAmber), 16, 1.6f);
         }
     }
 
-    dl->AddText(ImVec2(origin.x + 6.0f, origin.y + 4.0f), IM_COL32(140, 185, 215, 210), "L");
-    dl->AddText(ImVec2(origin.x + canvas_size.x - 14.0f, origin.y + 4.0f), IM_COL32(140, 185, 215, 210), "R");
+    dl->AddText(ImVec2(origin.x + 6.0f, origin.y + 4.0f), ui::to_col32(ui::kTextMuted), "L");
+    dl->AddText(ImVec2(origin.x + canvas_size.x - 14.0f, origin.y + 4.0f), ui::to_col32(ui::kTextMuted), "R");
     if (hovered_bone >= 0) {
         ImGui::SetTooltip("%s", bone_id_name(static_cast<sim::BoneId>(hovered_bone)));
     }
@@ -406,10 +407,12 @@ void draw_bezier_curve_graph(SessionController& session, LabUiState& ui) {
         ae.selected_kf, 0, static_cast<int>(ae.working_clip.keyframe_count) - 1);
     const bool has_outgoing = (ae.selected_kf + 1 < static_cast<int>(ae.working_clip.keyframe_count));
 
-    ImGui::TextColored(ImVec4(0.22f, 0.86f, 0.96f, 1.0f), "Motion Curve (Cubic Bezier)");
+    ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "MOTION CURVE (BEZIER)");
     if (!has_outgoing) {
-        ImGui::TextDisabled("Select an earlier keyframe (KF 0..%d) to edit its outgoing curve.",
-                            std::max(0, static_cast<int>(ae.working_clip.keyframe_count) - 2));
+        ImGui::TextColored(
+            ui::to_imvec4(ui::kTextMuted),
+            "Select KF 0..%d to edit outgoing curve.",
+            std::max(0, static_cast<int>(ae.working_clip.keyframe_count) - 2));
         return;
     }
 
@@ -418,7 +421,7 @@ void draw_bezier_curve_graph(SessionController& session, LabUiState& ui) {
     bool curve_changed = false;
 
     const float avail_w = std::max(150.0f, ImGui::GetContentRegionAvail().x);
-    const float graph_h = 108.0f;
+    const float graph_h = 112.0f;
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 size(avail_w, graph_h);
     ImGui::InvisibleButton("##BezierGraphCanvas", size);
@@ -485,12 +488,16 @@ void draw_bezier_curve_graph(SessionController& session, LabUiState& ui) {
     }
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(9, 15, 26, 240), 4.0f);
-    dl->AddRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(38, 66, 95, 220), 4.0f);
+    const ImVec2 canvas_max(origin.x + size.x, origin.y + size.y);
+    dl->AddRectFilled(origin, canvas_max, ui::to_col32(ui::kBgVoid), 5.0f);
+    dl->AddRect(origin, canvas_max, ui::to_col32(ui::kBorderSubtle), 5.0f);
+
+    // Clip curve, tangent arms, and extreme anticipation/overshoot handles strictly inside the canvas.
+    dl->PushClipRect(ImVec2(origin.x + 1.0f, origin.y + 1.0f), ImVec2(canvas_max.x - 1.0f, canvas_max.y - 1.0f), true);
 
     // Reference [0..1] unit square & diagonal linear guide
-    dl->AddRect(to_px(0.0f, 1.0f), to_px(1.0f, 0.0f), IM_COL32(45, 76, 108, 170));
-    dl->AddLine(p0, p3, IM_COL32(60, 88, 115, 110), 1.0f);
+    dl->AddRect(to_px(0.0f, 1.0f), to_px(1.0f, 0.0f), ui::to_col32(ui::kBorderSubtle));
+    dl->AddLine(p0, p3, ui::to_col32(ui::kBorderStrong.with_alpha(0.55f)), 1.0f);
 
     // Deterministic eval_ease_curve sampled polyline (matches sim 1:1!)
     constexpr int kSamples = 32;
@@ -499,7 +506,7 @@ void draw_bezier_curve_graph(SessionController& session, LabUiState& ui) {
         const sim::Fixed32 t = sim::Fixed32::from_ratio(s, kSamples);
         const sim::Fixed32 eased = sim::eval_ease_curve(t, curve);
         const ImVec2 cur_pt = to_px(static_cast<float>(s) / static_cast<float>(kSamples), fx_to_f(eased));
-        dl->AddLine(prev_pt, cur_pt, IM_COL32(56, 228, 250, 255), 2.3f);
+        dl->AddLine(prev_pt, cur_pt, ui::to_col32(ui::kAccentOrange), 2.4f);
         prev_pt = cur_pt;
     }
 
@@ -510,22 +517,24 @@ void draw_bezier_curve_graph(SessionController& session, LabUiState& ui) {
         const sim::Fixed32 t = sim::Fixed32::from_ratio(ae.playhead_frame - f0, f1 - f0);
         const sim::Fixed32 eased = sim::eval_ease_curve(t, curve);
         const ImVec2 ph_pt = to_px(fx_to_f(t), fx_to_f(eased));
-        dl->AddCircleFilled(ph_pt, 4.2f, IM_COL32(255, 220, 60, 255));
+        dl->AddCircleFilled(ph_pt, 4.4f, ui::to_col32(ui::kAccentAmber));
     }
 
     // Tangent arms & draggable P1/P2 control handles
     const ImVec2 hp1 = to_px(static_cast<float>(curve.p1x) / 1000.0f, static_cast<float>(curve.p1y) / 1000.0f);
     const ImVec2 hp2 = to_px(static_cast<float>(curve.p2x) / 1000.0f, static_cast<float>(curve.p2y) / 1000.0f);
-    dl->AddLine(p0, hp1, IM_COL32(34, 211, 238, 200), 1.4f);
-    dl->AddLine(p3, hp2, IM_COL32(244, 114, 182, 200), 1.4f);
-    dl->AddCircleFilled(hp1, ae.dragging_bezier_handle == 1 ? 6.5f : 5.5f, IM_COL32(34, 211, 238, 255));
-    dl->AddCircleFilled(hp2, ae.dragging_bezier_handle == 2 ? 6.5f : 5.5f, IM_COL32(244, 114, 182, 255));
-    dl->AddCircle(hp1, 6.5f, IM_COL32(255, 255, 255, 220), 12, 1.2f);
-    dl->AddCircle(hp2, 6.5f, IM_COL32(255, 255, 255, 220), 12, 1.2f);
+    dl->AddLine(p0, hp1, ui::to_col32(ui::kOnionPrev.with_alpha(0.75f)), 1.4f);
+    dl->AddLine(p3, hp2, ui::to_col32(ui::kOnionNext.with_alpha(0.75f)), 1.4f);
+    dl->AddCircleFilled(hp1, ae.dragging_bezier_handle == 1 ? 6.5f : 5.2f, ui::to_col32(ui::kOnionPrev));
+    dl->AddCircleFilled(hp2, ae.dragging_bezier_handle == 2 ? 6.5f : 5.2f, ui::to_col32(ui::kOnionNext));
+    dl->AddCircle(hp1, 6.2f, ui::to_col32(ui::kTextPrimary.with_alpha(0.85f)), 12, 1.2f);
+    dl->AddCircle(hp2, 6.2f, ui::to_col32(ui::kTextPrimary.with_alpha(0.85f)), 12, 1.2f);
+
+    dl->PopClipRect();
 
     // 6 one-click After Effects motion presets
     auto preset_btn = [&](const char* lbl, sim::EaseCurve preset) {
-        if (ImGui::SmallButton(lbl)) {
+        if (ui::toggle_pill(lbl, curve == preset, true)) {
             ae.undo.push(ae.working_clip, ae.selected_kf);
             curve = preset;
             curve_changed = true;
@@ -543,11 +552,16 @@ void draw_bezier_curve_graph(SessionController& session, LabUiState& ui) {
     ImGui::SameLine(0.0f, 3.0f);
     preset_btn("Over", sim::EaseCurve::overshoot());
 
-    ImGui::TextDisabled("P1(%.2f,%.2f) P2(%.2f,%.2f)",
-                        static_cast<double>(curve.p1x) * 0.001,
-                        static_cast<double>(curve.p1y) * 0.001,
-                        static_cast<double>(curve.p2x) * 0.001,
-                        static_cast<double>(curve.p2y) * 0.001);
+    {
+        ui::ScopedFont mono_f(ui.fonts.mono);
+        ImGui::TextColored(
+            ui::to_imvec4(ui::kTextMuted),
+            "P1(%.2f, %.2f)  P2(%.2f, %.2f)",
+            static_cast<double>(curve.p1x) * 0.001,
+            static_cast<double>(curve.p1y) * 0.001,
+            static_cast<double>(curve.p2x) * 0.001,
+            static_cast<double>(curve.p2y) * 0.001);
+    }
 
     if (curve_changed) {
         commit_working_clip(session, ui);
@@ -641,22 +655,27 @@ void exit_anim_studio(SessionController& session, LabUiState& ui) noexcept {
 void draw_anim_editor_inspector_tab(SessionController& session, LabUiState& ui) {
     AnimEditorState& ae = ui.anim_editor;
     if (!ae.active) {
-        ImGui::TextWrapped("Animation Studio is closed (live match active).");
-        if (ImGui::Button("Enter Animation Studio")) {
-            enter_anim_studio(session, ui);
+        if (ui::begin_card("##AnimExitedCard", "ANIMATION STUDIO", &ui.fonts)) {
+            ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "Studio preview paused — live match active.");
+            ImGui::Spacing();
+            if (ui::primary_button("Enter Animation Studio", ImVec2(-1.0f, 0.0f))) {
+                enter_anim_studio(session, ui);
+            }
         }
+        ui::end_card();
         return;
     }
 
-    // 1. Character & Clip Selector
     ui.studio_char_slot = std::clamp(ui.studio_char_slot, 0, static_cast<int>(sim::kCharacterCount) - 1);
-    {
+
+    // ---- Card 1: Clip & Fighter Target + Save / Reset / Export ----
+    if (ui::begin_card("##AnimTargetCard", "CLIP & FIGHTER", &ui.fonts)) {
         char cpreview[80]{};
         std::snprintf(
             cpreview, sizeof(cpreview), "%d: %s",
             ui.studio_char_slot,
             ui.content_meta.character_names[static_cast<std::size_t>(ui.studio_char_slot)].c_str());
-        ImGui::SetNextItemWidth(205.0f);
+        ImGui::SetNextItemWidth(-64.0f);
         if (ImGui::BeginCombo("Fighter##Anim", cpreview)) {
             for (int i = 0; i < static_cast<int>(sim::kCharacterCount); ++i) {
                 char item[80]{};
@@ -669,198 +688,225 @@ void draw_anim_editor_inspector_tab(SessionController& session, LabUiState& ui) 
             }
             ImGui::EndCombo();
         }
-    }
 
-    int clip_mode = ae.clip_is_state ? 1 : 0;
-    if (ImGui::RadioButton("Moves (24)", &clip_mode, 0)) {
-        ae.clip_is_state = false;
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Core States (14)", &clip_mode, 1)) {
-        ae.clip_is_state = true;
-    }
+        if (ui::toggle_pill("Moves (24)", !ae.clip_is_state, true)) {
+            ae.clip_is_state = false;
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (ui::toggle_pill("Core States (14)", ae.clip_is_state, true)) {
+            ae.clip_is_state = true;
+        }
 
-    if (!ae.clip_is_state) {
-        ui.studio_move_idx = std::clamp(ui.studio_move_idx, 1, static_cast<int>(sim::kMoveCount) - 1);
-        const auto cur_mid = static_cast<sim::MoveId>(ui.studio_move_idx);
-        ImGui::SetNextItemWidth(205.0f);
-        if (ImGui::BeginCombo("Clip##AnimMv", move_id_key_name(cur_mid))) {
-            for (int m = 1; m < static_cast<int>(sim::kMoveCount); ++m) {
-                const auto mid = static_cast<sim::MoveId>(m);
-                const bool has_ov = session.anim_bank()
-                                        .characters[static_cast<std::size_t>(ui.studio_char_slot)]
-                                        .moves[static_cast<std::size_t>(m)]
-                                        .has_override != 0u;
-                char lbl[64]{};
-                std::snprintf(lbl, sizeof(lbl), "%s%s", move_id_key_name(mid), has_ov ? " *" : "");
-                if (ImGui::Selectable(lbl, m == ui.studio_move_idx)) {
-                    ui.studio_move_idx = m;
+        if (!ae.clip_is_state) {
+            ui.studio_move_idx = std::clamp(ui.studio_move_idx, 1, static_cast<int>(sim::kMoveCount) - 1);
+            const auto cur_mid = static_cast<sim::MoveId>(ui.studio_move_idx);
+            ImGui::SetNextItemWidth(-64.0f);
+            if (ImGui::BeginCombo("Clip##AnimMv", move_id_key_name(cur_mid))) {
+                for (int m = 1; m < static_cast<int>(sim::kMoveCount); ++m) {
+                    const auto mid = static_cast<sim::MoveId>(m);
+                    const bool has_ov = session.anim_bank()
+                                            .characters[static_cast<std::size_t>(ui.studio_char_slot)]
+                                            .moves[static_cast<std::size_t>(m)]
+                                            .has_override != 0u;
+                    char lbl[64]{};
+                    std::snprintf(lbl, sizeof(lbl), "%s%s", move_id_key_name(mid), has_ov ? " *" : "");
+                    if (ImGui::Selectable(lbl, m == ui.studio_move_idx)) {
+                        ui.studio_move_idx = m;
+                    }
                 }
+                ImGui::EndCombo();
             }
-            ImGui::EndCombo();
+        } else {
+            ae.selected_state_idx = std::clamp(
+                ae.selected_state_idx, 0, static_cast<int>(sim::kEditableAnimStateCount) - 1);
+            const auto cur_st = static_cast<sim::EditableAnimState>(ae.selected_state_idx);
+            ImGui::SetNextItemWidth(-64.0f);
+            if (ImGui::BeginCombo("Clip##AnimSt", editable_anim_state_name(cur_st))) {
+                for (int s = 0; s < static_cast<int>(sim::kEditableAnimStateCount); ++s) {
+                    const auto est = static_cast<sim::EditableAnimState>(s);
+                    const bool has_ov = session.anim_bank()
+                                            .characters[static_cast<std::size_t>(ui.studio_char_slot)]
+                                            .states[static_cast<std::size_t>(s)]
+                                            .has_override != 0u;
+                    char lbl[64]{};
+                    std::snprintf(lbl, sizeof(lbl), "%s%s", editable_anim_state_name(est), has_ov ? " *" : "");
+                    if (ImGui::Selectable(lbl, s == ae.selected_state_idx)) {
+                        ae.selected_state_idx = s;
+                    }
+                }
+                ImGui::EndCombo();
+            }
         }
-    } else {
-        ae.selected_state_idx = std::clamp(
-            ae.selected_state_idx, 0, static_cast<int>(sim::kEditableAnimStateCount) - 1);
-        const auto cur_st = static_cast<sim::EditableAnimState>(ae.selected_state_idx);
-        ImGui::SetNextItemWidth(205.0f);
-        if (ImGui::BeginCombo("Clip##AnimSt", editable_anim_state_name(cur_st))) {
-            for (int s = 0; s < static_cast<int>(sim::kEditableAnimStateCount); ++s) {
-                const auto est = static_cast<sim::EditableAnimState>(s);
-                const bool has_ov = session.anim_bank()
-                                        .characters[static_cast<std::size_t>(ui.studio_char_slot)]
-                                        .states[static_cast<std::size_t>(s)]
-                                        .has_override != 0u;
-                char lbl[64]{};
-                std::snprintf(lbl, sizeof(lbl), "%s%s", editable_anim_state_name(est), has_ov ? " *" : "");
-                if (ImGui::Selectable(lbl, s == ae.selected_state_idx)) {
-                    ae.selected_state_idx = s;
-                }
+
+        ensure_working_clip_loaded(session, ui);
+
+        const std::size_t cidx = static_cast<std::size_t>(ui.studio_char_slot);
+        const auto cid = static_cast<sim::CharacterId>(cidx);
+
+        ImGui::Spacing();
+        if (ui::primary_button("Save Fighter##Anim", ImVec2(0.0f, 0.0f), true)) {
+            std::string saved_path;
+            const sim::CharacterDef& ch = session.rules().characters[cidx];
+            if (save_character_file(
+                    "data/characters",
+                    ui.content_meta.character_names[cidx],
+                    ch,
+                    ui.studio_char_slot,
+                    &saved_path,
+                    &session.anim_bank().characters[cidx])) {
+                ui.studio_status_msg = "Saved (+ anims): " + saved_path;
+                ui.cached_char_files = list_json_files("data/characters");
+            } else {
+                ui.studio_status_msg = "Failed to save fighter JSON!";
             }
-            ImGui::EndCombo();
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (ui::danger_button("Reset Clip##Anim", ImVec2(0.0f, 0.0f), true)) {
+            cancel_active_drags(ae);
+            ae.undo.push(ae.working_clip, ae.selected_kf);
+            if (ae.clip_is_state) {
+                session.clear_character_state_anim(cid, static_cast<sim::EditableAnimState>(ae.selected_state_idx));
+            } else {
+                session.clear_character_move_anim(cid, static_cast<sim::MoveId>(ui.studio_move_idx));
+            }
+            const sim::ActionState st_kind = preview_action_state_for(ae, ui.studio_move_idx);
+            const sim::MoveId mid = preview_move_id_for(ae, ui.studio_move_idx);
+            ae.working_clip = sim::resolve_fighter_clip(cid, st_kind, mid, session.rules());
+            sim::sanitize_anim_clip(ae.working_clip);
+            ae.selected_kf = std::clamp(
+                ae.selected_kf, 0, std::max(0, static_cast<int>(ae.working_clip.keyframe_count) - 1));
+            ae.playhead_frame = ae.working_clip.keyframes[static_cast<std::size_t>(ae.selected_kf)].frame;
+            sync_preview_and_highlights(session, ui);
+            ui.studio_status_msg = "Reset clip to built-in (Ctrl+Z to undo).";
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (ui::ghost_button("Copy C++", ImVec2(0.0f, 0.0f), true)) {
+            const std::string label = ae.clip_is_state
+                                          ? editable_anim_state_name(static_cast<sim::EditableAnimState>(ae.selected_state_idx))
+                                          : move_id_key_name(static_cast<sim::MoveId>(ui.studio_move_idx));
+            const std::string code = format_anim_clip_cpp(label, ae.working_clip);
+            SDL_SetClipboardText(code.c_str());
+            ui.studio_status_msg = "Copied C++ AnimClip to clipboard.";
         }
     }
+    ui::end_card();
 
     ensure_working_clip_loaded(session, ui);
 
-    const std::size_t cidx = static_cast<std::size_t>(ui.studio_char_slot);
-    const auto cid = static_cast<sim::CharacterId>(cidx);
-
-    // 2. Save / Clone / Reset / Export C++
-    if (ImGui::SmallButton("Save Fighter JSON##Anim")) {
-        std::string saved_path;
-        const sim::CharacterDef& ch = session.rules().characters[cidx];
-        if (save_character_file(
-                "data/characters",
-                ui.content_meta.character_names[cidx],
-                ch,
-                ui.studio_char_slot,
-                &saved_path,
-                &session.anim_bank().characters[cidx])) {
-            ui.studio_status_msg = "Saved (+ anims): " + saved_path;
-            ui.cached_char_files = list_json_files("data/characters");
-        } else {
-            ui.studio_status_msg = "Failed to save fighter JSON!";
+    // ---- Card 2: 1-Click Clone to Custom Slots ----
+    if (ui::begin_card("##AnimCloneCard", "CLONE FIGHTER (+ ALL ANIMS)", &ui.fonts)) {
+        const float bw = std::max(64.0f, (ImGui::GetContentRegionAvail().x - 12.0f) / 3.0f);
+        if (ImGui::Button("-> Custom 1##AC1", ImVec2(bw, 0.0f))) {
+            clone_fighter_to_custom_slot(session, ui, 5);
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (ImGui::Button("-> Custom 2##AC2", ImVec2(bw, 0.0f))) {
+            clone_fighter_to_custom_slot(session, ui, 6);
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (ImGui::Button("-> Custom 3##AC3", ImVec2(bw, 0.0f))) {
+            clone_fighter_to_custom_slot(session, ui, 7);
         }
     }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Reset Clip##Anim")) {
-        cancel_active_drags(ae);
-        ae.undo.push(ae.working_clip, ae.selected_kf);
-        if (ae.clip_is_state) {
-            session.clear_character_state_anim(cid, static_cast<sim::EditableAnimState>(ae.selected_state_idx));
-        } else {
-            session.clear_character_move_anim(cid, static_cast<sim::MoveId>(ui.studio_move_idx));
-        }
-        const sim::ActionState st_kind = preview_action_state_for(ae, ui.studio_move_idx);
-        const sim::MoveId mid = preview_move_id_for(ae, ui.studio_move_idx);
-        ae.working_clip = sim::resolve_fighter_clip(cid, st_kind, mid, session.rules());
-        sim::sanitize_anim_clip(ae.working_clip);
-        ae.selected_kf = std::clamp(
-            ae.selected_kf, 0, std::max(0, static_cast<int>(ae.working_clip.keyframe_count) - 1));
-        ae.playhead_frame = ae.working_clip.keyframes[static_cast<std::size_t>(ae.selected_kf)].frame;
-        sync_preview_and_highlights(session, ui);
-        ui.studio_status_msg = "Reset clip to built-in (Ctrl+Z to undo).";
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Copy C++")) {
-        const std::string label = ae.clip_is_state
-                                      ? editable_anim_state_name(static_cast<sim::EditableAnimState>(ae.selected_state_idx))
-                                      : move_id_key_name(static_cast<sim::MoveId>(ui.studio_move_idx));
-        const std::string code = format_anim_clip_cpp(label, ae.working_clip);
-        SDL_SetClipboardText(code.c_str());
-        ui.studio_status_msg = "Copied C++ AnimClip to clipboard.";
-    }
+    ui::end_card();
 
-    ImGui::TextDisabled("Clone (+ all anims):");
-    ImGui::SameLine();
-    if (ImGui::SmallButton("-> C1##AC1")) {
-        clone_fighter_to_custom_slot(session, ui, 5);
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("-> C2##AC2")) {
-        clone_fighter_to_custom_slot(session, ui, 6);
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("-> C3##AC3")) {
-        clone_fighter_to_custom_slot(session, ui, 7);
-    }
-
-    ImGui::Separator();
-
-    // 3. Camera Presets & Viewport Overlays
-    ImGui::TextDisabled("Camera:");
-    ImGui::SameLine();
-    if (ImGui::SmallButton("3/4")) {
-        ui.camera_cfg.orbit_mode = true;
-        ui.camera_cfg.orbit_target = Vec3f{0.0f, 1.05f, 0.0f};
-        ui.camera_cfg.orbit_yaw_rad = 0.34f;
-        ui.camera_cfg.orbit_pitch_rad = 0.16f;
-        ui.camera_cfg.orbit_distance = 5.4f;
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Side 2D")) {
-        ui.camera_cfg.orbit_mode = true;
-        ui.camera_cfg.orbit_target = Vec3f{0.0f, 1.05f, 0.0f};
-        ui.camera_cfg.orbit_yaw_rad = 0.0f;
-        ui.camera_cfg.orbit_pitch_rad = 0.04f;
-        ui.camera_cfg.orbit_distance = 5.6f;
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Front")) {
-        ui.camera_cfg.orbit_mode = true;
-        ui.camera_cfg.orbit_target = Vec3f{0.0f, 1.05f, 0.0f};
-        ui.camera_cfg.orbit_yaw_rad = 1.5707963f;
-        ui.camera_cfg.orbit_pitch_rad = 0.10f;
-        ui.camera_cfg.orbit_distance = 5.2f;
-    }
-
-    ImGui::Checkbox("Onion Skin", &ae.show_onion_skin);
-    ImGui::SameLine();
-    ImGui::Checkbox("Hitboxes##Anim", &ui.overlays.show_hitboxes);
-    ImGui::SameLine();
-    ImGui::Checkbox("Dummy", &ae.show_reach_dummy);
-
-    ImGui::TextDisabled("LMB: Pick/Gizmo | RMB: Orbit | MMB: Pan | Wheel: Zoom");
-    ImGui::Separator();
-
-    // 4. Clickable 2D Humanoid Rig Picker + Bone Precision Controls
     ae.selected_kf = std::clamp(
         ae.selected_kf, 0, std::max(0, static_cast<int>(ae.working_clip.keyframe_count) - 1));
     const sim::AnimKeyframe& cur_kf = ae.working_clip.keyframes[static_cast<std::size_t>(ae.selected_kf)];
-
-    ImGui::Columns(2, "##AnimRigCols", false);
-    ImGui::SetColumnWidth(0, 168.0f);
-    draw_2d_rig_picker(ae, cur_kf);
-    ImGui::NextColumn();
-
     ae.selected_bone = std::clamp(ae.selected_bone, 0, static_cast<int>(sim::kBoneCount) - 1);
     const auto sel_bone = static_cast<sim::BoneId>(ae.selected_bone);
-    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.20f, 1.0f), "%s", bone_id_name(sel_bone));
-    const sim::BoneId partner = mirror_bone_id(sel_bone);
-    if (partner != sel_bone) {
-        ImGui::TextDisabled("Mirror: %s", bone_id_name(partner));
-    } else {
-        ImGui::TextDisabled("Centerline bone");
+
+    // ---- Card 3: Viewport Controls & 2D Humanoid Rig Picker ----
+    if (ui::begin_card("##AnimViewCard", "VIEWPORT & RIG", &ui.fonts)) {
+        const bool is_34 = std::fabs(ui.camera_cfg.orbit_yaw_rad - 0.34f) < 0.08f;
+        const bool is_side = std::fabs(ui.camera_cfg.orbit_yaw_rad) < 0.08f;
+        const bool is_front = std::fabs(ui.camera_cfg.orbit_yaw_rad - 1.5707963f) < 0.08f;
+
+        if (ui::toggle_pill("3/4", is_34, true)) {
+            ui.camera_cfg.orbit_mode = true;
+            ui.camera_cfg.orbit_target = Vec3f{0.0f, 1.05f, 0.0f};
+            ui.camera_cfg.orbit_yaw_rad = 0.34f;
+            ui.camera_cfg.orbit_pitch_rad = 0.16f;
+            ui.camera_cfg.orbit_distance = 5.4f;
+        }
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ui::toggle_pill("Side 2D", is_side, true)) {
+            ui.camera_cfg.orbit_mode = true;
+            ui.camera_cfg.orbit_target = Vec3f{0.0f, 1.05f, 0.0f};
+            ui.camera_cfg.orbit_yaw_rad = 0.0f;
+            ui.camera_cfg.orbit_pitch_rad = 0.04f;
+            ui.camera_cfg.orbit_distance = 5.6f;
+        }
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ui::toggle_pill("Front", is_front, true)) {
+            ui.camera_cfg.orbit_mode = true;
+            ui.camera_cfg.orbit_target = Vec3f{0.0f, 1.05f, 0.0f};
+            ui.camera_cfg.orbit_yaw_rad = 1.5707963f;
+            ui.camera_cfg.orbit_pitch_rad = 0.10f;
+            ui.camera_cfg.orbit_distance = 5.2f;
+        }
+
+        if (ui::toggle_pill("Onion", ae.show_onion_skin, true)) {
+            ae.show_onion_skin = !ae.show_onion_skin;
+        }
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ui::toggle_pill("Hitboxes##Anim", ui.overlays.show_hitboxes, true)) {
+            ui.overlays.show_hitboxes = !ui.overlays.show_hitboxes;
+        }
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ui::toggle_pill("Dummy", ae.show_reach_dummy, true)) {
+            ae.show_reach_dummy = !ae.show_reach_dummy;
+        }
+
+        ImGui::Spacing();
+        ImGui::Columns(2, "##AnimRigCols", false);
+        ImGui::SetColumnWidth(0, 158.0f);
+        draw_2d_rig_picker(ae, cur_kf);
+        ImGui::NextColumn();
+
+        {
+            ui::ScopedFont hf(ui.fonts.heading);
+            ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "%s", bone_id_name(sel_bone));
+        }
+        const sim::BoneId partner = mirror_bone_id(sel_bone);
+        if (partner != sel_bone) {
+            ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "Mirror: %s", bone_id_name(partner));
+        } else {
+            ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "Centerline");
+        }
+        ImGui::Spacing();
+        ImGui::Checkbox("Mirror L<->R", &ae.mirror_edit);
+
+        if (ui::ghost_button("Zero Bone", ImVec2(0.0f, 0.0f), true)) {
+            ae.undo.push(ae.working_clip, ae.selected_kf);
+            ae.selected_kf = find_or_insert_keyframe_at(ae.working_clip, ae.playhead_frame);
+            set_bone_in_keyframe(
+                ae.working_clip.keyframes[static_cast<std::size_t>(ae.selected_kf)],
+                sel_bone, sim::Vec3::zero(), 0u, 0u, 0u, ae.mirror_edit);
+            commit_working_clip(session, ui);
+        }
+
+        ImGui::Spacing();
+        {
+            ui::ScopedFont mf(ui.fonts.mono);
+            ImGui::TextColored(
+                ui::to_imvec4(ui::kTextSecondary),
+                "KF #%d (f=%u)", ae.selected_kf, cur_kf.frame);
+            ImGui::TextColored(
+                ui::to_imvec4(ui::kTextMuted),
+                "%u / %zu keys",
+                static_cast<unsigned>(ae.working_clip.keyframe_count),
+                sim::kMaxKeyframesPerClip);
+        }
+        ImGui::Columns(1);
+
+        ImGui::TextColored(
+            ui::to_imvec4(ui::kTextMuted),
+            "LMB Pick/Gizmo  |  RMB Orbit  |  MMB Pan  |  Wheel Zoom");
     }
-    ImGui::Checkbox("Mirror L<->R", &ae.mirror_edit);
+    ui::end_card();
 
-    if (ImGui::SmallButton("Zero Bone")) {
-        ae.undo.push(ae.working_clip, ae.selected_kf);
-        ae.selected_kf = find_or_insert_keyframe_at(ae.working_clip, ae.playhead_frame);
-        set_bone_in_keyframe(
-            ae.working_clip.keyframes[static_cast<std::size_t>(ae.selected_kf)],
-            sel_bone, sim::Vec3::zero(), 0u, 0u, 0u, ae.mirror_edit);
-        commit_working_clip(session, ui);
-    }
-
-    ImGui::TextDisabled("Keyframes: %u / %zu",
-                        static_cast<unsigned>(ae.working_clip.keyframe_count),
-                        sim::kMaxKeyframesPerClip);
-    ImGui::TextDisabled("Active KF: #%d (f=%u)", ae.selected_kf, cur_kf.frame);
-    ImGui::Columns(1);
-
-    // Precision Bone Rotation (deg) & Local Offset (m)
+    // ---- Card 4: Bone Transform (RGB Axis-Coded Precision Controls) ----
     const sim::SkeletonLocalPose sampled_now = evaluate_studio_local_pose(ae);
     const sim::BoneLocalPose& cur_b = sampled_now.bones[static_cast<std::size_t>(sel_bone)];
 
@@ -872,8 +918,9 @@ void draw_anim_editor_inspector_tab(SessionController& session, LabUiState& ui) 
     float oz = fx_to_f(cur_b.offset.z);
 
     bool pose_edited = false;
-    auto drag_field = [&](const char* lbl, float& val, float speed, float vmin, float vmax, const char* fmt) {
-        if (ImGui::DragFloat(lbl, &val, speed, vmin, vmax, fmt)) {
+    auto axis_field = [&](const char* id, const char* tag, ui::UiColor col,
+                          float& val, float speed, float vmin, float vmax, const char* fmt) {
+        if (ui::axis_drag_float(id, tag, col, &val, speed, vmin, vmax, fmt, &ui.fonts)) {
             pose_edited = true;
         }
         if (ImGui::IsItemActivated()) {
@@ -881,23 +928,25 @@ void draw_anim_editor_inspector_tab(SessionController& session, LabUiState& ui) 
         }
     };
 
-    ImGui::PushItemWidth(160.0f);
-    drag_field("Rot X (deg)", rx_deg, 1.0f, -180.0f, 180.0f, "%.1f");
-    drag_field("Rot Y (deg)", ry_deg, 1.0f, -180.0f, 180.0f, "%.1f");
-    drag_field("Rot Z (deg)", rz_deg, 1.0f, -180.0f, 180.0f, "%.1f");
+    if (ui::begin_card("##AnimXformCard", "BONE TRANSFORM", &ui.fonts)) {
+        ui::section_label("ROTATION (DEG)", &ui.fonts);
+        axis_field("##RotX", "X", ui::kAxisX, rx_deg, 1.0f, -180.0f, 180.0f, "%.1f deg");
+        axis_field("##RotY", "Y", ui::kAxisY, ry_deg, 1.0f, -180.0f, 180.0f, "%.1f deg");
+        axis_field("##RotZ", "Z", ui::kAxisZ, rz_deg, 1.0f, -180.0f, 180.0f, "%.1f deg");
 
-    if (sel_bone == sim::BoneId::Pelvis || sel_bone == sim::BoneId::Root) {
-        ImGui::TextColored(ImVec4(0.30f, 0.90f, 0.55f, 1.0f), "Root/Pelvis Offset:");
-        drag_field("Offset X", ox, 0.01f, -2.0f, 2.0f, "%.3f");
-        drag_field("Offset Y", oy, 0.01f, -2.0f, 2.0f, "%.3f");
-        drag_field("Offset Z", oz, 0.01f, -2.0f, 2.0f, "%.3f");
-    } else if (ImGui::TreeNode("Bone Offset (Advanced)")) {
-        drag_field("Offset X", ox, 0.01f, -2.0f, 2.0f, "%.3f");
-        drag_field("Offset Y", oy, 0.01f, -2.0f, 2.0f, "%.3f");
-        drag_field("Offset Z", oz, 0.01f, -2.0f, 2.0f, "%.3f");
-        ImGui::TreePop();
+        if (sel_bone == sim::BoneId::Pelvis || sel_bone == sim::BoneId::Root) {
+            ui::section_label("ROOT / PELVIS OFFSET (M)", &ui.fonts);
+            axis_field("##OffX", "X", ui::kAxisX, ox, 0.01f, -2.0f, 2.0f, "%.3f m");
+            axis_field("##OffY", "Y", ui::kAxisY, oy, 0.01f, -2.0f, 2.0f, "%.3f m");
+            axis_field("##OffZ", "Z", ui::kAxisZ, oz, 0.01f, -2.0f, 2.0f, "%.3f m");
+        } else if (ImGui::TreeNode("Bone Offset (Advanced)")) {
+            axis_field("##OffX", "X", ui::kAxisX, ox, 0.01f, -2.0f, 2.0f, "%.3f m");
+            axis_field("##OffY", "Y", ui::kAxisY, oy, 0.01f, -2.0f, 2.0f, "%.3f m");
+            axis_field("##OffZ", "Z", ui::kAxisZ, oz, 0.01f, -2.0f, 2.0f, "%.3f m");
+            ImGui::TreePop();
+        }
     }
-    ImGui::PopItemWidth();
+    ui::end_card();
 
     if (pose_edited) {
         ae.playing = false;
@@ -930,10 +979,10 @@ void draw_anim_editor_bottom_timeline(
     ensure_working_clip_loaded(session, ui);
 
     const float avail_w = std::max(540.0f, disp_w - drawer_w - 20.0f);
-    const float bar_h = 250.0f;
+    const float bar_h = 262.0f;
     ImGui::SetNextWindowPos(ImVec2(10.0f, std::max(60.0f, disp_h - bar_h - 10.0f)), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(avail_w, bar_h), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.92f);
+    ImGui::SetNextWindowBgAlpha(0.95f);
 
     const ImGuiWindowFlags tflags =
         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
@@ -949,7 +998,7 @@ void draw_anim_editor_bottom_timeline(
     ae.selected_kf = std::clamp(
         ae.selected_kf, 0, std::max(0, static_cast<int>(ae.working_clip.keyframe_count) - 1));
 
-    // ---- Row 1: Transport, Playback Speed, Loop & Exit (fits comfortably at 1280x720) ----
+    // ---- Row 1: Transport, Speed Pills, Loop & Exit ----
     if (ImGui::SmallButton("|<<")) {
         ae.playing = false;
         ae.playhead_frame = 0u;
@@ -972,12 +1021,12 @@ void draw_anim_editor_bottom_timeline(
             --ae.playhead_frame;
         }
     }
-    ImGui::SameLine(0.0f, 3.0f);
-    if (ImGui::SmallButton(ae.playing ? "Pause" : "Play")) {
+    ImGui::SameLine(0.0f, 4.0f);
+    if (ui::toggle_pill(ae.playing ? "Pause" : "Play", ae.playing, true)) {
         ae.playing = !ae.playing;
         ae.play_accum = 0.0f;
     }
-    ImGui::SameLine(0.0f, 3.0f);
+    ImGui::SameLine(0.0f, 4.0f);
     if (ImGui::SmallButton("+1f")) {
         ae.playing = false;
         if (static_cast<int>(ae.playhead_frame) < max_frame) {
@@ -995,18 +1044,11 @@ void draw_anim_editor_bottom_timeline(
             }
         }
     }
-    ImGui::SameLine(0.0f, 8.0f);
+    ImGui::SameLine(0.0f, 10.0f);
 
     auto speed_pill = [&](const char* lbl, float spd) {
-        const bool active = std::fabs(ae.playback_speed - spd) < 0.01f;
-        if (active) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.13f, 0.56f, 0.72f, 1.0f));
-        }
-        if (ImGui::SmallButton(lbl)) {
+        if (ui::toggle_pill(lbl, std::fabs(ae.playback_speed - spd) < 0.01f, true)) {
             ae.playback_speed = spd;
-        }
-        if (active) {
-            ImGui::PopStyleColor();
         }
     };
     speed_pill("0.25x", 0.25f);
@@ -1015,7 +1057,7 @@ void draw_anim_editor_bottom_timeline(
     ImGui::SameLine(0.0f, 2.0f);
     speed_pill("1x", 1.0f);
 
-    ImGui::SameLine(0.0f, 8.0f);
+    ImGui::SameLine(0.0f, 10.0f);
     ImGui::Checkbox("Loop", &ae.loop_playback);
     ImGui::SameLine(0.0f, 6.0f);
     bool clip_loop_b = (ae.working_clip.loop != 0u);
@@ -1026,27 +1068,51 @@ void draw_anim_editor_bottom_timeline(
     }
 
     ImGui::SameLine(0.0f, 10.0f);
-    ImGui::TextColored(ImVec4(0.22f, 0.88f, 0.98f, 1.0f), "F %u / %d", ae.playhead_frame, max_frame);
+    {
+        char fbadge[32]{};
+        std::snprintf(fbadge, sizeof(fbadge), "F %u / %d", ae.playhead_frame, max_frame);
+        ui::badge_pill(fbadge, ui::kBgInput, ui::kAccentAmber, &ui.fonts, true);
+    }
 
     ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, avail_w - 86.0f));
-    if (ImGui::SmallButton("Exit (F2)")) {
+    if (ui::ghost_button("Exit (F2)", ImVec2(0.0f, 0.0f), true)) {
         exit_anim_studio(session, ui);
         ImGui::End();
         return;
     }
 
     // ---- Row 2: Keyframe, Pose Clipboard & Undo/Redo Controls ----
-    if (ImGui::SmallButton("+Key")) {
+    const bool can_add_key = (ae.working_clip.keyframe_count < sim::kMaxKeyframesPerClip);
+    const bool can_del_key = (ae.working_clip.keyframe_count > 1u);
+
+    if (!can_add_key) {
+        ImGui::BeginDisabled();
+    }
+    if (ui::primary_button("+Key", ImVec2(0.0f, 0.0f), true)) {
         ae.undo.push(ae.working_clip, ae.selected_kf);
         ae.selected_kf = find_or_insert_keyframe_at(ae.working_clip, ae.playhead_frame);
         commit_working_clip(session, ui);
     }
-    ImGui::SameLine(0.0f, 4.0f);
-    if (ImGui::SmallButton("-Key")) {
-        perform_delete_selected_keyframe(session, ui);
+    if (!can_add_key) {
+        ImGui::EndDisabled();
     }
     ImGui::SameLine(0.0f, 4.0f);
-    if (ImGui::SmallButton("Dup") && ae.working_clip.keyframe_count < sim::kMaxKeyframesPerClip) {
+
+    if (!can_del_key) {
+        ImGui::BeginDisabled();
+    }
+    if (ui::danger_button("-Key", ImVec2(0.0f, 0.0f), true)) {
+        perform_delete_selected_keyframe(session, ui);
+    }
+    if (!can_del_key) {
+        ImGui::EndDisabled();
+    }
+    ImGui::SameLine(0.0f, 4.0f);
+
+    if (!can_add_key) {
+        ImGui::BeginDisabled();
+    }
+    if (ImGui::SmallButton("Dup")) {
         ae.undo.push(ae.working_clip, ae.selected_kf);
         sim::AnimKeyframe dup = ae.working_clip.keyframes[static_cast<std::size_t>(ae.selected_kf)];
         uint16_t target_f = static_cast<uint16_t>(std::min<int>(240, static_cast<int>(dup.frame) + 2));
@@ -1061,13 +1127,21 @@ void draw_anim_editor_bottom_timeline(
         }
         commit_working_clip(session, ui);
     }
-    ImGui::SameLine(0.0f, 10.0f);
+    if (!can_add_key) {
+        ImGui::EndDisabled();
+    }
+
+    ImGui::SameLine(0.0f, 12.0f);
     if (ImGui::SmallButton("Copy")) {
         ae.copied_pose = ae.working_clip.keyframes[static_cast<std::size_t>(ae.selected_kf)];
         ae.has_copied_pose = true;
     }
     ImGui::SameLine(0.0f, 4.0f);
-    if (ImGui::SmallButton("Paste") && ae.has_copied_pose) {
+
+    if (!ae.has_copied_pose) {
+        ImGui::BeginDisabled();
+    }
+    if (ImGui::SmallButton("Paste")) {
         ae.undo.push(ae.working_clip, ae.selected_kf);
         ae.selected_kf = find_or_insert_keyframe_at(ae.working_clip, ae.playhead_frame);
         sim::AnimKeyframe& dst = ae.working_clip.keyframes[static_cast<std::size_t>(ae.selected_kf)];
@@ -1079,7 +1153,7 @@ void draw_anim_editor_bottom_timeline(
         commit_working_clip(session, ui);
     }
     ImGui::SameLine(0.0f, 4.0f);
-    if (ImGui::SmallButton("Paste Mir") && ae.has_copied_pose) {
+    if (ImGui::SmallButton("Paste Mir")) {
         ae.undo.push(ae.working_clip, ae.selected_kf);
         ae.selected_kf = find_or_insert_keyframe_at(ae.working_clip, ae.playhead_frame);
         sim::AnimKeyframe& dst = ae.working_clip.keyframes[static_cast<std::size_t>(ae.selected_kf)];
@@ -1091,11 +1165,15 @@ void draw_anim_editor_bottom_timeline(
         dst.ease_out = keep_e;
         commit_working_clip(session, ui);
     }
-    ImGui::SameLine(0.0f, 10.0f);
+    if (!ae.has_copied_pose) {
+        ImGui::EndDisabled();
+    }
+
+    ImGui::SameLine(0.0f, 12.0f);
     if (!ae.undo.can_undo()) {
         ImGui::BeginDisabled();
     }
-    if (ImGui::SmallButton("Undo")) {
+    if (ui::ghost_button("Undo", ImVec2(0.0f, 0.0f), true)) {
         perform_undo(session, ui);
     }
     if (!ae.undo.can_undo()) {
@@ -1105,7 +1183,7 @@ void draw_anim_editor_bottom_timeline(
     if (!ae.undo.can_redo()) {
         ImGui::BeginDisabled();
     }
-    if (ImGui::SmallButton("Redo")) {
+    if (ui::ghost_button("Redo", ImVec2(0.0f, 0.0f), true)) {
         perform_redo(session, ui);
     }
     if (!ae.undo.can_redo()) {
@@ -1116,13 +1194,14 @@ void draw_anim_editor_bottom_timeline(
 
     // ---- Split Body: Timeline Track (Left ~68%) | Bezier Curve Graph (Right ~32%) ----
     const float body_w = ImGui::GetContentRegionAvail().x;
-    const float graph_w = std::clamp(body_w * 0.31f, 225.0f, 310.0f);
+    const float graph_w = std::clamp(body_w * 0.32f, 235.0f, 320.0f);
     const float track_w = std::max(260.0f, body_w - graph_w - 10.0f);
 
-    if (ImGui::BeginChild("##TimelineTrackPane", ImVec2(track_w, 0.0f), false)) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    if (ImGui::BeginChild("##TimelineTrackPane", ImVec2(track_w, 0.0f), ImGuiChildFlags_None)) {
         const ImVec2 canvas_pos = ImGui::GetCursorScreenPos();
         const float canvas_w = std::max(220.0f, ImGui::GetContentRegionAvail().x);
-        const float canvas_h = std::max(120.0f, ImGui::GetContentRegionAvail().y - 24.0f);
+        const float canvas_h = std::max(122.0f, ImGui::GetContentRegionAvail().y - 24.0f);
         ImGui::InvisibleButton("##TimelineCanvas", ImVec2(canvas_w, canvas_h));
         const bool hovered = ImGui::IsItemHovered();
         const ImVec2 mp = ImGui::GetIO().MousePos;
@@ -1133,11 +1212,11 @@ void draw_anim_editor_bottom_timeline(
         const float x1 = canvas_pos.x + canvas_w - pad_r;
         const float ruler_y0 = canvas_pos.y;
         const float ruler_y1 = canvas_pos.y + 24.0f;
-        const float track_y0 = ruler_y1 + 2.0f;
+        const float track_y0 = ruler_y1 + 3.0f;
         const float track_y1 = track_y0 + 54.0f;
         const float kf_mid_y = 0.5f * (track_y0 + track_y1);
         const float hb_y0 = track_y1 + 6.0f;
-        const float hb_y1 = std::min(canvas_pos.y + canvas_h - 4.0f, hb_y0 + 24.0f);
+        const float hb_y1 = std::min(canvas_pos.y + canvas_h - 4.0f, hb_y0 + 26.0f);
 
         auto frame_to_x = [&](int f) -> float {
             const float u = static_cast<float>(f) / static_cast<float>(std::max(1, max_frame));
@@ -1170,7 +1249,6 @@ void draw_anim_editor_bottom_timeline(
                 ae.undo.push(ae.working_clip, ae.selected_kf);
                 ae.dragging_timeline_kf = hit_kf;
             } else {
-                // Check if clicking a span between keyframes to select its Bezier curve
                 if (mp.y >= track_y0 && mp.y <= track_y1) {
                     const uint16_t cf = x_to_frame(mp.x);
                     for (int i = 0; i + 1 < static_cast<int>(ae.working_clip.keyframe_count); ++i) {
@@ -1210,67 +1288,88 @@ void draw_anim_editor_bottom_timeline(
         }
 
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(
-            canvas_pos, ImVec2(canvas_pos.x + canvas_w, canvas_pos.y + canvas_h),
-            IM_COL32(8, 14, 24, 238), 4.0f);
-        dl->AddRect(
-            canvas_pos, ImVec2(canvas_pos.x + canvas_w, canvas_pos.y + canvas_h),
-            IM_COL32(36, 62, 90, 220), 4.0f);
+        const ImVec2 canvas_max(canvas_pos.x + canvas_w, canvas_pos.y + canvas_h);
+        dl->AddRectFilled(canvas_pos, canvas_max, ui::to_col32(ui::kBgVoid), 5.0f);
+        dl->AddRect(canvas_pos, canvas_max, ui::to_col32(ui::kBorderSubtle), 5.0f);
 
-        // Ruler ticks
+        // Ruler ticks (adaptive stride keeps 240-frame clips legible)
         dl->AddRectFilled(
             ImVec2(canvas_pos.x + 1.0f, ruler_y0 + 1.0f),
             ImVec2(canvas_pos.x + canvas_w - 1.0f, ruler_y1),
-            IM_COL32(14, 24, 38, 255));
-        const int major_step = (max_frame > 90) ? 10 : ((max_frame > 40) ? 5 : 2);
-        for (int f = 0; f <= max_frame; ++f) {
-            const float fx = frame_to_x(f);
-            const bool major = (f % major_step == 0) || (f == max_frame);
-            const float tick_h = major ? 9.0f : 4.0f;
-            dl->AddLine(
-                ImVec2(fx, ruler_y1 - tick_h), ImVec2(fx, ruler_y1),
-                major ? IM_COL32(130, 175, 210, 220) : IM_COL32(62, 92, 120, 150));
-            if (major) {
-                dl->AddLine(ImVec2(fx, track_y0), ImVec2(fx, hb_y1), IM_COL32(28, 46, 68, 120));
-                char ftxt[12]{};
-                std::snprintf(ftxt, sizeof(ftxt), "%d", f);
-                dl->AddText(ImVec2(fx - 4.0f, ruler_y0 + 3.0f), IM_COL32(150, 192, 222, 220), ftxt);
+            ui::to_col32(ui::rgba_hex(0x15181Eu)));
+        const int major_step =
+            (max_frame > 140) ? 20 : ((max_frame > 90) ? 10 : ((max_frame > 40) ? 5 : 2));
+        {
+            ui::ScopedFont mono_f(ui.fonts.mono);
+            for (int f = 0; f <= max_frame; ++f) {
+                const float fx = frame_to_x(f);
+                const bool major = (f % major_step == 0) || (f == max_frame);
+                const float tick_h = major ? 9.0f : 4.0f;
+                dl->AddLine(
+                    ImVec2(fx, ruler_y1 - tick_h), ImVec2(fx, ruler_y1),
+                    major ? ui::to_col32(ui::kBorderStrong) : ui::to_col32(ui::kBorderSubtle));
+                if (major) {
+                    dl->AddLine(
+                        ImVec2(fx, track_y0), ImVec2(fx, hb_y1),
+                        ui::to_col32(ui::kBorderSubtle.with_alpha(0.55f)));
+                    char ftxt[12]{};
+                    std::snprintf(ftxt, sizeof(ftxt), "%d", f);
+                    dl->AddText(ImVec2(fx - 4.0f, ruler_y0 + 3.0f), ui::to_col32(ui::kTextMuted), ftxt);
+                }
             }
         }
 
         // Keyframe track backdrop & connecting curve span bars
-        dl->AddRectFilled(ImVec2(x0 - 4.0f, track_y0), ImVec2(x1 + 4.0f, track_y1), IM_COL32(12, 21, 34, 210), 3.0f);
+        dl->AddRectFilled(
+            ImVec2(x0 - 4.0f, track_y0), ImVec2(x1 + 4.0f, track_y1),
+            ui::to_col32(ui::rgba_hex(0x14171Du)), 4.0f);
         for (int i = 0; i + 1 < static_cast<int>(ae.working_clip.keyframe_count); ++i) {
             const float ax = frame_to_x(static_cast<int>(ae.working_clip.keyframes[static_cast<std::size_t>(i)].frame));
             const float bx = frame_to_x(static_cast<int>(ae.working_clip.keyframes[static_cast<std::size_t>(i + 1)].frame));
             const bool is_sel_span = (i == ae.selected_kf);
             dl->AddRectFilled(
                 ImVec2(ax, kf_mid_y - 4.0f), ImVec2(bx, kf_mid_y + 4.0f),
-                is_sel_span ? IM_COL32(34, 211, 238, 170) : IM_COL32(55, 108, 145, 130), 2.0f);
+                is_sel_span ? ui::to_col32(ui::kAccentOrange.with_alpha(0.85f))
+                            : ui::to_col32(ui::kBorderStrong),
+                2.0f);
         }
 
-        // Draggable AE Keyframe Diamonds
-        for (int i = 0; i < static_cast<int>(ae.working_clip.keyframe_count); ++i) {
-            const uint16_t kf_f = ae.working_clip.keyframes[static_cast<std::size_t>(i)].frame;
-            const float kx = frame_to_x(static_cast<int>(kf_f));
-            const bool is_sel = (i == ae.selected_kf);
-            const float r = is_sel ? 9.5f : 7.5f;
-            const ImVec2 pts[4] = {
-                ImVec2(kx, kf_mid_y - r),
-                ImVec2(kx + r, kf_mid_y),
-                ImVec2(kx, kf_mid_y + r),
-                ImVec2(kx - r, kf_mid_y),
-            };
-            dl->AddConvexPolyFilled(pts, 4, is_sel ? IM_COL32(255, 212, 46, 255) : IM_COL32(34, 211, 238, 255));
-            dl->AddPolyline(pts, 4, IM_COL32(255, 255, 255, is_sel ? 255 : 170), ImDrawFlags_Closed, is_sel ? 1.8f : 1.1f);
-            char ktxt[12]{};
-            std::snprintf(ktxt, sizeof(ktxt), "%u", kf_f);
-            dl->AddText(ImVec2(kx - 6.0f, kf_mid_y + 11.0f),
-                        is_sel ? IM_COL32(255, 224, 92, 255) : IM_COL32(150, 200, 225, 210), ktxt);
+        // Draggable AE Keyframe Diamonds (Warm Amber selected / muted amber-orange unselected)
+        {
+            ui::ScopedFont mono_f(ui.fonts.mono);
+            for (int i = 0; i < static_cast<int>(ae.working_clip.keyframe_count); ++i) {
+                const uint16_t kf_f = ae.working_clip.keyframes[static_cast<std::size_t>(i)].frame;
+                const float kx = frame_to_x(static_cast<int>(kf_f));
+                const bool is_sel = (i == ae.selected_kf);
+                const float r = is_sel ? 9.5f : 7.5f;
+                const ImVec2 pts[4] = {
+                    ImVec2(kx, kf_mid_y - r),
+                    ImVec2(kx + r, kf_mid_y),
+                    ImVec2(kx, kf_mid_y + r),
+                    ImVec2(kx - r, kf_mid_y),
+                };
+                dl->AddConvexPolyFilled(
+                    pts, 4,
+                    is_sel ? ui::to_col32(ui::kAccentAmber)
+                           : ui::to_col32(ui::rgba_hex(0xC26D27u)));
+                dl->AddPolyline(
+                    pts, 4,
+                    ui::to_col32(is_sel ? ui::kTextPrimary : ui::kTextSecondary.with_alpha(0.7f)),
+                    ImDrawFlags_Closed, is_sel ? 1.8f : 1.1f);
+                char ktxt[12]{};
+                std::snprintf(ktxt, sizeof(ktxt), "%u", kf_f);
+                dl->AddText(
+                    ImVec2(kx - 6.0f, kf_mid_y + 11.0f),
+                    ui::to_col32(is_sel ? ui::kAccentAmber : ui::kTextSecondary),
+                    ktxt);
+            }
         }
 
-        // Hitbox Active Window Reference Bar (Moves only)
-        dl->AddRectFilled(ImVec2(x0 - 4.0f, hb_y0), ImVec2(x1 + 4.0f, hb_y1), IM_COL32(14, 18, 28, 210), 3.0f);
+        // Hitbox Active Window Reference Bar (Moves only, strictly clipped inside lane)
+        const ImVec2 hb_min(x0 - 4.0f, hb_y0);
+        const ImVec2 hb_max(x1 + 4.0f, hb_y1);
+        dl->AddRectFilled(hb_min, hb_max, ui::to_col32(ui::rgba_hex(0x14171Du)), 4.0f);
+        dl->PushClipRect(hb_min, hb_max, true);
         if (!ae.clip_is_state) {
             const auto cid = static_cast<sim::CharacterId>(
                 std::clamp(ui.studio_char_slot, 0, static_cast<int>(sim::kCharacterCount) - 1));
@@ -1281,34 +1380,39 @@ void draw_anim_editor_bottom_timeline(
                 const sim::HitboxDef& hb = mv.hitboxes[h];
                 const float hx0 = frame_to_x(static_cast<int>(hb.start_frame));
                 const float hx1 = std::max(hx0 + 4.0f, frame_to_x(static_cast<int>(hb.end_frame)));
-                const ImU32 col = (hb.is_grab != 0u) ? IM_COL32(198, 72, 245, 200) : IM_COL32(244, 63, 75, 205);
+                const ImU32 col = (hb.is_grab != 0u)
+                                      ? IM_COL32(198, 72, 245, 200)
+                                      : ui::to_col32(ui::kStatusDanger.with_alpha(0.80f));
                 dl->AddRectFilled(ImVec2(hx0, hb_y0 + 3.0f), ImVec2(hx1, hb_y1 - 3.0f), col, 2.0f);
             }
-            dl->AddText(ImVec2(x0, hb_y0 + 3.0f), IM_COL32(235, 200, 205, 195), "Hitbox Active Frames");
+            dl->AddText(ImVec2(x0, hb_y0 + 4.0f), ui::to_col32(ui::kTextSecondary), "Hitbox Active Frames");
         } else {
-            dl->AddText(ImVec2(x0, hb_y0 + 3.0f), IM_COL32(130, 160, 185, 175), "Core State Animation");
+            dl->AddText(ImVec2(x0, hb_y0 + 4.0f), ui::to_col32(ui::kTextMuted), "Core State Animation");
         }
+        dl->PopClipRect();
 
-        // Playhead vertical needle + top handle
+        // Playhead vertical needle + top handle in Signal Orange
         const float phx = frame_to_x(static_cast<int>(ae.playhead_frame));
-        dl->AddLine(ImVec2(phx, ruler_y0), ImVec2(phx, hb_y1), IM_COL32(56, 232, 255, 255), 2.0f);
+        dl->AddLine(ImVec2(phx, ruler_y0), ImVec2(phx, hb_y1), ui::to_col32(ui::kAccentOrange), 2.0f);
         dl->AddTriangleFilled(
             ImVec2(phx - 6.0f, ruler_y0 + 1.0f),
             ImVec2(phx + 6.0f, ruler_y0 + 1.0f),
             ImVec2(phx, ruler_y0 + 10.0f),
-            IM_COL32(56, 232, 255, 255));
+            ui::to_col32(ui::kAccentOrange));
 
-        ImGui::TextDisabled(
-            "Drag diamonds to retime | Click span to edit Bezier curve | Space: Play/Pause | Ctrl+Z/Y: Undo/Redo | Del: Remove Key");
+        ImGui::TextColored(
+            ui::to_imvec4(ui::kTextMuted),
+            "Drag diamonds to retime  |  Click span for Bezier  |  Space Play  |  Ctrl+Z/Y Undo/Redo  |  Del Remove");
     }
     ImGui::EndChild();
 
     ImGui::SameLine(0.0f, 8.0f);
 
-    if (ImGui::BeginChild("##BezierCurvePane", ImVec2(graph_w, 0.0f), false)) {
+    if (ImGui::BeginChild("##BezierCurvePane", ImVec2(graph_w, 0.0f), ImGuiChildFlags_None)) {
         draw_bezier_curve_graph(session, ui);
     }
     ImGui::EndChild();
+    ImGui::PopStyleColor();
 
     ImGui::End();
     sync_preview_and_highlights(session, ui);
