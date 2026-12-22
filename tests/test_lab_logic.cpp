@@ -587,11 +587,17 @@ EDGECASE_TEST(test_session_online_match_confirmed_results_and_draw) {
     EXPECT_EQ(p0.mode(), SessionMode::OnlineMatch);
     EXPECT_EQ(checksum_rules(p0.rules()), default_chk);
 
-    // Pause, rewind, and scrub MUST be locked out in OnlineMatch
+    // Pause, rewind, scrub, and live Studio mutations MUST be locked out in OnlineMatch
     p0.set_paused(true);
     EXPECT_TRUE(!p0.is_paused());
     EXPECT_TRUE(!p0.step_back_one_frame());
     EXPECT_TRUE(!p0.scrub_to_offset(0u));
+    p0.set_rules(custom);
+    EXPECT_EQ(checksum_rules(p0.rules()), default_chk);
+    p0.set_stage(static_cast<StageId>(1));
+    EXPECT_EQ(p0.active_stage(), StageId::Arena);
+    p0.begin_anim_preview(CharacterId::Titan, ActionState::Attack, MoveId::Jab, 4u);
+    EXPECT_TRUE(!p0.is_move_preview_active());
 
     // Drive P2 (slot 1) straight right off the Arena ledge to KO while P1 stands safely on stage;
     // inject a brief burst hold on P1's packets so frames confirm in multi-frame bursts!

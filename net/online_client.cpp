@@ -145,6 +145,8 @@ void OnlineClient::disconnect() noexcept {
     has_rtt_ = false;
     motd_.clear();
     pending_.active = false;
+    pending_match_end_ = false;
+    pending_return_lobby_ = false;
     rooms_.clear();
     current_room_ = RoomSnapshotMsg{};
     last_room_revision_ = 0u;
@@ -214,6 +216,8 @@ void OnlineClient::leave_room(uint64_t now_ms) {
     const uint32_t rid = current_room_.room_id;
     const uint32_t req_id = next_req_id_++;
     send_reliable(req_id, MsgType::LeaveRoomReq, encode_leave_room_req(LeaveRoomReqMsg{client_id_, req_id, rid}), now_ms);
+    pending_match_end_ = false;
+    pending_return_lobby_ = false;
     current_room_ = RoomSnapshotMsg{};
     last_room_revision_ = 0u;
     chat_log_.clear();
@@ -282,7 +286,7 @@ void OnlineClient::report_match_end(
     uint8_t winner_slot,
     uint32_t final_frame,
     uint64_t final_checksum,
-    uint64_t /*now_ms*/) {
+    uint64_t now_ms) {
     if (client_id_ == 0u || active_match_.match_id == 0u) {
         return;
     }
@@ -296,15 +300,25 @@ void OnlineClient::report_match_end(
     req.winner_slot = winner_slot;
     req.final_frame = final_frame;
     req.final_checksum = final_checksum;
+    pending_match_end_ = true;
+    pending_match_end_msg_ = req;
+    pending_match_end_sent_ms_ = now_ms;
+    pending_match_end_retries_ = 8;
     send_raw(encode_match_end_req(req));
 }
 
-void OnlineClient::return_to_lobby(uint64_t /*now_ms*/) {
+void OnlineClient::return_to_lobby(uint64_t now_ms) {
     if (client_id_ == 0u || current_room_.room_id == 0u) {
         return;
     }
     const uint32_t mid = (active_match_.match_id != 0u) ? active_match_.match_id : current_room_.match_id;
-    send_raw(encode_return_to_lobby_req(ReturnToLobbyReqMsg{client_id_, current_room_.room_id, mid}));
+    ReturnToLobbyReqMsg req{client_id_, current_room_.room_id, mid};
+    pending_match_end_ = false;
+    pending_return_lobby_ = true;
+    pending_return_lobby_msg_ = req;
+    pending_return_lobby_sent_ms_ = now_ms;
+    pending_return_lobby_retries_ = 8;
+    send_raw(encode_return_to_lobby_req(req));
     incoming_relay_.clear();
     if (state_ == OnlineClientState::PostMatch || state_ == OnlineClientState::InMatch) {
         state_ = OnlineClientState::InLobby;
@@ -421,6 +435,16 @@ void OnlineClient::handle_packet(const uint8_t* data, std::size_t len, uint64_t 
             if (!decode_room_snapshot(data, len, snap)) {
                 return;
             }
+            const bool expected_room_entry =
+                pending_.active &&
+                (pending_.kind == MsgType::CreateRoomReq || pending_.kind == MsgType::JoinRoomReq) &&
+                snap.req_id != 0u && snap.req_id == pending_.req_id;
+            if (state_ == OnlineClientState::InBrowser || state_ == OnlineClientState::Connecting) {
+                if (!expected_room_entry) {
+                    // Ignore in-flight or stale snapshots from a room we already left
+                    return;
+                }
+            }
             clear_pending_if(snap.req_id);
             const bool same_room = (current_room_.room_id != 0u && current_room_.room_id == snap.room_id);
             if (same_room && snap.revision < last_room_revision_) {
@@ -428,11 +452,28 @@ void OnlineClient::handle_packet(const uint8_t* data, std::size_t len, uint64_t 
             }
             if (!same_room) {
                 chat_log_.clear();
+                last_started_match_id_ = 0u;
             }
             current_room_ = std::move(snap);
             last_room_revision_ = current_room_.revision;
-            if (state_ == OnlineClientState::InBrowser || state_ == OnlineClientState::Connecting) {
+            if (expected_room_entry) {
                 state_ = OnlineClientState::InLobby;
+            }
+            // Clear reliable MatchEnd / ReturnToLobby retries once server snapshot confirms state
+            if (pending_match_end_ &&
+                current_room_.room_id == pending_match_end_msg_.room_id &&
+                current_room_.match_id == pending_match_end_msg_.match_id &&
+                current_room_.in_match == 0u) {
+                pending_match_end_ = false;
+            }
+            if (pending_return_lobby_ &&
+                current_room_.room_id == pending_return_lobby_msg_.room_id) {
+                for (const LobbyMemberInfo& mi : current_room_.members) {
+                    if (mi.client_id == client_id_ && mi.in_results == 0u) {
+                        pending_return_lobby_ = false;
+                        break;
+                    }
+                }
             }
             return;
         }
@@ -552,6 +593,26 @@ void OnlineClient::poll(uint64_t now_ms) {
         }
     }
 
+    // Retry reliable MatchEndReq / ReturnToLobbyReq every 250 ms until confirmed by RoomSnapshot
+    if (pending_match_end_ && now_ms >= pending_match_end_sent_ms_ + 250u) {
+        if (pending_match_end_retries_ > 0 && state_ == OnlineClientState::PostMatch) {
+            --pending_match_end_retries_;
+            pending_match_end_sent_ms_ = now_ms;
+            send_raw(encode_match_end_req(pending_match_end_msg_));
+        } else {
+            pending_match_end_ = false;
+        }
+    }
+    if (pending_return_lobby_ && now_ms >= pending_return_lobby_sent_ms_ + 250u) {
+        if (pending_return_lobby_retries_ > 0 && state_ == OnlineClientState::InLobby) {
+            --pending_return_lobby_retries_;
+            pending_return_lobby_sent_ms_ = now_ms;
+            send_raw(encode_return_to_lobby_req(pending_return_lobby_msg_));
+        } else {
+            pending_return_lobby_ = false;
+        }
+    }
+
     // Periodic heartbeat (every 250 ms keeps RTT fresh, NAT pinholes open, and lobbies synced)
     if (client_id_ != 0u && now_ms >= last_heartbeat_ms_ + 250u) {
         last_heartbeat_ms_ = now_ms;
@@ -560,6 +621,7 @@ void OnlineClient::poll(uint64_t now_ms) {
         hb.room_id = current_room_.room_id;
         hb.client_time_ms = static_cast<uint32_t>(now_ms & 0xFFFFFFFFu);
         hb.last_seen_revision = last_room_revision_;
+        hb.measured_ping_ms = static_cast<uint16_t>(std::min<uint32_t>(ping_ms_, 9999u));
         send_raw(encode_heartbeat(hb));
     }
 

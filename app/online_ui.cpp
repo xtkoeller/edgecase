@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -256,9 +257,53 @@ void sync_online_client_and_session(
     ui.online.client.set_rules_checksum(effective_online_rules_checksum(session, ui.online));
     ui.online.client.poll(now_ms);
 
-    // 1. Handle MatchStart transition -> launch live online rollback match
+    // 0. Apply saved fighter & color preferences once on entering a new lobby
+    if (ui.online.client.state() == net::OnlineClientState::InLobby) {
+        const net::RoomSnapshotMsg& room = ui.online.client.current_room();
+        if (room.room_id != 0u && room.room_id != ui.online.applied_prefs_room_id) {
+            ui.online.applied_prefs_room_id = room.room_id;
+            const uint8_t pref_char = static_cast<uint8_t>(std::clamp(
+                ui.online.config.preferred_character, 0, static_cast<int>(sim::kCharacterCount) - 1));
+            const uint8_t pref_col = static_cast<uint8_t>(std::clamp(
+                ui.online.config.preferred_color, 0, static_cast<int>(sim::kMaxPlayers) - 1));
+            uint8_t chosen_col = pref_col;
+            uint8_t current_assigned_col = pref_col;
+            bool pref_col_taken = false;
+            for (const auto& m : room.members) {
+                if (m.client_id == ui.online.client.client_id()) {
+                    current_assigned_col = m.color_slot;
+                } else if (m.color_slot == pref_col) {
+                    pref_col_taken = true;
+                }
+            }
+            if (pref_col_taken) {
+                chosen_col = current_assigned_col;
+            }
+            ui.online.client.update_member(pref_char, chosen_col, false, now_ms);
+        }
+    } else if (ui.online.client.state() == net::OnlineClientState::InBrowser ||
+               ui.online.client.state() == net::OnlineClientState::Disconnected) {
+        ui.online.applied_prefs_room_id = 0u;
+    }
+
+    // 1. Handle MatchStart transition -> verify rules checksum & launch live online rollback match
     net::MatchStartMsg ms{};
     if (ui.online.client.consume_match_start_event(ms)) {
+        const uint64_t def_chk = sim::checksum_rules(sim::SimRules::defaults());
+        const uint64_t cur_chk = sim::checksum_rules(session.rules());
+        bool use_default_for_match = ui.online.config.use_default_online_rules;
+        if (ms.rules_checksum == def_chk) {
+            use_default_for_match = true;
+        } else if (ms.rules_checksum == cur_chk) {
+            use_default_for_match = false;
+        } else {
+            ui.online.client.leave_room(now_ms);
+            ui.online.status_banner_msg =
+                "Error: Rules mismatch with host on MatchStart — left room to prevent desync.";
+            ui.online.modal_open = true;
+            return;
+        }
+
         exit_move_preview(session, ui);
 
         OnlineMatchParams mp{};
@@ -269,7 +314,7 @@ void sync_online_client_and_session(
         mp.stage = static_cast<sim::StageId>(std::min<uint32_t>(ms.stage_id, static_cast<uint32_t>(sim::kStageCount - 1u)));
         mp.seed = ms.match_seed;
         mp.roster.fill(sim::CharacterId::Base);
-        mp.use_default_rules = ui.online.config.use_default_online_rules;
+        mp.use_default_rules = use_default_for_match;
 
         ui.online.presentation = MatchPresentationMeta{};
         ui.online.presentation.use_player_names = true;
@@ -443,6 +488,10 @@ void draw_online_overlay_and_results(
                     ui::badge_pill("RULES SYNCED", ui::rgba_hex(0x13261Bu), ui::kStatusSuccess, &ui.fonts, true);
                 } else {
                     ui::badge_pill("RULES MISMATCH", ui::kDangerBg, ui::kDangerText, &ui.fonts, true);
+                    ImGui::SameLine(0.0f, 8.0f);
+                    if (ImGui::Checkbox("Use Default Online Rules##LobDef", &ui.online.config.use_default_online_rules)) {
+                        ui.online.config_dirty = true;
+                    }
                 }
 
                 ImGui::Spacing();
@@ -533,6 +582,13 @@ void draw_online_overlay_and_results(
                         if (m_host) {
                             ImGui::SameLine(0.0f, 6.0f);
                             ui::badge_pill("HOST", ui::kAccentOrange, ui::kBgVoid, &ui.fonts, true);
+                        }
+                        ImGui::SameLine(0.0f, 6.0f);
+                        {
+                            char pbuf[20]{};
+                            const uint32_t disp_ping = is_me ? oc.ping_ms() : static_cast<uint32_t>(m.ping_ms);
+                            std::snprintf(pbuf, sizeof(pbuf), "%ums", disp_ping);
+                            ui::badge_pill(pbuf, ui::kBgInput, ui::kTextSecondary, &ui.fonts, true);
                         }
                         ImGui::SameLine(0.0f, 8.0f);
                         if (m.in_results != 0u) {
@@ -636,7 +692,10 @@ void draw_online_overlay_and_results(
             if (is_host) {
                 bool all_ready = (room.members.size() >= 2u);
                 const char* block_hint = nullptr;
-                if (room.members.size() < 2u) {
+                if (room.rules_checksum != active_rchk) {
+                    all_ready = false;
+                    block_hint = "Rules mismatch — enable Default Online Rules to start";
+                } else if (room.members.size() < 2u) {
                     block_hint = "Waiting for at least 1 friend to join...";
                 } else {
                     for (const auto& m : room.members) {

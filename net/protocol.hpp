@@ -92,6 +92,7 @@ struct HeartbeatMsg {
     uint32_t room_id{0u};
     uint32_t client_time_ms{0u};
     uint32_t last_seen_revision{0u};
+    uint16_t measured_ping_ms{0u};
 };
 
 struct HeartbeatAckMsg {

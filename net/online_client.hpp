@@ -141,6 +141,16 @@ private:
     ErrorCode last_error_code_{ErrorCode::Ok};
 
     PendingRequest pending_{};
+    bool pending_match_end_{false};
+    MatchEndReqMsg pending_match_end_msg_{};
+    uint64_t pending_match_end_sent_ms_{0u};
+    int pending_match_end_retries_{0};
+
+    bool pending_return_lobby_{false};
+    ReturnToLobbyReqMsg pending_return_lobby_msg_{};
+    uint64_t pending_return_lobby_sent_ms_{0u};
+    int pending_return_lobby_retries_{0};
+
     uint64_t last_heartbeat_ms_{0u};
     uint64_t last_server_rx_ms_{0u};
 

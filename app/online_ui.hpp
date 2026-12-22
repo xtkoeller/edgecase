@@ -39,6 +39,7 @@ struct OnlineUiState {
     // Lobby chat input state
     char chat_input[100]{""};
     std::size_t last_chat_count{0u};
+    uint32_t applied_prefs_room_id{0u};
 };
 
 [[nodiscard]] uint64_t effective_online_rules_checksum(

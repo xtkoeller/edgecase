@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 
 namespace edgecase::net {
 
@@ -288,6 +289,7 @@ std::vector<uint8_t> encode_heartbeat(const HeartbeatMsg& m) {
     w.write_u32(m.room_id);
     w.write_u32(m.client_time_ms);
     w.write_u32(m.last_seen_revision);
+    w.write_u16(m.measured_ping_ms);
     return w.take();
 }
 
@@ -297,6 +299,7 @@ bool decode_heartbeat(const uint8_t* data, std::size_t len, HeartbeatMsg& out) {
     r.read_u32(out.room_id);
     r.read_u32(out.client_time_ms);
     r.read_u32(out.last_seen_revision);
+    r.read_u16(out.measured_ping_ms);
     return r.finish();
 }
 

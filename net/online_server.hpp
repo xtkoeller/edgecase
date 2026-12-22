@@ -16,6 +16,7 @@ struct OnlineServerConfig {
     std::string bind_host{};
     std::string motd{"Edgecase Online Server"};
     uint32_t max_rooms{32u};
+    uint32_t max_clients{256u};
     uint64_t client_timeout_ms{10000u};
     uint64_t post_match_relay_grace_ms{2000u};
 };
@@ -78,6 +79,7 @@ private:
         uint64_t match_start_last_retry_ms{0u};
         uint64_t match_start_deadline_ms{0u};
         uint64_t post_match_grace_until_ms{0u};
+        uint64_t last_ping_broadcast_ms{0u};
         uint32_t last_start_req_id{0u};
     };
 

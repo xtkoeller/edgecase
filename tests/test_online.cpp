@@ -812,6 +812,166 @@ EDGECASE_TEST(test_mid_match_disconnect_recovery) {
     EXPECT_EQ(c0.current_room().members.size(), static_cast<std::size_t>(2u));
 }
 
+EDGECASE_TEST(test_pro_review_edge_cases_grace_leave_reliability_phantom_lobby_and_cap) {
+    // 1. HeartbeatMsg measured_ping_ms roundtrip + OnlineServerConfig::max_clients cap
+    {
+        HeartbeatMsg hb{7u, 2u, 12345u, 4u, 37u};
+        const std::vector<uint8_t> wire = encode_heartbeat(hb);
+        HeartbeatMsg hbout{};
+        EXPECT_TRUE(decode_heartbeat(wire.data(), wire.size(), hbout));
+        EXPECT_EQ(hbout.measured_ping_ms, static_cast<uint16_t>(37u));
+    }
+
+    {
+        OnlineServer srv{};
+        OnlineServerConfig cfg{};
+        cfg.port = 0u;
+        cfg.bind_host = "127.0.0.1";
+        cfg.max_clients = 2u;
+        EXPECT_TRUE(srv.start(cfg));
+        const std::string addr = "127.0.0.1:" + std::to_string(srv.bound_port());
+        const uint64_t rchk = sim::checksum_rules(sim::SimRules::defaults());
+        OnlineClient a{}, b{}, c{};
+        std::vector<OnlineClient*> all = {&a, &b, &c};
+        uint64_t now_ms = 1000u;
+        EXPECT_TRUE(a.connect(addr, "A", rchk, now_ms));
+        EXPECT_TRUE(b.connect(addr, "B", rchk, now_ms));
+        EXPECT_TRUE(pump_until(srv, all, now_ms, 80, [&] {
+            return a.state() == OnlineClientState::InBrowser && b.state() == OnlineClientState::InBrowser;
+        }));
+        EXPECT_TRUE(c.connect(addr, "C", rchk, now_ms));
+        EXPECT_TRUE(pump_until(srv, all, now_ms, 80, [&] {
+            return c.last_error_code() == ErrorCode::ServerFull;
+        }));
+        EXPECT_EQ(srv.client_count(), static_cast<std::size_t>(2u));
+    }
+
+    // 2. Grace-tail leave notifies lagging InMatch peer + ignores in-flight RoomSnapshot after leave_room
+    {
+        OnlineServer srv{};
+        OnlineServerConfig cfg{};
+        cfg.port = 0u;
+        cfg.bind_host = "127.0.0.1";
+        cfg.client_timeout_ms = 5000u;
+        cfg.post_match_relay_grace_ms = 2000u;
+        EXPECT_TRUE(srv.start(cfg));
+        const std::string addr = "127.0.0.1:" + std::to_string(srv.bound_port());
+        const uint64_t rchk = sim::checksum_rules(sim::SimRules::defaults());
+
+        OnlineClient c0{}, c1{}, c2{};
+        std::vector<OnlineClient*> all = {&c0, &c1, &c2};
+        uint64_t now_ms = 2000u;
+        EXPECT_TRUE(c0.connect(addr, "Winner", rchk, now_ms));
+        EXPECT_TRUE(c1.connect(addr, "Reader", rchk, now_ms));
+        EXPECT_TRUE(c2.connect(addr, "Lagger", rchk, now_ms));
+        EXPECT_TRUE(pump_until(srv, all, now_ms, 100, [&] {
+            return c0.state() == OnlineClientState::InBrowser &&
+                   c1.state() == OnlineClientState::InBrowser &&
+                   c2.state() == OnlineClientState::InBrowser;
+        }));
+
+        c0.create_room("Grace Room", "", 0u, 3u, 4u, 2u, now_ms);
+        EXPECT_TRUE(pump_until(srv, all, now_ms, 80, [&] {
+            return c0.state() == OnlineClientState::InLobby && c0.current_room().room_id != 0u;
+        }));
+        const uint32_t rid = c0.current_room().room_id;
+        c1.join_room(rid, "", now_ms);
+        c2.join_room(rid, "", now_ms);
+        EXPECT_TRUE(pump_until(srv, all, now_ms, 100, [&] {
+            return c0.current_room().members.size() == 3u;
+        }));
+        c1.update_member(0u, 1u, true, now_ms);
+        c2.update_member(0u, 2u, true, now_ms);
+        EXPECT_TRUE(pump_until(srv, all, now_ms, 100, [&] {
+            return c0.current_room().members[1].ready == 1u && c0.current_room().members[2].ready == 1u;
+        }));
+
+        c0.request_start_match(now_ms);
+        MatchStartMsg m0{}, m1{}, m2{};
+        bool s0 = false, s1 = false, s2 = false;
+        EXPECT_TRUE(pump_until(srv, all, now_ms, 120, [&] {
+            if (!s0) s0 = c0.consume_match_start_event(m0);
+            if (!s1) s1 = c1.consume_match_start_event(m1);
+            if (!s2) s2 = c2.consume_match_start_event(m2);
+            return s0 && s1 && s2;
+        }));
+
+        // Verify anti-spoof: c0 sends a RelayInput claiming sender_player = 2 to dest_slot = 1;
+        // server MUST overwrite sender_player to 0 before forwarding to c1!
+        {
+            InputPacket spoof{};
+            spoof.sender_player = 2u;
+            spoof.latest_frame = 5u;
+            spoof.count = 1u;
+            c0.relay_transport()->send_to_peer(1u, spoof);
+            InputPacket got{};
+            bool got_pkt = false;
+            EXPECT_TRUE(pump_until(srv, all, now_ms, 40, [&] {
+                if (c1.relay_transport()->poll_packet(got)) {
+                    got_pkt = true;
+                    return true;
+                }
+                return false;
+            }));
+            EXPECT_TRUE(got_pkt);
+            EXPECT_EQ(got.sender_player, static_cast<uint8_t>(0u));
+        }
+
+        // c0 & c1 confirm match-end (PostMatch), while c2 is still InMatch confirming final frames
+        c0.report_match_end(0u, 120u, 0xABCDULL, now_ms);
+        c1.report_match_end(0u, 120u, 0xABCDULL, now_ms);
+        EXPECT_TRUE(pump_until(srv, all, now_ms, 60, [&] {
+            return c0.state() == OnlineClientState::PostMatch &&
+                   c1.state() == OnlineClientState::PostMatch &&
+                   c0.current_room().in_match == 0u;
+        }));
+        EXPECT_EQ(c2.state(), OnlineClientState::InMatch);
+
+        // Stale ReturnToLobbyReq with wrong match_id (0) MUST NOT clear c1's in_results!
+        {
+            UdpSocket spoof_sock{};
+            EXPECT_TRUE(spoof_sock.bind(0u, "127.0.0.1"));
+            NetAddress srv_addr{};
+            EXPECT_TRUE(resolve_ipv4("127.0.0.1", srv.bound_port(), srv_addr));
+            const auto bad_ret = encode_return_to_lobby_req(ReturnToLobbyReqMsg{c1.client_id(), rid, 0u});
+            (void)spoof_sock.send_to(srv_addr, bad_ret.data(), bad_ret.size());
+            srv.poll_once(now_ms);
+        }
+
+        // Winner (c0) leaves during the 2s grace tail -> lagging c2 MUST receive PeerDisconnected and exit InMatch!
+        // Meanwhile c1 (already in PostMatch) stays safely in PostMatch viewing results!
+        c0.leave_room(now_ms);
+        std::string dc_reason{};
+        bool got_dc = false;
+        EXPECT_TRUE(pump_until(srv, all, now_ms, 80, [&] {
+            if (!got_dc) got_dc = c2.consume_peer_disconnected_event(dc_reason);
+            return got_dc && c2.state() == OnlineClientState::InLobby && c0.state() == OnlineClientState::InBrowser;
+        }));
+        EXPECT_TRUE(got_dc);
+        EXPECT_EQ(c1.state(), OnlineClientState::PostMatch);
+
+        // Phantom lobby prevention: c1 returns to lobby, then c2 calls leave_room() right as c1 updates member
+        // (causing a broadcast RoomSnapshot to hit c2 while c2 is already in InBrowser). c2 MUST stay InBrowser!
+        c1.return_to_lobby(now_ms);
+        EXPECT_TRUE(pump_until(srv, all, now_ms, 80, [&] {
+            return c1.state() == OnlineClientState::InLobby && c1.current_room().members[0].in_results == 0u;
+        }));
+        // c1 triggers a RoomSnapshot broadcast before server processes c2's leave
+        c1.update_member(1u, 2u, false, now_ms);
+        srv.poll_once(now_ms);  // server broadcasts RoomSnapshot to c2's OS UDP queue
+        c2.leave_room(now_ms);  // c2 transitions to InBrowser BEFORE polling the in-flight snapshot!
+        EXPECT_EQ(c2.state(), OnlineClientState::InBrowser);
+        // Pump c2 + server: c2 MUST NOT bounce back into InLobby!
+        for (int i = 0; i < 20; ++i) {
+            c2.poll(now_ms);
+            srv.poll_once(now_ms);
+            c1.poll(now_ms);
+            EXPECT_EQ(c2.state(), OnlineClientState::InBrowser);
+            now_ms += 10u;
+        }
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

@@ -76,6 +76,9 @@ void SessionController::reset_match(
 }
 
 void SessionController::set_stage(sim::StageId stage) noexcept {
+    if (mode_ == SessionMode::OnlineMatch) {
+        return;
+    }
     if (static_cast<std::size_t>(stage) < sim::kStageCount) {
         active_stage_ = stage;
         if (move_preview_active_) {
@@ -85,6 +88,9 @@ void SessionController::set_stage(sim::StageId stage) noexcept {
 }
 
 void SessionController::set_player_character(std::size_t slot, sim::CharacterId ch) noexcept {
+    if (mode_ == SessionMode::OnlineMatch) {
+        return;
+    }
     if (slot < sim::kMaxPlayers && static_cast<std::size_t>(ch) < sim::kCharacterCount) {
         active_roster_[slot] = ch;
     }
@@ -121,6 +127,9 @@ void SessionController::begin_anim_preview(
     sim::MoveId move,
     uint16_t frame,
     bool show_dummy) noexcept {
+    if (mode_ == SessionMode::OnlineMatch) {
+        return;
+    }
     if (!move_preview_active_) {
         pre_preview_paused_ = paused_;
         move_preview_active_ = true;
@@ -134,6 +143,9 @@ void SessionController::update_anim_preview(
     sim::MoveId move,
     uint16_t frame,
     bool show_dummy) noexcept {
+    if (mode_ == SessionMode::OnlineMatch) {
+        return;
+    }
     if (static_cast<std::size_t>(ch) < sim::kCharacterCount) {
         preview_char_ = ch;
     }
@@ -297,7 +309,8 @@ void SessionController::rebuild_move_preview_state() noexcept {
 }
 
 void SessionController::reset_dummy(std::size_t dummy_slot, sim::Fixed32 reset_damage) {
-    if (dummy_slot >= sim::kMaxPlayers || dummy_slot >= static_cast<std::size_t>(player_count_)) {
+    if (mode_ == SessionMode::OnlineMatch || dummy_slot >= sim::kMaxPlayers ||
+        dummy_slot >= static_cast<std::size_t>(player_count_)) {
         return;
     }
 
@@ -368,6 +381,9 @@ void SessionController::truncate_history_if_scrubbed() noexcept {
 }
 
 void SessionController::set_rules(const sim::SimRules& rules) {
+    if (mode_ == SessionMode::OnlineMatch) {
+        return;
+    }
     rules_ = rules;
     rules_.anim_bank = anim_bank_.get();
     if (move_preview_active_) {

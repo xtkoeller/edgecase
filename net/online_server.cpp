@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 
 namespace edgecase::net {
 
@@ -19,6 +20,11 @@ bool OnlineServer::start(const OnlineServerConfig& cfg) {
         cfg_.max_rooms = 1u;
     } else if (cfg_.max_rooms > 128u) {
         cfg_.max_rooms = 128u;
+    }
+    if (cfg_.max_clients < 2u) {
+        cfg_.max_clients = 2u;
+    } else if (cfg_.max_clients > 4096u) {
+        cfg_.max_clients = 4096u;
     }
     if (cfg_.client_timeout_ms < 250u) {
         cfg_.client_timeout_ms = 250u;
@@ -134,7 +140,7 @@ uint8_t OnlineServer::pick_free_color_slot(const RoomRecord& room) const noexcep
     return static_cast<uint8_t>(room.members.size() % sim::kMaxPlayers);
 }
 
-void OnlineServer::remove_client_from_room(uint32_t client_id, uint64_t /*now_ms*/, bool /*is_timeout*/) {
+void OnlineServer::remove_client_from_room(uint32_t client_id, uint64_t now_ms, bool /*is_timeout*/) {
     auto cit = clients_.find(client_id);
     const std::string leaving_name = (cit != clients_.end()) ? cit->second.name : std::string("Player");
     const uint32_t rid = (cit != clients_.end()) ? cit->second.room_id : 0u;
@@ -180,19 +186,31 @@ void OnlineServer::remove_client_from_room(uint32_t client_id, uint64_t /*now_ms
     }
 
     const bool was_in_match = (room.in_match != 0u);
-    if (was_in_match) {
+    const bool in_post_match_grace =
+        !was_in_match && room.post_match_grace_until_ms != 0u && now_ms <= room.post_match_grace_until_ms;
+    if (was_in_match || in_post_match_grace) {
+        // Resolve departing player's fixed match slot from active_match (never the repacked lobby index)
+        uint8_t dropped_match_slot = dropped_slot;
+        for (const MatchStartSlot& ms_sl : room.active_match.slots) {
+            if (ms_sl.client_id == client_id) {
+                dropped_match_slot = ms_sl.slot_index;
+                break;
+            }
+        }
         const uint32_t aborted_match_id = room.match_id;
         room.in_match = 0u;
         room.post_match_grace_until_ms = 0u;
         for (RoomMember& rm : room.members) {
             rm.ready = 0u;
-            rm.in_results = 0u;
+            if (was_in_match) {
+                rm.in_results = 0u;
+            }
             rm.acked_match_start = false;
         }
         PeerDisconnectedMsg pd{};
         pd.room_id = room.room_id;
         pd.match_id = aborted_match_id;
-        pd.slot_index = dropped_slot;
+        pd.slot_index = dropped_match_slot;
         pd.player_name = leaving_name;
         const std::vector<uint8_t> pd_wire = encode_peer_disconnected(pd);
         for (const RoomMember& rm : room.members) {
@@ -230,32 +248,39 @@ void OnlineServer::handle_relay_input(
     if (msg.match_id == 0u || msg.match_id != room.match_id) {
         return;
     }
-    const bool relay_allowed = (room.in_match != 0u) || (now_ms <= room.post_match_grace_until_ms);
+    const bool relay_allowed =
+        (room.in_match != 0u) || (room.post_match_grace_until_ms != 0u && now_ms <= room.post_match_grace_until_ms);
     if (!relay_allowed) {
         return;
     }
 
+    // Route strictly through immutable active_match.slots so lobby membership changes can never remap slots
     uint8_t sender_slot = 0xFFu;
     uint32_t dest_client_id = 0u;
-    for (RoomMember& rm : room.members) {
-        if (rm.client_id == sender->client_id) {
-            sender_slot = rm.slot_index;
-            rm.acked_match_start = true;
+    for (const MatchStartSlot& ms_sl : room.active_match.slots) {
+        if (ms_sl.client_id == sender->client_id) {
+            sender_slot = ms_sl.slot_index;
         }
-        if (rm.slot_index == msg.dest_slot) {
-            dest_client_id = rm.client_id;
+        if (ms_sl.slot_index == msg.dest_slot) {
+            dest_client_id = ms_sl.client_id;
         }
     }
     if (sender_slot == 0xFFu || dest_client_id == 0u || dest_client_id == sender->client_id) {
         return;
     }
+    for (RoomMember& rm : room.members) {
+        if (rm.client_id == sender->client_id) {
+            rm.acked_match_start = true;
+            break;
+        }
+    }
 
     auto dst_it = clients_.find(dest_client_id);
-    if (dst_it == clients_.end()) {
+    if (dst_it == clients_.end() || dst_it->second.room_id != room.room_id) {
         return;
     }
 
-    // Overwrite sender_player with server-verified slot index (anti-spoof) and forward zero-alloc
+    // Overwrite sender_player with server-verified match slot index (anti-spoof) and forward zero-alloc
     msg.packet.sender_player = sender_slot;
     std::array<uint8_t, 128> wire{};
     const std::size_t n = encode_relay_input_into(msg, wire.data(), wire.size());
@@ -320,6 +345,11 @@ void OnlineServer::handle_packet(
                 return;
             }
 
+            if (clients_.size() >= cfg_.max_clients) {
+                send_error(src, hm.req_id, ErrorCode::ServerFull, "Server is full");
+                return;
+            }
+
             const uint32_t cid = next_client_id_++;
             ClientRecord rec{};
             rec.client_id = cid;
@@ -343,11 +373,22 @@ void OnlineServer::handle_packet(
                 return;
             }
             c->last_seen_ms = now_ms;
+            const uint16_t old_ping = c->ping_ms;
+            c->ping_ms = std::min<uint16_t>(hb.measured_ping_ms, static_cast<uint16_t>(9999u));
             send_bytes(src, encode_heartbeat_ack(HeartbeatAckMsg{hb.client_time_ms}));
             if (c->room_id != 0u) {
                 auto rit = rooms_.find(c->room_id);
-                if (rit != rooms_.end() && hb.last_seen_revision < rit->second.revision) {
-                    send_bytes(src, encode_room_snapshot(build_room_snapshot(rit->second, 0u)));
+                if (rit != rooms_.end()) {
+                    RoomRecord& room = rit->second;
+                    const uint16_t ping_diff = (old_ping > c->ping_ms) ? (old_ping - c->ping_ms) : (c->ping_ms - old_ping);
+                    if (room.in_match == 0u && ping_diff >= 4u &&
+                        now_ms >= room.last_ping_broadcast_ms + 1000u) {
+                        room.last_ping_broadcast_ms = now_ms;
+                        ++room.revision;
+                        broadcast_room_snapshot(room);
+                    } else if (hb.last_seen_revision < room.revision) {
+                        send_bytes(src, encode_room_snapshot(build_room_snapshot(room, 0u)));
+                    }
                 }
             }
             return;
@@ -797,6 +838,9 @@ void OnlineServer::handle_packet(
                 return;
             }
             RoomRecord& room = rit->second;
+            if (room.in_match != 0u || req.match_id != room.match_id) {
+                return;
+            }
             bool changed = false;
             for (RoomMember& rm : room.members) {
                 if (rm.client_id == c->client_id) {
