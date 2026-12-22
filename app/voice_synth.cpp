@@ -17,7 +17,6 @@ struct PhonemeSeg {
     float voiced_gain;
     float noise_gain;
     float noise_hz;
-    uint8_t noise_is_hp;  // 0 = bandpass, 1 = highpass
     float f0_start;
     float f0_end;
     float f1_hz;
@@ -28,63 +27,64 @@ struct PhonemeSeg {
     float f3_q;
 };
 
-// "FIGHT!" — /f/ -> /a/ -> /I/ -> stop -> /t/
+// Smooth, de-harshed formant scripts tuned for unity-gain TPT SVF vocoder synthesis.
+// "FIGHT!" — soft /f/ -> smooth /a/ -> /I/ glide -> crisp soft /t/ -> clean release
 constexpr PhonemeSeg kScriptFight[] = {
-    {62u,  0.00f, 0.72f, 4100.0f, 0u, 144.0f, 144.0f, 480.0f, 5.0f, 1400.0f, 6.0f, 2550.0f, 7.0f},
-    {115u, 1.00f, 0.04f, 3800.0f, 0u, 146.0f, 138.0f, 740.0f, 7.0f, 1120.0f, 8.0f, 2480.0f, 8.0f},
-    {130u, 0.95f, 0.03f, 3800.0f, 0u, 138.0f, 112.0f, 390.0f, 7.5f, 2050.0f, 9.0f, 2600.0f, 8.5f},
-    {22u,  0.00f, 0.00f, 4000.0f, 1u, 112.0f, 110.0f, 400.0f, 5.0f, 1800.0f, 6.0f, 2600.0f, 7.0f},
-    {38u,  0.00f, 0.85f, 4400.0f, 1u, 110.0f, 108.0f, 420.0f, 5.0f, 1900.0f, 6.0f, 2700.0f, 7.0f},
-    {95u,  0.00f, 0.00f, 4000.0f, 1u, 108.0f, 108.0f, 420.0f, 5.0f, 1800.0f, 6.0f, 2600.0f, 7.0f},
+    {58u,  0.00f, 0.32f, 3200.0f, 132.0f, 132.0f, 520.0f, 4.5f, 1350.0f, 5.5f, 2480.0f, 6.0f},
+    {135u, 0.96f, 0.03f, 3000.0f, 134.0f, 128.0f, 730.0f, 5.2f, 1120.0f, 6.2f, 2460.0f, 6.5f},
+    {155u, 0.88f, 0.02f, 3000.0f, 128.0f, 108.0f, 395.0f, 5.5f, 2020.0f, 6.8f, 2560.0f, 6.8f},
+    {24u,  0.00f, 0.00f, 3400.0f, 108.0f, 106.0f, 410.0f, 4.5f, 1800.0f, 5.5f, 2500.0f, 6.0f},
+    {34u,  0.00f, 0.34f, 3600.0f, 106.0f, 104.0f, 420.0f, 4.5f, 1850.0f, 5.5f, 2550.0f, 6.0f},
+    {140u, 0.00f, 0.00f, 3200.0f, 104.0f, 104.0f, 420.0f, 4.5f, 1800.0f, 5.5f, 2500.0f, 6.0f},
 };
 
-// "K.O.!" — /k/ -> /e/ -> /I/ -> gap -> /o/ -> /u/
+// "K.O.!" — /k/ -> /eI/ -> brief pause -> warm /oU/
 constexpr PhonemeSeg kScriptKO[] = {
-    {28u,  0.00f, 0.85f, 2850.0f, 0u, 148.0f, 148.0f, 450.0f, 5.5f, 1850.0f, 7.0f, 2500.0f, 7.0f},
-    {95u,  0.98f, 0.03f, 3400.0f, 0u, 148.0f, 154.0f, 520.0f, 7.5f, 1920.0f, 9.0f, 2520.0f, 8.5f},
-    {85u,  0.90f, 0.02f, 3400.0f, 0u, 154.0f, 146.0f, 380.0f, 7.5f, 2120.0f, 9.0f, 2650.0f, 8.5f},
-    {38u,  0.00f, 0.00f, 3200.0f, 0u, 136.0f, 134.0f, 500.0f, 5.5f, 1100.0f, 6.5f, 2400.0f, 7.0f},
-    {150u, 1.00f, 0.02f, 3000.0f, 0u, 134.0f, 118.0f, 510.0f, 7.5f, 880.0f,  8.5f, 2380.0f, 8.0f},
-    {125u, 0.82f, 0.00f, 2800.0f, 0u, 118.0f, 98.0f,  340.0f, 7.5f, 820.0f,  8.5f, 2280.0f, 8.0f},
-    {80u,  0.00f, 0.00f, 2800.0f, 0u, 98.0f,  98.0f,  340.0f, 5.0f, 820.0f,  6.0f, 2280.0f, 7.0f},
+    {26u,  0.00f, 0.38f, 2650.0f, 136.0f, 136.0f, 460.0f, 4.8f, 1850.0f, 6.0f, 2480.0f, 6.2f},
+    {105u, 0.96f, 0.02f, 2800.0f, 136.0f, 142.0f, 520.0f, 5.4f, 1900.0f, 6.6f, 2520.0f, 6.6f},
+    {90u,  0.86f, 0.01f, 2800.0f, 142.0f, 134.0f, 385.0f, 5.5f, 2100.0f, 6.8f, 2600.0f, 6.8f},
+    {42u,  0.00f, 0.00f, 2600.0f, 126.0f, 124.0f, 500.0f, 4.8f, 1080.0f, 5.5f, 2380.0f, 6.0f},
+    {165u, 0.98f, 0.01f, 2400.0f, 124.0f, 112.0f, 510.0f, 5.5f, 890.0f,  6.5f, 2380.0f, 6.5f},
+    {140u, 0.78f, 0.00f, 2400.0f, 112.0f, 96.0f,  345.0f, 5.6f, 830.0f,  6.5f, 2280.0f, 6.5f},
+    {120u, 0.00f, 0.00f, 2400.0f, 96.0f,  96.0f,  345.0f, 4.5f, 830.0f,  5.5f, 2280.0f, 6.0f},
 };
 
-// "FINAL TWO!" — /f/ /a/ /I/ /n/ /@/ /l/ gap /t/ /u/
+// "FINAL TWO!" — /f/ /aI/ /n/ /@/ /l/ gap /t/ /u/
 constexpr PhonemeSeg kScriptFinalTwo[] = {
-    {55u,  0.00f, 0.70f, 4000.0f, 0u, 140.0f, 140.0f, 500.0f, 5.5f, 1400.0f, 6.5f, 2500.0f, 7.0f},
-    {90u,  0.98f, 0.03f, 3600.0f, 0u, 140.0f, 146.0f, 720.0f, 7.0f, 1140.0f, 8.0f, 2460.0f, 8.0f},
-    {78u,  0.90f, 0.02f, 3600.0f, 0u, 146.0f, 134.0f, 400.0f, 7.5f, 2020.0f, 8.5f, 2580.0f, 8.0f},
-    {46u,  0.55f, 0.00f, 2600.0f, 0u, 130.0f, 126.0f, 300.0f, 6.5f, 1320.0f, 7.0f, 2420.0f, 7.0f},
-    {62u,  0.80f, 0.02f, 3000.0f, 0u, 126.0f, 120.0f, 510.0f, 6.5f, 1350.0f, 7.5f, 2450.0f, 7.5f},
-    {52u,  0.65f, 0.00f, 2800.0f, 0u, 120.0f, 118.0f, 360.0f, 6.5f, 1020.0f, 7.5f, 2420.0f, 7.5f},
-    {36u,  0.00f, 0.00f, 4000.0f, 1u, 134.0f, 134.0f, 360.0f, 5.0f, 1020.0f, 6.0f, 2400.0f, 7.0f},
-    {28u,  0.00f, 0.82f, 4300.0f, 1u, 136.0f, 136.0f, 340.0f, 5.5f, 1500.0f, 6.5f, 2500.0f, 7.0f},
-    {180u, 1.00f, 0.02f, 3000.0f, 0u, 136.0f, 104.0f, 320.0f, 8.0f, 870.0f,  9.0f, 2280.0f, 8.0f},
-    {85u,  0.00f, 0.00f, 3000.0f, 0u, 104.0f, 104.0f, 320.0f, 5.0f, 870.0f,  6.0f, 2280.0f, 7.0f},
+    {52u,  0.00f, 0.30f, 3200.0f, 130.0f, 130.0f, 500.0f, 4.6f, 1400.0f, 5.5f, 2480.0f, 6.0f},
+    {96u,  0.94f, 0.02f, 3000.0f, 130.0f, 136.0f, 720.0f, 5.2f, 1140.0f, 6.2f, 2460.0f, 6.4f},
+    {82u,  0.86f, 0.01f, 3000.0f, 136.0f, 124.0f, 400.0f, 5.4f, 2000.0f, 6.6f, 2560.0f, 6.6f},
+    {48u,  0.55f, 0.00f, 2400.0f, 122.0f, 118.0f, 310.0f, 5.0f, 1320.0f, 5.8f, 2400.0f, 6.0f},
+    {64u,  0.76f, 0.01f, 2600.0f, 118.0f, 114.0f, 510.0f, 5.0f, 1350.0f, 6.0f, 2440.0f, 6.2f},
+    {54u,  0.62f, 0.00f, 2400.0f, 114.0f, 112.0f, 360.0f, 5.0f, 1020.0f, 6.0f, 2400.0f, 6.2f},
+    {40u,  0.00f, 0.00f, 3200.0f, 124.0f, 124.0f, 360.0f, 4.5f, 1020.0f, 5.5f, 2380.0f, 6.0f},
+    {26u,  0.00f, 0.34f, 3500.0f, 126.0f, 126.0f, 340.0f, 4.8f, 1480.0f, 5.8f, 2460.0f, 6.0f},
+    {195u, 0.98f, 0.01f, 2600.0f, 126.0f, 100.0f, 325.0f, 5.6f, 880.0f,  6.8f, 2280.0f, 6.5f},
+    {120u, 0.00f, 0.00f, 2600.0f, 100.0f, 100.0f, 325.0f, 4.5f, 880.0f,  5.5f, 2280.0f, 6.0f},
 };
 
 // "LAST STOCK!" — /l/ /ae/ /s/ /t/ gap /s/ /t/ /o/ stop /k/
 constexpr PhonemeSeg kScriptLastStock[] = {
-    {48u,  0.68f, 0.00f, 2800.0f, 0u, 136.0f, 138.0f, 360.0f, 6.5f, 1080.0f, 7.5f, 2440.0f, 7.5f},
-    {105u, 0.98f, 0.03f, 3400.0f, 0u, 138.0f, 132.0f, 660.0f, 7.5f, 1740.0f, 8.5f, 2440.0f, 8.0f},
-    {66u,  0.00f, 0.78f, 5500.0f, 1u, 132.0f, 130.0f, 420.0f, 5.0f, 1700.0f, 6.0f, 2600.0f, 7.0f},
-    {22u,  0.00f, 0.72f, 4200.0f, 1u, 130.0f, 130.0f, 420.0f, 5.0f, 1700.0f, 6.0f, 2600.0f, 7.0f},
-    {26u,  0.00f, 0.00f, 5000.0f, 1u, 132.0f, 132.0f, 420.0f, 5.0f, 1500.0f, 6.0f, 2500.0f, 7.0f},
-    {62u,  0.00f, 0.78f, 5600.0f, 1u, 132.0f, 132.0f, 420.0f, 5.0f, 1500.0f, 6.0f, 2500.0f, 7.0f},
-    {24u,  0.00f, 0.80f, 4300.0f, 1u, 132.0f, 132.0f, 460.0f, 5.5f, 1300.0f, 6.5f, 2450.0f, 7.0f},
-    {135u, 1.00f, 0.03f, 3000.0f, 0u, 132.0f, 106.0f, 620.0f, 7.5f, 1020.0f, 8.5f, 2420.0f, 8.0f},
-    {20u,  0.00f, 0.00f, 3000.0f, 0u, 106.0f, 104.0f, 540.0f, 5.5f, 1100.0f, 6.5f, 2420.0f, 7.0f},
-    {32u,  0.00f, 0.86f, 2900.0f, 0u, 104.0f, 102.0f, 500.0f, 5.5f, 1350.0f, 6.5f, 2450.0f, 7.0f},
-    {80u,  0.00f, 0.00f, 3000.0f, 0u, 102.0f, 102.0f, 500.0f, 5.0f, 1350.0f, 6.0f, 2450.0f, 7.0f},
+    {50u,  0.66f, 0.00f, 2600.0f, 128.0f, 130.0f, 360.0f, 5.0f, 1080.0f, 6.0f, 2420.0f, 6.2f},
+    {112u, 0.96f, 0.02f, 3000.0f, 130.0f, 124.0f, 650.0f, 5.4f, 1720.0f, 6.5f, 2440.0f, 6.4f},
+    {58u,  0.00f, 0.34f, 4100.0f, 124.0f, 122.0f, 420.0f, 4.5f, 1680.0f, 5.5f, 2550.0f, 6.0f},
+    {22u,  0.00f, 0.30f, 3500.0f, 122.0f, 122.0f, 420.0f, 4.5f, 1680.0f, 5.5f, 2550.0f, 6.0f},
+    {32u,  0.00f, 0.00f, 3600.0f, 124.0f, 124.0f, 420.0f, 4.5f, 1500.0f, 5.5f, 2480.0f, 6.0f},
+    {54u,  0.00f, 0.34f, 4100.0f, 124.0f, 124.0f, 420.0f, 4.5f, 1500.0f, 5.5f, 2480.0f, 6.0f},
+    {24u,  0.00f, 0.32f, 3500.0f, 124.0f, 124.0f, 460.0f, 4.8f, 1300.0f, 5.8f, 2440.0f, 6.0f},
+    {150u, 0.98f, 0.02f, 2800.0f, 124.0f, 102.0f, 610.0f, 5.5f, 1030.0f, 6.5f, 2400.0f, 6.4f},
+    {22u,  0.00f, 0.00f, 2600.0f, 102.0f, 100.0f, 540.0f, 4.6f, 1100.0f, 5.6f, 2400.0f, 6.0f},
+    {30u,  0.00f, 0.36f, 2750.0f, 100.0f, 98.0f,  500.0f, 4.6f, 1350.0f, 5.6f, 2440.0f, 6.0f},
+    {115u, 0.00f, 0.00f, 2600.0f, 98.0f,  98.0f,  500.0f, 4.5f, 1350.0f, 5.5f, 2440.0f, 6.0f},
 };
 
-// "GAME!" — /g/ -> /e/ -> /I/ -> /m/
+// "GAME!" — /g/ -> warm /eI/ -> resonant /m/
 constexpr PhonemeSeg kScriptGame[] = {
-    {28u,  0.55f, 0.45f, 2200.0f, 0u, 144.0f, 144.0f, 360.0f, 6.0f, 1950.0f, 7.0f, 2500.0f, 7.0f},
-    {135u, 1.00f, 0.03f, 3200.0f, 0u, 144.0f, 132.0f, 520.0f, 7.5f, 1890.0f, 9.0f, 2520.0f, 8.5f},
-    {120u, 0.92f, 0.02f, 3200.0f, 0u, 132.0f, 116.0f, 390.0f, 7.5f, 2080.0f, 9.0f, 2600.0f, 8.5f},
-    {145u, 0.62f, 0.00f, 2400.0f, 0u, 116.0f, 96.0f,  290.0f, 7.0f, 1050.0f, 7.5f, 2350.0f, 7.5f},
-    {110u, 0.00f, 0.00f, 2400.0f, 0u, 96.0f,  96.0f,  290.0f, 5.0f, 1050.0f, 6.0f, 2350.0f, 7.0f},
+    {28u,  0.52f, 0.24f, 2200.0f, 132.0f, 132.0f, 370.0f, 4.8f, 1920.0f, 6.0f, 2480.0f, 6.2f},
+    {145u, 0.98f, 0.02f, 2800.0f, 132.0f, 122.0f, 520.0f, 5.4f, 1880.0f, 6.6f, 2500.0f, 6.6f},
+    {130u, 0.88f, 0.01f, 2800.0f, 122.0f, 108.0f, 395.0f, 5.5f, 2060.0f, 6.8f, 2580.0f, 6.8f},
+    {155u, 0.58f, 0.00f, 2200.0f, 108.0f, 92.0f,  295.0f, 5.2f, 1060.0f, 6.0f, 2340.0f, 6.2f},
+    {145u, 0.00f, 0.00f, 2200.0f, 92.0f,  92.0f,  295.0f, 4.5f, 1060.0f, 5.5f, 2340.0f, 6.0f},
 };
 
 void get_script(AnnouncerCue cue, const PhonemeSeg*& out_ptr, std::size_t& out_len) noexcept {
@@ -138,16 +138,16 @@ void get_script(AnnouncerCue cue, const PhonemeSeg*& out_ptr, std::size_t& out_l
     return 0.0f;
 }
 
-[[nodiscard]] float step_svf_bp_or_hp(
+// Unity-gain normalized TPT SVF bandpass (k * v1 peaks cleanly at 0 dB for any Q).
+[[nodiscard]] float step_svf_bp_unity(
     float input,
     float cutoff_hz,
     float q,
-    bool highpass,
     float& ic1,
     float& ic2) noexcept {
-    const float fc = std::clamp(cutoff_hz, 80.0f, 16000.0f);
+    const float fc = std::clamp(cutoff_hz, 80.0f, 12000.0f);
     const float g = std::tan(kPi * fc * kInvSr);
-    const float k = 1.0f / std::clamp(q, 0.7f, 14.0f);
+    const float k = 1.0f / std::clamp(q, 0.8f, 10.0f);
     const float a1 = 1.0f / (1.0f + g * (g + k));
     const float a2 = g * a1;
     const float a3 = g * a2;
@@ -163,7 +163,7 @@ void get_script(AnnouncerCue cue, const PhonemeSeg*& out_ptr, std::size_t& out_l
     if (!std::isfinite(ic2) || std::fabs(ic2) < 1e-24f) {
         ic2 = 0.0f;
     }
-    return highpass ? (input - k * v1 - v2) : v1;
+    return k * v1;
 }
 
 }  // namespace
@@ -189,6 +189,10 @@ void VoiceSynth::clear() noexcept {
     seg_index_ = 0u;
     seg_sample_ = 0u;
     total_samples_ = 0u;
+    glottal_lp_ = 0.0f;
+    post_lp_ = 0.0f;
+    cur_voiced_ = 0.0f;
+    cur_noise_ = 0.0f;
     stinger_env_ = 0.0f;
     f1_svf_ = {};
     f2_svf_ = {};
@@ -206,6 +210,14 @@ void VoiceSynth::start_cue(AnnouncerCue cue) noexcept {
     seg_index_ = 0u;
     seg_sample_ = 0u;
     total_samples_ = 0u;
+    cur_voiced_ = 0.0f;
+    cur_noise_ = 0.0f;
+    glottal_lp_ = 0.0f;
+    post_lp_ = 0.0f;
+    f1_svf_ = {};
+    f2_svf_ = {};
+    f3_svf_ = {};
+    noise_svf_ = {};
     stinger_phase_1_ = 0.0f;
     stinger_phase_2_ = 0.0f;
     stinger_env_ = (cue == AnnouncerCue::Fight || cue == AnnouncerCue::Game) ? 1.0f : 0.0f;
@@ -231,12 +243,11 @@ void VoiceSynth::trigger(AnnouncerCue cue) noexcept {
         return;
     }
     if (active_cue_ == cue) {
-        return;  // Deduplicate identical cue already speaking
+        return;
     }
     const uint8_t new_p = cue_priority(cue);
     const uint8_t cur_p = cue_priority(active_cue_);
     if (new_p > cur_p || cue == AnnouncerCue::Game || cue == AnnouncerCue::Fight) {
-        // Immediate preemption for decisive cues (e.g., GAME! overrides KO!)
         has_pending_ = false;
         start_cue(cue);
         return;
@@ -252,7 +263,8 @@ void VoiceSynth::trigger(AnnouncerCue cue) noexcept {
 void VoiceSynth::render_frame(float& out_l, float& out_r) noexcept {
     constexpr float kDuckAttack = 1.0f / (0.015f * static_cast<float>(kSampleRate));
     constexpr float kDuckRelease = 1.0f / (0.240f * static_cast<float>(kSampleRate));
-    constexpr float kParamSmooth = 1.0f / (0.006f * static_cast<float>(kSampleRate));
+    constexpr float kParamSmooth = 1.0f / (0.010f * static_cast<float>(kSampleRate));
+    constexpr float kEnvSmooth = 1.0f / (0.014f * static_cast<float>(kSampleRate));
 
     if (!active_) {
         if (has_pending_) {
@@ -286,71 +298,58 @@ void VoiceSynth::render_frame(float& out_l, float& out_r) noexcept {
             cur_q1_ += (seg.f1_q - cur_q1_) * kParamSmooth;
             cur_q2_ += (seg.f2_q - cur_q2_) * kParamSmooth;
             cur_q3_ += (seg.f3_q - cur_q3_) * kParamSmooth;
-            cur_voiced_ += (seg.voiced_gain - cur_voiced_) * (kParamSmooth * 1.6f);
-            cur_noise_ += (seg.noise_gain - cur_noise_) * (kParamSmooth * 2.2f);
+            cur_voiced_ += (seg.voiced_gain - cur_voiced_) * kEnvSmooth;
+            cur_noise_ += (seg.noise_gain - cur_noise_) * (kEnvSmooth * 1.4f);
             cur_noise_hz_ += (seg.noise_hz - cur_noise_hz_) * kParamSmooth;
 
-            // Dual subtly detuned glottal buzz (PolyBLEP saw + narrow pulse)
+            // Sleek cyber-vocoder carrier: warm PolyBLEP saw + soft fifth/octave chord sheen
             const float dt_a = std::clamp(cur_f0_ * kInvSr, 0.0005f, 0.15f);
-            const float dt_b = std::clamp((cur_f0_ * 1.007f) * kInvSr, 0.0005f, 0.15f);
-            carrier_phase_a_ += dt_a;
-            if (carrier_phase_a_ >= 1.0f) {
-                carrier_phase_a_ -= 1.0f;
-            }
-            carrier_phase_b_ += dt_b;
-            if (carrier_phase_b_ >= 1.0f) {
-                carrier_phase_b_ -= 1.0f;
-            }
-            ring_phase_ += 36.0f * kInvSr;
-            if (ring_phase_ >= 1.0f) {
-                ring_phase_ -= 1.0f;
-            }
+            const float dt_b = std::clamp((cur_f0_ * 1.0035f) * kInvSr, 0.0005f, 0.15f);
+            const float dt_5 = std::clamp((cur_f0_ * 1.4983f) * kInvSr, 0.0005f, 0.22f);
+            const float dt_8 = std::clamp((cur_f0_ * 2.0000f) * kInvSr, 0.0005f, 0.30f);
+
+            auto advance_phase = [](float& p, float dt) noexcept {
+                p += dt;
+                if (p >= 1.0f) {
+                    p -= 1.0f;
+                }
+            };
+            advance_phase(carrier_phase_a_, dt_a);
+            advance_phase(carrier_phase_b_, dt_b);
+            advance_phase(carrier_phase_fifth_, dt_5);
+            advance_phase(carrier_phase_oct_, dt_8);
 
             const float saw_a = (2.0f * carrier_phase_a_ - 1.0f) - poly_blep(carrier_phase_a_, dt_a);
-            float pulse_b = (carrier_phase_b_ < 0.24f) ? 1.0f : -1.0f;
-            pulse_b += poly_blep(carrier_phase_b_, dt_b);
-            float pb2 = carrier_phase_b_ + (1.0f - 0.24f);
-            if (pb2 >= 1.0f) {
-                pb2 -= 1.0f;
-            }
-            pulse_b -= poly_blep(pb2, dt_b);
+            const float saw_b = (2.0f * carrier_phase_b_ - 1.0f) - poly_blep(carrier_phase_b_, dt_b);
+            const float saw_5 = (2.0f * carrier_phase_fifth_ - 1.0f) - poly_blep(carrier_phase_fifth_, dt_5);
+            const float saw_8 = (2.0f * carrier_phase_oct_ - 1.0f) - poly_blep(carrier_phase_oct_, dt_8);
 
-            const float ring = 0.88f + 0.12f * std::sin(ring_phase_ * kTwoPi);
-            const float glottal = (0.62f * saw_a + 0.38f * pulse_b) * ring * cur_voiced_;
+            // Blend rich unison baritone with subtle futuristic fifth + octave vocoder harmony
+            const float raw_carrier =
+                (0.42f * saw_a + 0.34f * saw_b + 0.15f * saw_5 + 0.09f * saw_8) * cur_voiced_;
 
-            const float b1 = step_svf_bp_or_hp(glottal, cur_f1_, cur_q1_, false, f1_svf_.ic1, f1_svf_.ic2);
-            const float b2 = step_svf_bp_or_hp(glottal, cur_f2_, cur_q2_, false, f2_svf_.ic1, f2_svf_.ic2);
-            const float b3 = step_svf_bp_or_hp(glottal, cur_f3_, cur_q3_, false, f3_svf_.ic1, f3_svf_.ic2);
-            const float voiced_out = b1 * 1.15f + b2 * 0.92f + b3 * 0.55f;
+            // Warm -6 dB/oct glottal spectral tilt (~950 Hz one-pole LP) removes abrasive buzz
+            constexpr float kGlottalAlpha = 0.115f;
+            glottal_lp_ += (raw_carrier - glottal_lp_) * kGlottalAlpha;
+            const float glottal = glottal_lp_ * 1.65f;
 
+            // Unity-gain parallel 3-formant resonator bank (zero +19 dB clipping blowup!)
+            const float b1 = step_svf_bp_unity(glottal, cur_f1_, cur_q1_, f1_svf_.ic1, f1_svf_.ic2);
+            const float b2 = step_svf_bp_unity(glottal, cur_f2_, cur_q2_, f2_svf_.ic1, f2_svf_.ic2);
+            const float b3 = step_svf_bp_unity(glottal, cur_f3_, cur_q3_, f3_svf_.ic1, f3_svf_.ic2);
+            const float voiced_out = b1 * 0.92f + b2 * 0.78f + b3 * 0.42f;
+
+            // Soft bandpass-shaped consonants (zero piercing ultrasonic white-noise blasts)
             const float raw_n = next_rng_noise(rng_state_);
             const float cons_out =
-                step_svf_bp_or_hp(
-                    raw_n, cur_noise_hz_, 1.6f, seg.noise_is_hp != 0u, noise_svf_.ic1, noise_svf_.ic2) *
-                cur_noise_ * 0.65f;
+                step_svf_bp_unity(raw_n, cur_noise_hz_, 1.8f, noise_svf_.ic1, noise_svf_.ic2) *
+                cur_noise_ * 0.58f;
 
-            dry = std::tanh((voiced_out + cons_out) * 1.25f) * 0.85f;
-
-            // Optional cyber stinger chord behind FIGHT! (rising fifth) and GAME! (descending fifth)
-            if (stinger_env_ > 0.001f) {
-                const bool is_fight = (active_cue_ == AnnouncerCue::Fight);
-                const float f1 = is_fight ? 146.83f : 220.0f;   // D3 or A3
-                const float f2 = is_fight ? 220.00f : 146.83f;  // A3 or D3
-                stinger_phase_1_ += f1 * kInvSr;
-                if (stinger_phase_1_ >= 1.0f) {
-                    stinger_phase_1_ -= 1.0f;
-                }
-                stinger_phase_2_ += f2 * kInvSr;
-                if (stinger_phase_2_ >= 1.0f) {
-                    stinger_phase_2_ -= 1.0f;
-                }
-                const float s1 = std::sin(stinger_phase_1_ * kTwoPi);
-                const float s2 = 1.0f - 4.0f * std::fabs(stinger_phase_2_ - 0.5f);
-                const float st_gain = stinger_env_ * 0.14f;
-                stinger_l = (s1 * 0.7f + s2 * 0.4f) * st_gain;
-                stinger_r = (s1 * 0.4f + s2 * 0.7f) * st_gain;
-                stinger_env_ *= 0.99991f;
-            }
+            // Gentle warm post-LP (~4.8 kHz) keeps voice silky and pleasant in headphones
+            constexpr float kPostLpAlpha = 0.46f;
+            const float pre_post = (voiced_out + cons_out) * 0.95f;
+            post_lp_ += (pre_post - post_lp_) * kPostLpAlpha;
+            dry = std::tanh(post_lp_ * 0.92f) * 0.72f;
 
             ++seg_sample_;
             ++total_samples_;
@@ -364,31 +363,51 @@ void VoiceSynth::render_frame(float& out_l, float& out_r) noexcept {
         }
     }
 
-    // Smooth music ducking envelope (~0.50 during speech, smooth 240 ms recovery)
-    const float target_duck = active_ ? 0.50f : 0.0f;
+    // Subtle warm cyber stinger chord behind FIGHT! / GAME! that fades smoothly out even past utterance end
+    if (stinger_env_ > 0.0005f) {
+        const bool is_fight = (active_cue_ == AnnouncerCue::Fight);
+        const float f1 = is_fight ? 146.83f : 220.0f;   // D3 or A3
+        const float f2 = is_fight ? 220.00f : 146.83f;  // A3 or D3
+        stinger_phase_1_ += f1 * kInvSr;
+        if (stinger_phase_1_ >= 1.0f) {
+            stinger_phase_1_ -= 1.0f;
+        }
+        stinger_phase_2_ += f2 * kInvSr;
+        if (stinger_phase_2_ >= 1.0f) {
+            stinger_phase_2_ -= 1.0f;
+        }
+        const float s1 = std::sin(stinger_phase_1_ * kTwoPi);
+        const float s2 = std::sin(stinger_phase_2_ * kTwoPi);
+        const float st_gain = stinger_env_ * 0.09f;
+        stinger_l = (s1 * 0.72f + s2 * 0.35f) * st_gain;
+        stinger_r = (s1 * 0.35f + s2 * 0.72f) * st_gain;
+        stinger_env_ *= 0.99982f;
+    }
+
+    // Smooth music ducking envelope (~0.48 during speech, smooth 240 ms recovery)
+    const float target_duck = active_ ? 0.48f : 0.0f;
     const float duck_rate = active_ ? kDuckAttack : kDuckRelease;
     duck_env_ += (target_duck - duck_env_) * std::min(1.0f, duck_rate * 3.5f);
     if (duck_env_ < 1e-5f) {
         duck_env_ = 0.0f;
     }
 
-    // Subtle stereo Haas/comb arena sheen (zero heap allocations)
-    constexpr std::size_t kCombTap = 202u;   // ~4.2 ms subtle metallic robot resonance
-    constexpr std::size_t kHaasL = 312u;     // ~6.5 ms left arena reflection
-    constexpr std::size_t kHaasR = 504u;     // ~10.5 ms right arena reflection
+    // Lush subtle stereo arena widening (smooth Haas taps, zero metallic screech)
+    constexpr std::size_t kCombTap = 240u;   // ~5.0 ms gentle robotic resonance
+    constexpr std::size_t kHaasL = 360u;     // ~7.5 ms left arena reflection
+    constexpr std::size_t kHaasR = 576u;     // ~12.0 ms right arena reflection
     const std::size_t idx_comb = (delay_write_ + kDelaySamples - kCombTap) % kDelaySamples;
     const std::size_t idx_l = (delay_write_ + kDelaySamples - kHaasL) % kDelaySamples;
     const std::size_t idx_r = (delay_write_ + kDelaySamples - kHaasR) % kDelaySamples;
 
-    const float comb_in = dry + 0.15f * delay_l_[idx_comb];
-    delay_l_[delay_write_] = std::clamp(comb_in, -1.5f, 1.5f);
-    delay_r_[delay_write_] = std::clamp(dry + 0.14f * delay_r_[idx_comb], -1.5f, 1.5f);
+    delay_l_[delay_write_] = std::clamp(dry + 0.12f * delay_l_[idx_comb], -1.0f, 1.0f);
+    delay_r_[delay_write_] = std::clamp(dry + 0.11f * delay_r_[idx_comb], -1.0f, 1.0f);
     delay_write_ = (delay_write_ + 1u) % kDelaySamples;
 
-    const float mix_l = dry * 0.86f + delay_l_[idx_l] * 0.24f + stinger_l;
-    const float mix_r = dry * 0.84f + delay_r_[idx_r] * 0.26f + stinger_r;
-    out_l = std::isfinite(mix_l) ? std::clamp(std::tanh(mix_l) * 0.95f, -1.0f, 1.0f) : 0.0f;
-    out_r = std::isfinite(mix_r) ? std::clamp(std::tanh(mix_r) * 0.95f, -1.0f, 1.0f) : 0.0f;
+    const float mix_l = dry * 0.80f + delay_l_[idx_l] * 0.22f + stinger_l;
+    const float mix_r = dry * 0.78f + delay_r_[idx_r] * 0.24f + stinger_r;
+    out_l = std::isfinite(mix_l) ? std::clamp(mix_l, -1.0f, 1.0f) : 0.0f;
+    out_r = std::isfinite(mix_r) ? std::clamp(mix_r, -1.0f, 1.0f) : 0.0f;
 }
 
 }  // namespace edgecase::app

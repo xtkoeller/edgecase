@@ -51,7 +51,10 @@ private:
     // Glottal buzz & modulation oscillators
     float carrier_phase_a_{0.0f};
     float carrier_phase_b_{0.0f};
-    float ring_phase_{0.0f};
+    float carrier_phase_fifth_{0.0f};
+    float carrier_phase_oct_{0.0f};
+    float glottal_lp_{0.0f};
+    float post_lp_{0.0f};
     float stinger_phase_1_{0.0f};
     float stinger_phase_2_{0.0f};
     float stinger_env_{0.0f};

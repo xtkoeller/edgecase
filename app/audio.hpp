@@ -21,7 +21,7 @@ struct AudioSettings {
     bool music_enabled{true};
     float music_volume{0.36f};
     bool announcer_enabled{true};
-    float announcer_volume{0.90f};
+    float announcer_volume{0.68f};
 
     [[nodiscard]] static constexpr AudioSettings defaults() noexcept {
         return AudioSettings{};

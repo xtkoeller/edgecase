@@ -266,6 +266,36 @@ void draw_music_editor_studio_tab(FeelAudio& audio, LabUiState& ui) {
     }
     ui::end_card();
 
+    // 4. One-Click Robot Announcer Voice Preview
+    if (ui::begin_card("##MusicAnnouncerCard", "ANNOUNCER PREVIEW", &ui.fonts)) {
+        const bool voice_off = ui.audio_settings.master_muted || !ui.audio_settings.announcer_enabled;
+        if (voice_off) {
+            ImGui::TextColored(
+                ui::to_imvec4(ui::kAccentAmber),
+                "Unmute & enable Announcer in Display & Audio to hear previews.");
+        }
+        struct CueBtn {
+            const char* label;
+            AnnouncerCue cue;
+        };
+        constexpr CueBtn kBtns[5] = {
+            {"FIGHT!", AnnouncerCue::Fight},
+            {"K.O.!", AnnouncerCue::KO},
+            {"FINAL TWO!", AnnouncerCue::FinalTwo},
+            {"LAST STOCK!", AnnouncerCue::LastStock},
+            {"GAME!", AnnouncerCue::Game},
+        };
+        for (int i = 0; i < 5; ++i) {
+            if (i != 0 && i != 3) {
+                ImGui::SameLine(0.0f, 5.0f);
+            }
+            if (ui::ghost_button(kBtns[i].label, ImVec2(0.0f, 24.0f), true)) {
+                audio.trigger_announcer(kBtns[i].cue);
+            }
+        }
+    }
+    ui::end_card();
+
     if (edited) {
         push_track_edit(audio, ui, ed.selected_track);
     }
