@@ -1,6 +1,7 @@
 #include "app/online_ui.hpp"
 
 #include "app/debug_ui.hpp"
+#include "app/game_ui_state.hpp"
 #include "app/input_driver.hpp"
 #include "app/renderer.hpp"
 #include "app/ui_theme.hpp"
@@ -34,8 +35,10 @@ void wipe_password_buf(char* buf, std::size_t n) noexcept {
 }
 
 void reset_presentation_to_defaults(LabUiState& ui) noexcept {
+    sanitize_local_color_slots(ui.frontend.local_color_slots);
     ui.online.presentation = MatchPresentationMeta{};
-    ui.highlights.player_color_slots = {0u, 1u, 2u, 3u, 4u, 5u};
+    ui.online.presentation.color_slots = ui.frontend.local_color_slots;
+    ui.highlights.player_color_slots = ui.frontend.local_color_slots;
 }
 
 [[nodiscard]] const char* stage_label(const ContentMetadata& meta, uint8_t stage_id) noexcept {
@@ -59,39 +62,126 @@ void reset_presentation_to_defaults(LabUiState& ui) noexcept {
     return std::string(buf);
 }
 
-void draw_color_swatch_row(uint8_t current_color, bool editable, uint8_t& out_color, bool& out_changed) {
-    out_color = current_color;
-    out_changed = false;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    for (uint8_t c = 0u; c < static_cast<uint8_t>(sim::kMaxPlayers); ++c) {
-        if (c > 0u) {
-            ImGui::SameLine(0.0f, 4.0f);
-        }
-        const auto rgba = player_accent_color(c);
-        const ui::UiColor col{rgba[0], rgba[1], rgba[2], 1.0f};
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        constexpr float kSz = 16.0f;
-        char id_buf[24]{};
-        std::snprintf(id_buf, sizeof(id_buf), "##ColSw%u", static_cast<unsigned>(c));
-        if (editable) {
-            if (ImGui::InvisibleButton(id_buf, ImVec2(kSz, kSz))) {
-                out_color = c;
-                out_changed = true;
+void draw_update_banner_block(LabUiState& ui) {
+    auto& oc = ui.online.client;
+    const UpdateStatusSnapshot upd = ui.updater.snapshot();
+    if (upd.phase == UpdaterPhase::ReadyToRestart) {
+        ui.request_update_restart = true;
+    }
+    const bool proto_mismatch =
+        (oc.last_error_code() == net::ErrorCode::ProtocolMismatch) ||
+        (upd.checked_once && upd.manifest.protocol_version > net::kProtocolVersion);
+    const bool show_update_banner =
+        proto_mismatch ||
+        upd.phase == UpdaterPhase::UpdateAvailable ||
+        upd.phase == UpdaterPhase::Downloading ||
+        upd.phase == UpdaterPhase::Verifying ||
+        upd.phase == UpdaterPhase::Staging ||
+        upd.phase == UpdaterPhase::ReadyToRestart ||
+        (upd.phase == UpdaterPhase::Error && upd.manual_check) ||
+        (upd.phase == UpdaterPhase::UpToDate && upd.manual_check);
+
+    if (!show_update_banner) {
+        return;
+    }
+
+    ImGui::PushStyleColor(
+        ImGuiCol_ChildBg,
+        ui::to_imvec4(proto_mismatch ? ui::rgba_hex(0x2E1818u) : ui::rgba_hex(0x241D12u)));
+    ImGui::PushStyleColor(
+        ImGuiCol_Border,
+        ui::to_imvec4(proto_mismatch ? ui::kStatusDanger : ui::kAccentAmber));
+    if (ImGui::BeginChild(
+            "##EdgecaseUpdateBanner",
+            ImVec2(0.0f, 0.0f),
+            ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
+        if (upd.phase == UpdaterPhase::UpToDate && !proto_mismatch) {
+            ui::badge_pill("UP TO DATE", ui::rgba_hex(0x13261Bu), ui::kStatusSuccess, &ui.fonts, true);
+            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::TextColored(
+                ui::to_imvec4(ui::kTextPrimary),
+                "You are running the latest version (v%.*s).",
+                static_cast<int>(current_app_version().size()), current_app_version().data());
+        } else if (upd.phase == UpdaterPhase::Error) {
+            ui::badge_pill("UPDATE ERROR", ui::kStatusDanger, ui::kBgVoid, &ui.fonts, true);
+            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::TextColored(ui::to_imvec4(ui::kTextPrimary), "%s", upd.error_message.c_str());
+            if (!upd.manifest.release_url.empty()) {
+                ImGui::SameLine(0.0f, 10.0f);
+                if (ui::ghost_button("Open Releases", ImVec2(0.0f, 0.0f), true)) {
+                    (void)SDL_OpenURL(upd.manifest.release_url.c_str());
+                }
             }
+        } else if (upd.phase == UpdaterPhase::Downloading ||
+                   upd.phase == UpdaterPhase::Verifying ||
+                   upd.phase == UpdaterPhase::Staging ||
+                   upd.phase == UpdaterPhase::ReadyToRestart) {
+            ui::badge_pill("UPDATING", ui::kAccentOrange, ui::kBgVoid, &ui.fonts, true);
+            ImGui::SameLine(0.0f, 8.0f);
+            const char* phase_lbl = "Downloading update...";
+            if (upd.phase == UpdaterPhase::Verifying) phase_lbl = "Verifying SHA-256 signature...";
+            else if (upd.phase == UpdaterPhase::Staging) phase_lbl = "Staging update package...";
+            else if (upd.phase == UpdaterPhase::ReadyToRestart) phase_lbl = "Restarting Edgecase...";
+            ImGui::TextColored(ui::to_imvec4(ui::kTextPrimary), "%s", phase_lbl);
+
+            const float frac = (upd.bytes_total > 0u)
+                                   ? std::clamp(
+                                         static_cast<float>(upd.bytes_downloaded) /
+                                             static_cast<float>(upd.bytes_total),
+                                         0.0f, 1.0f)
+                                   : 0.0f;
+            char prog_lbl[64]{};
+            if (upd.bytes_total > 0u) {
+                const double dl_mb = static_cast<double>(upd.bytes_downloaded) / (1024.0 * 1024.0);
+                const double tot_mb = static_cast<double>(upd.bytes_total) / (1024.0 * 1024.0);
+                std::snprintf(prog_lbl, sizeof(prog_lbl), "%.2f / %.2f MB", dl_mb, tot_mb);
+            }
+            ImGui::ProgressBar(frac, ImVec2(-1.0f, 16.0f), prog_lbl[0] ? prog_lbl : nullptr);
         } else {
-            ImGui::Dummy(ImVec2(kSz, kSz));
-        }
-        const bool sel = (c == current_color);
-        dl->AddCircleFilled(
-            ImVec2(p.x + kSz * 0.5f, p.y + kSz * 0.5f),
-            sel ? 6.8f : 5.4f,
-            ui::to_col32(col), 16);
-        if (sel) {
-            dl->AddCircle(
-                ImVec2(p.x + kSz * 0.5f, p.y + kSz * 0.5f),
-                7.6f, ui::to_col32(ui::kTextPrimary), 16, 1.8f);
+            if (proto_mismatch) {
+                ui::badge_pill("UPDATE REQUIRED", ui::kStatusDanger, ui::kBgVoid, &ui.fonts, true);
+            } else {
+                ui::badge_pill("UPDATE AVAILABLE", ui::kAccentAmber, ui::kBgVoid, &ui.fonts, true);
+            }
+            ImGui::SameLine(0.0f, 8.0f);
+            if (upd.phase == UpdaterPhase::UpdateAvailable) {
+                ImGui::TextColored(
+                    ui::to_imvec4(ui::kTextPrimary),
+                    "v%.*s -> v%s%s",
+                    static_cast<int>(current_app_version().size()), current_app_version().data(),
+                    upd.manifest.version_str.c_str(),
+                    proto_mismatch ? " (Required for online play)" : "");
+                if (upd.apply_mode == UpdateApplyMode::SelfReplace && upd.manifest.has_platform_artifact) {
+                    ImGui::SameLine(0.0f, 12.0f);
+                    if (ui::primary_button("Update & Restart", ImVec2(0.0f, 0.0f), true)) {
+                        ui.updater.start_download_and_stage();
+                    }
+                } else if (!upd.manifest.release_url.empty()) {
+                    ImGui::SameLine(0.0f, 12.0f);
+                    if (ui::primary_button("Download Release", ImVec2(0.0f, 0.0f), true)) {
+                        (void)SDL_OpenURL(upd.manifest.release_url.c_str());
+                    }
+                    if (!upd.apply_mode_reason.empty() && ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("%s", upd.apply_mode_reason.c_str());
+                    }
+                }
+                if (!upd.manifest.notes.empty()) {
+                    ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "%s", upd.manifest.notes.c_str());
+                }
+            } else {
+                ImGui::TextColored(
+                    ui::to_imvec4(ui::kTextPrimary),
+                    "Client update required for online play (protocol mismatch).");
+                ImGui::SameLine(0.0f, 10.0f);
+                if (ui::primary_button("Check Updates##ProtoChk", ImVec2(0.0f, 0.0f), true)) {
+                    ui.updater.start_check(true);
+                }
+            }
         }
     }
+    ImGui::EndChild();
+    ImGui::PopStyleColor(2);
+    ImGui::Spacing();
 }
 
 void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint64_t now_ms) {
@@ -103,15 +193,17 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
     const ImGuiIO& io = ImGui::GetIO();
     const float disp_w = io.DisplaySize.x;
     const float disp_h = io.DisplaySize.y;
-    const float win_w = std::min(640.0f, std::max(400.0f, disp_w - 40.0f));
+    const float win_w = std::min(680.0f, std::max(420.0f, disp_w - 40.0f));
 
     ImGui::GetBackgroundDrawList()->AddRectFilled(
         ImVec2(0.0f, 0.0f), ImVec2(disp_w, disp_h),
-        ui::to_col32(ui::kBgVoid.with_alpha(0.58f)));
+        ui::to_col32(ui::kBgVoid.with_alpha(0.62f)));
 
     ImGui::SetNextWindowPos(ImVec2(disp_w * 0.5f, disp_h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(win_w, 0.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.96f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 18.0f));
     const ImGuiWindowFlags flags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
@@ -119,18 +211,22 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
     if (ImGui::Begin("##EdgecaseMatchResults", nullptr, flags)) {
         const ImVec2 wpos = ImGui::GetWindowPos();
         const ImVec2 wsz = ImGui::GetWindowSize();
-        ImDrawList* dl = ImGui::GetWindowDrawList();
         const bool is_draw = (mr.winner_slot == net::kDrawWinnerSlot);
         ui::UiColor top_accent = ui::kAccentAmber;
         if (!is_draw && mr.winner_slot < sim::kMaxPlayers) {
-            const auto acc = player_accent_color(ui.online.presentation.color_slots[mr.winner_slot]);
+            const uint8_t cslot = static_cast<uint8_t>(ui.highlights.player_color_slots[mr.winner_slot] % sim::kMaxPlayers);
+            const auto acc = player_accent_color(cslot);
             top_accent = ui::UiColor{acc[0], acc[1], acc[2], 1.0f};
         }
-        dl->AddRectFilled(
-            wpos, ImVec2(wpos.x + wsz.x, wpos.y + 4.0f),
-            ui::to_col32(top_accent), 6.0f, ImDrawFlags_RoundCornersTop);
+        ui::draw_chamfer_panel(
+            ImGui::GetWindowDrawList(),
+            wpos, ImVec2(wpos.x + wsz.x, wpos.y + wsz.y),
+            ui::kBgPanel.with_alpha(0.96f),
+            top_accent.with_alpha(0.75f),
+            16.0f, 0.0f, 16.0f, 0.0f,
+            ui::UiColor{0.0f, 0.0f, 0.0f, 0.0f}, 0.0f,
+            top_accent, 4.0f);
 
-        ImGui::Spacing();
         const bool is_online = (session.mode() == SessionMode::OnlineMatch);
         const bool is_ranked_match = is_online && (ui.online.client.active_match().ranked != 0u);
         const net::MatchRatedMsg* rated =
@@ -158,7 +254,7 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
 
         std::string headline;
         if (is_draw) {
-            headline = "DRAW  -  DOUBLE KO!";
+            headline = "DRAW  -  DOUBLE K.O.!";
         } else if (mr.winner_slot < sim::kMaxPlayers) {
             if (ui.online.presentation.use_player_names &&
                 !ui.online.presentation.player_names[mr.winner_slot].empty()) {
@@ -168,12 +264,12 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
             }
         }
         {
-            ui::ScopedFont df(ui.fonts.display);
+            ui::ScopedFont tf(ui.fonts.title);
             ImGui::TextColored(ui::to_imvec4(top_accent), "%s", headline.c_str());
         }
 
         ImGui::Spacing();
-        if (ui::begin_card("##ResultsStandingsCard", "FINAL STANDINGS", &ui.fonts)) {
+        if (ui::begin_cyber_panel("##ResultsStandingsCard", "FINAL STANDINGS", ImVec2(0.0f, 0.0f), &ui.fonts, 10.0f, top_accent)) {
             std::vector<uint8_t> order;
             const uint8_t pcount = std::min<uint8_t>(mr.player_count, static_cast<uint8_t>(sim::kMaxPlayers));
             for (uint8_t i = 0u; i < pcount; ++i) {
@@ -197,7 +293,8 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
 
                 for (uint8_t slot : order) {
                     ImGui::TableNextRow();
-                    const auto acc = player_accent_color(ui.online.presentation.color_slots[slot]);
+                    const uint8_t cslot = static_cast<uint8_t>(ui.highlights.player_color_slots[slot] % sim::kMaxPlayers);
+                    const auto acc = player_accent_color(cslot);
                     const ImVec4 acc_v4(acc[0], acc[1], acc[2], 1.0f);
 
                     ImGui::TableSetColumnIndex(0);
@@ -269,16 +366,16 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
                 ImGui::EndTable();
             }
         }
-        ui::end_card();
+        ui::end_cyber_panel();
 
         if (is_online) {
             const auto rstats = session.rollback_stats();
+            ImGui::Spacing();
             {
                 ui::ScopedFont mf(ui.fonts.mono);
                 ImGui::TextColored(
                     ui::to_imvec4(ui::kTextSecondary),
-                    "Frame %u  |  Ping %ums  |  Rollbacks %llu  |",
-                    mr.final_frame,
+                    "Ping %ums  |  Rollbacks %llu  |",
                     ui.online.client.ping_ms(),
                     static_cast<unsigned long long>(rstats.rollback_count));
                 ImGui::SameLine(0.0f, 6.0f);
@@ -288,37 +385,323 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
                     static_cast<unsigned long long>(rstats.desync_count));
             }
             ImGui::Spacing();
-            if (ui::primary_button("Return to Lobby", ImVec2(170.0f, 32.0f))) {
+            if (ui::cyber_button("RETURN TO LOBBY##ResLob", ImVec2(196.0f, 40.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
                 session.end_online_match();
                 reset_presentation_to_defaults(ui);
                 ui.online.client.return_to_lobby(now_ms);
-                ui.online.modal_open = true;
+                enter_online_screen(ui.frontend, ui.online.modal_open);
                 ui.online.match_end_reported = false;
                 ui.online.leaderboard_fetched = false;
                 ui.online.profile_fetched = false;
             }
             ImGui::SameLine(0.0f, 10.0f);
-            if (ui::danger_button("Leave Room", ImVec2(120.0f, 32.0f))) {
+            if (ui::cyber_button("LEAVE ROOM##ResLeave", ImVec2(146.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
                 session.end_online_match();
                 reset_presentation_to_defaults(ui);
                 ui.online.client.leave_room(now_ms);
-                ui.online.modal_open = true;
+                enter_online_screen(ui.frontend, ui.online.modal_open);
+                ui.online.match_end_reported = false;
+                ui.online.leaderboard_fetched = false;
+                ui.online.profile_fetched = false;
+            }
+            ImGui::SameLine(0.0f, 10.0f);
+            if (ui::cyber_button("MAIN MENU##ResMainOn", ImVec2(142.0f, 40.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
+                session.end_online_match();
+                reset_presentation_to_defaults(ui);
+                ui.online.client.leave_room(now_ms);
+                leave_online_screen(ui.frontend, ui.online.modal_open);
+                ui.show_lab_drawer = false;
                 ui.online.match_end_reported = false;
                 ui.online.leaderboard_fetched = false;
                 ui.online.profile_fetched = false;
             }
         } else {
             ImGui::Spacing();
-            if (ui::primary_button("Rematch", ImVec2(140.0f, 32.0f))) {
+            if (ui::cyber_button("REMATCH##ResRematch", ImVec2(170.0f, 40.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
                 session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
+                ui.hud_impact.reset();
+                ui.callout_splash.clear();
             }
             ImGui::SameLine(0.0f, 10.0f);
-            if (ui::ghost_button("Close", ImVec2(100.0f, 32.0f))) {
+            if (ui::cyber_button("MATCH SETUP##ResSetup", ImVec2(158.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
                 session.dismiss_local_match_result();
+                session.set_paused(false);
+                ui.show_lab_drawer = false;
+                ui.frontend.screen = FrontEndScreen::LocalSetup;
+            }
+            ImGui::SameLine(0.0f, 10.0f);
+            if (ui::cyber_button("MAIN MENU##ResMainLoc", ImVec2(142.0f, 40.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
+                session.dismiss_local_match_result();
+                session.set_paused(false);
+                ui.frontend.pause_menu_open = false;
+                ui.show_lab_drawer = false;
+                ui.frontend.screen = FrontEndScreen::Title;
             }
         }
     }
     ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+}
+
+void draw_auth_gate_view(
+    SessionController& session,
+    LabUiState& ui,
+    uint64_t now_ms,
+    uint64_t active_rchk) {
+    auto& oc = ui.online.client;
+    const net::OnlineClientState cstate = oc.state();
+    const ImGuiIO& io = ImGui::GetIO();
+    const float disp_w = io.DisplaySize.x;
+    const float disp_h = io.DisplaySize.y;
+
+    const float gate_w = std::min(548.0f, std::max(400.0f, disp_w - 40.0f));
+    ImGui::SetNextWindowPos(ImVec2(disp_w * 0.5f, disp_h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(gate_w, 0.0f), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22.0f, 20.0f));
+
+    const ImGuiWindowFlags mflags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
+
+    if (ImGui::Begin("##EdgecaseOnlineAuthGate", nullptr, mflags)) {
+        const ImVec2 wpos = ImGui::GetWindowPos();
+        const ImVec2 wsz = ImGui::GetWindowSize();
+        ui::draw_chamfer_panel(
+            ImGui::GetWindowDrawList(),
+            wpos, ImVec2(wpos.x + wsz.x, wpos.y + wsz.y),
+            ui::kBgPanel.with_alpha(0.96f),
+            ui::kBorderStrong.with_alpha(0.88f),
+            16.0f, 0.0f, 16.0f, 0.0f,
+            ui::UiColor{0.0f, 0.0f, 0.0f, 0.0f}, 0.0f,
+            ui::kAccentOrange, 3.5f);
+
+        // Header Row
+        {
+            ui::ScopedFont tf(ui.fonts.title);
+            ImGui::TextColored(ui::to_imvec4(ui::kTextPrimary), "EDGECASE ONLINE");
+        }
+        const float back_w = 104.0f;
+        ImGui::SameLine(std::max(260.0f, ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - back_w));
+        ImGui::SetCursorPosY(20.0f);
+        if (ui::cyber_button("BACK##AuthBack", ImVec2(back_w, 34.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+            wipe_password_buf(ui.online.auth_password, sizeof(ui.online.auth_password));
+            if (cstate == net::OnlineClientState::Connecting) {
+                oc.disconnect();
+            }
+            leave_online_screen(ui.frontend, ui.online.modal_open);
+        }
+
+        // Version + Update Check row
+        {
+            char vpill[32]{};
+            std::snprintf(
+                vpill, sizeof(vpill), "v%.*s",
+                static_cast<int>(current_app_version().size()), current_app_version().data());
+            ui::badge_pill(vpill, ui::kBgInput, ui::kTextSecondary, &ui.fonts, true);
+        }
+        ImGui::SameLine(0.0f, 8.0f);
+        {
+            const UpdateStatusSnapshot upd_hdr = ui.updater.snapshot();
+            const bool upd_busy =
+                upd_hdr.phase == UpdaterPhase::Checking ||
+                upd_hdr.phase == UpdaterPhase::Downloading ||
+                upd_hdr.phase == UpdaterPhase::Verifying ||
+                upd_hdr.phase == UpdaterPhase::Staging ||
+                upd_hdr.phase == UpdaterPhase::ReadyToRestart;
+            ImGui::BeginDisabled(upd_busy);
+            if (ui::ghost_button(
+                    upd_hdr.phase == UpdaterPhase::Checking ? "Checking..." : "Check Updates",
+                    ImVec2(0.0f, 0.0f), true)) {
+                ui.updater.start_check(true);
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::Spacing();
+
+        draw_update_banner_block(ui);
+
+        if (!oc.last_error().empty()) {
+            ui::status_banner("Error: " + oc.last_error());
+            ImGui::Spacing();
+        } else if (!ui.online.status_banner_msg.empty()) {
+            ui::status_banner(ui.online.status_banner_msg);
+            ImGui::Spacing();
+        }
+
+        if (cstate == net::OnlineClientState::Connecting) {
+            if (ui::begin_cyber_panel("##AuthConnectingCard", "CONNECTING TO SERVER", ImVec2(0.0f, 0.0f), &ui.fonts, 10.0f, ui::kAccentAmber)) {
+                ImGui::TextColored(
+                    ui::to_imvec4(ui::kTextPrimary),
+                    "Connecting to %s...",
+                    ui.online.config.server_address.c_str());
+                ImGui::Spacing();
+                if (ui::cyber_button("CANCEL##AuthCancelConn", ImVec2(140.0f, 36.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
+                    oc.disconnect();
+                }
+            }
+            ui::end_cyber_panel();
+        } else {
+            // Fast-path Quick Sign In if saved token exists for this server
+            net::Bytes32 saved_tok{};
+            if (has_saved_token_for_server(ui.online.config, saved_tok)) {
+                char qbtn[80]{};
+                std::snprintf(qbtn, sizeof(qbtn), "QUICK SIGN IN  -  %s##QuickSignIn", ui.online.config.auth_username.c_str());
+                if (ui::cyber_button(
+                        qbtn,
+                        ImVec2(-1.0f, 52.0f),
+                        ui::CyberButtonStyle::Primary,
+                        &ui.fonts,
+                        "RESUME SAVED ACCOUNT SESSION")) {
+                    ui.online.status_banner_msg.clear();
+                    wipe_password_buf(ui.online.auth_password, sizeof(ui.online.auth_password));
+                    (void)oc.connect_with_token(
+                        ui.online.config.server_address,
+                        ui.online.config.auth_username,
+                        saved_tok,
+                        active_rchk,
+                        now_ms);
+                }
+                ImGui::Spacing();
+                {
+                    ui::ScopedFont mf(ui.fonts.mono);
+                    ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "OR SIGN IN / SWITCH ACCOUNT:");
+                }
+                ImGui::Spacing();
+            }
+
+            // 3-Way Segmented Mode Selector
+            if (ui::toggle_pill("SIGN IN", ui.online.auth_mode == 0, false)) {
+                ui.online.auth_mode = 0;
+                ui.online.config.prefer_guest = false;
+                ui.online.config_dirty = true;
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (ui::toggle_pill("CREATE ACCOUNT", ui.online.auth_mode == 1, false)) {
+                ui.online.auth_mode = 1;
+                ui.online.config.prefer_guest = false;
+                ui.online.config_dirty = true;
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (ui::toggle_pill("PLAY AS GUEST", ui.online.auth_mode == 2, false)) {
+                ui.online.auth_mode = 2;
+                ui.online.config.prefer_guest = true;
+                ui.online.config_dirty = true;
+            }
+            ImGui::Spacing();
+
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 7.0f));
+            if (ui.online.auth_mode == 2) {
+                char name_buf[32]{};
+                std::snprintf(name_buf, sizeof(name_buf), "%s", ui.online.config.player_name.c_str());
+                ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "Display Name");
+                ImGui::SetNextItemWidth(-1.0f);
+                const bool enter_guest = ImGui::InputTextWithHint(
+                    "##OnGuestName", "Choose a guest name...", name_buf, sizeof(name_buf),
+                    ImGuiInputTextFlags_EnterReturnsTrue);
+                if (std::strcmp(name_buf, ui.online.config.player_name.c_str()) != 0) {
+                    ui.online.config.player_name = name_buf;
+                    ui.online.config_dirty = true;
+                }
+                ImGui::PopStyleVar();
+                ImGui::Spacing();
+                ImGui::TextColored(
+                    ui::to_imvec4(ui::kTextMuted),
+                    "Guest sessions play Casual matches immediately (no password needed).");
+                ImGui::Spacing();
+                if (enter_guest || ui::cyber_button("CONNECT AS GUEST##GuestCta", ImVec2(-1.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+                    sanitize_online_config(ui.online.config);
+                    ui.online.config_dirty = true;
+                    ui.online.status_banner_msg.clear();
+                    (void)oc.connect_guest(
+                        ui.online.config.server_address,
+                        ui.online.config.player_name,
+                        active_rchk,
+                        now_ms);
+                }
+            } else {
+                char user_buf[net::kMaxPlayerNameLen + 1u]{};
+                std::snprintf(user_buf, sizeof(user_buf), "%s", ui.online.auth_form_draft.username.c_str());
+                ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "Username");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::InputTextWithHint("##AuthUser", "Enter username...", user_buf, sizeof(user_buf))) {
+                    ui.online.auth_form_draft.set_username(user_buf);
+                }
+                ImGui::Spacing();
+                ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "Password");
+                ImGui::SetNextItemWidth(-1.0f);
+                const bool enter_pw = ImGui::InputTextWithHint(
+                    "##AuthPass", "Enter password...", ui.online.auth_password, sizeof(ui.online.auth_password),
+                    ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
+                ImGui::PopStyleVar();
+
+                ImGui::Spacing();
+                const char* cta_lbl = (ui.online.auth_mode == 0) ? "SIGN IN##AuthSubmit" : "CREATE ACCOUNT##AuthSubmit";
+                if (enter_pw || ui::cyber_button(cta_lbl, ImVec2(-1.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+                    ui.online.status_banner_msg.clear();
+                    std::string pw_copy(ui.online.auth_password);
+                    wipe_password_buf(ui.online.auth_password, sizeof(ui.online.auth_password));
+                    if (ui.online.auth_mode == 0) {
+                        (void)oc.connect_login(
+                            ui.online.config.server_address,
+                            ui.online.auth_form_draft.username,
+                            pw_copy,
+                            active_rchk,
+                            now_ms);
+                    } else {
+                        (void)oc.connect_register(
+                            ui.online.config.server_address,
+                            ui.online.auth_form_draft.username,
+                            pw_copy,
+                            active_rchk,
+                            now_ms);
+                    }
+                    net::secure_wipe(pw_copy);
+                }
+            }
+
+            // Collapsible Server Address Footer
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+            {
+                ui::ScopedFont mf(ui.fonts.mono);
+                ImGui::TextColored(
+                    ui::to_imvec4(ui::kTextMuted),
+                    "Server: %s",
+                    ui.online.config.server_address.c_str());
+            }
+            ImGui::SameLine(0.0f, 10.0f);
+            if (ui::ghost_button(ui.frontend.show_server_editor ? "Hide##SrvTog" : "Change##SrvTog", ImVec2(0.0f, 0.0f), true)) {
+                ui.frontend.show_server_editor = !ui.frontend.show_server_editor;
+            }
+            if (ui.frontend.show_server_editor) {
+                char srv_buf[100]{};
+                std::snprintf(srv_buf, sizeof(srv_buf), "%s", ui.online.config.server_address.c_str());
+                ImGui::SetNextItemWidth(260.0f);
+                if (ImGui::InputText("Host:Port##OnSrv", srv_buf, sizeof(srv_buf))) {
+                    ui.online.config.server_address = srv_buf;
+                    ui.online.config.custom_server_address = true;
+                    ui.online.config_dirty = true;
+                }
+                if (ui.online.config.custom_server_address &&
+                    ui.online.config.server_address != EDGECASE_DEFAULT_SERVER) {
+                    ImGui::SameLine(0.0f, 6.0f);
+                    if (ui::ghost_button("Reset Default##SrvRst", ImVec2(0.0f, 0.0f), true)) {
+                        ui.online.config.server_address = EDGECASE_DEFAULT_SERVER;
+                        ui.online.config.custom_server_address = false;
+                        ui.online.config_dirty = true;
+                    }
+                }
+            }
+        }
+        (void)session;
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
 }
 
 void draw_leaderboard_tab(LabUiState& ui, uint64_t now_ms) {
@@ -326,11 +709,7 @@ void draw_leaderboard_tab(LabUiState& ui, uint64_t now_ms) {
     const bool in_browser = (oc.state() == net::OnlineClientState::InBrowser);
     const float body_h = std::max(240.0f, ImGui::GetContentRegionAvail().y - 4.0f);
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::to_imvec4(ui::kBgCard));
-    ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(ui::kBorderSubtle));
-    if (ImGui::BeginChild("##LeaderboardPane", ImVec2(0.0f, body_h), ImGuiChildFlags_Borders)) {
-        ui::section_label("GLOBAL LEADERBOARD", &ui.fonts);
-        ImGui::SameLine(0.0f, 12.0f);
+    if (ui::begin_cyber_panel("##LeaderboardPane", "GLOBAL LEADERBOARD", ImVec2(0.0f, body_h), &ui.fonts, 12.0f, ui::kAccentAmber)) {
         ImGui::BeginDisabled(!in_browser);
         if (ui::ghost_button("Refresh##LbRef", ImVec2(0.0f, 0.0f), true)) {
             oc.request_leaderboard(now_ms);
@@ -427,12 +806,10 @@ void draw_leaderboard_tab(LabUiState& ui, uint64_t now_ms) {
         if (entries.empty()) {
             ImGui::TextColored(
                 ui::to_imvec4(ui::kTextMuted),
-                in_browser ? "No registered accounts yet — register above and play a Ranked match!"
-                           : "Connect to a server above to view the global leaderboard.");
+                "No registered accounts yet - create an account and play a Ranked match!");
         }
     }
-    ImGui::EndChild();
-    ImGui::PopStyleColor(2);
+    ui::end_cyber_panel();
 }
 
 void draw_profile_tab(LabUiState& ui, uint64_t now_ms) {
@@ -440,11 +817,7 @@ void draw_profile_tab(LabUiState& ui, uint64_t now_ms) {
     const bool in_browser = (oc.state() == net::OnlineClientState::InBrowser);
     const float body_h = std::max(240.0f, ImGui::GetContentRegionAvail().y - 4.0f);
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::to_imvec4(ui::kBgCard));
-    ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(ui::kBorderSubtle));
-    if (ImGui::BeginChild("##ProfilePane", ImVec2(0.0f, body_h), ImGuiChildFlags_Borders)) {
-        ui::section_label("PLAYER PROFILE & RECENT MATCHES", &ui.fonts);
-
+    if (ui::begin_cyber_panel("##ProfilePane", "PLAYER PROFILE & RECENT MATCHES", ImVec2(0.0f, body_h), &ui.fonts, 12.0f)) {
         ImGui::SetNextItemWidth(190.0f);
         const bool enter_lookup = ImGui::InputTextWithHint(
             "##ProfLookup", "Lookup username...", ui.online.profile_lookup, sizeof(ui.online.profile_lookup),
@@ -475,16 +848,12 @@ void draw_profile_tab(LabUiState& ui, uint64_t now_ms) {
 
         ImGui::Spacing();
         const net::ProfileRespMsg& prof = oc.profile();
-        if (!in_browser) {
-            ImGui::TextColored(
-                ui::to_imvec4(ui::kTextMuted),
-                "Connect to a server above to inspect player profiles and match history.");
-        } else if (prof.found == 0u) {
+        if (prof.found == 0u) {
             ImGui::TextColored(
                 ui::to_imvec4(ui::kTextMuted),
                 oc.is_guest()
                     ? "You are signed in as a Guest. Sign in with an account or look up a player above."
-                    : "No profile loaded yet — enter a username above or click My Profile.");
+                    : "No profile loaded yet - enter a username above or click My Profile.");
         } else {
             if (ui::begin_card("##ProfileSummaryCard", nullptr, &ui.fonts)) {
                 {
@@ -588,8 +957,7 @@ void draw_profile_tab(LabUiState& ui, uint64_t now_ms) {
             }
         }
     }
-    ImGui::EndChild();
-    ImGui::PopStyleColor(2);
+    ui::end_cyber_panel();
 }
 
 }  // namespace
@@ -678,7 +1046,7 @@ void sync_online_client_and_session(
             ui.online.client.leave_room(now_ms);
             ui.online.status_banner_msg =
                 "Error: Rules mismatch with host on MatchStart - left room to prevent desync.";
-            ui.online.modal_open = true;
+            enter_online_screen(ui.frontend, ui.online.modal_open);
             return;
         }
 
@@ -710,24 +1078,32 @@ void sync_online_client_and_session(
         }
 
         session.start_online_match(mp, ui.online.client.relay_transport());
+        ui.hud_impact.reset();
+        ui.callout_splash.clear();
         ui.online.modal_open = false;
+        ui.frontend.pause_menu_open = false;
+        ui.frontend.screen = FrontEndScreen::InMatch;
         ui.show_lab_drawer = false;
         ui.online.waiting_for_peers = false;
         ui.online.match_end_reported = false;
         ui.online.status_banner_msg.clear();
     }
 
-    // 2. Handle mid-match peer disconnect -> cleanly return to Lobby with banner
+    // 2. Handle mid-match peer disconnect -> cleanly return to Online screen with banner
     std::string dc_reason;
     if (ui.online.client.consume_peer_disconnected_event(dc_reason)) {
-        if (session.mode() == SessionMode::OnlineMatch) {
+        const bool was_in_online_match = (session.mode() == SessionMode::OnlineMatch);
+        if (was_in_online_match) {
             session.end_online_match();
+            reset_presentation_to_defaults(ui);
         }
-        reset_presentation_to_defaults(ui);
         ui.online.waiting_for_peers = false;
         ui.online.match_end_reported = false;
-        ui.online.status_banner_msg = "Error: " + dc_reason;
-        ui.online.modal_open = true;
+        if (was_in_online_match || ui.frontend.screen == FrontEndScreen::Online) {
+            ui.online.status_banner_msg = "Error: " + dc_reason;
+            enter_online_screen(ui.frontend, ui.online.modal_open);
+            ui.show_lab_drawer = false;
+        }
     }
 
     // 3. Report confirmed online match completion with full placements & remaining stocks
@@ -757,8 +1133,9 @@ void draw_online_overlay_and_results(
         return;
     }
 
-    // 2. Online Server Browser, Auth, Leaderboard, Profile & Pre-Match Lobby Modal
-    if (!ui.online.modal_open || session.mode() == SessionMode::OnlineMatch) {
+    // 2. Online Auth Gate, Browser Hub & Pre-Match Ready Room
+    if ((!ui.online.modal_open && ui.frontend.screen != FrontEndScreen::Online) ||
+        session.mode() == SessionMode::OnlineMatch) {
         return;
     }
 
@@ -771,380 +1148,131 @@ void draw_online_overlay_and_results(
     const ImGuiIO& io = ImGui::GetIO();
     const float disp_w = io.DisplaySize.x;
     const float disp_h = io.DisplaySize.y;
-    const float modal_w = std::min(1040.0f, std::max(660.0f, disp_w - 44.0f));
-    const float modal_h = std::min(660.0f, std::max(460.0f, disp_h - 44.0f));
 
     ImGui::GetBackgroundDrawList()->AddRectFilled(
         ImVec2(0.0f, 0.0f), ImVec2(disp_w, disp_h),
-        ui::to_col32(ui::kBgVoid.with_alpha(0.68f)));
+        ui::to_col32(ui::kBgVoid.with_alpha(0.66f)));
+
+    auto& oc = ui.online.client;
+    const net::OnlineClientState cstate = oc.state();
+    const uint64_t def_rules_chk = sim::checksum_rules(sim::SimRules::defaults());
+    const uint64_t active_rchk = effective_online_rules_checksum(session, ui.online);
+
+    // ---- VIEW 0: FOCUSED AUTH GATE (Disconnected / Connecting) ----
+    if (cstate == net::OnlineClientState::Disconnected || cstate == net::OnlineClientState::Connecting) {
+        draw_auth_gate_view(session, ui, now_ms, active_rchk);
+        return;
+    }
+
+    // ---- VIEWS 1 & 2: CONNECTED HUB & PRE-MATCH READY ROOM ----
+    const float modal_w = std::min(1060.0f, std::max(680.0f, disp_w - 40.0f));
+    const float modal_h = std::min(672.0f, std::max(470.0f, disp_h - 36.0f));
 
     ImGui::SetNextWindowPos(ImVec2(disp_w * 0.5f, disp_h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(modal_w, modal_h), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.97f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
     const ImGuiWindowFlags mflags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
 
     if (ImGui::Begin("##EdgecaseOnlineModal", nullptr, mflags)) {
-        auto& oc = ui.online.client;
-        const net::OnlineClientState cstate = oc.state();
-        const uint64_t def_rules_chk = sim::checksum_rules(sim::SimRules::defaults());
-        const uint64_t active_rchk = effective_online_rules_checksum(session, ui.online);
+        const ImVec2 wpos = ImGui::GetWindowPos();
+        const ImVec2 wsz = ImGui::GetWindowSize();
+        ui::draw_chamfer_panel(
+            ImGui::GetWindowDrawList(),
+            wpos, ImVec2(wpos.x + wsz.x, wpos.y + wsz.y),
+            ui::kBgPanel.with_alpha(0.96f),
+            ui::kBorderStrong.with_alpha(0.86f),
+            16.0f, 0.0f, 16.0f, 0.0f,
+            ui::UiColor{0.0f, 0.0f, 0.0f, 0.0f}, 0.0f,
+            ui::kAccentOrange, 3.5f);
 
-        // ---- Top Connection & Account Header Card ----
-        if (ui::begin_card("##OnlineHeaderCard", nullptr, &ui.fonts)) {
+        // ---- Connected Identity & Utility Strip ----
+        if (ui::begin_cyber_panel("##OnlineHeaderCard", nullptr, ImVec2(0.0f, 0.0f), &ui.fonts, 10.0f)) {
             ui::badge_pill("EDGECASE ONLINE", ui::kAccentOrange, ui::kBgVoid, &ui.fonts);
             ImGui::SameLine(0.0f, 10.0f);
-
-            if (cstate == net::OnlineClientState::Disconnected) {
-                if (ui::toggle_pill("Sign In", ui.online.auth_mode == 0, true)) {
-                    ui.online.auth_mode = 0;
-                    ui.online.config.prefer_guest = false;
-                    ui.online.config_dirty = true;
-                }
-                ImGui::SameLine(0.0f, 4.0f);
-                if (ui::toggle_pill("Register", ui.online.auth_mode == 1, true)) {
-                    ui.online.auth_mode = 1;
-                    ui.online.config.prefer_guest = false;
-                    ui.online.config_dirty = true;
-                }
-                ImGui::SameLine(0.0f, 4.0f);
-                if (ui::toggle_pill("Guest", ui.online.auth_mode == 2, true)) {
-                    ui.online.auth_mode = 2;
-                    ui.online.config.prefer_guest = true;
-                    ui.online.config_dirty = true;
-                }
-
-                ImGui::SameLine(0.0f, 12.0f);
-                char srv_buf[100]{};
-                std::snprintf(srv_buf, sizeof(srv_buf), "%s", ui.online.config.server_address.c_str());
-                ImGui::SetNextItemWidth(175.0f);
-                if (ImGui::InputText("Server##OnSrv", srv_buf, sizeof(srv_buf))) {
-                    ui.online.config.server_address = srv_buf;
-                    ui.online.config.custom_server_address = true;
-                    ui.online.config_dirty = true;
-                }
-                if (ui.online.config.custom_server_address &&
-                    ui.online.config.server_address != EDGECASE_DEFAULT_SERVER) {
-                    ImGui::SameLine(0.0f, 4.0f);
-                    if (ui::ghost_button("Default##SrvRst", ImVec2(0.0f, 0.0f), true)) {
-                        ui.online.config.server_address = EDGECASE_DEFAULT_SERVER;
-                        ui.online.config.custom_server_address = false;
-                        ui.online.config_dirty = true;
-                    }
-                }
-
-                ImGui::SameLine(0.0f, 8.0f);
-                ui::badge_pill("OFFLINE", ui::kBgInput, ui::kTextMuted, &ui.fonts, true);
-                ImGui::SameLine(0.0f, 6.0f);
-                {
-                    char vpill[32]{};
-                    std::snprintf(
-                        vpill, sizeof(vpill), "v%.*s",
-                        static_cast<int>(current_app_version().size()), current_app_version().data());
-                    ui::badge_pill(vpill, ui::kBgInput, ui::kTextSecondary, &ui.fonts, true);
-                }
-                ImGui::SameLine(0.0f, 6.0f);
-                {
-                    const UpdateStatusSnapshot upd_hdr = ui.updater.snapshot();
-                    const bool upd_busy =
-                        upd_hdr.phase == UpdaterPhase::Checking ||
-                        upd_hdr.phase == UpdaterPhase::Downloading ||
-                        upd_hdr.phase == UpdaterPhase::Verifying ||
-                        upd_hdr.phase == UpdaterPhase::Staging ||
-                        upd_hdr.phase == UpdaterPhase::ReadyToRestart;
-                    ImGui::BeginDisabled(upd_busy);
-                    if (ui::ghost_button(upd_hdr.phase == UpdaterPhase::Checking ? "Checking..." : "Check Updates", ImVec2(0.0f, 0.0f), true)) {
-                        ui.updater.start_check(true);
-                    }
-                    ImGui::EndDisabled();
-                }
-                ImGui::SameLine(0.0f, 8.0f);
-                if (ui::ghost_button("Back to Arena")) {
-                    wipe_password_buf(ui.online.auth_password, sizeof(ui.online.auth_password));
-                    ui.online.modal_open = false;
-                }
-
-                // Row 2: Credentials / Guest Name + CTA + Quick Sign In
-                ImGui::Spacing();
-                if (ui.online.auth_mode == 2) {
-                    char name_buf[32]{};
-                    std::snprintf(name_buf, sizeof(name_buf), "%s", ui.online.config.player_name.c_str());
-                    ImGui::SetNextItemWidth(160.0f);
-                    const bool enter_guest = ImGui::InputTextWithHint(
-                        "##OnGuestName", "Guest name...", name_buf, sizeof(name_buf),
-                        ImGuiInputTextFlags_EnterReturnsTrue);
-                    if (std::strcmp(name_buf, ui.online.config.player_name.c_str()) != 0) {
-                        ui.online.config.player_name = name_buf;
-                        ui.online.config_dirty = true;
-                    }
-                    ImGui::SameLine(0.0f, 8.0f);
-                    if (enter_guest || ui::primary_button("Connect as Guest", ImVec2(148.0f, 0.0f))) {
-                        sanitize_online_config(ui.online.config);
-                        ui.online.config_dirty = true;
-                        ui.online.status_banner_msg.clear();
-                        (void)oc.connect_guest(
-                            ui.online.config.server_address,
-                            ui.online.config.player_name,
-                            active_rchk,
-                            now_ms);
-                    }
-                } else {
-                    char user_buf[net::kMaxPlayerNameLen + 1u]{};
-                    std::snprintf(user_buf, sizeof(user_buf), "%s", ui.online.auth_form_draft.username.c_str());
-                    ImGui::SetNextItemWidth(145.0f);
-                    if (ImGui::InputTextWithHint("##AuthUser", "Username", user_buf, sizeof(user_buf))) {
-                        ui.online.auth_form_draft.set_username(user_buf);
-                    }
-                    ImGui::SameLine(0.0f, 8.0f);
-                    ImGui::SetNextItemWidth(145.0f);
-                    const bool enter_pw = ImGui::InputTextWithHint(
-                        "##AuthPass", "Password", ui.online.auth_password, sizeof(ui.online.auth_password),
-                        ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
-                    ImGui::SameLine(0.0f, 8.0f);
-                    const char* cta_lbl = (ui.online.auth_mode == 0) ? "Sign In" : "Create Account";
-                    if (enter_pw || ui::primary_button(cta_lbl, ImVec2(128.0f, 0.0f))) {
-                        ui.online.status_banner_msg.clear();
-                        std::string pw_copy(ui.online.auth_password);
-                        wipe_password_buf(ui.online.auth_password, sizeof(ui.online.auth_password));
-                        if (ui.online.auth_mode == 0) {
-                            (void)oc.connect_login(
-                                ui.online.config.server_address,
-                                ui.online.auth_form_draft.username,
-                                pw_copy,
-                                active_rchk,
-                                now_ms);
-                        } else {
-                            (void)oc.connect_register(
-                                ui.online.config.server_address,
-                                ui.online.auth_form_draft.username,
-                                pw_copy,
-                                active_rchk,
-                                now_ms);
-                        }
-                        net::secure_wipe(pw_copy);
-                    }
-                }
-
-                net::Bytes32 saved_tok{};
-                if (has_saved_token_for_server(ui.online.config, saved_tok)) {
-                    ImGui::SameLine(0.0f, 12.0f);
-                    char qbtn[64]{};
-                    std::snprintf(qbtn, sizeof(qbtn), "Quick Sign In (%s)", ui.online.config.auth_username.c_str());
-                    if (ui::primary_button(qbtn)) {
-                        ui.online.status_banner_msg.clear();
-                        wipe_password_buf(ui.online.auth_password, sizeof(ui.online.auth_password));
-                        (void)oc.connect_with_token(
-                            ui.online.config.server_address,
-                            ui.online.config.auth_username,
-                            saved_tok,
-                            active_rchk,
-                            now_ms);
-                    }
-                }
+            {
+                ui::ScopedFont hf(ui.fonts.heading);
+                ImGui::TextColored(ui::to_imvec4(ui::kTextPrimary), "%s", oc.player_name().c_str());
+            }
+            ImGui::SameLine(0.0f, 8.0f);
+            if (!oc.is_guest() && oc.account_id() != 0u) {
+                char elo_pill[32]{};
+                std::snprintf(elo_pill, sizeof(elo_pill), "%d ELO", oc.elo());
+                ui::badge_pill(elo_pill, ui::rgba_hex(0x2B2214u), ui::kAccentAmber, &ui.fonts, true);
             } else {
-                // Connected / Connecting compact identity bar
-                {
-                    ui::ScopedFont hf(ui.fonts.heading);
-                    ImGui::TextColored(ui::to_imvec4(ui::kTextPrimary), "%s", oc.player_name().c_str());
-                }
-                ImGui::SameLine(0.0f, 8.0f);
-                if (!oc.is_guest() && oc.account_id() != 0u) {
-                    char elo_pill[32]{};
-                    std::snprintf(elo_pill, sizeof(elo_pill), "%d ELO", oc.elo());
-                    ui::badge_pill(elo_pill, ui::rgba_hex(0x2B2214u), ui::kAccentAmber, &ui.fonts, true);
-                } else {
-                    ui::badge_pill("GUEST", ui::kBgInput, ui::kTextMuted, &ui.fonts, true);
-                }
+                ui::badge_pill("GUEST", ui::kBgInput, ui::kTextMuted, &ui.fonts, true);
+            }
+            ImGui::SameLine(0.0f, 8.0f);
+            {
+                char ping_lbl[32]{};
+                std::snprintf(ping_lbl, sizeof(ping_lbl), "ONLINE  %ums", oc.ping_ms());
+                ui::badge_pill(ping_lbl, ui::rgba_hex(0x13261Bu), ui::kStatusSuccess, &ui.fonts, true);
+            }
 
-                ImGui::SameLine(0.0f, 8.0f);
-                if (cstate == net::OnlineClientState::Connecting) {
-                    ui::badge_pill("CONNECTING...", ui::kAccentAmber, ui::kBgVoid, &ui.fonts, true);
-                } else {
-                    char ping_lbl[32]{};
-                    std::snprintf(ping_lbl, sizeof(ping_lbl), "ONLINE  %ums", oc.ping_ms());
-                    ui::badge_pill(ping_lbl, ui::rgba_hex(0x13261Bu), ui::kStatusSuccess, &ui.fonts, true);
-                }
-
-                ImGui::SameLine(0.0f, 12.0f);
-                if (!oc.is_guest()) {
-                    if (ui::danger_button("Sign Out", ImVec2(82.0f, 0.0f))) {
-                        clear_saved_auth_token(ui.online.config);
-                        ui.online.config_dirty = true;
-                        oc.disconnect();
-                        ui.online.status_banner_msg.clear();
-                    }
-                    ImGui::SameLine(0.0f, 6.0f);
-                }
-                if (ui::ghost_button("Disconnect", ImVec2(92.0f, 0.0f))) {
+            ImGui::SameLine(0.0f, 12.0f);
+            if (!oc.is_guest()) {
+                if (ui::danger_button("Sign Out", ImVec2(82.0f, 0.0f))) {
+                    clear_saved_auth_token(ui.online.config);
+                    ui.online.config_dirty = true;
                     oc.disconnect();
                     ui.online.status_banner_msg.clear();
                 }
-                ImGui::SameLine(0.0f, 8.0f);
-                {
-                    char vpill[32]{};
-                    std::snprintf(
-                        vpill, sizeof(vpill), "v%.*s",
-                        static_cast<int>(current_app_version().size()), current_app_version().data());
-                    ui::badge_pill(vpill, ui::kBgInput, ui::kTextSecondary, &ui.fonts, true);
-                }
                 ImGui::SameLine(0.0f, 6.0f);
-                {
-                    const UpdateStatusSnapshot upd_hdr = ui.updater.snapshot();
-                    const bool upd_busy =
-                        upd_hdr.phase == UpdaterPhase::Checking ||
-                        upd_hdr.phase == UpdaterPhase::Downloading ||
-                        upd_hdr.phase == UpdaterPhase::Verifying ||
-                        upd_hdr.phase == UpdaterPhase::Staging ||
-                        upd_hdr.phase == UpdaterPhase::ReadyToRestart;
-                    ImGui::BeginDisabled(upd_busy);
-                    if (ui::ghost_button(upd_hdr.phase == UpdaterPhase::Checking ? "Checking..." : "Check Updates", ImVec2(0.0f, 0.0f), true)) {
-                        ui.updater.start_check(true);
-                    }
-                    ImGui::EndDisabled();
+            }
+            if (ui::ghost_button("Disconnect", ImVec2(90.0f, 0.0f))) {
+                oc.disconnect();
+                ui.online.status_banner_msg.clear();
+            }
+            ImGui::SameLine(0.0f, 8.0f);
+            {
+                char vpill[32]{};
+                std::snprintf(
+                    vpill, sizeof(vpill), "v%.*s",
+                    static_cast<int>(current_app_version().size()), current_app_version().data());
+                ui::badge_pill(vpill, ui::kBgInput, ui::kTextSecondary, &ui.fonts, true);
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            {
+                const UpdateStatusSnapshot upd_hdr = ui.updater.snapshot();
+                const bool upd_busy =
+                    upd_hdr.phase == UpdaterPhase::Checking ||
+                    upd_hdr.phase == UpdaterPhase::Downloading ||
+                    upd_hdr.phase == UpdaterPhase::Verifying ||
+                    upd_hdr.phase == UpdaterPhase::Staging ||
+                    upd_hdr.phase == UpdaterPhase::ReadyToRestart;
+                ImGui::BeginDisabled(upd_busy);
+                if (ui::ghost_button(upd_hdr.phase == UpdaterPhase::Checking ? "Checking..." : "Updates", ImVec2(0.0f, 0.0f), true)) {
+                    ui.updater.start_check(true);
                 }
+                ImGui::EndDisabled();
+            }
+            if (cstate == net::OnlineClientState::InBrowser) {
                 ImGui::SameLine(0.0f, 8.0f);
-                if (ui::ghost_button("Back to Arena")) {
-                    ui.online.modal_open = false;
+                if (ui::ghost_button("Back to Title")) {
+                    leave_online_screen(ui.frontend, ui.online.modal_open);
                 }
             }
         }
-        ui::end_card();
+        ui::end_cyber_panel();
+        ImGui::Spacing();
 
-        // Update / Protocol-Mismatch Notice Banner (Milestone 3.3)
-        {
-            const UpdateStatusSnapshot upd = ui.updater.snapshot();
-            if (upd.phase == UpdaterPhase::ReadyToRestart) {
-                ui.request_update_restart = true;
-            }
-            const bool proto_mismatch =
-                (oc.last_error_code() == net::ErrorCode::ProtocolMismatch) ||
-                (upd.checked_once && upd.manifest.protocol_version > net::kProtocolVersion);
-            const bool show_update_banner =
-                proto_mismatch ||
-                upd.phase == UpdaterPhase::UpdateAvailable ||
-                upd.phase == UpdaterPhase::Downloading ||
-                upd.phase == UpdaterPhase::Verifying ||
-                upd.phase == UpdaterPhase::Staging ||
-                upd.phase == UpdaterPhase::ReadyToRestart ||
-                (upd.phase == UpdaterPhase::Error && upd.manual_check) ||
-                (upd.phase == UpdaterPhase::UpToDate && upd.manual_check);
+        draw_update_banner_block(ui);
 
-            if (show_update_banner) {
-                ImGui::PushStyleColor(
-                    ImGuiCol_ChildBg,
-                    ui::to_imvec4(proto_mismatch ? ui::rgba_hex(0x2E1818u) : ui::rgba_hex(0x241D12u)));
-                ImGui::PushStyleColor(
-                    ImGuiCol_Border,
-                    ui::to_imvec4(proto_mismatch ? ui::kStatusDanger : ui::kAccentAmber));
-                if (ImGui::BeginChild(
-                        "##EdgecaseUpdateBanner",
-                        ImVec2(0.0f, 0.0f),
-                        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
-                    if (upd.phase == UpdaterPhase::UpToDate && !proto_mismatch) {
-                        ui::badge_pill("UP TO DATE", ui::rgba_hex(0x13261Bu), ui::kStatusSuccess, &ui.fonts, true);
-                        ImGui::SameLine(0.0f, 8.0f);
-                        ImGui::TextColored(
-                            ui::to_imvec4(ui::kTextPrimary),
-                            "You are running the latest version (v%.*s).",
-                            static_cast<int>(current_app_version().size()), current_app_version().data());
-                    } else if (upd.phase == UpdaterPhase::Error) {
-                        ui::badge_pill("UPDATE ERROR", ui::kStatusDanger, ui::kBgVoid, &ui.fonts, true);
-                        ImGui::SameLine(0.0f, 8.0f);
-                        ImGui::TextColored(
-                            ui::to_imvec4(ui::kTextPrimary),
-                            "%s", upd.error_message.c_str());
-                        if (!upd.manifest.release_url.empty()) {
-                            ImGui::SameLine(0.0f, 10.0f);
-                            if (ui::ghost_button("Open Releases", ImVec2(0.0f, 0.0f), true)) {
-                                (void)SDL_OpenURL(upd.manifest.release_url.c_str());
-                            }
-                        }
-                    } else if (upd.phase == UpdaterPhase::Downloading ||
-                               upd.phase == UpdaterPhase::Verifying ||
-                               upd.phase == UpdaterPhase::Staging ||
-                               upd.phase == UpdaterPhase::ReadyToRestart) {
-                        ui::badge_pill("UPDATING", ui::kAccentOrange, ui::kBgVoid, &ui.fonts, true);
-                        ImGui::SameLine(0.0f, 8.0f);
-                        const char* phase_lbl = "Downloading update...";
-                        if (upd.phase == UpdaterPhase::Verifying) phase_lbl = "Verifying SHA-256 signature...";
-                        else if (upd.phase == UpdaterPhase::Staging) phase_lbl = "Staging update package...";
-                        else if (upd.phase == UpdaterPhase::ReadyToRestart) phase_lbl = "Restarting Edgecase...";
-                        ImGui::TextColored(ui::to_imvec4(ui::kTextPrimary), "%s", phase_lbl);
-
-                        const float frac = (upd.bytes_total > 0u)
-                                               ? std::clamp(
-                                                     static_cast<float>(upd.bytes_downloaded) /
-                                                         static_cast<float>(upd.bytes_total),
-                                                     0.0f, 1.0f)
-                                               : 0.0f;
-                        char prog_lbl[64]{};
-                        if (upd.bytes_total > 0u) {
-                            const double dl_mb = static_cast<double>(upd.bytes_downloaded) / (1024.0 * 1024.0);
-                            const double tot_mb = static_cast<double>(upd.bytes_total) / (1024.0 * 1024.0);
-                            std::snprintf(prog_lbl, sizeof(prog_lbl), "%.2f / %.2f MB", dl_mb, tot_mb);
-                        }
-                        ImGui::ProgressBar(frac, ImVec2(-1.0f, 16.0f), prog_lbl[0] ? prog_lbl : nullptr);
-                    } else {
-                        if (proto_mismatch) {
-                            ui::badge_pill("UPDATE REQUIRED", ui::kStatusDanger, ui::kBgVoid, &ui.fonts, true);
-                        } else {
-                            ui::badge_pill("UPDATE AVAILABLE", ui::kAccentAmber, ui::kBgVoid, &ui.fonts, true);
-                        }
-                        ImGui::SameLine(0.0f, 8.0f);
-                        if (upd.phase == UpdaterPhase::UpdateAvailable) {
-                            ImGui::TextColored(
-                                ui::to_imvec4(ui::kTextPrimary),
-                                "v%.*s -> v%s%s",
-                                static_cast<int>(current_app_version().size()), current_app_version().data(),
-                                upd.manifest.version_str.c_str(),
-                                proto_mismatch ? " (Required for online play)" : "");
-                            if (upd.apply_mode == UpdateApplyMode::SelfReplace && upd.manifest.has_platform_artifact) {
-                                ImGui::SameLine(0.0f, 12.0f);
-                                if (ui::primary_button("Update & Restart", ImVec2(0.0f, 0.0f), true)) {
-                                    ui.updater.start_download_and_stage();
-                                }
-                            } else if (!upd.manifest.release_url.empty()) {
-                                ImGui::SameLine(0.0f, 12.0f);
-                                if (ui::primary_button("Download Release", ImVec2(0.0f, 0.0f), true)) {
-                                    (void)SDL_OpenURL(upd.manifest.release_url.c_str());
-                                }
-                                if (!upd.apply_mode_reason.empty() && ImGui::IsItemHovered()) {
-                                    ImGui::SetTooltip("%s", upd.apply_mode_reason.c_str());
-                                }
-                            }
-                            if (!upd.manifest.notes.empty()) {
-                                ImGui::TextColored(
-                                    ui::to_imvec4(ui::kTextSecondary),
-                                    "%s", upd.manifest.notes.c_str());
-                            }
-                        } else {
-                            ImGui::TextColored(
-                                ui::to_imvec4(ui::kTextPrimary),
-                                "Client update required for online play (protocol mismatch).");
-                            ImGui::SameLine(0.0f, 10.0f);
-                            if (ui::primary_button("Check Updates##ProtoChk", ImVec2(0.0f, 0.0f), true)) {
-                                ui.updater.start_check(true);
-                            }
-                        }
-                    }
-                }
-                ImGui::EndChild();
-                ImGui::PopStyleColor(2);
-                ImGui::Spacing();
-            }
-        }
-
-        // Status / Error / MOTD Banner
         if (!oc.last_error().empty()) {
             ui::status_banner("Error: " + oc.last_error());
+            ImGui::Spacing();
         } else if (!ui.online.status_banner_msg.empty()) {
             ui::status_banner(ui.online.status_banner_msg);
+            ImGui::Spacing();
         } else if (!oc.motd().empty() && cstate == net::OnlineClientState::InBrowser) {
             ui::status_banner(oc.motd());
+            ImGui::Spacing();
         }
 
-        // ---- VIEW A: PRE-MATCH LOBBY ----
+        // ---- VIEW 2: PRE-MATCH READY ROOM (InLobby) ----
         if (cstate == net::OnlineClientState::InLobby) {
             const net::RoomSnapshotMsg& room = oc.current_room();
             const bool is_host = oc.is_host();
@@ -1157,16 +1285,18 @@ void draw_online_overlay_and_results(
                 }
             }
 
-            if (ui::begin_card("##LobbyHeaderCard", "PRE-MATCH LOBBY", &ui.fonts)) {
+            if (ui::begin_cyber_panel("##LobbyHeaderCard", nullptr, ImVec2(0.0f, 0.0f), &ui.fonts, 10.0f)) {
                 {
-                    ui::ScopedFont hf(ui.fonts.heading);
+                    ui::ScopedFont tf(ui.fonts.title);
                     ImGui::TextColored(ui::to_imvec4(ui::kTextPrimary), "%s", room.room_name.c_str());
                 }
-                ImGui::SameLine(0.0f, 10.0f);
-                ui::badge_pill(is_host ? "YOU ARE HOST" : "MEMBER",
-                               is_host ? ui::kAccentOrange : ui::kBgInput,
-                               is_host ? ui::kBgVoid : ui::kTextSecondary,
-                               &ui.fonts, true);
+                ImGui::SameLine(0.0f, 12.0f);
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 8.0f);
+                ui::badge_pill(
+                    is_host ? "HOST" : "MEMBER",
+                    is_host ? ui::kAccentOrange : ui::kBgInput,
+                    is_host ? ui::kBgVoid : ui::kTextSecondary,
+                    &ui.fonts, true);
                 ImGui::SameLine(0.0f, 8.0f);
                 if (room.ranked != 0u) {
                     ui::badge_pill("RANKED (ELO)", ui::kAccentOrange, ui::kBgVoid, &ui.fonts, true);
@@ -1250,9 +1380,10 @@ void draw_online_overlay_and_results(
                         static_cast<unsigned>(room.input_delay));
                 }
             }
-            ui::end_card();
+            ui::end_cyber_panel();
+            ImGui::Spacing();
 
-            const float body_h = std::max(210.0f, ImGui::GetContentRegionAvail().y - 54.0f);
+            const float body_h = std::max(200.0f, ImGui::GetContentRegionAvail().y - 58.0f);
             const float body_w = ImGui::GetContentRegionAvail().x;
             const float left_w = std::floor(body_w * 0.62f);
             const float right_w = std::max(200.0f, body_w - left_w - 10.0f);
@@ -1265,11 +1396,8 @@ void draw_online_overlay_and_results(
                 }
             }
 
-            // Left: Player Roster
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::to_imvec4(ui::kBgCard));
-            ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(ui::kBorderSubtle));
-            if (ImGui::BeginChild("##LobbyRosterPane", ImVec2(left_w, body_h), ImGuiChildFlags_Borders)) {
-                ui::section_label("PLAYERS & LOADOUTS", &ui.fonts);
+            // Left: Stacked Angled Fighter Loadout Cards
+            if (ui::begin_cyber_panel("##LobbyRosterPane", "FIGHTERS & LOADOUTS", ImVec2(left_w, body_h), &ui.fonts, 12.0f)) {
                 for (uint8_t slot = 0u; slot < room.max_players && slot < sim::kMaxPlayers; ++slot) {
                     ImGui::PushID(400 + static_cast<int>(slot));
                     if (slot < room.members.size()) {
@@ -1277,88 +1405,127 @@ void draw_online_overlay_and_results(
                         const bool is_me = (m.client_id == oc.client_id());
                         const bool m_host = (m.client_id == room.host_client_id);
                         const auto acc = player_accent_color(m.color_slot);
+                        const ui::UiColor acc_col{acc[0], acc[1], acc[2], 1.0f};
 
-                        ImGui::TextColored(
-                            ImVec4(acc[0], acc[1], acc[2], 1.0f),
-                            "P%u  %s",
-                            static_cast<unsigned>(slot + 1u), m.name.c_str());
-                        if (m_host) {
+                        const float card_h = is_me ? 78.0f : 62.0f;
+                        char cid[32]{};
+                        std::snprintf(cid, sizeof(cid), "##LobSlot%u", static_cast<unsigned>(slot));
+                        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 8.0f));
+                        if (ImGui::BeginChild(cid, ImVec2(0.0f, card_h), ImGuiChildFlags_None)) {
+                            const ImVec2 cpos = ImGui::GetWindowPos();
+                            const ImVec2 csz = ImGui::GetWindowSize();
+                            ui::draw_chamfer_panel(
+                                ImGui::GetWindowDrawList(),
+                                cpos, ImVec2(cpos.x + csz.x, cpos.y + csz.y),
+                                is_me ? ui::rgba_hex(0x202530u, 0.96f) : ui::kBgPanel.with_alpha(0.92f),
+                                is_me ? acc_col.with_alpha(0.75f) : ui::kBorderSubtle,
+                                8.0f, 0.0f, 8.0f, 0.0f,
+                                acc_col, 4.0f);
+
+                            {
+                                ui::ScopedFont hf(ui.fonts.heading);
+                                ImGui::TextColored(
+                                    ui::to_imvec4(acc_col),
+                                    "P%u  %s%s",
+                                    static_cast<unsigned>(slot + 1u),
+                                    m.name.c_str(),
+                                    is_me ? "  (YOU)" : "");
+                            }
+                            if (m_host) {
+                                ImGui::SameLine(0.0f, 8.0f);
+                                ui::badge_pill("HOST", ui::kAccentOrange, ui::kBgVoid, &ui.fonts, true);
+                            }
                             ImGui::SameLine(0.0f, 6.0f);
-                            ui::badge_pill("HOST", ui::kAccentOrange, ui::kBgVoid, &ui.fonts, true);
-                        }
-                        ImGui::SameLine(0.0f, 6.0f);
-                        if (m.is_guest == 0u && m.account_id != 0u) {
-                            char ebuf[24]{};
-                            std::snprintf(ebuf, sizeof(ebuf), "%d ELO", m.elo);
-                            ui::badge_pill(ebuf, ui::rgba_hex(0x2B2214u), ui::kAccentAmber, &ui.fonts, true);
-                        } else {
-                            ui::badge_pill("GUEST", ui::kBgInput, ui::kTextMuted, &ui.fonts, true);
-                        }
-                        ImGui::SameLine(0.0f, 6.0f);
-                        {
-                            char pbuf[20]{};
-                            const uint32_t disp_ping = is_me ? oc.ping_ms() : static_cast<uint32_t>(m.ping_ms);
-                            std::snprintf(pbuf, sizeof(pbuf), "%ums", disp_ping);
-                            ui::badge_pill(pbuf, ui::kBgInput, ui::kTextSecondary, &ui.fonts, true);
-                        }
-                        ImGui::SameLine(0.0f, 6.0f);
-                        if (m.in_results != 0u) {
-                            ui::badge_pill("VIEWING RESULTS", ui::kAccentAmber, ui::kBgVoid, &ui.fonts, true);
-                        } else if (m_host || m.ready != 0u) {
-                            ui::badge_pill("READY", ui::rgba_hex(0x13261Bu), ui::kStatusSuccess, &ui.fonts, true);
-                        } else {
-                            ui::badge_pill("WAITING", ui::kBgInput, ui::kTextMuted, &ui.fonts, true);
-                        }
+                            if (m.is_guest == 0u && m.account_id != 0u) {
+                                char ebuf[24]{};
+                                std::snprintf(ebuf, sizeof(ebuf), "%d ELO", m.elo);
+                                ui::badge_pill(ebuf, ui::rgba_hex(0x2B2214u), ui::kAccentAmber, &ui.fonts, true);
+                            } else {
+                                ui::badge_pill("GUEST", ui::kBgInput, ui::kTextMuted, &ui.fonts, true);
+                            }
+                            ImGui::SameLine(0.0f, 6.0f);
+                            {
+                                char pbuf[20]{};
+                                const uint32_t disp_ping = is_me ? oc.ping_ms() : static_cast<uint32_t>(m.ping_ms);
+                                std::snprintf(pbuf, sizeof(pbuf), "%ums", disp_ping);
+                                ui::badge_pill(pbuf, ui::kBgInput, ui::kTextSecondary, &ui.fonts, true);
+                            }
+                            ImGui::SameLine(0.0f, 8.0f);
+                            if (m.in_results != 0u) {
+                                ui::badge_pill("RESULTS", ui::kAccentAmber, ui::kBgVoid, &ui.fonts, true);
+                            } else if (m_host || m.ready != 0u) {
+                                ui::badge_pill("READY", ui::rgba_hex(0x13261Bu), ui::kStatusSuccess, &ui.fonts, true);
+                            } else {
+                                ui::badge_pill("WAITING", ui::kBgInput, ui::kTextMuted, &ui.fonts, true);
+                            }
 
-                        if (is_me) {
-                            ImGui::SetNextItemWidth(140.0f);
-                            uint8_t new_char = m.character_id;
-                            bool mem_changed = false;
-                            if (ImGui::BeginCombo("##MyChar", character_label(ui.content_meta, m.character_id))) {
-                                for (uint8_t ci = 0u; ci < static_cast<uint8_t>(sim::kCharacterCount); ++ci) {
-                                    const bool sel = (ci == m.character_id);
-                                    if (ImGui::Selectable(character_label(ui.content_meta, ci), sel)) {
-                                        new_char = ci;
-                                        mem_changed = true;
+                            if (is_me) {
+                                ImGui::SetNextItemWidth(148.0f);
+                                uint8_t new_char = m.character_id;
+                                bool mem_changed = false;
+                                if (ImGui::BeginCombo("##MyChar", character_label(ui.content_meta, m.character_id))) {
+                                    for (uint8_t ci = 0u; ci < static_cast<uint8_t>(sim::kCharacterCount); ++ci) {
+                                        const bool sel = (ci == m.character_id);
+                                        if (ImGui::Selectable(character_label(ui.content_meta, ci), sel)) {
+                                            new_char = ci;
+                                            mem_changed = true;
+                                        }
                                     }
+                                    ImGui::EndCombo();
                                 }
-                                ImGui::EndCombo();
+                                ImGui::SameLine(0.0f, 12.0f);
+                                uint8_t new_col = m.color_slot;
+                                bool col_changed = false;
+                                ui::draw_color_swatch_row("LobSw", m.color_slot, true, new_col, col_changed);
+                                if (mem_changed || col_changed) {
+                                    ui.online.config.preferred_character = static_cast<int>(new_char);
+                                    ui.online.config.preferred_color = static_cast<int>(new_col);
+                                    ui.online.config_dirty = true;
+                                    oc.update_member(new_char, new_col, m.ready != 0u, now_ms);
+                                }
+                            } else {
+                                ImGui::TextColored(
+                                    ui::to_imvec4(ui::kTextSecondary),
+                                    "Fighter: %s", character_label(ui.content_meta, m.character_id));
                             }
-                            ImGui::SameLine(0.0f, 10.0f);
-                            uint8_t new_col = m.color_slot;
-                            bool col_changed = false;
-                            draw_color_swatch_row(m.color_slot, true, new_col, col_changed);
-                            if (mem_changed || col_changed) {
-                                ui.online.config.preferred_character = static_cast<int>(new_char);
-                                ui.online.config.preferred_color = static_cast<int>(new_col);
-                                ui.online.config_dirty = true;
-                                oc.update_member(new_char, new_col, m.ready != 0u, now_ms);
-                            }
-                        } else {
-                            ImGui::TextColored(
-                                ui::to_imvec4(ui::kTextSecondary),
-                                "    Fighter: %s", character_label(ui.content_meta, m.character_id));
                         }
+                        ImGui::EndChild();
+                        ImGui::PopStyleVar();
+                        ImGui::PopStyleColor();
                     } else {
-                        ImGui::TextColored(
-                            ui::to_imvec4(ui::kTextMuted),
-                            "P%u  -  Open Slot", static_cast<unsigned>(slot + 1u));
+                        char eid[32]{};
+                        std::snprintf(eid, sizeof(eid), "##LobOpen%u", static_cast<unsigned>(slot));
+                        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
+                        if (ImGui::BeginChild(eid, ImVec2(0.0f, 40.0f), ImGuiChildFlags_None)) {
+                            const ImVec2 cpos = ImGui::GetWindowPos();
+                            const ImVec2 csz = ImGui::GetWindowSize();
+                            ui::draw_chamfer_panel(
+                                ImGui::GetWindowDrawList(),
+                                cpos, ImVec2(cpos.x + csz.x, cpos.y + csz.y),
+                                ui::kBgInput.with_alpha(0.65f),
+                                ui::kBorderSubtle.with_alpha(0.60f),
+                                6.0f, 0.0f, 6.0f, 0.0f);
+                            ImGui::TextColored(
+                                ui::to_imvec4(ui::kTextMuted),
+                                "P%u  -  OPEN SLOT", static_cast<unsigned>(slot + 1u));
+                        }
+                        ImGui::EndChild();
+                        ImGui::PopStyleVar();
+                        ImGui::PopStyleColor();
                     }
-                    ImGui::Separator();
+                    ImGui::Dummy(ImVec2(0.0f, 4.0f));
                     ImGui::PopID();
                 }
             }
-            ImGui::EndChild();
-            ImGui::PopStyleColor(2);
+            ui::end_cyber_panel();
 
             ImGui::SameLine(0.0f, 10.0f);
 
             // Right: Lobby Chat
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::to_imvec4(ui::kBgCard));
-            ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(ui::kBorderSubtle));
-            if (ImGui::BeginChild("##LobbyChatPane", ImVec2(right_w, body_h), ImGuiChildFlags_Borders)) {
-                ui::section_label("LOBBY CHAT", &ui.fonts);
-                const float chat_h = std::max(100.0f, ImGui::GetContentRegionAvail().y - 34.0f);
+            if (ui::begin_cyber_panel("##LobbyChatPane", "LOBBY CHAT", ImVec2(right_w, body_h), &ui.fonts, 12.0f)) {
+                const float chat_h = std::max(100.0f, ImGui::GetContentRegionAvail().y - 36.0f);
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::to_imvec4(ui::kBgVoid));
                 if (ImGui::BeginChild("##ChatScroll", ImVec2(0.0f, chat_h), ImGuiChildFlags_Borders)) {
                     for (const auto& entry : oc.chat_log()) {
@@ -1374,12 +1541,12 @@ void draw_online_overlay_and_results(
                 ImGui::EndChild();
                 ImGui::PopStyleColor();
 
-                ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - 62.0f));
+                ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - 66.0f));
                 const bool send_enter = ImGui::InputTextWithHint(
                     "##ChatInput", "Type a message...", ui.online.chat_input, sizeof(ui.online.chat_input),
                     ImGuiInputTextFlags_EnterReturnsTrue);
                 ImGui::SameLine(0.0f, 6.0f);
-                const bool send_btn = ImGui::Button("Send##ChatBtn", ImVec2(54.0f, 0.0f));
+                const bool send_btn = ui::primary_button("Send##ChatBtn", ImVec2(58.0f, 0.0f));
                 if ((send_enter || send_btn) && ui.online.chat_input[0] != '\0') {
                     oc.send_chat(ui.online.chat_input, now_ms);
                     ui.online.chat_input[0] = '\0';
@@ -1388,17 +1555,20 @@ void draw_online_overlay_and_results(
                     }
                 }
             }
-            ImGui::EndChild();
-            ImGui::PopStyleColor(2);
+            ui::end_cyber_panel();
 
             // Footer Actions
             ImGui::Spacing();
             if (!is_host && my_member != nullptr) {
                 const bool cur_ready = (my_member->ready != 0u);
-                if (ui::toggle_pill(cur_ready ? "Ready!" : "Ready Up", cur_ready, false)) {
+                if (ui::cyber_button(
+                        cur_ready ? "READY!##LobReadyBtn" : "READY UP##LobReadyBtn",
+                        ImVec2(190.0f, 44.0f),
+                        cur_ready ? ui::CyberButtonStyle::Success : ui::CyberButtonStyle::Primary,
+                        &ui.fonts)) {
                     oc.update_member(my_member->character_id, my_member->color_slot, !cur_ready, now_ms);
                 }
-                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::SameLine(0.0f, 12.0f);
             }
             if (is_host) {
                 bool all_ready = (room.members.size() >= 2u);
@@ -1423,37 +1593,37 @@ void draw_online_overlay_and_results(
                     }
                 }
                 ImGui::BeginDisabled(!all_ready);
-                if (ui::primary_button("Start Match", ImVec2(140.0f, 30.0f))) {
+                if (ui::cyber_button("START MATCH##LobStart", ImVec2(204.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
                     oc.request_start_match(now_ms);
                 }
                 ImGui::EndDisabled();
                 if (block_hint != nullptr) {
-                    ImGui::SameLine(0.0f, 10.0f);
-                    ImGui::AlignTextToFramePadding();
+                    ImGui::SameLine(0.0f, 12.0f);
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 12.0f);
                     ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "%s", block_hint);
                 }
-                ImGui::SameLine(0.0f, 12.0f);
+                ImGui::SameLine(0.0f, 14.0f);
             }
-            if (ui::danger_button("Leave Room", ImVec2(112.0f, 30.0f))) {
+            if (ui::cyber_button("LEAVE ROOM##LobLeave", ImVec2(144.0f, 44.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
                 oc.leave_room(now_ms);
                 ui.online.status_banner_msg.clear();
             }
         } else {
-            // ---- VIEW B: ONLINE BROWSER TABS (Open Games | Leaderboard | Profile & History) ----
+            // ---- VIEW 1: ONLINE HUB (Open Games | Leaderboard | Profile & History) ----
             const bool in_browser = (cstate == net::OnlineClientState::InBrowser);
 
-            if (ui::toggle_pill("Open Games", ui.online.browser_tab == 0, false)) {
+            if (ui::toggle_pill("OPEN GAMES", ui.online.browser_tab == 0, false)) {
                 ui.online.browser_tab = 0;
                 if (in_browser) {
                     oc.request_room_list(now_ms);
                 }
             }
-            ImGui::SameLine(0.0f, 6.0f);
-            if (ui::toggle_pill("Leaderboard", ui.online.browser_tab == 1, false)) {
+            ImGui::SameLine(0.0f, 8.0f);
+            if (ui::toggle_pill("LEADERBOARD", ui.online.browser_tab == 1, false)) {
                 ui.online.browser_tab = 1;
             }
-            ImGui::SameLine(0.0f, 6.0f);
-            if (ui::toggle_pill("Profile & History", ui.online.browser_tab == 2, false)) {
+            ImGui::SameLine(0.0f, 8.0f);
+            if (ui::toggle_pill("PROFILE & HISTORY", ui.online.browser_tab == 2, false)) {
                 ui.online.browser_tab = 2;
             }
             ImGui::Spacing();
@@ -1490,143 +1660,186 @@ void draw_online_overlay_and_results(
                 const float body_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 4.0f);
                 const float body_w = ImGui::GetContentRegionAvail().x;
                 const float left_w = std::floor(body_w * 0.63f);
-                const float right_w = std::max(220.0f, body_w - left_w - 10.0f);
+                const float right_w = std::max(230.0f, body_w - left_w - 10.0f);
 
-                // Left: Open Games Table
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::to_imvec4(ui::kBgCard));
-                ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(ui::kBorderSubtle));
-                if (ImGui::BeginChild("##BrowserRoomsPane", ImVec2(left_w, body_h), ImGuiChildFlags_Borders)) {
-                    ui::section_label("OPEN GAMES", &ui.fonts);
-                    ImGui::SameLine(0.0f, 12.0f);
-                    ImGui::BeginDisabled(!in_browser);
-                    if (ui::ghost_button("Refresh", ImVec2(0.0f, 0.0f), true)) {
-                        oc.request_room_list(now_ms);
-                    }
-                    ImGui::EndDisabled();
-
+                // Left: Stylized Chamfered Open Games Room Cards
+                if (ui::begin_cyber_panel("##BrowserRoomsPane", "OPEN GAMES", ImVec2(left_w, body_h), &ui.fonts, 12.0f)) {
                     const auto& rooms = oc.rooms();
                     if (ui.online.selected_room_idx >= static_cast<int>(rooms.size())) {
                         ui.online.selected_room_idx = -1;
                     }
 
-                    const float tbl_h = std::max(
-                        110.0f, ImGui::GetContentRegionAvail().y - (ui.online.show_join_pw_prompt ? 78.0f : 44.0f));
-                    if (ImGui::BeginTable(
-                            "##OpenGamesTbl", 7,
-                            ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY,
-                            ImVec2(0.0f, tbl_h))) {
-                        ImGui::TableSetupScrollFreeze(0, 1);
-                        ImGui::TableSetupColumn("Room", ImGuiTableColumnFlags_WidthStretch);
-                        ImGui::TableSetupColumn("Mode", ImGuiTableColumnFlags_WidthFixed, 68.0f);
-                        ImGui::TableSetupColumn("Host", ImGuiTableColumnFlags_WidthFixed, 86.0f);
-                        ImGui::TableSetupColumn("Stage", ImGuiTableColumnFlags_WidthFixed, 86.0f);
-                        ImGui::TableSetupColumn("Players", ImGuiTableColumnFlags_WidthFixed, 54.0f);
-                        ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 68.0f);
-                        ImGui::TableSetupColumn("Rules", ImGuiTableColumnFlags_WidthFixed, 50.0f);
-                        ImGui::TableHeadersRow();
-
-                        for (int idx = 0; idx < static_cast<int>(rooms.size()); ++idx) {
-                            const net::RoomSummary& rs = rooms[static_cast<std::size_t>(idx)];
-                            ImGui::TableNextRow();
-                            ImGui::TableSetColumnIndex(0);
-                            char row_lbl[64]{};
-                            std::snprintf(
-                                row_lbl, sizeof(row_lbl), "%s%s##RmRow%u",
-                                rs.has_password != 0u ? "[LOCK] " : "",
-                                rs.room_name.c_str(),
-                                rs.room_id);
-                            const bool is_sel = (ui.online.selected_room_idx == idx);
-                            if (ImGui::Selectable(row_lbl, is_sel, ImGuiSelectableFlags_SpanAllColumns)) {
-                                ui.online.selected_room_idx = idx;
-                                ui.online.show_join_pw_prompt = false;
-                            }
-
-                            ImGui::TableSetColumnIndex(1);
-                            if (rs.ranked != 0u) {
-                                ui::badge_pill("RANKED", ui::kAccentOrange, ui::kBgVoid, &ui.fonts, true);
-                            } else {
-                                ui::badge_pill("CASUAL", ui::kBgInput, ui::kTextMuted, &ui.fonts, true);
-                            }
-
-                            ImGui::TableSetColumnIndex(2);
-                            ImGui::TextUnformatted(rs.host_name.c_str());
-
-                            ImGui::TableSetColumnIndex(3);
-                            ImGui::TextUnformatted(stage_label(ui.content_meta, rs.stage_id));
-
-                            ImGui::TableSetColumnIndex(4);
-                            {
-                                ui::ScopedFont mf(ui.fonts.mono);
-                                ImGui::Text("%u/%u", static_cast<unsigned>(rs.player_count), static_cast<unsigned>(rs.max_players));
-                            }
-
-                            ImGui::TableSetColumnIndex(5);
-                            ImGui::TextColored(
-                                ui::to_imvec4(rs.in_match != 0u ? ui::kAccentAmber : ui::kStatusSuccess),
-                                "%s", rs.in_match != 0u ? "In Match" : "Open");
-
-                            ImGui::TableSetColumnIndex(6);
-                            const bool r_ok = (rs.rules_checksum == active_rchk);
-                            ImGui::TextColored(
-                                ui::to_imvec4(r_ok ? ui::kStatusSuccess : ui::kStatusDanger),
-                                "%s", r_ok ? "Match" : "Diff");
-                        }
-                        ImGui::EndTable();
+                    if (ui::ghost_button("Refresh Rooms##RefRms", ImVec2(0.0f, 0.0f), true)) {
+                        oc.request_room_list(now_ms);
                     }
-
-                    if (rooms.empty()) {
+                    ImGui::SameLine(0.0f, 10.0f);
+                    {
+                        ui::ScopedFont mf(ui.fonts.mono);
                         ImGui::TextColored(
                             ui::to_imvec4(ui::kTextMuted),
-                            in_browser ? "No open games yet - create one on the right!"
-                                       : "Sign in or connect as Guest above to browse or host games.");
+                            "%zu active %s",
+                            rooms.size(),
+                            rooms.size() == 1u ? "room" : "rooms");
                     }
+                    ImGui::Spacing();
 
-                    const bool can_join = in_browser && ui.online.selected_room_idx >= 0 &&
-                                          ui.online.selected_room_idx < static_cast<int>(rooms.size());
-                    ImGui::BeginDisabled(!can_join);
-                    if (ui::primary_button("Join Selected Game", ImVec2(170.0f, 28.0f))) {
-                        const net::RoomSummary& rs = rooms[static_cast<std::size_t>(ui.online.selected_room_idx)];
-                        if (rs.has_password != 0u) {
-                            ui.online.show_join_pw_prompt = true;
-                            ui.online.pending_join_room_id = rs.room_id;
-                            ui.online.join_password[0] = '\0';
+                    const float list_h = std::max(
+                        110.0f, ImGui::GetContentRegionAvail().y - (ui.online.show_join_pw_prompt ? 42.0f : 4.0f));
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                    if (ImGui::BeginChild("##RoomCardsScroll", ImVec2(0.0f, list_h), ImGuiChildFlags_None)) {
+                        if (rooms.empty()) {
+                            ImGui::Dummy(ImVec2(0.0f, 36.0f));
+                            ImGui::TextColored(
+                                ui::to_imvec4(ui::kTextSecondary),
+                                "No open games right now.");
+                            ImGui::TextColored(
+                                ui::to_imvec4(ui::kTextMuted),
+                                "Host a room on the right to invite your friends!");
                         } else {
-                            oc.join_room(rs.room_id, "", now_ms);
+                            for (int idx = 0; idx < static_cast<int>(rooms.size()); ++idx) {
+                                const net::RoomSummary& rs = rooms[static_cast<std::size_t>(idx)];
+                                const bool is_sel = (ui.online.selected_room_idx == idx);
+                                const bool r_ok = (rs.rules_checksum == active_rchk);
+                                const ui::UiColor edge_col =
+                                    (rs.in_match != 0u)
+                                        ? ui::kAccentAmber
+                                        : (rs.ranked != 0u ? ui::kAccentOrange : ui::kBorderStrong);
+
+                                ImGui::PushID(900 + idx);
+                                char rcid[32]{};
+                                std::snprintf(rcid, sizeof(rcid), "##RmCard%u", rs.room_id);
+                                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 8.0f));
+                                if (ImGui::BeginChild(rcid, ImVec2(0.0f, 76.0f), ImGuiChildFlags_None)) {
+                                    const ImVec2 cpos = ImGui::GetWindowPos();
+                                    const ImVec2 csz = ImGui::GetWindowSize();
+                                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                                    ui::draw_chamfer_panel(
+                                        dl,
+                                        cpos, ImVec2(cpos.x + csz.x, cpos.y + csz.y),
+                                        is_sel ? ui::rgba_hex(0x222733u, 0.96f) : ui::kBgPanel.with_alpha(0.92f),
+                                        is_sel ? ui::kAccentOrange : ui::kBorderSubtle,
+                                        8.0f, 0.0f, 8.0f, 0.0f,
+                                        edge_col, 4.0f);
+
+                                    // Row 1: Lock + Room Name + Mode + Status + Join CTA
+                                    if (rs.has_password != 0u) {
+                                        ui::badge_pill("LOCK", ui::kBgInput, ui::kAccentAmber, &ui.fonts, true);
+                                        ImGui::SameLine(0.0f, 6.0f);
+                                    }
+                                    {
+                                        ui::ScopedFont hf(ui.fonts.heading);
+                                        ImGui::TextColored(ui::to_imvec4(ui::kTextPrimary), "%s", rs.room_name.c_str());
+                                    }
+                                    ImGui::SameLine(0.0f, 8.0f);
+                                    if (rs.ranked != 0u) {
+                                        ui::badge_pill("RANKED", ui::kAccentOrange, ui::kBgVoid, &ui.fonts, true);
+                                    } else {
+                                        ui::badge_pill("CASUAL", ui::kBgInput, ui::kTextMuted, &ui.fonts, true);
+                                    }
+                                    ImGui::SameLine(0.0f, 6.0f);
+                                    ui::badge_pill(
+                                        rs.in_match != 0u ? "IN MATCH" : "OPEN",
+                                        rs.in_match != 0u ? ui::rgba_hex(0x2B2214u) : ui::rgba_hex(0x13261Bu),
+                                        rs.in_match != 0u ? ui::kAccentAmber : ui::kStatusSuccess,
+                                        &ui.fonts, true);
+
+                                    // Right-aligned direct JOIN button
+                                    const float join_w = 80.0f;
+                                    ImGui::SameLine(std::max(260.0f, csz.x - join_w - 14.0f));
+                                    if (ui::cyber_button("JOIN##RmJoin", ImVec2(join_w, 28.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+                                        ui.online.selected_room_idx = idx;
+                                        if (rs.has_password != 0u) {
+                                            ui.online.show_join_pw_prompt = true;
+                                            ui.online.pending_join_room_id = rs.room_id;
+                                            ui.online.join_password[0] = '\0';
+                                        } else {
+                                            oc.join_room(rs.room_id, "", now_ms);
+                                        }
+                                    }
+
+                                    // Row 2: Host, Stage, Rules Sync & Visual Player Pips
+                                    ImGui::TextColored(
+                                        ui::to_imvec4(ui::kTextSecondary),
+                                        "Host: %s   |   Stage: %s",
+                                        rs.host_name.c_str(),
+                                        stage_label(ui.content_meta, rs.stage_id));
+                                    ImGui::SameLine(0.0f, 10.0f);
+                                    ui::badge_pill(
+                                        r_ok ? "SYNCED" : "RULES DIFF",
+                                        r_ok ? ui::rgba_hex(0x13261Bu) : ui::kDangerBg,
+                                        r_ok ? ui::kStatusSuccess : ui::kDangerText,
+                                        &ui.fonts, true);
+
+                                    // Visual player slot pips on bottom-right
+                                    const int max_p = std::clamp<int>(static_cast<int>(rs.max_players), 2, 6);
+                                    const int cur_p = std::clamp<int>(static_cast<int>(rs.player_count), 0, max_p);
+                                    const float pips_x = cpos.x + csz.x - 14.0f - static_cast<float>(max_p) * 11.0f - 34.0f;
+                                    const float pips_y = cpos.y + csz.y - 18.0f;
+                                    for (int pi = 0; pi < max_p; ++pi) {
+                                        const ImVec2 pc(pips_x + static_cast<float>(pi) * 11.0f, pips_y);
+                                        if (pi < cur_p) {
+                                            dl->AddCircleFilled(pc, 4.0f, ui::to_col32(ui::kAccentOrange), 12);
+                                        } else {
+                                            dl->AddCircle(pc, 3.8f, ui::to_col32(ui::kBorderStrong), 12, 1.3f);
+                                        }
+                                    }
+                                    {
+                                        char pcnt[16]{};
+                                        std::snprintf(pcnt, sizeof(pcnt), "%d/%d", cur_p, max_p);
+                                        ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
+                                        const float mpx = mf->FontSize * io.FontGlobalScale;
+                                        dl->AddText(
+                                            mf, mpx,
+                                            ImVec2(pips_x + static_cast<float>(max_p) * 11.0f + 4.0f, pips_y - mpx * 0.5f),
+                                            ui::to_col32(ui::kTextSecondary),
+                                            pcnt);
+                                    }
+
+                                    if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                                        ui.online.selected_room_idx = idx;
+                                    }
+                                }
+                                ImGui::EndChild();
+                                ImGui::PopStyleVar();
+                                ImGui::PopStyleColor();
+                                ImGui::Dummy(ImVec2(0.0f, 5.0f));
+                                ImGui::PopID();
+                            }
                         }
                     }
-                    ImGui::EndDisabled();
+                    ImGui::EndChild();
+                    ImGui::PopStyleColor();
 
                     if (ui.online.show_join_pw_prompt && in_browser) {
-                        ImGui::SetNextItemWidth(170.0f);
+                        ImGui::SetNextItemWidth(210.0f);
                         const bool enter_pw = ImGui::InputTextWithHint(
-                            "##JoinPw", "Room password...", ui.online.join_password, sizeof(ui.online.join_password),
+                            "##JoinPw", "Enter room password...", ui.online.join_password, sizeof(ui.online.join_password),
                             ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
                         ImGui::SameLine(0.0f, 6.0f);
-                        if (enter_pw || ui::primary_button("Enter", ImVec2(0.0f, 0.0f), true)) {
+                        if (enter_pw || ui::primary_button("Join Locked Room", ImVec2(0.0f, 0.0f), true)) {
                             oc.join_room(ui.online.pending_join_room_id, ui.online.join_password, now_ms);
                             ui.online.show_join_pw_prompt = false;
-                            ui.online.join_password[0] = '\0';
+                            wipe_password_buf(ui.online.join_password, sizeof(ui.online.join_password));
                         }
                         ImGui::SameLine(0.0f, 4.0f);
                         if (ui::ghost_button("Cancel##Pw", ImVec2(0.0f, 0.0f), true)) {
                             ui.online.show_join_pw_prompt = false;
+                            wipe_password_buf(ui.online.join_password, sizeof(ui.online.join_password));
                         }
                     }
                 }
-                ImGui::EndChild();
-                ImGui::PopStyleColor(2);
+                ui::end_cyber_panel();
 
                 ImGui::SameLine(0.0f, 10.0f);
 
                 // Right: Host New Game
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::to_imvec4(ui::kBgCard));
-                ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(ui::kBorderSubtle));
-                if (ImGui::BeginChild("##CreateRoomPane", ImVec2(right_w, body_h), ImGuiChildFlags_Borders)) {
-                    ui::section_label("HOST NEW GAME", &ui.fonts);
+                if (ui::begin_cyber_panel("##CreateRoomPane", "HOST NEW GAME", ImVec2(right_w, body_h), &ui.fonts, 12.0f)) {
                     ImGui::SetNextItemWidth(-1.0f);
                     ImGui::InputTextWithHint("##CRName", "Room Name", ui.online.create_room_name, sizeof(ui.online.create_room_name));
                     ImGui::SetNextItemWidth(-1.0f);
                     ImGui::InputTextWithHint("##CRPass", "Password (optional)", ui.online.create_password, sizeof(ui.online.create_password), ImGuiInputTextFlags_Password);
+                    ImGui::Spacing();
 
                     ImGui::SetNextItemWidth(175.0f);
                     if (ImGui::BeginCombo("Stage##CRSt", stage_label(ui.content_meta, static_cast<uint8_t>(ui.online.create_stage)))) {
@@ -1660,7 +1873,7 @@ void draw_online_overlay_and_results(
                     if (ImGui::Checkbox("Use Default Online Rules", &ui.online.config.use_default_online_rules)) {
                         ui.online.config_dirty = true;
                     }
-                    {
+                    if (ui.frontend.show_perf_telemetry || !ui.online.config.use_default_online_rules) {
                         ui::ScopedFont mf(ui.fonts.mono);
                         ImGui::TextColored(
                             ui::to_imvec4(ui::kTextMuted),
@@ -1670,7 +1883,7 @@ void draw_online_overlay_and_results(
 
                     ImGui::Spacing();
                     ImGui::BeginDisabled(!in_browser);
-                    if (ui::primary_button("Create Game", ImVec2(-1.0f, 32.0f))) {
+                    if (ui::cyber_button("CREATE GAME##CRCreate", ImVec2(-1.0f, 42.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
                         oc.create_room(
                             ui.online.create_room_name,
                             ui.online.create_password,
@@ -1683,12 +1896,13 @@ void draw_online_overlay_and_results(
                     }
                     ImGui::EndDisabled();
                 }
-                ImGui::EndChild();
-                ImGui::PopStyleColor(2);
+                ui::end_cyber_panel();
             }
         }
     }
     ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
 }
 
 }  // namespace edgecase::app
