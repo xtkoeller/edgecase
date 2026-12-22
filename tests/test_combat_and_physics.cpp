@@ -1652,6 +1652,96 @@ EDGECASE_TEST(test_review_fixes_tech_stand_lag_wavedash_invuln_and_tech_lockout)
     }
 }
 
+EDGECASE_TEST(test_forgiving_ledge_grab_sweetspots_and_anti_magnet) {
+    // 1. Rear-facing offstage fighter falling near left ledge snaps to LedgeHang and turns inward (+1)
+    {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2{Fixed32::from_ratio(-148, 10), Fixed32::from_ratio(-12, 10)};
+        s.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-10, 100)};
+        s.fighters[0].facing = -1;
+        s.fighters[0].grounded = 0u;
+        s.fighters[0].action_state = ActionState::Fall;
+        step_frame(s, FrameInputs{});
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::LedgeHang);
+        EXPECT_EQ(s.fighters[0].grabbed_ledge, static_cast<int8_t>(0));
+        EXPECT_EQ(s.fighters[0].facing, static_cast<int8_t>(1));
+    }
+
+    // 2. Rising UpSpecial (state_frame >= 3, vel.y > 0) near left ledge sweetspots cleanly to LedgeHang
+    {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2{Fixed32::from_ratio(-146, 10), Fixed32::from_ratio(-17, 10)};
+        s.fighters[0].vel = Vec2{Fixed32::from_ratio(12, 100), Fixed32::from_ratio(55, 100)};
+        s.fighters[0].facing = 1;
+        s.fighters[0].grounded = 0u;
+        s.fighters[0].action_state = ActionState::Attack;
+        s.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+        s.fighters[0].state_frame = 4u;
+        step_frame(s, FrameInputs{});
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::LedgeHang);
+        EXPECT_EQ(s.fighters[0].grabbed_ledge, static_cast<int8_t>(0));
+    }
+
+    // 3. Helpless Fall (helpless = 1) near right ledge grabs cleanly and clears helpless
+    {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2{Fixed32::from_ratio(148, 10), Fixed32::from_ratio(-13, 10)};
+        s.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-15, 100)};
+        s.fighters[0].facing = 1;  // Facing away from right ledge (rear sweetspot!)
+        s.fighters[0].grounded = 0u;
+        s.fighters[0].helpless = 1u;
+        s.fighters[0].action_state = ActionState::Fall;
+        step_frame(s, FrameInputs{});
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::LedgeHang);
+        EXPECT_EQ(s.fighters[0].grabbed_ledge, static_cast<int8_t>(1));
+        EXPECT_EQ(s.fighters[0].facing, static_cast<int8_t>(-1));
+        EXPECT_EQ(s.fighters[0].helpless, static_cast<uint8_t>(0));
+    }
+
+    // 4. SideSpecial (state_frame >= 4, vel.y <= 0.15) lunging toward left ledge grabs cleanly
+    {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2{Fixed32::from_ratio(-148, 10), Fixed32::from_ratio(-13, 10)};
+        s.fighters[0].vel = Vec2{Fixed32::from_ratio(35, 100), Fixed32::from_ratio(5, 100)};
+        s.fighters[0].facing = 1;
+        s.fighters[0].grounded = 0u;
+        s.fighters[0].action_state = ActionState::Attack;
+        s.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::SideSpecial);
+        s.fighters[0].state_frame = 5u;
+        step_frame(s, FrameInputs{});
+        EXPECT_EQ(s.fighters[0].action_state, ActionState::LedgeHang);
+        EXPECT_EQ(s.fighters[0].grabbed_ledge, static_cast<int8_t>(0));
+    }
+
+    // 5. Holding Down (stick_y = -127) near ledge suppresses ledge grab cleanly
+    {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2{Fixed32::from_ratio(-146, 10), Fixed32::from_ratio(-13, 10)};
+        s.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-10, 100)};
+        s.fighters[0].facing = 1;
+        s.fighters[0].grounded = 0u;
+        s.fighters[0].action_state = ActionState::Fall;
+        FrameInputs down{};
+        down.players[0].stick_y = -127;
+        step_frame(s, down);
+        EXPECT_TRUE(s.fighters[0].action_state != ActionState::LedgeHang);
+        EXPECT_EQ(s.fighters[0].grabbed_ledge, static_cast<int8_t>(-1));
+    }
+
+    // 6. On-stage fighter jumping outward near the left edge must NOT magnet-snap onto the ledge
+    {
+        GameState s = make_test_match(1);
+        s.fighters[0].pos = Vec2{Fixed32::from_ratio(-132, 10), Fixed32::from_ratio(10, 100)};
+        s.fighters[0].vel = Vec2{Fixed32::from_ratio(-22, 100), Fixed32::from_ratio(45, 100)};
+        s.fighters[0].facing = -1;
+        s.fighters[0].grounded = 0u;
+        s.fighters[0].action_state = ActionState::Jump;
+        step_frame(s, FrameInputs{});
+        EXPECT_TRUE(s.fighters[0].action_state != ActionState::LedgeHang);
+        EXPECT_EQ(s.fighters[0].grabbed_ledge, static_cast<int8_t>(-1));
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

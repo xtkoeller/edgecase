@@ -185,10 +185,11 @@ struct GamepadBinding {
     b.attack_mask = gamepad_bit(GamepadButton::South);
     b.special_mask = gamepad_bit(GamepadButton::East);
     b.shield_mask = static_cast<uint16_t>(
-        gamepad_bit(GamepadButton::RightShoulder) |
         gamepad_bit(GamepadButton::LeftTrigger) |
         gamepad_bit(GamepadButton::RightTrigger));
-    b.grab_mask = gamepad_bit(GamepadButton::LeftShoulder);
+    b.grab_mask = static_cast<uint16_t>(
+        gamepad_bit(GamepadButton::LeftShoulder) |
+        gamepad_bit(GamepadButton::RightShoulder));
     b.taunt_mask = gamepad_bit(GamepadButton::Select);
     b.deadzone = 4915;
     b.invert_y = 0;

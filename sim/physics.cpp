@@ -363,33 +363,56 @@ bool is_on_passthrough_platform(const FighterState& f, const StageDef& stage) no
 void try_grab_ledge(GameState& state, std::size_t idx, const CharacterDef& def,
                     const StageDef& stage, Fixed32 sy) noexcept {
     FighterState& f = state.fighters[idx];
-    if (f.grounded != 0u || f.ledge_cooldown > 0u || f.vel.y > Fixed32::zero()) {
+    if (f.grounded != 0u || f.ledge_cooldown > 0u) {
         return;
     }
     if (sy <= -Fixed32::from_ratio(50, 100)) {
         return;
     }
-    const bool valid_state =
-        f.action_state == ActionState::Jump ||
-        f.action_state == ActionState::Fall ||
-        (f.action_state == ActionState::Attack &&
-         f.active_move_id == static_cast<uint16_t>(MoveId::UpSpecial));
+
+    bool valid_state = false;
+    if (f.action_state == ActionState::Fall) {
+        valid_state = (f.vel.y <= Fixed32::from_ratio(10, 100));
+    } else if (f.action_state == ActionState::Jump) {
+        valid_state = (f.vel.y <= Fixed32::from_ratio(25, 100));
+    } else if (f.action_state == ActionState::Attack) {
+        if (f.active_move_id == static_cast<uint16_t>(MoveId::UpSpecial)) {
+            valid_state = (f.state_frame >= 3u);
+        } else if (f.active_move_id == static_cast<uint16_t>(MoveId::SideSpecial)) {
+            valid_state = (f.state_frame >= 4u && f.vel.y <= Fixed32::from_ratio(15, 100));
+        }
+    }
     if (!valid_state) {
         return;
     }
 
     const Fixed32 face_f = Fixed32::from_int(f.facing);
-    const Fixed32 box_cx = f.pos.x + (def.ledge_grab_offset_x * face_f);
+    const Fixed32 fwd_cx = f.pos.x + (def.ledge_grab_offset_x * face_f);
+    const Fixed32 rear_cx =
+        f.pos.x - ((def.ledge_grab_offset_x * Fixed32::from_ratio(65, 100)) * face_f);
     const Fixed32 box_cy = f.pos.y + def.ledge_grab_offset_y;
+    const Fixed32 offstage_margin = Fixed32::from_ratio(35, 100);
 
     for (std::size_t l = 0; l < kMaxLedges; ++l) {
         if (state.stage.ledge_occupant[l] != -1) {
             continue;
         }
         const LedgeDef& ledge = stage.ledges[l];
-        const Fixed32 dx = abs(box_cx - ledge.grab_pos.x);
         const Fixed32 dy = abs(box_cy - ledge.grab_pos.y);
-        if (dx <= def.ledge_grab_half_w && dy <= def.ledge_grab_half_h) {
+        if (dy > def.ledge_grab_half_h) {
+            continue;
+        }
+        const bool on_offstage_side =
+            (ledge.facing > 0) ? (f.pos.x <= ledge.grab_pos.x + offstage_margin)
+                               : (f.pos.x >= ledge.grab_pos.x - offstage_margin);
+        if (!on_offstage_side && f.vel.y > Fixed32::zero()) {
+            continue;
+        }
+        const bool hit_fwd = abs(fwd_cx - ledge.grab_pos.x) <= def.ledge_grab_half_w;
+        const bool hit_rear =
+            on_offstage_side && (abs(rear_cx - ledge.grab_pos.x) <= def.ledge_grab_half_w);
+
+        if (hit_fwd || hit_rear) {
             state.stage.ledge_occupant[l] = static_cast<int8_t>(idx);
             f.grabbed_ledge = static_cast<int8_t>(l);
             f.pos = ledge.grab_pos;
@@ -398,6 +421,7 @@ void try_grab_ledge(GameState& state, std::size_t idx, const CharacterDef& def,
             f.knockback_vel = Vec2::zero();
             f.helpless = 0u;
             f.fast_falling = 0u;
+            f.hit_targets_mask = 0u;
             f.jumps_remaining = def.max_jumps;
             f.invuln_frames = 30u;
             set_state(f, ActionState::LedgeHang);

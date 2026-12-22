@@ -112,8 +112,8 @@ namespace detail {
 
     def.ledge_grab_offset_x = F::from_ratio(55, 100);
     def.ledge_grab_offset_y = F::from_ratio(140, 100);
-    def.ledge_grab_half_w = F::from_ratio(35, 100);
-    def.ledge_grab_half_h = F::from_ratio(40, 100);
+    def.ledge_grab_half_w = F::from_ratio(68, 100);
+    def.ledge_grab_half_h = F::from_ratio(70, 100);
 
     def.max_jumps = 2;
     def.jumpsquat_frames = 4;

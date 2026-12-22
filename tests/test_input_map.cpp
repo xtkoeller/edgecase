@@ -124,13 +124,40 @@ EDGECASE_TEST(test_gamepad_defaults_deadzone_invert_and_dpad) {
     EXPECT_EQ(in.stick_y, static_cast<int8_t>(127));
     EXPECT_TRUE(!in.has_button(InputButton::Taunt));
 
+    // Symmetric shoulder/trigger defaults: L1 + R1 = Grab, L2 + R2 = Shield
+    {
+        st = GamepadState{};
+        st.buttons = gamepad_bit(GamepadButton::LeftShoulder);
+        in = map_gamepad_to_input(st, gp);
+        EXPECT_TRUE(in.has_button(InputButton::Grab));
+        EXPECT_TRUE(!in.has_button(InputButton::Shield));
+
+        st = GamepadState{};
+        st.buttons = gamepad_bit(GamepadButton::RightShoulder);
+        in = map_gamepad_to_input(st, gp);
+        EXPECT_TRUE(in.has_button(InputButton::Grab));
+        EXPECT_TRUE(!in.has_button(InputButton::Shield));
+
+        st = GamepadState{};
+        st.buttons = gamepad_bit(GamepadButton::LeftTrigger);
+        in = map_gamepad_to_input(st, gp);
+        EXPECT_TRUE(in.has_button(InputButton::Shield));
+        EXPECT_TRUE(!in.has_button(InputButton::Grab));
+
+        st = GamepadState{};
+        st.buttons = gamepad_bit(GamepadButton::RightTrigger);
+        in = map_gamepad_to_input(st, gp);
+        EXPECT_TRUE(in.has_button(InputButton::Shield));
+        EXPECT_TRUE(!in.has_button(InputButton::Grab));
+    }
+
     st = GamepadState{};
     st.buttons = static_cast<uint16_t>(
         gamepad_bit(GamepadButton::North) |
         gamepad_bit(GamepadButton::South) |
         gamepad_bit(GamepadButton::East) |
+        gamepad_bit(GamepadButton::LeftTrigger) |
         gamepad_bit(GamepadButton::RightShoulder) |
-        gamepad_bit(GamepadButton::LeftShoulder) |
         gamepad_bit(GamepadButton::Select));
     in = map_gamepad_to_input(st, gp);
     EXPECT_TRUE(in.has_button(InputButton::Jump));
