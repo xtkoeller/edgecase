@@ -2937,26 +2937,26 @@ void TelemetryRenderer::render(
 
         switch (pstyle) {
             case ProjectileVisualStyle::PlasmaDart: {
-                // Striker: elongated forward-aimed tapered plasma bolt + white core + rear wake ring
+                // Striker: luminous white core inside translucent forward-aimed tapered plasma shell + rear wake ring
                 const Vec3f tail = sub(pp, scale_v(dir, 0.36f));
                 const Vec3f nose = add(pp, scale_v(dir, 0.42f));
                 opaque_solids_.push_back(SolidDraw{
                     &unit_taper_,
-                    make_segment_mat(tail, nose, 0.22f, 0.22f),
-                    p_col,
-                    {1.0f, 1.0f, 1.0f},
-                    1.0f,
-                    0.92f,
-                    0.82f,
-                });
-                additive_solids_.push_back(SolidDraw{
-                    &unit_taper_,
-                    make_segment_mat(sub(pp, scale_v(dir, 0.20f)), add(pp, scale_v(dir, 0.46f)), 0.11f, 0.11f),
+                    make_segment_mat(sub(pp, scale_v(dir, 0.18f)), add(pp, scale_v(dir, 0.44f)), 0.11f, 0.11f),
                     core_col,
                     {1.0f, 1.0f, 1.0f},
-                    0.92f,
-                    0.95f,
                     1.0f,
+                    0.96f,
+                    1.0f,
+                });
+                alpha_solids_.push_back(SolidDraw{
+                    &unit_taper_,
+                    make_segment_mat(tail, nose, 0.23f, 0.23f),
+                    p_col,
+                    {1.0f, 1.0f, 1.0f},
+                    0.68f,
+                    0.92f,
+                    0.85f,
                 });
                 push_ring_3d(additive_lines_, tail, perp, Vec3f{0.0f, 0.0f, 1.0f}, 0.26f, 16,
                              p_col[0], p_col[1], p_col[2], 0.88f);
@@ -2965,24 +2965,24 @@ void TelemetryRenderer::render(
                 break;
             }
             case ProjectileVisualStyle::LaserLance: {
-                // Blitz: razor-thin high-speed energy lance + swept twin chevron fins + white filament
+                // Blitz: blazing white laser filament inside translucent high-speed energy jacket + swept twin chevron fins
                 opaque_solids_.push_back(SolidDraw{
-                    &chamfer_box_,
-                    make_euler_trs(pp, Vec3f{spin * 0.9f, 0.0f, flight_angle}, Vec3f{0.82f, 0.10f, 0.10f}),
-                    p_col,
-                    {1.0f, 1.0f, 1.0f},
-                    1.0f,
-                    0.96f,
-                    0.92f,
-                });
-                additive_solids_.push_back(SolidDraw{
                     &unit_box_,
-                    make_euler_trs(pp, Vec3f{0.0f, 0.0f, flight_angle}, Vec3f{0.92f, 0.045f, 0.045f}),
+                    make_euler_trs(pp, Vec3f{0.0f, 0.0f, flight_angle}, Vec3f{0.90f, 0.048f, 0.048f}),
                     core_col,
                     {1.0f, 1.0f, 1.0f},
-                    0.95f,
                     1.0f,
                     1.0f,
+                    1.0f,
+                });
+                alpha_solids_.push_back(SolidDraw{
+                    &chamfer_box_,
+                    make_euler_trs(pp, Vec3f{spin * 0.9f, 0.0f, flight_angle}, Vec3f{0.82f, 0.11f, 0.11f}),
+                    p_col,
+                    {1.0f, 1.0f, 1.0f},
+                    0.65f,
+                    0.96f,
+                    0.90f,
                 });
                 for (float side : {-1.0f, 1.0f}) {
                     const Vec3f fin_p = add(sub(pp, scale_v(dir, 0.14f)), scale_v(perp, side * 0.13f));
@@ -3054,24 +3054,24 @@ void TelemetryRenderer::render(
             }
             case ProjectileVisualStyle::CyberCrystal:
             default: {
-                // Vanguard: faceted glowing crystal + hot white core + dual orthogonal holo rings
+                // Vanguard: hot white crystal core inside translucent faceted outer crystal + dual orthogonal holo rings
                 opaque_solids_.push_back(SolidDraw{
                     &unit_octa_,
-                    make_euler_trs(pp, Vec3f{spin * 0.65f, spin * 1.05f, flight_angle}, Vec3f{0.34f, 0.24f, 0.24f}),
-                    p_col,
-                    {1.0f, 1.0f, 1.0f},
-                    1.0f,
-                    0.92f,
-                    0.82f,
-                });
-                additive_solids_.push_back(SolidDraw{
-                    &unit_octa_,
-                    make_euler_trs(pp, Vec3f{-spin * 0.5f, spin * 0.8f, flight_angle}, Vec3f{0.16f, 0.12f, 0.12f}),
+                    make_euler_trs(pp, Vec3f{-spin * 0.5f, spin * 0.8f, flight_angle}, Vec3f{0.17f, 0.13f, 0.13f}),
                     core_col,
                     {1.0f, 1.0f, 1.0f},
-                    0.94f,
                     1.0f,
                     1.0f,
+                    1.0f,
+                });
+                alpha_solids_.push_back(SolidDraw{
+                    &unit_octa_,
+                    make_euler_trs(pp, Vec3f{spin * 0.65f, spin * 1.05f, flight_angle}, Vec3f{0.35f, 0.25f, 0.25f}),
+                    p_col,
+                    {1.0f, 1.0f, 1.0f},
+                    0.66f,
+                    0.92f,
+                    0.84f,
                 });
                 push_circle_xy(additive_lines_, pp.x, pp.y, 0.0f, 0.34f, 18, p_col[0], p_col[1], p_col[2], 0.88f);
                 const Mat4 tilt = make_euler_trs(Vec3f{}, Vec3f{kPi * 0.38f, spin * 0.85f, flight_angle}, Vec3f{1.0f, 1.0f, 1.0f});

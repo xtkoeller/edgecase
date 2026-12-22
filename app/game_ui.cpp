@@ -745,23 +745,26 @@ void draw_offscreen_indicators_overlay(
     const SessionController& session,
     const ArenaCamera& camera,
     const LabUiState& ui) {
-    if (ui.frontend.screen != FrontEndScreen::InMatch ||
-        ui.frontend.pause_menu_open ||
-        session.is_move_preview_active() ||
-        ui.online.modal_open) {
-        return;
-    }
     const bool results_visible =
         session.match_result().match_over &&
         (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed);
-    if (results_visible) {
-        return;
-    }
 #if EDGECASE_ENABLE_STUDIO
-    if (ui.anim_tab_was_open || ui.music_tab_was_open) {
+    const bool anim_active = ui.anim_editor.active;
+    const bool music_active = ui.music_editor.active;
+#else
+    const bool anim_active = false;
+    const bool music_active = false;
+#endif
+    if (!should_draw_offscreen_indicators(
+            ui.frontend.screen,
+            ui.frontend.pause_menu_open,
+            session.is_move_preview_active(),
+            ui.online.modal_open,
+            results_visible,
+            anim_active,
+            music_active)) {
         return;
     }
-#endif
 
     const ImGuiIO& io = ImGui::GetIO();
     const float disp_w = io.DisplaySize.x;

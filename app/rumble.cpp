@@ -96,7 +96,10 @@ RumbleFrameEvents compute_rumble_pulses(
             if (cf.active == 0u || cf.action_state == sim::ActionState::Inactive) {
                 continue;
             }
-            if (cf.hitlag_frames > pf.hitlag_frames && cf.action_state != sim::ActionState::Hitlag) {
+            const bool is_melee_attack_state =
+                (cf.action_state == sim::ActionState::Attack) ||
+                (cf.action_state == sim::ActionState::LedgeAttack);
+            if (cf.hitlag_frames > pf.hitlag_frames && is_melee_attack_state) {
                 merge_pulse(out.pulses[i], RumblePulse{low, high, dur});
             }
         }

@@ -175,6 +175,15 @@ struct OffscreenIndicator {
     bool urgent{false};
 };
 
+[[nodiscard]] bool should_draw_offscreen_indicators(
+    FrontEndScreen screen,
+    bool pause_menu_open,
+    bool move_preview_active,
+    bool online_modal_open,
+    bool results_visible,
+    bool anim_editor_active,
+    bool music_editor_active) noexcept;
+
 [[nodiscard]] OffscreenIndicator compute_offscreen_indicator(
     uint8_t player_slot,
     uint8_t color_slot,

@@ -421,6 +421,23 @@ CalloutSplashSample CalloutSplashState::sample() const noexcept {
     return out;
 }
 
+bool should_draw_offscreen_indicators(
+    FrontEndScreen screen,
+    bool pause_menu_open,
+    bool move_preview_active,
+    bool online_modal_open,
+    bool results_visible,
+    bool anim_editor_active,
+    bool music_editor_active) noexcept {
+    return (screen == FrontEndScreen::InMatch) &&
+           !pause_menu_open &&
+           !move_preview_active &&
+           !online_modal_open &&
+           !results_visible &&
+           !anim_editor_active &&
+           !music_editor_active;
+}
+
 OffscreenIndicator compute_offscreen_indicator(
     uint8_t player_slot,
     uint8_t color_slot,
@@ -445,9 +462,12 @@ OffscreenIndicator compute_offscreen_indicator(
         return out;
     }
 
+    constexpr float kOnscreenPad = 12.0f;
+    const float pad_x = (disp_w > 2.0f * kOnscreenPad) ? kOnscreenPad : 0.0f;
+    const float pad_y = (disp_h > 2.0f * kOnscreenPad) ? kOnscreenPad : 0.0f;
     if (in_front_of_camera &&
-        proj_sx >= 0.0f && proj_sx <= disp_w &&
-        proj_sy >= 0.0f && proj_sy <= disp_h) {
+        proj_sx >= pad_x && proj_sx <= (disp_w - pad_x) &&
+        proj_sy >= pad_y && proj_sy <= (disp_h - pad_y)) {
         return out;
     }
 

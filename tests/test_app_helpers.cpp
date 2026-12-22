@@ -4310,6 +4310,83 @@ EDGECASE_TEST(test_controls_config_rumble_enabled_json_roundtrip_and_legacy_defa
     EXPECT_EQ(from_bad.profiles[0].keyboard.jump, KeyCode::H);
 }
 
+EDGECASE_TEST(test_pass_5_2_review_fixes_rumble_shield_inset_studio_guard_and_inf_shake) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Important #1: Shielding fighter gaining hitlag in 3P match must NOT get bogus melee attacker confirm rumble
+    {
+        GameState prev = init_game_state(1u, 3u, roster, 4u, rules);
+        prev.frame = 60u;
+        prev.fighters[0].action_state = ActionState::Attack;
+        prev.fighters[0].hitlag_frames = 0u;
+        prev.fighters[2].action_state = ActionState::Shield;
+        prev.fighters[2].hitlag_frames = 0u;
+
+        GameState curr = prev;
+        curr.frame = 61u;
+        curr.fighters[0].hitlag_frames = 6u;
+        curr.fighters[1].action_state = ActionState::Hitlag;
+        curr.fighters[1].hitlag_frames = 6u;
+        curr.fighters[1].damage = prev.fighters[1].damage + Fixed32::from_int(15);
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_int(1), Fixed32::zero()};
+        // P2 blocked a light jab in Shield -> hitlag_frames jumped 0 -> 4 with no damage change
+        curr.fighters[2].action_state = ActionState::Shield;
+        curr.fighters[2].hitlag_frames = 4u;
+
+        const RumbleFrameEvents ev = compute_rumble_pulses(
+            prev, curr, rules, SessionMode::LocalVersus, 0u, true);
+        EXPECT_TRUE(ev.pulses[0].duration_ms > 0u);   // Melee attacker confirms
+        EXPECT_TRUE(ev.pulses[1].duration_ms > 0u);   // Heavy hit defender
+        EXPECT_EQ(ev.pulses[2].duration_ms, 0u);      // Blocking P2 must NOT get attacker rumble!
+    }
+
+    // 2. Important #2: Off-screen indicator visibility guard keys on live editor active flags (not stale *_tab_was_open)
+    {
+        EXPECT_TRUE(should_draw_offscreen_indicators(
+            FrontEndScreen::InMatch, false, false, false, false, false, false));
+        EXPECT_TRUE(!should_draw_offscreen_indicators(
+            FrontEndScreen::InMatch, false, false, false, false, true, false));
+        EXPECT_TRUE(!should_draw_offscreen_indicators(
+            FrontEndScreen::InMatch, false, false, false, false, false, true));
+        EXPECT_TRUE(!should_draw_offscreen_indicators(
+            FrontEndScreen::InMatch, true, false, false, false, false, false));
+        EXPECT_TRUE(!should_draw_offscreen_indicators(
+            FrontEndScreen::InMatch, false, false, false, true, false, false));
+        EXPECT_TRUE(!should_draw_offscreen_indicators(
+            FrontEndScreen::Title, false, false, false, false, false, false));
+    }
+
+    // 3. Important #4: On-screen hide box uses 12px inset so edge-clipped fighters show indicators
+    {
+        EXPECT_TRUE(compute_offscreen_indicator(0u, 0u, 5.0f, 360.0f, true, 40.0f, 1280.0f, 720.0f).visible);
+        EXPECT_TRUE(compute_offscreen_indicator(0u, 0u, 1275.0f, 360.0f, true, 40.0f, 1280.0f, 720.0f).visible);
+        EXPECT_TRUE(compute_offscreen_indicator(0u, 0u, 640.0f, 5.0f, true, 40.0f, 1280.0f, 720.0f).visible);
+        EXPECT_TRUE(compute_offscreen_indicator(0u, 0u, 640.0f, 715.0f, true, 40.0f, 1280.0f, 720.0f).visible);
+        EXPECT_TRUE(!compute_offscreen_indicator(0u, 0u, 20.0f, 360.0f, true, 40.0f, 1280.0f, 720.0f).visible);
+    }
+
+    // 4. Review Focus #1: +Inf / -Inf / huge dt passed to ArenaCamera shake stay strictly finite
+    {
+        const float inf_v = std::numeric_limits<float>::infinity();
+        const GameState st = init_game_state(1u, 2u, roster, 4u, rules);
+        const StageDef& stage = rules.stage(StageId::Arena);
+        ArenaCamera cam{};
+        cam.update(st, stage, 0.016f);
+        cam.add_shake(inf_v, inf_v, -inf_v);
+        cam.add_shake(0.8f, inf_v, 0.0f);
+        cam.update(st, stage, inf_v);
+        cam.update(st, stage, -inf_v);
+        cam.update(st, stage, 100.0f);
+        const Vec3f off = cam.shake_offset();
+        EXPECT_TRUE(std::isfinite(off.x) && std::isfinite(off.y) && std::isfinite(off.z));
+        EXPECT_TRUE(is_mat4_finite(cam.view_matrix()));
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }
