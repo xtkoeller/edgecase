@@ -328,10 +328,20 @@ void VfxSystem::on_state_step(
                     Vec3f{c_foot.x + side * 0.18f, c_foot.y + 0.05f, next_signed() * 0.15f},
                     vel, dust_col, 0.09f + next_unit() * 0.045f, 0.0f, 0.26f, -2.2f, false, false, true});
             }
-            // Wavedash or L-cancel landing spark flourish
+            // Wavedash, L-cancel, or neutral floor tech landing flourish
             const bool l_canceled = (cf.tech_window & 0x80u) != 0u;
             const bool wavedashed = (pf.action_state == sim::ActionState::AirDodge);
-            if (l_canceled || wavedashed) {
+            const bool neutral_tech =
+                (pf.action_state == sim::ActionState::Hitstun) &&
+                (cf.action_state == sim::ActionState::Landing) &&
+                ((cf.tech_window & 0x40u) != 0u);
+            if (neutral_tech) {
+                spawn_ring(VfxRing{
+                    Vec3f{c_foot.x, c_foot.y + 0.12f, 0.0f},
+                    Vec3f{0.0f, 0.0f, 1.0f},
+                    bright_acc, 0.26f, 1.30f, 0.0f, 0.22f, true, true});
+            }
+            if (l_canceled || wavedashed || neutral_tech) {
                 for (int k = 0; k < 4; ++k) {
                     const float side = (k % 2 == 0) ? -1.0f : 1.0f;
                     spawn_particle(VfxParticle{
@@ -380,10 +390,13 @@ void VfxSystem::on_state_step(
                     c_chest, Vec3f{std::cos(a) * spd, std::sin(a) * spd, next_signed() * 2.5f},
                     shard_col, 0.11f + next_unit() * 0.06f, 0.0f, 0.30f + next_unit() * 0.12f, 0.0f, true, true, true});
             }
-        } else if (cf.action_state == sim::ActionState::Shield && pf.action_state == sim::ActionState::Shield) {
+        } else if (cf.action_state == sim::ActionState::Shield) {
             const sim::Fixed32 hp_drop = pf.shield_hp - cf.shield_hp;
             const sim::Fixed32 block_threshold = rules.physics.shield_drain_per_frame + sim::Fixed32::from_ratio(5, 100);
-            const bool blocked = (cf.shieldstun_frames > pf.shieldstun_frames) || (hp_drop > block_threshold);
+            const bool blocked =
+                (pf.action_state != sim::ActionState::Shield && cf.shieldstun_frames > 0u) ||
+                (pf.action_state == sim::ActionState::Shield &&
+                 ((cf.shieldstun_frames > pf.shieldstun_frames) || (hp_drop > block_threshold)));
             if (blocked) {
                 const std::array<float, 3> sh_ripple = {
                     std::min(1.0f, acc[0] * 0.6f + 0.45f),

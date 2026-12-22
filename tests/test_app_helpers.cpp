@@ -2307,6 +2307,93 @@ EDGECASE_TEST(test_backdrop_depth_separation_and_vfx_ui_default) {
     }
 }
 
+EDGECASE_TEST(test_pass_4_2_review_fixes_backdrop_z_extent_neutral_tech_and_frame1_shield) {
+    // 1. Important #1: Every rotated backdrop ring & solid MUST stay strictly behind the z = -8.5 grid (max_z <= -9.5)
+    const std::array<StageId, 5> stages = {
+        StageId::Arena,
+        StageId::Dreamscape,
+        StageId::FinalGrid,
+        StageId::Spire,
+        StageId::Custom1,
+    };
+    const std::array<float, 8> sample_times = {0.0f, 1.5f, 4.0f, 7.85f, 11.2f, 15.7f, 23.5f, 31.4f};
+    for (StageId sid : stages) {
+        for (float t : sample_times) {
+            const std::vector<BackdropElement> els = compute_stage_backdrop_elements(sid, t);
+            for (const BackdropElement& el : els) {
+                const float cx = std::cos(el.rot_x), sx = std::sin(el.rot_x);
+                const float cy = std::cos(el.rot_y), sy = std::sin(el.rot_y);
+                const float r20 = -sy;
+                const float r21 = sx * cy;
+                const float r22 = cx * cy;
+                float front_z = el.pos.z;
+                if (el.shape == BackdropShape::Ring) {
+                    front_z = el.pos.z + el.scale.x * std::hypot(r20, r21);
+                } else {
+                    const float half_mul = (el.shape == BackdropShape::Octa) ? 1.0f : 0.65f;
+                    front_z = el.pos.z + half_mul * (
+                        std::fabs(r20) * el.scale.x +
+                        std::fabs(r21) * el.scale.y +
+                        std::fabs(r22) * el.scale.z);
+                }
+                EXPECT_TRUE(front_z <= -9.5f);
+            }
+        }
+    }
+
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const std::array<uint8_t, kMaxPlayers> colors = {0u, 1u, 2u, 3u, 4u, 5u};
+    const GameState base = init_game_state(1u, 2u, roster, 4u, rules);
+
+    // 2. Important #2: Neutral floor tech (Hitstun -> Landing with tech_window 0x40u) emits burst ring + additive sparks
+    {
+        VfxSystem vfx{};
+        GameState prev = base;
+        prev.fighters[0].grounded = 0u;
+        prev.fighters[0].action_state = ActionState::Hitstun;
+        prev.fighters[0].hitstun_frames = 12u;
+
+        GameState curr = prev;
+        curr.fighters[0].grounded = 1u;
+        curr.fighters[0].action_state = ActionState::Landing;
+        curr.fighters[0].hitstun_frames = 0u;
+        curr.fighters[0].invuln_frames = 14u;
+        curr.fighters[0].tech_window = 0x40u;
+
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_TRUE(vfx.active_ring_count() >= 1u);
+        std::size_t additive_sparks = 0u;
+        for (const VfxParticle& p : vfx.particles()) {
+            if (p.active && p.additive) {
+                ++additive_sparks;
+            }
+        }
+        EXPECT_TRUE(additive_sparks >= 4u);
+    }
+
+    // 3. Re-graded Important #3: Frame-1 instant shield raise + block emits ripple ring + sparks
+    {
+        VfxSystem vfx{};
+        GameState prev = base;
+        prev.fighters[1].action_state = ActionState::Idle;
+        prev.fighters[1].shield_hp = kShieldMaxHp;
+        prev.fighters[1].shieldstun_frames = 0u;
+
+        GameState curr = prev;
+        curr.fighters[1].action_state = ActionState::Shield;
+        curr.fighters[1].shield_hp = kShieldMaxHp - Fixed32::from_int(5);
+        curr.fighters[1].shieldstun_frames = 6u;
+
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_TRUE(vfx.active_ring_count() >= 1u);
+        EXPECT_TRUE(vfx.active_particle_count() >= 4u);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

@@ -768,11 +768,11 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
             // Counter-rotating distant reactor rings + chamfered industrial monoliths + slow-rising ember motes
             out.push_back(BackdropElement{
                 BackdropShape::Ring, Vec3f{0.0f, 3.5f, -18.5f}, Vec3f{13.5f, 13.5f, 1.0f},
-                0.28f, t * 0.14f, t * 0.09f,
+                0.22f * std::sin(t * 0.24f), 0.26f * std::cos(t * 0.18f), t * 0.14f,
                 deep_base, theme.deck_rim, 0.36f, 0.28f, 0.72f});
             out.push_back(BackdropElement{
                 BackdropShape::Ring, Vec3f{0.0f, 3.5f, -22.5f}, Vec3f{19.5f, 19.5f, 1.0f},
-                -0.22f, -t * 0.10f, -t * 0.07f,
+                -0.18f * std::cos(t * 0.20f), -0.22f * std::sin(t * 0.15f), -t * 0.10f,
                 deep_base, theme.deck_trim, 0.28f, 0.22f, 0.76f});
 
             for (int k = 0; k < 4; ++k) {
@@ -816,12 +816,12 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
                     deep_base, theme.deck_rim, 1.0f, 0.24f, 0.72f});
             }
             out.push_back(BackdropElement{
-                BackdropShape::Ring, Vec3f{0.0f, 2.0f, -19.0f}, Vec3f{16.5f, 16.5f, 1.0f},
-                1.18f + 0.06f * std::sin(t * 0.35f), t * 0.12f, 0.16f,
+                BackdropShape::Ring, Vec3f{0.0f, 2.0f, -19.5f}, Vec3f{13.5f, 13.5f, 1.0f},
+                0.42f + 0.08f * std::sin(t * 0.35f), 0.20f * std::cos(t * 0.25f), t * 0.16f,
                 deep_base, theme.deck_rim, 0.34f, 0.26f, 0.72f});
             out.push_back(BackdropElement{
-                BackdropShape::Ring, Vec3f{0.0f, 6.5f, -23.5f}, Vec3f{21.0f, 21.0f, 1.0f},
-                1.28f, -t * 0.09f, -0.14f,
+                BackdropShape::Ring, Vec3f{0.0f, 6.5f, -23.5f}, Vec3f{16.5f, 16.5f, 1.0f},
+                0.46f, -0.20f * std::sin(t * 0.20f), -t * 0.12f,
                 deep_base, theme.deck_trim, 0.26f, 0.20f, 0.76f});
             break;
         }
@@ -832,8 +832,10 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
                 out.push_back(BackdropElement{
                     BackdropShape::Ring,
                     Vec3f{0.0f, 3.0f + rf * 1.2f, -15.5f - rf * 4.2f},
-                    Vec3f{12.5f + rf * 5.2f, 12.5f + rf * 5.2f, 1.0f},
-                    0.18f * std::sin(t * 0.30f + rf), (r % 2 == 0 ? 1.0f : -1.0f) * t * (0.14f - rf * 0.02f), 0.0f,
+                    Vec3f{12.0f + rf * 4.5f, 12.0f + rf * 4.5f, 1.0f},
+                    0.18f * std::sin(t * 0.30f + rf),
+                    0.22f * std::cos(t * 0.22f + rf * 1.1f),
+                    (r % 2 == 0 ? 1.0f : -1.0f) * t * (0.14f - rf * 0.02f),
                     deep_base, (r == 1) ? theme.deck_trim : theme.deck_rim, 0.34f, 0.30f, 0.70f + rf * 0.04f});
             }
             for (int k = 0; k < 4; ++k) {
@@ -876,11 +878,11 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
             // Clean slowly rotating drafting rings + subtle sweeping cyan scanline beam
             out.push_back(BackdropElement{
                 BackdropShape::Ring, Vec3f{0.0f, 3.0f, -16.5f}, Vec3f{13.0f, 13.0f, 1.0f},
-                0.15f, t * 0.16f, t * 0.08f,
+                0.16f * std::sin(t * 0.28f), 0.22f * std::cos(t * 0.21f), t * 0.15f,
                 deep_base, theme.deck_rim, 0.34f, 0.25f, 0.72f});
             out.push_back(BackdropElement{
                 BackdropShape::Ring, Vec3f{0.0f, 3.0f, -21.5f}, Vec3f{18.5f, 18.5f, 1.0f},
-                -0.18f, -t * 0.11f, 0.0f,
+                -0.18f * std::cos(t * 0.24f), -0.20f * std::sin(t * 0.17f), -t * 0.11f,
                 deep_base, theme.deck_trim, 0.26f, 0.20f, 0.76f});
 
             const float scan_y = 3.0f + std::sin(t * 0.48f) * 11.0f;
