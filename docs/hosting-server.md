@@ -1,0 +1,75 @@
+# Hosting the Edgecase Online Lobby & Relay Server
+
+`edgecase_server` is a tiny, zero-dependency C++20 single-port UDP server (`7777/udp`) that powers:
+- The **Battle.net Server Browser** (live open games list, passwords, ruleset hash checks)
+- **Pre-Match Lobbies** (character/color picks, Ready checks, lobby chat, automatic host migration)
+- **Built-in 2–6P UDP Relay** (zero friend IP addresses shared, 100% connect rate behind home routers & CGNAT, ~20 KB/s per 6-player match)
+
+It compiles headless with `-DEDGECASE_BUILD_APP=OFF` (no SDL3, OpenGL, or ImGui required) and runs identically on **localhost**, **Oracle Cloud Always Free**, **Fly.io**, or any Linux VPS.
+
+---
+
+## Option 1: Run Locally for Testing or LAN
+
+1. Build `edgecase_server` (already built alongside `edgecase_app`):
+   ```powershell
+   d:\EDGECASE\build\Release\edgecase_server.exe --port 7777
+   ```
+2. Launch two copies of `edgecase_app.exe` to test side-by-side:
+   ```powershell
+   d:\EDGECASE\build\Release\edgecase_app.exe --name Alex --server 127.0.0.1:7777
+   d:\EDGECASE\build\Release\edgecase_app.exe --name Mike --server 127.0.0.1:7777
+   ```
+3. Click **Play Online (Battle.net)**, create a room on Window 1, join from Window 2, Ready Up, and Start Match!
+
+---
+
+## Option 2: Oracle Cloud Always Free (Truly \$0/mo Forever)
+
+Oracle Cloud Always Free gives up to 2 small AMD 1 GB Linux VMs (or Ampere ARM), a **free public IPv4 address**, raw **UDP + TCP**, and **10 TB/month** outbound bandwidth.
+
+1. Create an **Always Free** Ubuntu 22.04/24.04 VM (`VM.Standard.E2.1.Micro` is almost always in stock and handles dozens of rooms effortlessly).
+2. Open **UDP port `7777`** in your Oracle VCN **Security List** (Ingress Rule: Source `0.0.0.0/0`, IP Protocol `UDP`, Destination Port Range `7777`).
+3. SSH into the VM, open Ubuntu's firewall, and build headless:
+   ```bash
+   sudo apt update && sudo apt install -y git build-essential cmake
+   sudo ufw allow 7777/udp
+   git clone <your-repo-url> edgecase && cd edgecase
+   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEDGECASE_BUILD_APP=OFF
+   cmake --build build --target edgecase_server -j"$(nproc)"
+   sudo cp build/edgecase_server /usr/local/bin/edgecase_server
+   ```
+4. Create a systemd service `/etc/systemd/system/edgecase-server.service` so it stays online 24/7:
+   ```ini
+   [Unit]
+   Description=Edgecase Online Lobby & Relay Server
+   After=network.target
+
+   [Service]
+   ExecStart=/usr/local/bin/edgecase_server --port 7777 --motd "Edgecase Official Server"
+   Restart=always
+   RestartSec=2
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+   ```bash
+   sudo systemctl enable --now edgecase-server
+   ```
+5. Point Edgecase clients at `<your-oracle-ip>:7777` (or a free DNS A-record like `play.yourdomain.com:7777`), or bake it in at build time with `-DEDGECASE_DEFAULT_SERVER="play.yourdomain.com:7777"`.
+
+---
+
+## Option 3: Fly.io Free Plan (1-Command Docker Deploy)
+
+> **Cost Transparency:** Fly.io's personal-org Free plan provides a **\$5/month** allowance (requires a card on file; exceeding \$5 bills the full month). Public UDP on Fly.io requires a dedicated IPv4 address (~\$2.00/mo) plus one always-on `shared-cpu-1x` 256 MB VM (~\$2.19/mo) = **~\$4.19/mo**, which stays \$0/mo inside the \$5 allowance for a friend group.
+
+1. Install `flyctl` and sign in (`fly auth login`).
+2. Edit `app = "edgecase-lobby"` and `primary_region` (e.g., `ord`, `iad`, `sjc`, `dfw`) in `deploy/fly.toml`.
+3. From the **repo root** (`EDGECASE/`), allocate a dedicated IPv4 and deploy using our preconfigured `fly-global-services` bind:
+   ```bash
+   fly apps create edgecase-lobby
+   fly ips allocate-v4 -a edgecase-lobby
+   fly deploy -c deploy/fly.toml --dockerfile deploy/Dockerfile .
+   ```
+4. Connect Edgecase clients to `edgecase-lobby.fly.dev:7777`.

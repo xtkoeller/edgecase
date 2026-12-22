@@ -1,0 +1,163 @@
+#pragma once
+
+#include "net/protocol.hpp"
+#include "net/transport.hpp"
+#include "net/udp_socket.hpp"
+
+#include <cstdint>
+#include <deque>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace edgecase::net {
+
+enum class OnlineClientState : uint8_t {
+    Disconnected = 0,
+    Connecting = 1,
+    InBrowser = 2,
+    InLobby = 3,
+    InMatch = 4,
+    PostMatch = 5,
+};
+
+struct LobbyChatEntry {
+    uint32_t sender_client_id{0u};
+    std::string sender_name{};
+    std::string text{};
+};
+
+class OnlineClient {
+public:
+    OnlineClient();
+    ~OnlineClient();
+
+    OnlineClient(const OnlineClient&) = delete;
+    OnlineClient& operator=(const OnlineClient&) = delete;
+
+    [[nodiscard]] bool connect(
+        std::string_view server_addr,
+        std::string_view player_name,
+        uint64_t rules_checksum,
+        uint64_t now_ms);
+    void disconnect() noexcept;
+    void set_rules_checksum(uint64_t rules_checksum) noexcept { rules_checksum_ = rules_checksum; }
+
+    void poll(uint64_t now_ms);
+
+    void request_room_list(uint64_t now_ms);
+    void create_room(
+        std::string_view room_name,
+        std::string_view password,
+        uint8_t stage_id,
+        uint8_t stocks,
+        uint8_t max_players,
+        uint8_t input_delay,
+        uint64_t now_ms);
+    void join_room(uint32_t room_id, std::string_view password, uint64_t now_ms);
+    void leave_room(uint64_t now_ms);
+    void update_member(uint8_t character_id, uint8_t color_slot, bool ready, uint64_t now_ms);
+    void update_room_settings(
+        uint8_t stage_id,
+        uint8_t stocks,
+        uint8_t max_players,
+        uint8_t input_delay,
+        uint64_t now_ms);
+    void send_chat(std::string_view text, uint64_t now_ms);
+    void request_start_match(uint64_t now_ms);
+    void report_match_end(
+        uint8_t winner_slot,
+        uint32_t final_frame,
+        uint64_t final_checksum,
+        uint64_t now_ms);
+    void return_to_lobby(uint64_t now_ms);
+
+    [[nodiscard]] OnlineClientState state() const noexcept { return state_; }
+    [[nodiscard]] uint32_t client_id() const noexcept { return client_id_; }
+    [[nodiscard]] uint32_t ping_ms() const noexcept { return ping_ms_; }
+    [[nodiscard]] const std::string& motd() const noexcept { return motd_; }
+    [[nodiscard]] const std::string& player_name() const noexcept { return player_name_; }
+    [[nodiscard]] const std::string& server_address_text() const noexcept { return server_addr_text_; }
+    [[nodiscard]] const std::string& last_error() const noexcept { return last_error_; }
+    [[nodiscard]] ErrorCode last_error_code() const noexcept { return last_error_code_; }
+    void clear_last_error() noexcept {
+        last_error_.clear();
+        last_error_code_ = ErrorCode::Ok;
+    }
+
+    [[nodiscard]] const std::vector<RoomSummary>& rooms() const noexcept { return rooms_; }
+    [[nodiscard]] const RoomSnapshotMsg& current_room() const noexcept { return current_room_; }
+    [[nodiscard]] const std::deque<LobbyChatEntry>& chat_log() const noexcept { return chat_log_; }
+    [[nodiscard]] const MatchStartMsg& active_match() const noexcept { return active_match_; }
+    [[nodiscard]] uint8_t local_match_slot() const noexcept { return local_match_slot_; }
+    [[nodiscard]] bool is_host() const noexcept {
+        return client_id_ != 0u && current_room_.room_id != 0u && current_room_.host_client_id == client_id_;
+    }
+
+    [[nodiscard]] bool consume_match_start_event(MatchStartMsg& out);
+    [[nodiscard]] bool consume_peer_disconnected_event(std::string& out_reason);
+    [[nodiscard]] ITransport* relay_transport() noexcept { return &relay_transport_; }
+
+private:
+    class RelayTransport final : public ITransport {
+    public:
+        explicit RelayTransport(OnlineClient& owner) noexcept : owner_(owner) {}
+        void send_to_peer(uint8_t dest_player, const InputPacket& packet) override;
+        bool poll_packet(InputPacket& out_packet) override;
+
+    private:
+        OnlineClient& owner_;
+    };
+
+    struct PendingRequest {
+        bool active{false};
+        uint32_t req_id{0u};
+        MsgType kind{MsgType::Hello};
+        std::vector<uint8_t> bytes{};
+        uint64_t last_sent_ms{0u};
+        int retries_left{0};
+    };
+
+    void send_raw(const std::vector<uint8_t>& bytes);
+    void send_reliable(uint32_t req_id, MsgType kind, std::vector<uint8_t> bytes, uint64_t now_ms);
+    void clear_pending_if(uint32_t req_id) noexcept;
+    void handle_packet(const uint8_t* data, std::size_t len, uint64_t now_ms);
+    void update_rtt(uint32_t echoed_client_time_ms, uint64_t now_ms) noexcept;
+
+    UdpSocket socket_{};
+    NetAddress server_addr_{};
+    std::string server_addr_text_{};
+    std::string player_name_{"Player"};
+    uint64_t session_nonce_{0u};
+    uint64_t rules_checksum_{0u};
+
+    OnlineClientState state_{OnlineClientState::Disconnected};
+    uint32_t client_id_{0u};
+    uint32_t next_req_id_{1u};
+    uint32_t ping_ms_{0u};
+    bool has_rtt_{false};
+    std::string motd_{};
+    std::string last_error_{};
+    ErrorCode last_error_code_{ErrorCode::Ok};
+
+    PendingRequest pending_{};
+    uint64_t last_heartbeat_ms_{0u};
+    uint64_t last_server_rx_ms_{0u};
+
+    std::vector<RoomSummary> rooms_{};
+    RoomSnapshotMsg current_room_{};
+    uint32_t last_room_revision_{0u};
+    std::deque<LobbyChatEntry> chat_log_{};
+
+    MatchStartMsg active_match_{};
+    uint32_t last_started_match_id_{0u};
+    uint8_t local_match_slot_{0u};
+    bool has_match_start_event_{false};
+    bool has_peer_disconnected_event_{false};
+    std::string peer_disconnected_reason_{};
+
+    std::deque<InputPacket> incoming_relay_{};
+    RelayTransport relay_transport_;
+};
+
+}  // namespace edgecase::net

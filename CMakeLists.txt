@@ -25,6 +25,8 @@ target_link_libraries(edgecase_sim PRIVATE edgecase_warnings)
 
 # Rollback & online netcode static library
 add_library(edgecase_net STATIC
+    net/online_client.cpp
+    net/online_server.cpp
     net/protocol.cpp
     net/rollback.cpp
     net/transport.cpp
@@ -40,6 +42,12 @@ target_link_libraries(edgecase_net
 if(WIN32)
     target_link_libraries(edgecase_net PRIVATE ws2_32)
 endif()
+
+# Headless Battle.net lobby & UDP relay server (builds even with EDGECASE_BUILD_APP=OFF)
+add_executable(edgecase_server
+    server/main.cpp
+)
+target_link_libraries(edgecase_server PRIVATE edgecase_net edgecase_warnings)
 
 # Zero-dependency unit tests via CTest
 enable_testing()

@@ -1,3 +1,5 @@
+#include "net/online_client.hpp"
+#include "net/online_server.hpp"
 #include "net/protocol.hpp"
 #include "net/rollback.hpp"
 #include "net/transport.hpp"
@@ -5,8 +7,10 @@
 #include "sim/sim.hpp"
 #include "tests/test_harness.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -388,6 +392,424 @@ EDGECASE_TEST(test_symmetric_ggpo_pacing_and_confirmed_state_ring) {
     }
     EXPECT_TRUE(p0.symmetric_frame_advantage() >= 2);
     EXPECT_TRUE(p1.symmetric_frame_advantage() <= -1);
+}
+
+namespace {
+
+template <typename Pred>
+bool pump_until(
+    OnlineServer& server,
+    std::vector<OnlineClient*>& clients,
+    uint64_t& now_ms,
+    int max_iters,
+    Pred pred) {
+    for (int i = 0; i < max_iters; ++i) {
+        server.poll_once(now_ms);
+        for (OnlineClient* c : clients) {
+            if (c != nullptr) {
+                c->poll(now_ms);
+            }
+        }
+        server.poll_once(now_ms);
+        if (pred()) {
+            return true;
+        }
+        now_ms += 5u;
+    }
+    return pred();
+}
+
+}  // namespace
+
+EDGECASE_TEST(test_server_lobby_lifecycle_rules_mismatch_and_host_migration) {
+    OnlineServer server{};
+    OnlineServerConfig scfg{};
+    scfg.port = 0u;
+    scfg.bind_host = "127.0.0.1";
+    scfg.motd = "Test Server MOTD";
+    scfg.client_timeout_ms = 5000u;
+    EXPECT_TRUE(server.start(scfg));
+    EXPECT_TRUE(server.bound_port() != 0u);
+
+    const std::string addr = "127.0.0.1:" + std::to_string(server.bound_port());
+    const uint64_t rules_a = sim::checksum_rules(sim::SimRules::defaults());
+    const uint64_t rules_b = rules_a ^ 0x12345678ULL;
+
+    OnlineClient c0{}, c1{}, c2{};
+    std::vector<OnlineClient*> all = {&c0, &c1, &c2};
+    uint64_t now_ms = 1000u;
+
+    EXPECT_TRUE(c0.connect(addr, "HostAlex", rules_a, now_ms));
+    EXPECT_TRUE(c1.connect(addr, "GuestBob", rules_a, now_ms));
+    EXPECT_TRUE(c2.connect(addr, "ModMike", rules_b, now_ms));
+
+    EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+        return c0.state() == OnlineClientState::InBrowser &&
+               c1.state() == OnlineClientState::InBrowser &&
+               c2.state() == OnlineClientState::InBrowser;
+    }));
+    EXPECT_EQ(c0.motd(), std::string("Test Server MOTD"));
+
+    // Send malformed garbage datagram directly to server and verify zero disruption
+    {
+        UdpSocket rogue{};
+        EXPECT_TRUE(rogue.bind(0u, "127.0.0.1"));
+        NetAddress srv_addr{};
+        EXPECT_TRUE(resolve_ipv4("127.0.0.1", server.bound_port(), srv_addr));
+        const std::array<uint8_t, 5> junk = {0xFFu, 0x00u, 0xABu, 0xCDu, 0xEFu};
+        (void)rogue.send_to(srv_addr, junk.data(), junk.size());
+        server.poll_once(now_ms);
+    }
+
+    // Host creates a passworded room
+    c0.create_room("Bros Arena", "smash64", 1u, 4u, 6u, 2u, now_ms);
+    EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+        return c0.state() == OnlineClientState::InLobby && c0.current_room().room_id != 0u;
+    }));
+    const uint32_t room_id = c0.current_room().room_id;
+
+    // Guest lists rooms and sees the new room
+    c1.request_room_list(now_ms);
+    EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+        return !c1.rooms().empty();
+    }));
+    EXPECT_EQ(c1.rooms()[0].room_id, room_id);
+    EXPECT_EQ(c1.rooms()[0].has_password, 1u);
+
+    // Wrong password rejected
+    c1.clear_last_error();
+    c1.join_room(room_id, "wrongpass", now_ms);
+    EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+        return c1.last_error_code() == ErrorCode::WrongPassword;
+    }));
+    EXPECT_EQ(c1.state(), OnlineClientState::InBrowser);
+
+    // Mismatched rules checksum rejected even with right password
+    c2.clear_last_error();
+    c2.join_room(room_id, "smash64", now_ms);
+    EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+        return c2.last_error_code() == ErrorCode::RulesMismatch;
+    }));
+    EXPECT_EQ(c2.state(), OnlineClientState::InBrowser);
+
+    // Guest joins with valid password & rules -> gets distinct color slot
+    c1.clear_last_error();
+    c1.join_room(room_id, "smash64", now_ms);
+    EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+        return c1.state() == OnlineClientState::InLobby && c0.current_room().members.size() == 2u;
+    }));
+    EXPECT_TRUE(c0.current_room().members[0].color_slot != c0.current_room().members[1].color_slot);
+
+    // Guest updates fighter/color/ready
+    c1.update_member(2u, 3u, true, now_ms);
+    EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+        return c0.current_room().members.size() == 2u &&
+               c0.current_room().members[1].character_id == 2u &&
+               c0.current_room().members[1].color_slot == 3u &&
+               c0.current_room().members[1].ready == 1u;
+    }));
+
+    // Host changing room settings resets guest ready flag
+    c0.update_room_settings(3u, 5u, 4u, 3u, now_ms);
+    EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+        return c1.current_room().stage_id == 3u &&
+               c1.current_room().stocks == 5u &&
+               c1.current_room().members.size() == 2u &&
+               c1.current_room().members[1].ready == 0u;
+    }));
+
+    // Lobby chat broadcasts to all room members
+    c1.send_chat("Ready for Battlefield!", now_ms);
+    EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+        return !c0.chat_log().empty() && !c1.chat_log().empty();
+    }));
+    EXPECT_EQ(c0.chat_log().back().text, std::string("Ready for Battlefield!"));
+
+    // Host leaves -> Guest Bob automatically promoted to host
+    c0.leave_room(now_ms);
+    EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+        return c0.state() == OnlineClientState::InBrowser &&
+               c1.current_room().host_client_id == c1.client_id() &&
+               c1.current_room().members.size() == 1u;
+    }));
+}
+
+EDGECASE_TEST(test_live_udp_6p_rollback_match_and_rematch) {
+    OnlineServer server{};
+    OnlineServerConfig scfg{};
+    scfg.port = 0u;
+    scfg.bind_host = "127.0.0.1";
+    scfg.client_timeout_ms = 10000u;
+    scfg.post_match_relay_grace_ms = 2000u;
+    EXPECT_TRUE(server.start(scfg));
+
+    const std::string addr = "127.0.0.1:" + std::to_string(server.bound_port());
+    const sim::SimRules rules = sim::SimRules::defaults();
+    const uint64_t rchk = sim::checksum_rules(rules);
+
+    std::array<OnlineClient, 6> clients{};
+    std::vector<OnlineClient*> ptrs;
+    for (std::size_t i = 0; i < 6u; ++i) {
+        ptrs.push_back(&clients[i]);
+    }
+    uint64_t now_ms = 2000u;
+    for (std::size_t i = 0; i < 6u; ++i) {
+        EXPECT_TRUE(clients[i].connect(addr, "P" + std::to_string(i + 1u), rchk, now_ms));
+    }
+    EXPECT_TRUE(pump_until(server, ptrs, now_ms, 120, [&] {
+        for (const auto& c : clients) {
+            if (c.state() != OnlineClientState::InBrowser) return false;
+        }
+        return true;
+    }));
+
+    clients[0].create_room("Six Player Chaos", "", 0u, 3u, 6u, 2u, now_ms);
+    EXPECT_TRUE(pump_until(server, ptrs, now_ms, 80, [&] {
+        return clients[0].state() == OnlineClientState::InLobby && clients[0].current_room().room_id != 0u;
+    }));
+    const uint32_t room_id = clients[0].current_room().room_id;
+
+    for (std::size_t i = 1; i < 6u; ++i) {
+        clients[i].join_room(room_id, "", now_ms);
+    }
+    EXPECT_TRUE(pump_until(server, ptrs, now_ms, 160, [&] {
+        for (const auto& c : clients) {
+            if (c.state() != OnlineClientState::InLobby) return false;
+        }
+        return clients[0].current_room().members.size() == 6u;
+    }));
+
+    for (std::size_t i = 1; i < 6u; ++i) {
+        clients[i].update_member(static_cast<uint8_t>(i % 5u), static_cast<uint8_t>(i), true, now_ms);
+    }
+    EXPECT_TRUE(pump_until(server, ptrs, now_ms, 120, [&] {
+        if (clients[0].current_room().members.size() != 6u) return false;
+        for (std::size_t i = 1; i < 6u; ++i) {
+            if (clients[0].current_room().members[i].ready == 0u) return false;
+        }
+        return true;
+    }));
+
+    clients[0].request_start_match(now_ms);
+    std::array<MatchStartMsg, 6> starts{};
+    std::array<bool, 6> got_start{};
+    EXPECT_TRUE(pump_until(server, ptrs, now_ms, 200, [&] {
+        for (std::size_t i = 0; i < 6u; ++i) {
+            if (!got_start[i] && clients[i].consume_match_start_event(starts[i])) {
+                got_start[i] = true;
+            }
+        }
+        for (bool g : got_start) {
+            if (!g) return false;
+        }
+        return true;
+    }));
+
+    // Build 6 real RollbackSession peers backed by each client's RelayTransport over real UDP
+    std::array<std::unique_ptr<RollbackSession>, 6> peers{};
+    for (std::size_t i = 0; i < 6u; ++i) {
+        std::array<sim::CharacterId, sim::kMaxPlayers> roster{};
+        roster.fill(sim::CharacterId::Base);
+        for (const auto& sl : starts[i].slots) {
+            if (sl.slot_index < sim::kMaxPlayers) {
+                roster[sl.slot_index] = static_cast<sim::CharacterId>(sl.character_id);
+            }
+        }
+        const sim::GameState init = sim::init_game_state(
+            starts[i].match_seed,
+            static_cast<uint8_t>(starts[i].slots.size()),
+            roster,
+            starts[i].stocks,
+            static_cast<sim::StageId>(starts[i].stage_id),
+            rules);
+        RollbackConfig rcfg{};
+        rcfg.player_count = static_cast<uint8_t>(starts[i].slots.size());
+        rcfg.local_player = clients[i].local_match_slot();
+        rcfg.input_delay = starts[i].input_delay;
+        rcfg.max_rollback = kMaxRollbackFrames;
+        peers[i] = std::make_unique<RollbackSession>(init, rcfg, clients[i].relay_transport(), &rules);
+    }
+
+    // Run 600 frames over live 127.0.0.1 UDP relay
+    for (uint32_t f = 0u; f < 600u; ++f) {
+        for (std::size_t i = 0; i < 6u; ++i) {
+            sim::PlayerInput in{};
+            in.stick_x = (((f + static_cast<uint32_t>(i) * 7u) % 30u) < 15u)
+                             ? static_cast<int8_t>(110)
+                             : static_cast<int8_t>(-110);
+            if (((f + static_cast<uint32_t>(i) * 5u) % 19u) == 0u) {
+                in.buttons = sim::InputButton::Attack;
+            }
+            if (((f + static_cast<uint32_t>(i) * 11u) % 23u) == 0u) {
+                in.buttons = static_cast<uint16_t>(in.buttons | sim::InputButton::Jump);
+            }
+            (void)peers[i]->advance_frame(in);
+        }
+        for (int p = 0; p < 3; ++p) {
+            server.poll_once(now_ms);
+            for (auto& c : clients) {
+                c.poll(now_ms);
+            }
+        }
+        for (auto& peer : peers) {
+            peer->poll_and_resimulate();
+        }
+        now_ms += 16u;
+    }
+
+    // Flush final confirmations
+    for (int t = 0; t < 12; ++t) {
+        for (auto& peer : peers) {
+            peer->send_keepalive();
+        }
+        server.poll_once(now_ms);
+        for (auto& c : clients) {
+            c.poll(now_ms);
+        }
+        for (auto& peer : peers) {
+            peer->poll_and_resimulate();
+        }
+        now_ms += 16u;
+    }
+
+    uint32_t common_synced = peers[0]->last_synced_state_frame();
+    for (std::size_t i = 0; i < 6u; ++i) {
+        EXPECT_EQ(peers[i]->stats().desync_count, 0ULL);
+        EXPECT_TRUE(peers[i]->last_synced_state_frame() >= 590u);
+        common_synced = std::min(common_synced, peers[i]->last_synced_state_frame());
+    }
+    uint64_t ref_hash = 0u;
+    EXPECT_TRUE(peers[0]->confirmed_checksum(common_synced, ref_hash));
+    for (std::size_t i = 1; i < 6u; ++i) {
+        uint64_t h = 0u;
+        EXPECT_TRUE(peers[i]->confirmed_checksum(common_synced, h));
+        EXPECT_EQ(h, ref_hash);
+    }
+
+    // Report match end -> all peers enter PostMatch, host cannot start rematch while any peer is still in_results
+    for (std::size_t i = 0; i < 6u; ++i) {
+        clients[i].report_match_end(0u, common_synced, ref_hash, now_ms);
+    }
+    EXPECT_TRUE(pump_until(server, ptrs, now_ms, 80, [&] {
+        return clients[0].state() == OnlineClientState::PostMatch &&
+               clients[0].current_room().in_match == 0u;
+    }));
+
+    // Client 0 returns to lobby, tries to start rematch while others are still in PostMatch -> rejected!
+    clients[0].return_to_lobby(now_ms);
+    EXPECT_TRUE(pump_until(server, ptrs, now_ms, 60, [&] {
+        return clients[0].state() == OnlineClientState::InLobby &&
+               clients[0].current_room().members[0].in_results == 0u;
+    }));
+    clients[0].clear_last_error();
+    clients[0].request_start_match(now_ms);
+    EXPECT_TRUE(pump_until(server, ptrs, now_ms, 80, [&] {
+        return clients[0].last_error_code() == ErrorCode::NotReady;
+    }));
+
+    // All remaining peers return to lobby & ready up -> rematch starts with match_id == 2!
+    for (std::size_t i = 1; i < 6u; ++i) {
+        clients[i].return_to_lobby(now_ms);
+    }
+    EXPECT_TRUE(pump_until(server, ptrs, now_ms, 120, [&] {
+        for (const auto& c : clients) {
+            if (c.state() != OnlineClientState::InLobby) return false;
+        }
+        for (const auto& m : clients[0].current_room().members) {
+            if (m.in_results != 0u) return false;
+        }
+        return true;
+    }));
+    for (std::size_t i = 1; i < 6u; ++i) {
+        clients[i].update_member(static_cast<uint8_t>(i % 5u), static_cast<uint8_t>(i), true, now_ms);
+    }
+    EXPECT_TRUE(pump_until(server, ptrs, now_ms, 120, [&] {
+        for (std::size_t i = 1; i < 6u; ++i) {
+            if (clients[0].current_room().members[i].ready == 0u) return false;
+        }
+        return true;
+    }));
+
+    clients[0].request_start_match(now_ms);
+    MatchStartMsg rematch{};
+    EXPECT_TRUE(pump_until(server, ptrs, now_ms, 120, [&] {
+        return clients[0].consume_match_start_event(rematch);
+    }));
+    EXPECT_EQ(rematch.match_id, starts[0].match_id + 1u);
+}
+
+EDGECASE_TEST(test_mid_match_disconnect_recovery) {
+    OnlineServer server{};
+    OnlineServerConfig scfg{};
+    scfg.port = 0u;
+    scfg.bind_host = "127.0.0.1";
+    scfg.client_timeout_ms = 500u;
+    EXPECT_TRUE(server.start(scfg));
+
+    const std::string addr = "127.0.0.1:" + std::to_string(server.bound_port());
+    const uint64_t rchk = sim::checksum_rules(sim::SimRules::defaults());
+
+    OnlineClient c0{}, c1{}, c2{};
+    std::vector<OnlineClient*> all = {&c0, &c1, &c2};
+    uint64_t now_ms = 5000u;
+
+    EXPECT_TRUE(c0.connect(addr, "Alpha", rchk, now_ms));
+    EXPECT_TRUE(c1.connect(addr, "Beta", rchk, now_ms));
+    EXPECT_TRUE(c2.connect(addr, "Dropper", rchk, now_ms));
+    EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+        return c0.state() == OnlineClientState::InBrowser &&
+               c1.state() == OnlineClientState::InBrowser &&
+               c2.state() == OnlineClientState::InBrowser;
+    }));
+
+    c0.create_room("Disconnect Test", "", 0u, 3u, 4u, 2u, now_ms);
+    EXPECT_TRUE(pump_until(server, all, now_ms, 80, [&] {
+        return c0.state() == OnlineClientState::InLobby && c0.current_room().room_id != 0u;
+    }));
+    const uint32_t room_id = c0.current_room().room_id;
+    c1.join_room(room_id, "", now_ms);
+    c2.join_room(room_id, "", now_ms);
+    EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+        return c0.current_room().members.size() == 3u;
+    }));
+    c1.update_member(0u, 1u, true, now_ms);
+    c2.update_member(0u, 2u, true, now_ms);
+    EXPECT_TRUE(pump_until(server, all, now_ms, 100, [&] {
+        return c0.current_room().members[1].ready == 1u && c0.current_room().members[2].ready == 1u;
+    }));
+
+    c0.request_start_match(now_ms);
+    MatchStartMsg m0{}, m1{}, m2{};
+    bool s0 = false, s1 = false, s2 = false;
+    EXPECT_TRUE(pump_until(server, all, now_ms, 120, [&] {
+        if (!s0) s0 = c0.consume_match_start_event(m0);
+        if (!s1) s1 = c1.consume_match_start_event(m1);
+        if (!s2) s2 = c2.consume_match_start_event(m2);
+        return s0 && s1 && s2;
+    }));
+
+    // Drop Client 2 (stop polling/heartbeating it) and advance clock past 500 ms timeout
+    std::vector<OnlineClient*> survivors = {&c0, &c1};
+    std::string reason0{}, reason1{};
+    bool d0 = false, d1 = false;
+    for (int i = 0; i < 40; ++i) {
+        now_ms += 40u;
+        server.poll_once(now_ms);
+        c0.poll(now_ms);
+        c1.poll(now_ms);
+        if (!d0) d0 = c0.consume_peer_disconnected_event(reason0);
+        if (!d1) d1 = c1.consume_peer_disconnected_event(reason1);
+        if (d0 && d1 && c0.state() == OnlineClientState::InLobby && c1.state() == OnlineClientState::InLobby) {
+            break;
+        }
+    }
+    EXPECT_TRUE(d0);
+    EXPECT_TRUE(d1);
+    EXPECT_TRUE(reason0.find("Dropper") != std::string::npos);
+    EXPECT_EQ(c0.state(), OnlineClientState::InLobby);
+    EXPECT_EQ(c1.state(), OnlineClientState::InLobby);
+    EXPECT_EQ(c0.current_room().in_match, 0u);
+    EXPECT_EQ(c0.current_room().members.size(), static_cast<std::size_t>(2u));
 }
 
 int main() {
