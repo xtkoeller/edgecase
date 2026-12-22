@@ -3401,32 +3401,41 @@ EDGECASE_TEST(test_robot_announcer_smooth_non_clipping_formant_headroom) {
         AnnouncerCue::LastStock,
         AnnouncerCue::Game,
     };
+    EXPECT_EQ(std::string(announcer_cue_label(AnnouncerCue::LastStock)), std::string("LAST LIFE!"));
     for (AnnouncerCue cue : all_cues) {
         VoiceSynth vs{};
         vs.trigger(cue);
         double energy = 0.0;
+        double late_energy = 0.0;
         double diff_sum = 0.0;
         float peak = 0.0f;
         float prev_l = 0.0f;
-        constexpr std::size_t kFrames = 24000u;
+        constexpr std::size_t kFrames = 31200u;  // 0.65s
         for (std::size_t i = 0u; i < kFrames; ++i) {
             float l = 0.0f, r = 0.0f;
             vs.render_frame(l, r);
             EXPECT_TRUE(std::isfinite(l) && std::isfinite(r));
             const float m = std::max(std::fabs(l), std::fabs(r));
             peak = std::max(peak, m);
-            energy += static_cast<double>(l) * static_cast<double>(l) +
-                      static_cast<double>(r) * static_cast<double>(r);
+            const double e = static_cast<double>(l) * static_cast<double>(l) +
+                             static_cast<double>(r) * static_cast<double>(r);
+            energy += e;
+            if (i >= 18240u && i < 29760u) {  // 0.38s .. 0.62s sustained announcer exclamation window
+                late_energy += e;
+            }
             diff_sum += std::fabs(static_cast<double>(l) - static_cast<double>(prev_l));
             prev_l = l;
         }
         const float rms = static_cast<float>(std::sqrt(energy / (2.0 * static_cast<double>(kFrames))));
+        const float late_rms = static_cast<float>(std::sqrt(late_energy / (2.0 * 11520.0)));
         const float crest = (rms > 1e-5f) ? (peak / rms) : 0.0f;
         const float hf_ratio = (rms > 1e-5f) ? static_cast<float>((diff_sum / static_cast<double>(kFrames)) / static_cast<double>(rms)) : 0.0f;
         EXPECT_TRUE(rms > 0.03f);
+        EXPECT_TRUE(late_rms > 0.03f);
         EXPECT_TRUE(peak <= 0.78f);
         EXPECT_TRUE(crest >= 2.6f);
         EXPECT_TRUE(hf_ratio < 0.28f);
+        EXPECT_TRUE(vs.is_active());
     }
 }
 

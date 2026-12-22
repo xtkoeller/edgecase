@@ -9,9 +9,11 @@ enum class AnnouncerCue : uint8_t {
     Fight = 0,      // "FIGHT!"
     KO = 1,         // "K.O.!"
     FinalTwo = 2,   // "FINAL TWO!"
-    LastStock = 3,  // "LAST STOCK!"
+    LastStock = 3,  // "LAST LIFE!"
     Game = 4,       // "GAME!"
 };
+
+[[nodiscard]] const char* announcer_cue_label(AnnouncerCue cue) noexcept;
 
 // Real-time procedural formant-vocoder robot announcer (48 kHz stereo, zero heap allocations).
 class VoiceSynth {
@@ -53,6 +55,7 @@ private:
     float carrier_phase_b_{0.0f};
     float carrier_phase_fifth_{0.0f};
     float carrier_phase_oct_{0.0f};
+    float vibrato_phase_{0.0f};
     float glottal_lp_{0.0f};
     float post_lp_{0.0f};
     float stinger_phase_1_{0.0f};

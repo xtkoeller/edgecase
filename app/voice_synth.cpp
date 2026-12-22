@@ -27,64 +27,63 @@ struct PhonemeSeg {
     float f3_q;
 };
 
-// Smooth, de-harshed formant scripts tuned for unity-gain TPT SVF vocoder synthesis.
-// "FIGHT!" — soft /f/ -> smooth /a/ -> /I/ glide -> crisp soft /t/ -> clean release
+// Expressive, drawn-out arena announcer formant scripts (unity-gain TPT SVF vocoder).
+// "FIIIIIGHT!" — crisp /f/ -> heroic drawn-out /a/ swell -> dramatic /I/ drop -> /t/
 constexpr PhonemeSeg kScriptFight[] = {
-    {58u,  0.00f, 0.32f, 3200.0f, 132.0f, 132.0f, 520.0f, 4.5f, 1350.0f, 5.5f, 2480.0f, 6.0f},
-    {135u, 0.96f, 0.03f, 3000.0f, 134.0f, 128.0f, 730.0f, 5.2f, 1120.0f, 6.2f, 2460.0f, 6.5f},
-    {155u, 0.88f, 0.02f, 3000.0f, 128.0f, 108.0f, 395.0f, 5.5f, 2020.0f, 6.8f, 2560.0f, 6.8f},
-    {24u,  0.00f, 0.00f, 3400.0f, 108.0f, 106.0f, 410.0f, 4.5f, 1800.0f, 5.5f, 2500.0f, 6.0f},
-    {34u,  0.00f, 0.34f, 3600.0f, 106.0f, 104.0f, 420.0f, 4.5f, 1850.0f, 5.5f, 2550.0f, 6.0f},
-    {140u, 0.00f, 0.00f, 3200.0f, 104.0f, 104.0f, 420.0f, 4.5f, 1800.0f, 5.5f, 2500.0f, 6.0f},
+    {65u,  0.00f, 0.30f, 3200.0f, 130.0f, 132.0f, 520.0f, 4.5f, 1350.0f, 5.5f, 2480.0f, 6.0f},
+    {210u, 0.98f, 0.02f, 3000.0f, 132.0f, 150.0f, 735.0f, 5.2f, 1120.0f, 6.2f, 2460.0f, 6.5f},
+    {210u, 0.90f, 0.02f, 3000.0f, 150.0f, 106.0f, 395.0f, 5.5f, 2040.0f, 6.8f, 2580.0f, 6.8f},
+    {30u,  0.00f, 0.00f, 3400.0f, 106.0f, 104.0f, 410.0f, 4.5f, 1800.0f, 5.5f, 2500.0f, 6.0f},
+    {42u,  0.00f, 0.32f, 3600.0f, 104.0f, 102.0f, 420.0f, 4.5f, 1850.0f, 5.5f, 2550.0f, 6.0f},
+    {140u, 0.00f, 0.00f, 3200.0f, 102.0f, 102.0f, 420.0f, 4.5f, 1800.0f, 5.5f, 2500.0f, 6.0f},
 };
 
-// "K.O.!" — /k/ -> /eI/ -> brief pause -> warm /oU/
+// "KAAAAY... OOOOOH!" — /k/ -> drawn-out /eI/ -> dramatic beat -> booming drawn-out /oU/
 constexpr PhonemeSeg kScriptKO[] = {
-    {26u,  0.00f, 0.38f, 2650.0f, 136.0f, 136.0f, 460.0f, 4.8f, 1850.0f, 6.0f, 2480.0f, 6.2f},
-    {105u, 0.96f, 0.02f, 2800.0f, 136.0f, 142.0f, 520.0f, 5.4f, 1900.0f, 6.6f, 2520.0f, 6.6f},
-    {90u,  0.86f, 0.01f, 2800.0f, 142.0f, 134.0f, 385.0f, 5.5f, 2100.0f, 6.8f, 2600.0f, 6.8f},
-    {42u,  0.00f, 0.00f, 2600.0f, 126.0f, 124.0f, 500.0f, 4.8f, 1080.0f, 5.5f, 2380.0f, 6.0f},
-    {165u, 0.98f, 0.01f, 2400.0f, 124.0f, 112.0f, 510.0f, 5.5f, 890.0f,  6.5f, 2380.0f, 6.5f},
-    {140u, 0.78f, 0.00f, 2400.0f, 112.0f, 96.0f,  345.0f, 5.6f, 830.0f,  6.5f, 2280.0f, 6.5f},
-    {120u, 0.00f, 0.00f, 2400.0f, 96.0f,  96.0f,  345.0f, 4.5f, 830.0f,  5.5f, 2280.0f, 6.0f},
+    {30u,  0.00f, 0.36f, 2650.0f, 136.0f, 136.0f, 460.0f, 4.8f, 1850.0f, 6.0f, 2480.0f, 6.2f},
+    {170u, 0.98f, 0.02f, 2800.0f, 136.0f, 154.0f, 520.0f, 5.4f, 1920.0f, 6.6f, 2520.0f, 6.6f},
+    {130u, 0.88f, 0.01f, 2800.0f, 154.0f, 142.0f, 385.0f, 5.5f, 2110.0f, 6.8f, 2600.0f, 6.8f},
+    {60u,  0.00f, 0.00f, 2600.0f, 138.0f, 136.0f, 500.0f, 4.8f, 1080.0f, 5.5f, 2380.0f, 6.0f},
+    {240u, 1.00f, 0.01f, 2400.0f, 140.0f, 118.0f, 510.0f, 5.5f, 890.0f,  6.5f, 2380.0f, 6.5f},
+    {190u, 0.78f, 0.00f, 2400.0f, 118.0f, 94.0f,  345.0f, 5.6f, 830.0f,  6.5f, 2280.0f, 6.5f},
+    {120u, 0.00f, 0.00f, 2400.0f, 94.0f,  94.0f,  345.0f, 4.5f, 830.0f,  5.5f, 2280.0f, 6.0f},
 };
 
-// "FINAL TWO!" — /f/ /aI/ /n/ /@/ /l/ gap /t/ /u/
+// "FIIIINAL... TWOOOO!" — drawn-out /aI/ -> /n@l/ -> dramatic beat -> huge /u/ exclamation
 constexpr PhonemeSeg kScriptFinalTwo[] = {
-    {52u,  0.00f, 0.30f, 3200.0f, 130.0f, 130.0f, 500.0f, 4.6f, 1400.0f, 5.5f, 2480.0f, 6.0f},
-    {96u,  0.94f, 0.02f, 3000.0f, 130.0f, 136.0f, 720.0f, 5.2f, 1140.0f, 6.2f, 2460.0f, 6.4f},
-    {82u,  0.86f, 0.01f, 3000.0f, 136.0f, 124.0f, 400.0f, 5.4f, 2000.0f, 6.6f, 2560.0f, 6.6f},
-    {48u,  0.55f, 0.00f, 2400.0f, 122.0f, 118.0f, 310.0f, 5.0f, 1320.0f, 5.8f, 2400.0f, 6.0f},
-    {64u,  0.76f, 0.01f, 2600.0f, 118.0f, 114.0f, 510.0f, 5.0f, 1350.0f, 6.0f, 2440.0f, 6.2f},
-    {54u,  0.62f, 0.00f, 2400.0f, 114.0f, 112.0f, 360.0f, 5.0f, 1020.0f, 6.0f, 2400.0f, 6.2f},
-    {40u,  0.00f, 0.00f, 3200.0f, 124.0f, 124.0f, 360.0f, 4.5f, 1020.0f, 5.5f, 2380.0f, 6.0f},
-    {26u,  0.00f, 0.34f, 3500.0f, 126.0f, 126.0f, 340.0f, 4.8f, 1480.0f, 5.8f, 2460.0f, 6.0f},
-    {195u, 0.98f, 0.01f, 2600.0f, 126.0f, 100.0f, 325.0f, 5.6f, 880.0f,  6.8f, 2280.0f, 6.5f},
+    {58u,  0.00f, 0.30f, 3200.0f, 132.0f, 132.0f, 500.0f, 4.6f, 1400.0f, 5.5f, 2480.0f, 6.0f},
+    {155u, 0.96f, 0.02f, 3000.0f, 132.0f, 146.0f, 725.0f, 5.2f, 1140.0f, 6.2f, 2460.0f, 6.4f},
+    {115u, 0.88f, 0.01f, 3000.0f, 146.0f, 130.0f, 400.0f, 5.4f, 2020.0f, 6.6f, 2560.0f, 6.6f},
+    {55u,  0.58f, 0.00f, 2400.0f, 128.0f, 124.0f, 310.0f, 5.0f, 1320.0f, 5.8f, 2400.0f, 6.0f},
+    {85u,  0.80f, 0.01f, 2600.0f, 124.0f, 118.0f, 510.0f, 5.0f, 1350.0f, 6.0f, 2440.0f, 6.2f},
+    {65u,  0.66f, 0.00f, 2400.0f, 118.0f, 116.0f, 360.0f, 5.0f, 1020.0f, 6.0f, 2400.0f, 6.2f},
+    {60u,  0.00f, 0.00f, 3200.0f, 138.0f, 138.0f, 360.0f, 4.5f, 1020.0f, 5.5f, 2380.0f, 6.0f},
+    {32u,  0.00f, 0.34f, 3500.0f, 142.0f, 142.0f, 340.0f, 4.8f, 1480.0f, 5.8f, 2460.0f, 6.0f},
+    {310u, 1.00f, 0.01f, 2600.0f, 144.0f, 100.0f, 325.0f, 5.6f, 880.0f,  6.8f, 2280.0f, 6.5f},
     {120u, 0.00f, 0.00f, 2600.0f, 100.0f, 100.0f, 325.0f, 4.5f, 880.0f,  5.5f, 2280.0f, 6.0f},
 };
 
-// "LAST STOCK!" — /l/ /ae/ /s/ /t/ gap /s/ /t/ /o/ stop /k/
-constexpr PhonemeSeg kScriptLastStock[] = {
-    {50u,  0.66f, 0.00f, 2600.0f, 128.0f, 130.0f, 360.0f, 5.0f, 1080.0f, 6.0f, 2420.0f, 6.2f},
-    {112u, 0.96f, 0.02f, 3000.0f, 130.0f, 124.0f, 650.0f, 5.4f, 1720.0f, 6.5f, 2440.0f, 6.4f},
-    {58u,  0.00f, 0.34f, 4100.0f, 124.0f, 122.0f, 420.0f, 4.5f, 1680.0f, 5.5f, 2550.0f, 6.0f},
-    {22u,  0.00f, 0.30f, 3500.0f, 122.0f, 122.0f, 420.0f, 4.5f, 1680.0f, 5.5f, 2550.0f, 6.0f},
-    {32u,  0.00f, 0.00f, 3600.0f, 124.0f, 124.0f, 420.0f, 4.5f, 1500.0f, 5.5f, 2480.0f, 6.0f},
-    {54u,  0.00f, 0.34f, 4100.0f, 124.0f, 124.0f, 420.0f, 4.5f, 1500.0f, 5.5f, 2480.0f, 6.0f},
-    {24u,  0.00f, 0.32f, 3500.0f, 124.0f, 124.0f, 460.0f, 4.8f, 1300.0f, 5.8f, 2440.0f, 6.0f},
-    {150u, 0.98f, 0.02f, 2800.0f, 124.0f, 102.0f, 610.0f, 5.5f, 1030.0f, 6.5f, 2400.0f, 6.4f},
-    {22u,  0.00f, 0.00f, 2600.0f, 102.0f, 100.0f, 540.0f, 4.6f, 1100.0f, 5.6f, 2400.0f, 6.0f},
-    {30u,  0.00f, 0.36f, 2750.0f, 100.0f, 98.0f,  500.0f, 4.6f, 1350.0f, 5.6f, 2440.0f, 6.0f},
-    {115u, 0.00f, 0.00f, 2600.0f, 98.0f,  98.0f,  500.0f, 4.5f, 1350.0f, 5.5f, 2440.0f, 6.0f},
+// "LAAAAST... LIIIIFE!" — crisp open vowels (zero double-sibilant blur!)
+constexpr PhonemeSeg kScriptLastLife[] = {
+    {65u,  0.70f, 0.00f, 2600.0f, 130.0f, 134.0f, 365.0f, 5.0f, 1080.0f, 6.0f, 2420.0f, 6.2f},
+    {195u, 0.98f, 0.02f, 3000.0f, 134.0f, 146.0f, 660.0f, 5.4f, 1740.0f, 6.5f, 2440.0f, 6.4f},
+    {68u,  0.00f, 0.32f, 4050.0f, 134.0f, 132.0f, 420.0f, 4.5f, 1680.0f, 5.5f, 2550.0f, 6.0f},
+    {26u,  0.00f, 0.28f, 3500.0f, 132.0f, 132.0f, 420.0f, 4.5f, 1680.0f, 5.5f, 2550.0f, 6.0f},
+    {56u,  0.00f, 0.00f, 3000.0f, 136.0f, 136.0f, 370.0f, 4.6f, 1120.0f, 5.5f, 2420.0f, 6.0f},
+    {65u,  0.72f, 0.00f, 2600.0f, 138.0f, 142.0f, 365.0f, 5.0f, 1080.0f, 6.0f, 2420.0f, 6.2f},
+    {195u, 1.00f, 0.02f, 3000.0f, 142.0f, 152.0f, 735.0f, 5.3f, 1120.0f, 6.3f, 2460.0f, 6.5f},
+    {185u, 0.90f, 0.02f, 3000.0f, 152.0f, 110.0f, 395.0f, 5.5f, 2030.0f, 6.8f, 2580.0f, 6.8f},
+    {72u,  0.00f, 0.30f, 3250.0f, 108.0f, 104.0f, 420.0f, 4.5f, 1600.0f, 5.5f, 2480.0f, 6.0f},
+    {120u, 0.00f, 0.00f, 2800.0f, 104.0f, 104.0f, 420.0f, 4.5f, 1500.0f, 5.5f, 2450.0f, 6.0f},
 };
 
-// "GAME!" — /g/ -> warm /eI/ -> resonant /m/
+// "GAAAAME!" — bold voiced /g/ -> drawn-out booming /eI/ -> resonant warm /m/ fade
 constexpr PhonemeSeg kScriptGame[] = {
-    {28u,  0.52f, 0.24f, 2200.0f, 132.0f, 132.0f, 370.0f, 4.8f, 1920.0f, 6.0f, 2480.0f, 6.2f},
-    {145u, 0.98f, 0.02f, 2800.0f, 132.0f, 122.0f, 520.0f, 5.4f, 1880.0f, 6.6f, 2500.0f, 6.6f},
-    {130u, 0.88f, 0.01f, 2800.0f, 122.0f, 108.0f, 395.0f, 5.5f, 2060.0f, 6.8f, 2580.0f, 6.8f},
-    {155u, 0.58f, 0.00f, 2200.0f, 108.0f, 92.0f,  295.0f, 5.2f, 1060.0f, 6.0f, 2340.0f, 6.2f},
-    {145u, 0.00f, 0.00f, 2200.0f, 92.0f,  92.0f,  295.0f, 4.5f, 1060.0f, 5.5f, 2340.0f, 6.0f},
+    {36u,  0.56f, 0.24f, 2200.0f, 136.0f, 140.0f, 370.0f, 4.8f, 1920.0f, 6.0f, 2480.0f, 6.2f},
+    {220u, 1.00f, 0.02f, 2800.0f, 140.0f, 150.0f, 520.0f, 5.4f, 1900.0f, 6.6f, 2500.0f, 6.6f},
+    {195u, 0.90f, 0.01f, 2800.0f, 150.0f, 114.0f, 395.0f, 5.5f, 2070.0f, 6.8f, 2580.0f, 6.8f},
+    {225u, 0.60f, 0.00f, 2200.0f, 114.0f, 90.0f,  295.0f, 5.2f, 1060.0f, 6.0f, 2340.0f, 6.2f},
+    {145u, 0.00f, 0.00f, 2200.0f, 90.0f,  90.0f,  295.0f, 4.5f, 1060.0f, 5.5f, 2340.0f, 6.0f},
 };
 
 void get_script(AnnouncerCue cue, const PhonemeSeg*& out_ptr, std::size_t& out_len) noexcept {
@@ -102,8 +101,8 @@ void get_script(AnnouncerCue cue, const PhonemeSeg*& out_ptr, std::size_t& out_l
             out_len = sizeof(kScriptFinalTwo) / sizeof(kScriptFinalTwo[0]);
             return;
         case AnnouncerCue::LastStock:
-            out_ptr = kScriptLastStock;
-            out_len = sizeof(kScriptLastStock) / sizeof(kScriptLastStock[0]);
+            out_ptr = kScriptLastLife;
+            out_len = sizeof(kScriptLastLife) / sizeof(kScriptLastLife[0]);
             return;
         case AnnouncerCue::Game:
         default:
@@ -167,6 +166,22 @@ void get_script(AnnouncerCue cue, const PhonemeSeg*& out_ptr, std::size_t& out_l
 }
 
 }  // namespace
+
+const char* announcer_cue_label(AnnouncerCue cue) noexcept {
+    switch (cue) {
+        case AnnouncerCue::Fight:
+            return "FIGHT!";
+        case AnnouncerCue::KO:
+            return "K.O.!";
+        case AnnouncerCue::FinalTwo:
+            return "FINAL TWO!";
+        case AnnouncerCue::LastStock:
+            return "LAST LIFE!";
+        case AnnouncerCue::Game:
+        default:
+            return "GAME!";
+    }
+}
 
 uint8_t VoiceSynth::cue_priority(AnnouncerCue cue) noexcept {
     switch (cue) {
@@ -302,11 +317,18 @@ void VoiceSynth::render_frame(float& out_l, float& out_r) noexcept {
             cur_noise_ += (seg.noise_gain - cur_noise_) * (kEnvSmooth * 1.4f);
             cur_noise_hz_ += (seg.noise_hz - cur_noise_hz_) * kParamSmooth;
 
-            // Sleek cyber-vocoder carrier: warm PolyBLEP saw + soft fifth/octave chord sheen
-            const float dt_a = std::clamp(cur_f0_ * kInvSr, 0.0005f, 0.15f);
-            const float dt_b = std::clamp((cur_f0_ * 1.0035f) * kInvSr, 0.0005f, 0.15f);
-            const float dt_5 = std::clamp((cur_f0_ * 1.4983f) * kInvSr, 0.0005f, 0.22f);
-            const float dt_8 = std::clamp((cur_f0_ * 2.0000f) * kInvSr, 0.0005f, 0.30f);
+            // Sleek cyber-vocoder carrier with gentle expressive vocal vibrato on sustained vowels
+            vibrato_phase_ += 5.4f * kInvSr;
+            if (vibrato_phase_ >= 1.0f) {
+                vibrato_phase_ -= 1.0f;
+            }
+            const float vib_depth = (seg.duration_ms >= 150u && seg_t > 0.25f) ? 0.0085f : 0.002f;
+            const float f0_expr = cur_f0_ * (1.0f + vib_depth * std::sin(vibrato_phase_ * kTwoPi));
+
+            const float dt_a = std::clamp(f0_expr * kInvSr, 0.0005f, 0.15f);
+            const float dt_b = std::clamp((f0_expr * 1.0035f) * kInvSr, 0.0005f, 0.15f);
+            const float dt_5 = std::clamp((f0_expr * 1.4983f) * kInvSr, 0.0005f, 0.22f);
+            const float dt_8 = std::clamp((f0_expr * 2.0000f) * kInvSr, 0.0005f, 0.30f);
 
             auto advance_phase = [](float& p, float dt) noexcept {
                 p += dt;

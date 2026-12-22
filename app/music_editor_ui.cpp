@@ -274,23 +274,19 @@ void draw_music_editor_studio_tab(FeelAudio& audio, LabUiState& ui) {
                 ui::to_imvec4(ui::kAccentAmber),
                 "Unmute & enable Announcer in Display & Audio to hear previews.");
         }
-        struct CueBtn {
-            const char* label;
-            AnnouncerCue cue;
-        };
-        constexpr CueBtn kBtns[5] = {
-            {"FIGHT!", AnnouncerCue::Fight},
-            {"K.O.!", AnnouncerCue::KO},
-            {"FINAL TWO!", AnnouncerCue::FinalTwo},
-            {"LAST STOCK!", AnnouncerCue::LastStock},
-            {"GAME!", AnnouncerCue::Game},
+        constexpr AnnouncerCue kCues[5] = {
+            AnnouncerCue::Fight,
+            AnnouncerCue::KO,
+            AnnouncerCue::FinalTwo,
+            AnnouncerCue::LastStock,
+            AnnouncerCue::Game,
         };
         for (int i = 0; i < 5; ++i) {
             if (i != 0 && i != 3) {
                 ImGui::SameLine(0.0f, 5.0f);
             }
-            if (ui::ghost_button(kBtns[i].label, ImVec2(0.0f, 24.0f), true)) {
-                audio.trigger_announcer(kBtns[i].cue);
+            if (ui::ghost_button(announcer_cue_label(kCues[i]), ImVec2(0.0f, 24.0f), true)) {
+                audio.trigger_announcer(kCues[i]);
             }
         }
     }
