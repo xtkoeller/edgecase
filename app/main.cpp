@@ -5,9 +5,12 @@
 #include "app/debug_ui.hpp"
 #include "app/gl_loader.hpp"
 #include "app/input_driver.hpp"
+#include "app/online_config.hpp"
+#include "app/online_ui.hpp"
 #include "app/renderer.hpp"
 #include "app/session_controller.hpp"
 #include "app/ui_theme.hpp"
+#include "net/udp_socket.hpp"
 #include "sim/input.hpp"
 #include "sim/sim.hpp"
 #include "sim/stage.hpp"
@@ -29,12 +32,18 @@ int main(int argc, char** argv) {
     using namespace edgecase::sim;
 
     int smoke_test_frames = 0;
+    std::string cli_server_override{};
+    std::string cli_name_override{};
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--smoke-test-frames") == 0 && i + 1 < argc) {
             smoke_test_frames = std::atoi(argv[++i]);
             if (smoke_test_frames < 1) {
                 smoke_test_frames = 1;
             }
+        } else if (std::strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
+            cli_server_override = argv[++i];
+        } else if (std::strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
+            cli_name_override = argv[++i];
         }
     }
 
@@ -117,6 +126,7 @@ int main(int argc, char** argv) {
     }
 
     constexpr const char* kControlsConfigPath = "edgecase_controls.json";
+    constexpr const char* kOnlineConfigPath = "edgecase_online.json";
     ControlsSaveDebouncer controls_save_debouncer{0.25f};
 
     InputDriver input{};
@@ -126,6 +136,17 @@ int main(int argc, char** argv) {
         if (load_controls_file(kControlsConfigPath, loaded_controls)) {
             input.set_controls(loaded_controls);
         }
+        OnlineConfig loaded_online = OnlineConfig::defaults();
+        if (load_online_config_file(kOnlineConfigPath, loaded_online)) {
+            ui.online.config = loaded_online;
+        }
+        if (!cli_server_override.empty()) {
+            ui.online.config.server_address = cli_server_override;
+        }
+        if (!cli_name_override.empty()) {
+            ui.online.config.player_name = cli_name_override;
+        }
+        sanitize_online_config(ui.online.config);
     }
 
     FeelAudio audio{};
@@ -199,42 +220,56 @@ int main(int argc, char** argv) {
             } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
                 const bool typing = ImGui::GetIO().WantTextInput;
                 if (!typing && !was_rebinding && !input.is_rebinding()) {
+                    const bool in_online_match = (session.mode() == SessionMode::OnlineMatch);
                     switch (ev.key.scancode) {
                         case SDL_SCANCODE_F1:
-                            ui.show_lab_drawer = !ui.show_lab_drawer;
+                            if (!ui.online.modal_open) {
+                                ui.show_lab_drawer = !ui.show_lab_drawer;
+                            }
                             break;
-#if !EDGECASE_ENABLE_STUDIO
                         case SDL_SCANCODE_ESCAPE:
-                            ui.show_lab_drawer = !ui.show_lab_drawer;
-                            break;
+                            if (ui.online.modal_open) {
+                                ui.online.modal_open = false;
+                            } else if (in_online_match) {
+                                ui.show_lab_drawer = !ui.show_lab_drawer;
+                            }
+#if !EDGECASE_ENABLE_STUDIO
+                            else {
+                                ui.show_lab_drawer = !ui.show_lab_drawer;
+                            }
 #endif
+                            break;
                         case SDL_SCANCODE_F2:
-                            if (session.is_move_preview_active()) {
-                                exit_move_preview(session, ui);
-                                prev_render_state = session.state();
-                                sim_accum = 0.0;
-                            } else {
-                                session.set_paused(!session.is_paused());
+                            if (!in_online_match && !ui.online.modal_open) {
+                                if (session.is_move_preview_active()) {
+                                    exit_move_preview(session, ui);
+                                    prev_render_state = session.state();
+                                    sim_accum = 0.0;
+                                } else {
+                                    session.set_paused(!session.is_paused());
+                                }
                             }
                             break;
                         case SDL_SCANCODE_F3:
-                            if (!session.is_move_preview_active()) {
+                            if (!in_online_match && !ui.online.modal_open && !session.is_move_preview_active()) {
                                 session.set_paused(true);
                                 req_step_fwd = true;
                             }
                             break;
                         case SDL_SCANCODE_F4:
-                            if (!session.is_move_preview_active()) {
+                            if (!in_online_match && !ui.online.modal_open && !session.is_move_preview_active()) {
                                 session.set_paused(true);
                                 req_step_back = true;
                             }
                             break;
                         case SDL_SCANCODE_F5:
-                            exit_move_preview(session, ui);
-                            session.reset_match(
-                                session.mode(), session.player_count(), session.starting_stocks());
-                            prev_render_state = session.state();
-                            sim_accum = 0.0;
+                            if (!in_online_match && !ui.online.modal_open) {
+                                exit_move_preview(session, ui);
+                                session.reset_match(
+                                    session.mode(), session.player_count(), session.starting_stocks());
+                                prev_render_state = session.state();
+                                sim_accum = 0.0;
+                            }
                             break;
                         default:
                             break;
@@ -243,9 +278,11 @@ int main(int argc, char** argv) {
             }
         }
 
-        const bool suppress_kb = ImGui::GetIO().WantCaptureKeyboard;
+        const bool suppress_kb = ImGui::GetIO().WantCaptureKeyboard || ui.online.modal_open;
         FrameInputs live_inputs = input.poll_frame_inputs(suppress_kb);
-        if (input.consume_start_pressed()) {
+        if (input.consume_start_pressed() &&
+            session.mode() != SessionMode::OnlineMatch &&
+            !ui.online.modal_open) {
             if (session.is_move_preview_active()) {
                 exit_move_preview(session, ui);
                 prev_render_state = session.state();
@@ -253,6 +290,10 @@ int main(int argc, char** argv) {
             } else {
                 session.set_paused(!session.is_paused());
             }
+        }
+
+        if (smoke_test_frames == 0) {
+            sync_online_client_and_session(session, input, ui, edgecase::net::steady_now_ms());
         }
 
         if (smoke_test_frames > 0) {
@@ -273,6 +314,31 @@ int main(int argc, char** argv) {
             prev_render_state = session.state();
             session.advance_live_tick(live_inputs, ui.dummy_cfg, 1u);
             audio.on_state_step(prev_render_state, session.state());
+        } else if (session.mode() == SessionMode::OnlineMatch) {
+            // Sub-frame UDP polling + symmetric GGPO clock-drift pacing
+            session.poll_online_network();
+            const int32_t adv = session.online_frame_advantage();
+            double paced_dt = kFixedDt;
+            if (adv >= 4) {
+                paced_dt = kFixedDt * 1.25;
+            } else if (adv >= 2) {
+                paced_dt = kFixedDt * 1.08;
+            }
+            sim_accum += frame_dt;
+            int ticks = 0;
+            while (sim_accum >= paced_dt && ticks < 4) {
+                prev_render_state = session.state();
+                const auto step_res = session.advance_online_tick(live_inputs.players[0]);
+                ui.online.waiting_for_peers = (step_res == edgecase::net::StepStatus::WaitingForPeers);
+                if (step_res == edgecase::net::StepStatus::Advanced) {
+                    audio.on_state_step(prev_render_state, session.state());
+                }
+                sim_accum -= paced_dt;
+                ++ticks;
+            }
+            if (ticks == 4 && sim_accum > paced_dt) {
+                sim_accum = 0.0;
+            }
         } else {
             if (!session.is_paused() && !session.is_move_preview_active()) {
                 sim_accum += frame_dt;
@@ -318,6 +384,10 @@ int main(int argc, char** argv) {
             }
             if (controls_save_debouncer.tick(static_cast<float>(frame_dt))) {
                 (void)save_controls_file(kControlsConfigPath, input.controls());
+            }
+            if (ui.online.config_dirty) {
+                ui.online.config_dirty = false;
+                (void)save_online_config_file(kOnlineConfigPath, ui.online.config);
             }
         }
 
@@ -395,9 +465,14 @@ int main(int argc, char** argv) {
     const uint32_t final_sim_frame = session.state().frame;
     const uint64_t final_chk = checksum(session.state());
 
-    if (smoke_test_frames == 0 &&
-        (input.consume_controls_dirty() || controls_save_debouncer.is_dirty())) {
-        (void)save_controls_file(kControlsConfigPath, input.controls());
+    if (smoke_test_frames == 0) {
+        if (input.consume_controls_dirty() || controls_save_debouncer.is_dirty()) {
+            (void)save_controls_file(kControlsConfigPath, input.controls());
+        }
+        if (ui.online.config_dirty) {
+            (void)save_online_config_file(kOnlineConfigPath, ui.online.config);
+        }
+        ui.online.client.disconnect();
     }
 
     audio.shutdown();

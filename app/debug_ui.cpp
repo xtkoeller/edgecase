@@ -1,5 +1,6 @@
 #include "app/debug_ui.hpp"
 
+#include "net/udp_socket.hpp"
 #include "sim/moves.hpp"
 #include "sim/rules.hpp"
 #include "sim/sim.hpp"
@@ -268,8 +269,12 @@ bool draw_match_hud_and_lab_ui(
             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
             ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
         if (ImGui::Begin("##EdgecaseTopStrip", nullptr, flags)) {
-            const char* mode_lbl =
-                (session.mode() == SessionMode::TrainingLab) ? "TRAINING LAB" : "LOCAL VERSUS";
+            const char* mode_lbl = "LOCAL VERSUS";
+            if (session.mode() == SessionMode::TrainingLab) {
+                mode_lbl = "TRAINING LAB";
+            } else if (session.mode() == SessionMode::OnlineMatch) {
+                mode_lbl = "ONLINE MATCH";
+            }
             const std::size_t st_idx =
                 std::min<std::size_t>(st.stage.stage_id, sim::kStageCount - 1u);
 
@@ -294,10 +299,17 @@ bool draw_match_hud_and_lab_ui(
             }
 
             // Optional Row 2 for status & netplay badges so they never clip behind the 376px drawer at 1280x720
-            const bool has_mode_badge = session.is_move_preview_active() || session.is_paused();
-            const bool has_net_badge = session.rollback_config().enabled;
+            const bool is_online_match = (session.mode() == SessionMode::OnlineMatch);
+            const bool has_mode_badge =
+                is_online_match ? ui.online.waiting_for_peers
+                                : (session.is_move_preview_active() || session.is_paused());
+            const bool has_net_badge = is_online_match || session.rollback_config().enabled;
             if (has_mode_badge || has_net_badge) {
-                if (session.is_move_preview_active()) {
+                if (is_online_match) {
+                    if (ui.online.waiting_for_peers) {
+                        ui::badge_pill("WAITING FOR PEERS...", ui::kAccentAmber, ui::kBgVoid, &ui.fonts);
+                    }
+                } else if (session.is_move_preview_active()) {
 #if EDGECASE_ENABLE_STUDIO
                     const char* plbl = ui.anim_editor.active ? "ANIM STUDIO (F2 EXIT)" : "MOVE PREVIEW (F2 EXIT)";
 #else
@@ -314,27 +326,42 @@ bool draw_match_hud_and_lab_ui(
                     }
                     const auto rstats = session.rollback_stats();
                     char net_txt[64]{};
-                    std::snprintf(
-                        net_txt, sizeof(net_txt),
-                        "NET %ums RB:%llu DSYNC:%llu",
-                        session.rollback_config().ping_rtt_ms,
-                        static_cast<unsigned long long>(rstats.rollback_count),
-                        static_cast<unsigned long long>(rstats.desync_count));
+                    if (is_online_match) {
+                        std::snprintf(
+                            net_txt, sizeof(net_txt),
+                            "ONLINE %ums RB:%llu DSYNC:%llu",
+                            ui.online.client.ping_ms(),
+                            static_cast<unsigned long long>(rstats.rollback_count),
+                            static_cast<unsigned long long>(rstats.desync_count));
+                    } else {
+                        std::snprintf(
+                            net_txt, sizeof(net_txt),
+                            "NET %ums RB:%llu DSYNC:%llu",
+                            session.rollback_config().ping_rtt_ms,
+                            static_cast<unsigned long long>(rstats.rollback_count),
+                            static_cast<unsigned long long>(rstats.desync_count));
+                    }
                     const ui::UiColor nbg = (rstats.desync_count == 0u) ? ui::rgba_hex(0x13261Bu) : ui::kDangerBg;
                     const ui::UiColor nfg = (rstats.desync_count == 0u) ? ui::kStatusSuccess : ui::kDangerText;
                     ui::badge_pill(net_txt, nbg, nfg, &ui.fonts, true);
                 }
             }
 
+            if (is_online_match) {
+                ImGui::TextColored(
+                    ui::to_imvec4(ui::kTextMuted),
+                    "F1/Esc Online Menu  |  Controls: WASD + Space/J/K/L/I or Gamepad");
+            } else {
 #if EDGECASE_ENABLE_STUDIO
-            ImGui::TextColored(
-                ui::to_imvec4(ui::kTextMuted),
-                "F1 Studio Drawer  |  F2/Start Pause  |  F3/F4 Step  |  F5 Reset  |  P1: WASD + Space/J/K/L/I");
+                ImGui::TextColored(
+                    ui::to_imvec4(ui::kTextMuted),
+                    "F1 Studio Drawer  |  F2/Start Pause  |  F3/F4 Step  |  F5 Reset  |  P1: WASD + Space/J/K/L/I");
 #else
-            ImGui::TextColored(
-                ui::to_imvec4(ui::kTextMuted),
-                "F1/Esc Menu  |  F2/Start Pause  |  F3/F4 Step  |  F5 Reset  |  P1: WASD + Space/J/K/L/I");
+                ImGui::TextColored(
+                    ui::to_imvec4(ui::kTextMuted),
+                    "F1/Esc Menu  |  F2/Start Pause  |  F3/F4 Step  |  F5 Reset  |  P1: WASD + Space/J/K/L/I");
 #endif
+            }
         }
         ImGui::End();
     }
@@ -350,7 +377,7 @@ bool draw_match_hud_and_lab_ui(
 
         for (uint8_t i = 0u; i < count && i < sim::kMaxPlayers; ++i) {
             const sim::FighterState& f = st.fighters[i];
-            const auto acc = player_accent_color(i);
+            const auto acc = player_accent_color(ui.online.presentation.color_slots[i]);
             const ui::UiColor acc_col{acc[0], acc[1], acc[2], 1.0f};
             const std::size_t cid_idx =
                 std::min<std::size_t>(static_cast<std::size_t>(f.character_id), sim::kCharacterCount - 1u);
@@ -384,8 +411,16 @@ bool draw_match_hud_and_lab_ui(
                 // Top row: Player + Character label (left) & oversized Display 28px Damage % (right)
                 ImGui::SetCursorPosY(7.0f);
                 {
-                    ui::ScopedFont name_f((hud.compact || is_dummy) ? ui.fonts.body : ui.fonts.heading);
-                    if (is_dummy) {
+                    const bool show_online_name =
+                        ui.online.presentation.use_player_names &&
+                        !ui.online.presentation.player_names[i].empty();
+                    ui::ScopedFont name_f((hud.compact || is_dummy || show_online_name) ? ui.fonts.body : ui.fonts.heading);
+                    if (show_online_name) {
+                        ImGui::TextColored(
+                            ui::to_imvec4(acc_col),
+                            hud.compact ? "%.10s" : "%.13s",
+                            ui.online.presentation.player_names[i].c_str());
+                    } else if (is_dummy) {
                         ImGui::TextColored(ui::to_imvec4(acc_col), "P%u DUMMY", static_cast<unsigned>(i + 1u));
                     } else if (hud.compact) {
                         ImGui::TextColored(
@@ -463,14 +498,83 @@ bool draw_match_hud_and_lab_ui(
         }
     }
 
-    // 3. Collapsible Right-Side Drawer (toggled via F1 / Esc in Player build)
+    // 3. Collapsible Right-Side Drawer (toggled via F1 / Esc)
     if (!ui.show_lab_drawer) {
 #if EDGECASE_ENABLE_STUDIO
-        if (ui.anim_editor.active) {
+        if (ui.anim_editor.active && session.mode() != SessionMode::OnlineMatch) {
             draw_anim_editor_bottom_timeline(session, ui, disp_w, disp_h, 0.0f);
         }
 #endif
+        draw_online_overlay_and_results(session, ui, net::steady_now_ms());
         return false;
+    }
+
+    // 3b. Locked-Down Online Match Menu (disables pause/scrub/Studio/physics during live online play)
+    if (session.mode() == SessionMode::OnlineMatch) {
+        const float drawer_w = kDrawerW;
+        ImGui::SetNextWindowPos(ImVec2(std::max(12.0f, disp_w - drawer_w - 10.0f), 10.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(drawer_w, std::max(200.0f, disp_h - 20.0f)), ImGuiCond_Always);
+        const ImGuiWindowFlags dflags =
+            ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse;
+        if (ImGui::Begin("ONLINE MATCH MENU (F1/Esc)", &ui.show_lab_drawer, dflags)) {
+            if (ui::begin_card("##OnlineLiveCard", "ACTIVE ONLINE MATCH", &ui.fonts)) {
+                const auto& room = ui.online.client.current_room();
+                ImGui::TextColored(
+                    ui::to_imvec4(ui::kTextPrimary),
+                    "%s", room.room_name.empty() ? "Online Room" : room.room_name.c_str());
+                const auto rstats = session.rollback_stats();
+                {
+                    ui::ScopedFont mf(ui.fonts.mono);
+                    ImGui::Text("Ping: %ums  |  Rollbacks: %llu",
+                                ui.online.client.ping_ms(),
+                                static_cast<unsigned long long>(rstats.rollback_count));
+                    ImGui::TextColored(
+                        ui::to_imvec4(rstats.desync_count == 0u ? ui::kStatusSuccess : ui::kStatusDanger),
+                        "Desyncs: %llu  |  Local Slot: P%u",
+                        static_cast<unsigned long long>(rstats.desync_count),
+                        static_cast<unsigned>(session.local_online_slot() + 1u));
+                }
+                ImGui::Spacing();
+                if (ui::danger_button("Leave Online Match", ImVec2(-1.0f, 30.0f))) {
+                    session.end_online_match();
+                    ui.online.presentation = MatchPresentationMeta{};
+                    ui.highlights.player_color_slots = {0u, 1u, 2u, 3u, 4u, 5u};
+                    ui.online.client.leave_room(net::steady_now_ms());
+                    ui.online.modal_open = true;
+                    ui.show_lab_drawer = false;
+                }
+            }
+            ui::end_card();
+
+            if (ui::begin_card("##OnlineDispCard", "DISPLAY & AUDIO", &ui.fonts)) {
+                if (ImGui::Checkbox("VSync", &ui.vsync_enabled)) {
+                    vsync_changed = true;
+                }
+                ImGui::Checkbox("Smooth Interp (120Hz+)", &ui.render_interpolation);
+                if (ImGui::Checkbox("Mute Audio", &ui.audio_muted)) {
+                    audio.set_muted(ui.audio_muted);
+                }
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(130.0f);
+                if (ImGui::SliderFloat("Vol", &ui.audio_volume, 0.0f, 1.0f, "%.2f")) {
+                    audio.set_volume(ui.audio_volume);
+                }
+            }
+            ui::end_card();
+
+            if (ui::begin_card("##OnlineCamCard", "CAMERA", &ui.fonts)) {
+                ImGui::Checkbox("Manual Camera Lock", &ui.camera_cfg.manual_lock);
+                if (ui.camera_cfg.manual_lock) {
+                    ImGui::SliderFloat("Cam X", &ui.camera_cfg.manual_x, -20.0f, 20.0f, "%.1f");
+                    ImGui::SliderFloat("Cam Y", &ui.camera_cfg.manual_y, -6.0f, 18.0f, "%.1f");
+                    ImGui::SliderFloat("Zoom Z", &ui.camera_cfg.manual_z, 8.0f, 52.0f, "%.1f");
+                }
+            }
+            ui::end_card();
+        }
+        ImGui::End();
+        draw_online_overlay_and_results(session, ui, net::steady_now_ms());
+        return vsync_changed;
     }
 
 #if EDGECASE_ENABLE_STUDIO
@@ -493,6 +597,11 @@ bool draw_match_hud_and_lab_ui(
         // ---- Section 1: Session, Stage, Roster & Inputs ----
         if (ImGui::CollapsingHeader("Session & Inputs", ImGuiTreeNodeFlags_DefaultOpen)) {
             if (ui::begin_card("##SessionRosterCard", "MATCH & ROSTER", &ui.fonts)) {
+                if (ui::primary_button("Play Online (Battle.net)", ImVec2(-1.0f, 30.0f))) {
+                    exit_move_preview(session, ui);
+                    ui.online.modal_open = true;
+                }
+                ImGui::Spacing();
                 const bool is_lab = (session.mode() == SessionMode::TrainingLab);
                 if (ui::toggle_pill("Training Lab (1P+Dummy)", is_lab, true)) {
                     exit_move_preview(session, ui);
@@ -1826,6 +1935,8 @@ bool draw_match_hud_and_lab_ui(
         draw_anim_editor_bottom_timeline(session, ui, disp_w, disp_h, drawer_w);
     }
 #endif
+
+    draw_online_overlay_and_results(session, ui, net::steady_now_ms());
 
     return vsync_changed;
 }

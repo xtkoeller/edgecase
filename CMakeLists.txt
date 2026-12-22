@@ -206,6 +206,7 @@ if(EDGECASE_BUILD_APP)
     set(EDGECASE_APP_SOURCES
         app/main.cpp
         app/input_driver.cpp
+        app/online_ui.cpp
         app/ui_theme.cpp
         app/debug_ui.cpp
         "${EDGECASE_ROBOTO_INL}"

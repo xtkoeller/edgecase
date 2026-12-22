@@ -1,0 +1,59 @@
+#pragma once
+
+#include "app/online_config.hpp"
+#include "app/session_controller.hpp"
+#include "net/online_client.hpp"
+
+#include <cstdint>
+#include <string>
+
+namespace edgecase::app {
+
+struct LabUiState;
+class InputDriver;
+
+struct OnlineUiState {
+    OnlineConfig config{OnlineConfig::defaults()};
+    bool config_dirty{false};
+    net::OnlineClient client{};
+    MatchPresentationMeta presentation{};
+
+    bool modal_open{false};
+    bool waiting_for_peers{false};
+    bool match_end_reported{false};
+    std::string status_banner_msg{};
+
+    // Server browser / create room form state
+    char create_room_name[32]{"Edgecase Arena"};
+    char create_password[32]{""};
+    int create_stage{0};
+    int create_stocks{4};
+    int create_max_players{6};
+    int create_input_delay{2};
+
+    int selected_room_idx{-1};
+    bool show_join_pw_prompt{false};
+    uint32_t pending_join_room_id{0u};
+    char join_password[32]{""};
+
+    // Lobby chat input state
+    char chat_input[100]{""};
+    std::size_t last_chat_count{0u};
+};
+
+[[nodiscard]] uint64_t effective_online_rules_checksum(
+    const SessionController& session,
+    const OnlineUiState& online) noexcept;
+
+void sync_online_client_and_session(
+    SessionController& session,
+    InputDriver& input,
+    LabUiState& ui,
+    uint64_t now_ms);
+
+void draw_online_overlay_and_results(
+    SessionController& session,
+    LabUiState& ui,
+    uint64_t now_ms);
+
+}  // namespace edgecase::app

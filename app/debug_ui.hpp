@@ -13,6 +13,7 @@
 #include "app/content_io.hpp"
 #include "app/dummy_driver.hpp"
 #include "app/input_driver.hpp"
+#include "app/online_ui.hpp"
 #include "app/renderer.hpp"
 #include "app/session_controller.hpp"
 #include "app/ui_theme.hpp"
@@ -39,6 +40,9 @@ struct LabUiState {
 
     // Milestone 2.2c: Embedded UI typography & theme handles
     ui::UiThemeFonts fonts{};
+
+    // Milestone 3.1: Battle.net Online UI & Live UDP Client
+    OnlineUiState online{};
 
     // Milestone 2.2a: Content Metadata, Tabbed Content Studio & 3D Highlights
     ContentMetadata content_meta{ContentMetadata::defaults()};
