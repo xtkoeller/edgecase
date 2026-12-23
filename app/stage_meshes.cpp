@@ -596,7 +596,7 @@ StageArchKitData build_citadel_pillars_kit() {
 
 StageArchKitData build_starship_fleet_kit() {
     // Starship Cruiser (Orbital Interceptor):
-    // solids[0] aft [-16.5,-3.5] top -1.2->0.1 bot -4.8; solids[1] fin [-3.5,1.2] top 0.1->1.5 bot -4.8
+    // solids[0] aft [-16.5,-4.5] top -1.2->0.0 bot -4.8; solids[1] fin [-4.5,1.2] top 0.0->4.6 bot -4.8
     // solids[2] bow [1.2,17.5] top -0.2->-1.8 bot -4.6; solids[3] bridge [-14,-4.5] top 5.4->6.2 bot 4.2
     // solids[4] fwd wing [7.5,14.5] top 4.2->3.4 bot 2.8
     StageArchKitData kit{};
@@ -605,17 +605,22 @@ StageArchKitData build_starship_fleet_kit() {
     auto trim = make_role_part(StageMaterialRole::RimTrim, 0.90f, 0.68f, 0.22f, 0.66f);
     auto micro = make_role_part(StageMaterialRole::MicroAccent, 0.92f, 0.78f, 0.18f, 0.78f);
 
-    // 1. Chamfered warship hull armor plating on front face (z in [1.46, 1.92], strictly below top_y)
+    // 1. Chamfered warship hull armor plating on front face (z in [1.46, 1.94], strictly below top_y)
     // Aft hull bevel plate
     add_extruded_xy(
         armor.vertices,
-        {{-16.1f, -4.65f}, {-3.6f, -4.65f}, {-3.6f, -0.02f}, {-16.1f, -1.32f}},
+        {{-16.1f, -4.65f}, {-4.6f, -4.65f}, {-4.6f, -0.12f}, {-16.1f, -1.32f}},
         1.46f, 1.82f);
-    // Midship dorsal fin armor wedge
+    // Tall midship dorsal fin shark-fin armor wedge rising cleanly to cliff crest (+4.48 < +4.60)
     add_extruded_xy(
         armor.vertices,
-        {{-3.4f, -4.65f}, {1.15f, -4.65f}, {1.15f, 1.38f}, {-3.4f, 0.0f}},
+        {{-4.4f, -4.65f}, {1.15f, -4.65f}, {1.15f, 4.48f}, {-4.4f, -0.08f}},
         1.46f, 1.94f);
+    // Layered dark structural bulkhead rib inset on tall dorsal fin flank for crisp warship depth
+    add_extruded_xy(
+        under.vertices,
+        {{-3.3f, -1.60f}, {0.72f, -1.60f}, {0.72f, 2.25f}, {-3.3f, -0.95f}},
+        1.90f, 2.02f);
     // Long pointed bow hull front plate sweeping to exact bow ledge x = 17.45 (<= 17.50!)
     add_extruded_xy(
         armor.vertices,
@@ -632,13 +637,15 @@ StageArchKitData build_starship_fleet_kit() {
         1.46f, 1.76f);
 
     // 2. Electric sky-blue hull trim seams & sparing orange navigation strobes
-    add_strut(trim.vertices, {-15.8f, -1.65f, 1.86f}, {-3.6f, -0.45f, 1.86f}, 0.16f, 0.10f);
-    add_strut(trim.vertices, {-3.3f, -0.35f, 1.98f}, {1.05f, 1.02f, 1.98f}, 0.18f, 0.10f);
+    add_strut(trim.vertices, {-15.8f, -1.65f, 1.86f}, {-4.6f, -0.48f, 1.86f}, 0.16f, 0.10f);
+    // Swept dorsal fin spine neon rail + crisp vertical cliff-drop edge highlight
+    add_strut(trim.vertices, {-4.25f, -0.40f, 1.98f}, {1.00f, 4.02f, 1.98f}, 0.18f, 0.10f);
+    add_strut(trim.vertices, {1.00f, 3.95f, 1.98f}, {1.00f, -0.15f, 1.98f}, 0.10f, 0.08f);
     add_strut(trim.vertices, {1.4f, -0.68f, 1.92f}, {16.8f, -2.02f, 1.92f}, 0.16f, 0.10f);
     add_strut(trim.vertices, {-13.6f, 4.85f, 1.82f}, {-4.8f, 5.60f, 1.82f}, 0.14f, 0.08f);
     add_strut(trim.vertices, {7.8f, 3.72f, 1.80f}, {14.2f, 3.05f, 1.80f}, 0.13f, 0.08f);
 
-    for (const V3& sp : {V3{-12.6f, -3.1f, 1.88f}, V3{-1.2f, -2.4f, 1.98f}, V3{6.4f, -2.6f, 1.92f}, V3{13.8f, -2.6f, 1.90f}}) {
+    for (const V3& sp : {V3{-12.6f, -3.1f, 1.88f}, V3{-1.1f, -2.6f, 1.98f}, V3{-0.4f, 0.9f, 2.04f}, V3{6.4f, -2.6f, 1.92f}, V3{13.8f, -2.6f, 1.90f}}) {
         add_box(micro.vertices, sp, {0.42f, 0.14f, 0.08f});
     }
 

@@ -6003,6 +6003,8 @@ EDGECASE_TEST(test_pass_6_4_sheet_b_stage_arch_kits_and_corridor_clearance) {
                 EXPECT_TRUE(std::fabs(nlen - 1.0f) < 0.02f);
 
                 if (style == StageBackdropStyle::StarshipFleet) {
+                    const float fin_x0 = static_cast<float>(ship_def.solids[1].x_min.raw) / 65536.0f;
+                    const float fin_x1 = static_cast<float>(ship_def.solids[1].x_max.raw) / 65536.0f;
                     // Bow prow must never protrude past real right bow ledge x = 17.5
                     EXPECT_TRUE(v.px <= 17.55f);
                     // Bridge tower & upper superstructure stay recessed behind combat corridor
@@ -6010,10 +6012,10 @@ EDGECASE_TEST(test_pass_6_4_sheet_b_stage_arch_kits_and_corridor_clearance) {
                         if (v.py > 6.22f) {
                             EXPECT_TRUE(false);
                         }
-                        if (v.px >= -3.5f && v.px <= 1.2f) {
+                        if (v.px >= fin_x0 && v.px <= fin_x1) {
                             EXPECT_TRUE(v.py <= sample_top(ship_def.solids[1], v.px) + 0.02f);
                         }
-                        if (v.px > 1.2f && v.px <= 7.4f) {
+                        if (v.px > fin_x1 && v.px <= 7.4f) {
                             EXPECT_TRUE(v.py <= sample_top(ship_def.solids[2], v.px) + 0.02f);
                         }
                     }
@@ -6049,6 +6051,22 @@ EDGECASE_TEST(test_pass_6_4_sheet_b_stage_arch_kits_and_corridor_clearance) {
             if (b) ++distinct_roles;
         }
         EXPECT_TRUE(distinct_roles >= 3);
+
+        if (style == StageBackdropStyle::StarshipFleet) {
+            // Front dorsal fin armor wedge must rise cleanly to track the tall dorsal fin crest
+            const float fin_top_r = static_cast<float>(ship_def.solids[1].top_y_right.raw) / 65536.0f;
+            float max_fin_armor_y = -100.0f;
+            for (const StageSubMesh& sm : kit.parts) {
+                if (sm.role != StageMaterialRole::DeckArmor) continue;
+                for (const MeshVertex& v : sm.vertices) {
+                    if (v.pz > 1.30f && v.px >= -1.0f && v.px <= 1.20f) {
+                        max_fin_armor_y = std::max(max_fin_armor_y, v.py);
+                    }
+                }
+            }
+            EXPECT_TRUE(max_fin_armor_y >= fin_top_r - 0.35f);
+            EXPECT_TRUE(max_fin_armor_y <= fin_top_r + 0.02f);
+        }
     }
 }
 

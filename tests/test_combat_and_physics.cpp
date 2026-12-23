@@ -2007,7 +2007,12 @@ EDGECASE_TEST(test_sloped_multi_solid_terrain_seams_cavern_4ledges_and_sanitizer
             EXPECT_TRUE(!overlaps_fin_space);
         }
 
-        // Lowest jumper (Blitz) clears the fin drop-down cliff from the bow deck to the aft side with a single short hop
+        // Dorsal fin drop-down cliff is tall & iconic (>= 4.5u), so short-hop CANNOT clear it,
+        // while the lowest full-hoppers (Blitz & Quake) can JUST clear it with a single full-hop from the bow deck.
+        const Fixed32 cliff_drop = ship.solids[1].top_y_right - ship.solids[2].top_y_left;
+        EXPECT_TRUE(cliff_drop >= Fixed32::from_ratio(45, 10));
+
+        // 1a. Short-hop from bow deck must NOT clear the tall fin cliff
         {
             std::array<CharacterId, kMaxPlayers> blitz_roster = roster;
             blitz_roster[0] = CharacterId::Blitz;
@@ -2019,16 +2024,62 @@ EDGECASE_TEST(test_sloped_multi_solid_terrain_seams_cavern_4ledges_and_sanitizer
             FrameInputs tap_jump{};
             tap_jump.players[0].buttons = InputButton::Jump;
             tap_jump.players[0].stick_x = -127;
-            step_frame(sh, tap_jump, rules);  // 1-frame tap -> short hop!
-            bool cleared_to_other_side = false;
-            for (int f = 0; f < 30; ++f) {
+            step_frame(sh, tap_jump, rules);  // 1-frame tap -> short hop
+            bool cleared_short_hop = false;
+            for (int f = 0; f < 35; ++f) {
                 step_frame(sh, left, rules);
                 if (sh.fighters[0].pos.x < ship.solids[1].x_max - Fixed32::from_ratio(2, 10)) {
-                    cleared_to_other_side = true;
+                    cleared_short_hop = true;
                     break;
                 }
             }
-            EXPECT_TRUE(cleared_to_other_side);
+            EXPECT_TRUE(!cleared_short_hop);
+        }
+
+        // 1b. Lowest single full-hoppers (Blitz & Quake) clear the fin cliff from both standing spacing and cliff-hug,
+        //     with a tight skill-testing apex margin (< 1.1u above the fin lip).
+        for (CharacterId cid : {CharacterId::Blitz, CharacterId::Quake}) {
+            std::array<CharacterId, kMaxPlayers> r = roster;
+            r[0] = cid;
+            const CharacterDef& cdef = rules.character(cid);
+            const std::array<Fixed32, 2> start_xs = {
+                ship.solids[1].x_max + cdef.ecb_half_width,
+                Fixed32::from_ratio(20, 10),
+            };
+            for (Fixed32 sx : start_xs) {
+                GameState fh = init_game_state(12u, 1u, r, 4u, StageId::StarshipCruiser, rules, false);
+                fh.fighters[0].pos = Vec2{sx, sample_solid_top_y(ship.solids[2], sx)};
+                fh.fighters[0].grounded = 1u;
+                fh.fighters[0].facing = -1;
+
+                FrameInputs hold_jump_left{};
+                hold_jump_left.players[0].buttons = InputButton::Jump;
+                hold_jump_left.players[0].stick_x = -127;
+
+                bool cleared_to_fin = false;
+                bool landed_on_fin = false;
+                Fixed32 peak_y = fh.fighters[0].pos.y;
+                for (int f = 0; f < 55; ++f) {
+                    // Hold Jump strictly through jumpsquat so it triggers a single Full Hop (never a double jump!)
+                    const FrameInputs& inp =
+                        (f <= static_cast<int>(cdef.jumpsquat_frames)) ? hold_jump_left : left;
+                    step_frame(fh, inp, rules);
+                    if (fh.fighters[0].pos.y > peak_y) {
+                        peak_y = fh.fighters[0].pos.y;
+                    }
+                    if (fh.fighters[0].pos.x < ship.solids[1].x_max - Fixed32::from_ratio(2, 10)) {
+                        cleared_to_fin = true;
+                        if (fh.fighters[0].grounded != 0u) {
+                            landed_on_fin = true;
+                            break;
+                        }
+                    }
+                }
+                EXPECT_TRUE(cleared_to_fin);
+                EXPECT_TRUE(landed_on_fin);
+                EXPECT_EQ(fh.fighters[0].jumps_remaining, cdef.max_jumps);
+                EXPECT_TRUE(peak_y < ship.solids[1].top_y_right + Fixed32::from_ratio(11, 10));
+            }
         }
     }
 
