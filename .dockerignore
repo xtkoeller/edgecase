@@ -1,0 +1,17 @@
+.git/
+.github/
+.superpowers/
+.vs/
+build/
+build_*/
+out/
+dist/
+dist_ci/
+data/
+server_data/
+packaging/
+docs/
+*.ini
+*.json
+*.zip
+*.AppImage

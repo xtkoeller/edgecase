@@ -64,17 +64,17 @@ Oracle Cloud Always Free gives up to 2 small AMD 1 GB Linux VMs (or Ampere ARM),
 
 ---
 
-## Option 3: Fly.io Free Plan (1-Command Docker Deploy with Persistent Volume)
+## Option 3: Fly.io Developer Plan (1-Command Docker Deploy with Persistent Volume)
 
-> **Cost Transparency:** Fly.io's personal-org Free plan provides a **\$5/month** allowance (requires a card on file; exceeding \$5 bills the full month). Public UDP on Fly.io requires a dedicated IPv4 address (~\$2.00/mo) plus one always-on `shared-cpu-1x` 256 MB VM (~\$2.19/mo) plus a 1 GB persistent volume (~\$0.15/mo) = **~\$4.34/mo**, which stays \$0/mo inside the \$5 allowance for a friend group.
+> **Cost Transparency:** Public UDP on Fly.io requires a dedicated IPv4 address (\$2.00/mo, requires the \$0-base **Developer / Pay-As-You-Go** plan) plus one always-on `shared-cpu-1x` 256 MB Machine (~\$2.19/mo) plus a 1 GB persistent volume (~\$0.15/mo) = **~\$4.34/mo** total.
 
 1. Install `flyctl` and sign in (`fly auth login`).
-2. Edit `app = "edgecase-lobby"` and `primary_region` (e.g., `ord`, `iad`, `sjc`, `dfw`) in `deploy/fly.toml`.
-3. From the **repo root** (`EDGECASE/`), create the app, create the 1 GB persistent volume for `/data`, allocate a dedicated IPv4, and deploy:
+2. Edit `app = "edgecase-lobby"` and `primary_region` (e.g., `iad` or `sjc`) in `deploy/fly.toml`.
+3. From the **repo root** (`EDGECASE/`), create the app, create the 1 GB persistent volume for `/data`, allocate a dedicated IPv4, and deploy as a **single Machine** (`--ha=false` so all players share one lobby/ELO instance):
    ```bash
-   fly apps create edgecase-lobby
-   fly volumes create edgecase_data --size 1 --region ord -a edgecase-lobby
-   fly ips allocate-v4 -a edgecase-lobby
-   fly deploy -c deploy/fly.toml --dockerfile deploy/Dockerfile .
+   fly apps create edgecase-lobby --org personal
+   fly volumes create edgecase_data --size 1 --region iad -a edgecase-lobby --yes
+   fly ips allocate-v4 -a edgecase-lobby --yes
+   fly deploy -c deploy/fly.toml --dockerfile deploy/Dockerfile --remote-only --ha=false --yes .
    ```
 4. Connect Edgecase clients to `edgecase-lobby.fly.dev:7777`. Accounts, session tokens, ELO, and match history persist in `/data` across redeploys and restarts.

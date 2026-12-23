@@ -5,7 +5,7 @@
 # See docs/hosting-server.md for both Fly.io and $0-forever Oracle Cloud Always Free steps.
 
 app = "edgecase-lobby"
-primary_region = "ord"
+primary_region = "iad"
 
 [build]
   dockerfile = "Dockerfile"
@@ -15,7 +15,7 @@ primary_region = "ord"
   destination = "/data"
 
 [processes]
-  app = "/usr/local/bin/edgecase_server --port 7777 --bind fly-global-services --data-dir /data"
+  app = "--port 7777 --bind fly-global-services --data-dir /data"
 
 [[services]]
   internal_port = 7777
