@@ -184,6 +184,7 @@ if(EDGECASE_BUILD_APP)
         app/user_paths.cpp
         app/updater.cpp
         app/anim_gizmo.cpp
+        app/app_icon.cpp
         app/dummy_driver.cpp
         app/session_controller.cpp
     )
@@ -250,6 +251,11 @@ if(EDGECASE_BUILD_APP)
         list(APPEND EDGECASE_APP_SOURCES
             app/anim_editor_ui.cpp
             app/music_editor_ui.cpp
+        )
+    endif()
+    if(WIN32)
+        list(APPEND EDGECASE_APP_SOURCES
+            packaging/windows/edgecase.rc
         )
     endif()
 

@@ -1,4 +1,5 @@
 #include "app/anim_gizmo.hpp"
+#include "app/app_icon.hpp"
 #include "app/audio.hpp"
 #include "app/audio_config.hpp"
 #include "app/music_io.hpp"
@@ -6466,6 +6467,42 @@ EDGECASE_TEST(test_pass65_online_match_overlay_gating_feedback_url_and_crash_log
         EXPECT_TRUE(url.find("windows-x64") != std::string::npos);
         EXPECT_TRUE(url.find(' ') == std::string::npos);
     }
+}
+
+EDGECASE_TEST(test_pass65_brutalist_prism_app_icon_rgba_geometry_and_palette) {
+    // 1. Invalid sizes return empty safely
+    EXPECT_EQ(generate_brutalist_prism_icon_rgba(0).width, 0);
+    EXPECT_TRUE(generate_brutalist_prism_icon_rgba(-16).pixels.empty());
+
+    // 2. 64x64 procedural Brutalist Prism icon matches packaging/linux/edgecase.svg layers
+    const AppIconRgba ic = generate_brutalist_prism_icon_rgba(64);
+    EXPECT_EQ(ic.width, 64);
+    EXPECT_EQ(ic.height, 64);
+    EXPECT_EQ(ic.pixels.size(), static_cast<std::size_t>(64u * 64u * 4u));
+
+    auto px_at = [&](int x, int y) {
+        const std::size_t off = static_cast<std::size_t>((y * ic.width + x) * 4);
+        return std::array<uint8_t, 4>{ic.pixels[off], ic.pixels[off + 1u], ic.pixels[off + 2u], ic.pixels[off + 3u]};
+    };
+
+    // Rounded corners stay transparent
+    EXPECT_EQ(px_at(0, 0)[3], static_cast<uint8_t>(0u));
+    EXPECT_EQ(px_at(63, 63)[3], static_cast<uint8_t>(0u));
+
+    // Upper signal-orange prism chevron (#F97316) around (128, 88) -> (32, 22)
+    const auto top_orange = px_at(32, 22);
+    EXPECT_EQ(top_orange[3], static_cast<uint8_t>(255u));
+    EXPECT_TRUE(top_orange[0] > 210u && top_orange[1] >= 90u && top_orange[1] <= 150u && top_orange[2] < 50u);
+
+    // Lower warm amber prism chevron (#F59E0B) around (128, 184) -> (32, 46)
+    const auto bot_amber = px_at(32, 46);
+    EXPECT_EQ(bot_amber[3], static_cast<uint8_t>(255u));
+    EXPECT_TRUE(bot_amber[0] > 210u && bot_amber[1] > 140u && bot_amber[2] < 50u);
+
+    // Inner dark obsidian diamond core (#0D0F12) around (128, 156) -> (32, 39)
+    const auto inner_core = px_at(32, 39);
+    EXPECT_EQ(inner_core[3], static_cast<uint8_t>(255u));
+    EXPECT_TRUE(inner_core[0] < 35u && inner_core[1] < 35u && inner_core[2] < 45u);
 }
 
 int main() {

@@ -1,3 +1,4 @@
+#include "app/app_icon.hpp"
 #include "app/audio.hpp"
 #include "app/audio_config.hpp"
 #include "app/camera.hpp"
@@ -156,6 +157,22 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "[edgecase] SDL_CreateWindow failed: %s\n", SDL_GetError());
         SDL_Quit();
         return 1;
+    }
+
+    if (!headless_cli) {
+        AppIconRgba icon_rgba = generate_brutalist_prism_icon_rgba(64);
+        if (icon_rgba.width > 0 && icon_rgba.height > 0 && !icon_rgba.pixels.empty()) {
+            SDL_Surface* icon_surf = SDL_CreateSurfaceFrom(
+                icon_rgba.width,
+                icon_rgba.height,
+                SDL_PIXELFORMAT_RGBA32,
+                icon_rgba.pixels.data(),
+                icon_rgba.width * 4);
+            if (icon_surf != nullptr) {
+                (void)SDL_SetWindowIcon(window, icon_surf);
+                SDL_DestroySurface(icon_surf);
+            }
+        }
     }
 
     SDL_GLContext gl_ctx = SDL_GL_CreateContext(window);
