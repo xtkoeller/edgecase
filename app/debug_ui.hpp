@@ -12,6 +12,7 @@
 #include "app/audio.hpp"
 #include "app/camera.hpp"
 #include "app/content_io.hpp"
+#include "app/display_config.hpp"
 #include "app/dummy_driver.hpp"
 #include "app/game_ui_state.hpp"
 #include "app/input_driver.hpp"
@@ -32,6 +33,10 @@ struct LabUiState {
     bool vsync_enabled{true};
     bool render_interpolation{true};
     bool vfx_enabled{kDefaultVfxEnabled};
+    DisplayConfig display_config{DisplayConfig::defaults()};
+    bool display_config_dirty{false};
+    bool display_mode_apply_requested{false};
+    PresentationViewport ui_viewport{};
     AudioSettings audio_settings{AudioSettings::defaults()};
     bool audio_settings_dirty{false};
     MusicBank music_bank{MusicBank::defaults()};

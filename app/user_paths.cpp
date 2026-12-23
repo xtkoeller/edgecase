@@ -16,6 +16,8 @@ UserConfigPaths build_user_config_paths(std::string_view base_dir) {
     out.controls_json = (base / "edgecase_controls.json").string();
     out.online_json = (base / "edgecase_online.json").string();
     out.audio_json = (base / "edgecase_audio.json").string();
+    out.display_json = (base / "edgecase_display.json").string();
+    out.crash_log_path = (base / "edgecase_crash.log").string();
     out.imgui_ini = (base / "imgui.ini").string();
     out.updates_dir = (base / "updates").string();
     return out;

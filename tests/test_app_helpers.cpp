@@ -7,6 +7,7 @@
 #include "app/camera.hpp"
 #include "app/content_io.hpp"
 #include "app/controls_config.hpp"
+#include "app/display_config.hpp"
 #include "app/fighter_meshes.hpp"
 #include "app/game_ui_state.hpp"
 #include "app/input_driver.hpp"
@@ -6220,6 +6221,96 @@ EDGECASE_TEST(test_pass_6_4_review_fixes_convex_caps_hazard_override_speeder_wat
     // Important #5: Legacy lower rectangular wireframe suppressed on canonical arch stages, retained on Custom/edited
     EXPECT_TRUE(!should_draw_legacy_solid_box_wireframe(true));
     EXPECT_TRUE(should_draw_legacy_solid_box_wireframe(false));
+}
+
+EDGECASE_TEST(test_pass65_display_config_alt_enter_and_16_9_presentation_viewport) {
+    // 1. Default display mode is BorderlessFullscreen
+    const DisplayConfig def = DisplayConfig::defaults();
+    EXPECT_EQ(def.mode, DisplayMode::BorderlessFullscreen);
+    EXPECT_EQ(def.last_fullscreen_mode, DisplayMode::BorderlessFullscreen);
+
+    // 2. JSON round-trip for all 3 modes + corrupt/unknown fallback (Review Focus #5)
+    for (DisplayMode m : {DisplayMode::BorderlessFullscreen, DisplayMode::Fullscreen, DisplayMode::Windowed}) {
+        DisplayConfig in = DisplayConfig::defaults();
+        in.mode = m;
+        in.last_fullscreen_mode = (m == DisplayMode::Fullscreen)
+                                      ? DisplayMode::Fullscreen
+                                      : DisplayMode::BorderlessFullscreen;
+        const std::string json = serialize_display_config_json(in);
+        DisplayConfig out{};
+        EXPECT_TRUE(deserialize_display_config_json(json, out));
+        EXPECT_EQ(out.mode, in.mode);
+        EXPECT_EQ(out.last_fullscreen_mode, in.last_fullscreen_mode);
+    }
+    {
+        DisplayConfig fallback{};
+        fallback.mode = DisplayMode::Windowed;
+        EXPECT_TRUE(!deserialize_display_config_json("{not valid json", fallback));
+        EXPECT_EQ(fallback.mode, DisplayMode::BorderlessFullscreen);
+        DisplayConfig unknown{};
+        EXPECT_TRUE(deserialize_display_config_json(R"({"mode":"weird_future_mode","last_fullscreen_mode":"bad"})", unknown));
+        EXPECT_EQ(unknown.mode, DisplayMode::BorderlessFullscreen);
+        EXPECT_EQ(unknown.last_fullscreen_mode, DisplayMode::BorderlessFullscreen);
+    }
+
+    // 3. Alt+Enter toggles cleanly between Windowed and last fullscreen mode
+    {
+        DisplayConfig cfg = DisplayConfig::defaults();
+        EXPECT_EQ(toggle_display_mode_alt_enter(cfg), DisplayMode::Windowed);
+        EXPECT_EQ(cfg.mode, DisplayMode::Windowed);
+        EXPECT_EQ(toggle_display_mode_alt_enter(cfg), DisplayMode::BorderlessFullscreen);
+        EXPECT_EQ(cfg.mode, DisplayMode::BorderlessFullscreen);
+
+        cfg.mode = DisplayMode::Fullscreen;
+        cfg.last_fullscreen_mode = DisplayMode::Fullscreen;
+        EXPECT_EQ(toggle_display_mode_alt_enter(cfg), DisplayMode::Windowed);
+        EXPECT_EQ(toggle_display_mode_alt_enter(cfg), DisplayMode::Fullscreen);
+    }
+
+    // 4. Centered 16:9 presentation viewport for standard, 21:9, 32:9, 16:10, and degenerate sizes (Review Focus #1)
+    {
+        const PresentationViewport p1080 = compute_presentation_viewport(1920, 1080);
+        EXPECT_EQ(p1080.x, 0);
+        EXPECT_EQ(p1080.y, 0);
+        EXPECT_EQ(p1080.w, 1920);
+        EXPECT_EQ(p1080.h, 1080);
+        EXPECT_TRUE(!p1080.pillarboxed && !p1080.letterboxed);
+
+        const PresentationViewport p219 = compute_presentation_viewport(3440, 1440);
+        EXPECT_EQ(p219.w, 2560);
+        EXPECT_EQ(p219.h, 1440);
+        EXPECT_EQ(p219.x, 440);
+        EXPECT_EQ(p219.y, 0);
+        EXPECT_TRUE(p219.pillarboxed && !p219.letterboxed);
+
+        const PresentationViewport p329 = compute_presentation_viewport(5120, 1440);
+        EXPECT_EQ(p329.w, 2560);
+        EXPECT_EQ(p329.h, 1440);
+        EXPECT_EQ(p329.x, 1280);
+        EXPECT_EQ(p329.y, 0);
+        EXPECT_TRUE(p329.pillarboxed && !p329.letterboxed);
+
+        const PresentationViewport p1610 = compute_presentation_viewport(1920, 1200);
+        EXPECT_EQ(p1610.w, 1920);
+        EXPECT_EQ(p1610.h, 1080);
+        EXPECT_EQ(p1610.x, 0);
+        EXPECT_EQ(p1610.y, 60);
+        EXPECT_TRUE(!p1610.pillarboxed && p1610.letterboxed);
+
+        for (const auto [rw, rh] : std::array<std::pair<int, int>, 4>{{{0, 0}, {-10, 500}, {1, 1}, {800, 1600}}}) {
+            const PresentationViewport pv = compute_presentation_viewport(rw, rh);
+            EXPECT_TRUE(pv.x >= 0 && pv.y >= 0 && pv.w >= 0 && pv.h >= 0);
+            EXPECT_TRUE(pv.x + pv.w <= pv.full_w);
+            EXPECT_TRUE(pv.y + pv.h <= pv.full_h);
+        }
+    }
+
+    // 5. UserConfigPaths includes display_json and crash_log_path
+    {
+        const UserConfigPaths paths = build_user_config_paths("C:/Users/test/Edgecase");
+        EXPECT_TRUE(paths.display_json.find("edgecase_display.json") != std::string::npos);
+        EXPECT_TRUE(paths.crash_log_path.find("edgecase_crash.log") != std::string::npos);
+    }
 }
 
 int main() {

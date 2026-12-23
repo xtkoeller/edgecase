@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/camera.hpp"
+#include "app/display_config.hpp"
 #include "sim/rules.hpp"
 #include "sim/skeleton.hpp"
 #include "sim/state.hpp"
@@ -321,6 +322,19 @@ public:
         const ArenaCamera& camera,
         int viewport_w,
         int viewport_h,
+        const RenderOverlays& overlays,
+        uint32_t render_tick,
+        const EditorVisualHighlights& highlights = {},
+        const VfxSystem* vfx = nullptr,
+        float anim_time_sec = 0.0f);
+
+    void render(
+        const sim::GameState& prev_state,
+        const sim::GameState& curr_state,
+        float interp_alpha,
+        const sim::SimRules& rules,
+        const ArenaCamera& camera,
+        const PresentationViewport& pv,
         const RenderOverlays& overlays,
         uint32_t render_tick,
         const EditorVisualHighlights& highlights = {},

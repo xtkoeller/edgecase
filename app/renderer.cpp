@@ -3099,7 +3099,35 @@ void TelemetryRenderer::render(
     const EditorVisualHighlights& highlights,
     const VfxSystem* vfx,
     float anim_time_sec) {
+    const PresentationViewport pv{0, 0, viewport_w, viewport_h, viewport_w, viewport_h, false, false};
+    render(prev_state, state, interp_alpha, rules, camera, pv, overlays, render_tick, highlights, vfx, anim_time_sec);
+}
+
+void TelemetryRenderer::render(
+    const sim::GameState& prev_state,
+    const sim::GameState& state,
+    float interp_alpha,
+    const sim::SimRules& rules,
+    const ArenaCamera& camera,
+    const PresentationViewport& pv,
+    const RenderOverlays& overlays,
+    uint32_t render_tick,
+    const EditorVisualHighlights& highlights,
+    const VfxSystem* vfx,
+    float anim_time_sec) {
+    const int viewport_w = pv.w;
+    const int viewport_h = pv.h;
+    const int full_w = (pv.full_w > 0) ? pv.full_w : viewport_w;
+    const int full_h = (pv.full_h > 0) ? pv.full_h : viewport_h;
+    const bool has_bars = pv.pillarboxed || pv.letterboxed;
+
     if (viewport_w <= 0 || viewport_h <= 0 || solid_prog_ == 0u) {
+        if (full_w > 0 && full_h > 0) {
+            gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, full_w, full_h);
+            glClearColor(0.032f, 0.038f, 0.052f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
         return;
     }
 
@@ -3121,7 +3149,16 @@ void TelemetryRenderer::render(
         const GLenum mrt_bufs[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
         gl::DrawBuffers(2, mrt_bufs);
     } else {
-        glViewport(0, 0, viewport_w, viewport_h);
+        gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (has_bars) {
+            glDisable(GL_SCISSOR_TEST);
+            glViewport(0, 0, full_w, full_h);
+            glClearColor(0.032f, 0.038f, 0.052f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(pv.x, pv.y, viewport_w, viewport_h);
+        }
+        glViewport(pv.x, pv.y, viewport_w, viewport_h);
         glClearColor(theme.clear_color[0], theme.clear_color[1], theme.clear_color[2], 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     }
@@ -5503,7 +5540,12 @@ void TelemetryRenderer::render(
 
         // Composite HDR scene + blurred bloom onto default backbuffer 0 (before Dear ImGui HUD)
         gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
-        glViewport(0, 0, viewport_w, viewport_h);
+        if (has_bars) {
+            glViewport(0, 0, full_w, full_h);
+            glClearColor(0.032f, 0.038f, 0.052f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+        glViewport(pv.x, pv.y, viewport_w, viewport_h);
         gl::UseProgram(composite_prog_);
         gl::ActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, scene_color_tex_);
@@ -5525,8 +5567,12 @@ void TelemetryRenderer::render(
         gl::ActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, 0);
         gl::BindVertexArray(0);
+    } else if (has_bars) {
+        glDisable(GL_SCISSOR_TEST);
     }
 
+    // Restore full backbuffer viewport so Dear ImGui renders cleanly across the entire window
+    glViewport(0, 0, full_w, full_h);
     glDepthMask(GL_TRUE);
     glEnable(GL_DEPTH_TEST);
     gl::UseProgram(0);

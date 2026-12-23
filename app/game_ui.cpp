@@ -32,45 +32,63 @@ namespace {
     return meta.character_names[clamped].c_str();
 }
 
+void resolve_ui_playfield(const LabUiState& ui, float& ox, float& oy, float& pw, float& ph) noexcept {
+    if (ui.ui_viewport.w > 0 && ui.ui_viewport.h > 0) {
+        ox = static_cast<float>(ui.ui_viewport.x);
+        oy = static_cast<float>(ui.ui_viewport.y);
+        pw = static_cast<float>(ui.ui_viewport.w);
+        ph = static_cast<float>(ui.ui_viewport.h);
+        return;
+    }
+    const ImGuiIO& io = ImGui::GetIO();
+    ox = 0.0f;
+    oy = 0.0f;
+    pw = io.DisplaySize.x;
+    ph = io.DisplaySize.y;
+}
+
 void draw_title_screen(
     SessionController& session,
     InputDriver& input,
     LabUiState& ui) {
     const ImGuiIO& io = ImGui::GetIO();
-    const float disp_w = io.DisplaySize.x;
-    const float disp_h = io.DisplaySize.y;
+    float pf_x = 0.0f;
+    float pf_y = 0.0f;
+    float disp_w = 0.0f;
+    float disp_h = 0.0f;
+    resolve_ui_playfield(ui, pf_x, pf_y, disp_w, disp_h);
 
-    // Asymmetric left-to-right gradient scrim leaving the glowing 3D arena & fighters visible on the right
+    // Asymmetric left-to-right gradient scrim inside the 16:9 playfield leaving the glowing 3D arena visible on the right
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
-    const float scrim_mid_x = std::min(disp_w * 0.62f, 680.0f);
+    const float scrim_mid_x = pf_x + std::min(disp_w * 0.62f, 680.0f);
     bg->AddRectFilledMultiColor(
-        ImVec2(0.0f, 0.0f),
-        ImVec2(scrim_mid_x, disp_h),
+        ImVec2(pf_x, pf_y),
+        ImVec2(scrim_mid_x, pf_y + disp_h),
         ui::to_col32(ui::kBgVoid.with_alpha(0.86f)),
         ui::to_col32(ui::kBgVoid.with_alpha(0.32f)),
         ui::to_col32(ui::kBgVoid.with_alpha(0.32f)),
         ui::to_col32(ui::kBgVoid.with_alpha(0.86f)));
     bg->AddRectFilledMultiColor(
-        ImVec2(scrim_mid_x, 0.0f),
-        ImVec2(disp_w, disp_h),
+        ImVec2(scrim_mid_x, pf_y),
+        ImVec2(pf_x + disp_w, pf_y + disp_h),
         ui::to_col32(ui::kBgVoid.with_alpha(0.32f)),
         ui::to_col32(ui::kBgVoid.with_alpha(0.08f)),
         ui::to_col32(ui::kBgVoid.with_alpha(0.08f)),
         ui::to_col32(ui::kBgVoid.with_alpha(0.32f)));
 
-    // Subtle vertical cyber edge rail along the left margin
+    // Subtle vertical cyber edge rail along the left margin of the 16:9 frame
     bg->AddRectFilled(
-        ImVec2(0.0f, 0.0f),
-        ImVec2(4.0f, disp_h),
+        ImVec2(pf_x, pf_y),
+        ImVec2(pf_x + 4.0f, pf_y + disp_h),
         ui::to_col32(ui::kAccentOrange.with_alpha(0.90f)));
 
-    // Subtle live arena indicator bottom-right
+    // Subtle live arena indicator bottom-right inside 16:9 playfield
     {
         const char* hint = "LIVE ARENA  |  SELECT A MODE TO BEGIN";
         ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
         const float px = mf->FontSize * io.FontGlobalScale;
         const ImVec2 hsz = mf->CalcTextSizeA(px, FLT_MAX, 0.0f, hint, nullptr);
-        const ImVec2 hpos(disp_w - hsz.x - 24.0f, disp_h - hsz.y - 18.0f);
+        const ImVec2 hpos(pf_x + disp_w - hsz.x - 24.0f, pf_y + disp_h - hsz.y - 18.0f);
         ui::draw_chamfer_panel(
             bg,
             ImVec2(hpos.x - 14.0f, hpos.y - 7.0f),
@@ -88,11 +106,11 @@ void draw_title_screen(
 #else
     constexpr float kMenuBlockH = 466.0f;
 #endif
-    const float col_x = std::min(58.0f, std::max(20.0f, disp_w * 0.045f));
-    const float col_y = std::max(26.0f, (disp_h - kMenuBlockH) * 0.5f);
+    const float col_x = pf_x + std::min(58.0f, std::max(20.0f, disp_w * 0.045f));
+    const float col_y = pf_y + std::max(26.0f, (disp_h - kMenuBlockH) * 0.5f);
 
     ImGui::SetNextWindowPos(ImVec2(col_x, col_y), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(col_w, std::min(disp_h - col_y - 16.0f, kMenuBlockH + 24.0f)), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(col_w, std::min(pf_y + disp_h - col_y - 16.0f, kMenuBlockH + 24.0f)), ImGuiCond_Always);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
@@ -792,8 +810,12 @@ void draw_callout_splash_overlay(const LabUiState& ui) {
     if (!sample.active) {
         return;
     }
-    const ImGuiIO& io = ImGui::GetIO();
-    const ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.34f);
+    float pf_x = 0.0f;
+    float pf_y = 0.0f;
+    float disp_w = 0.0f;
+    float disp_h = 0.0f;
+    resolve_ui_playfield(ui, pf_x, pf_y, disp_w, disp_h);
+    const ImVec2 center(pf_x + disp_w * 0.5f, pf_y + disp_h * 0.34f);
     ui::draw_callout_ribbon(ImGui::GetForegroundDrawList(), center, sample, ui.fonts);
 }
 
@@ -823,8 +845,11 @@ void draw_offscreen_indicators_overlay(
     }
 
     const ImGuiIO& io = ImGui::GetIO();
-    const float disp_w = io.DisplaySize.x;
-    const float disp_h = io.DisplaySize.y;
+    float pf_x = 0.0f;
+    float pf_y = 0.0f;
+    float disp_w = 0.0f;
+    float disp_h = 0.0f;
+    resolve_ui_playfield(ui, pf_x, pf_y, disp_w, disp_h);
     if (disp_w <= 1.0f || disp_h <= 1.0f) {
         return;
     }
@@ -893,7 +918,7 @@ void draw_offscreen_indicators_overlay(
             };
         }
 
-        const ImVec2 center(ind.screen_x, ind.screen_y);
+        const ImVec2 center(pf_x + ind.screen_x, pf_y + ind.screen_y);
         const float perp_x = -ind.dir_y;
         const float perp_y = ind.dir_x;
 

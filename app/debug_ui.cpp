@@ -370,6 +370,37 @@ void draw_display_and_version_block(
     FeelAudio& audio,
     LabUiState& ui,
     bool& vsync_changed) {
+    {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "Display Mode");
+        ImGui::SameLine(0.0f, 10.0f);
+        static constexpr std::array<DisplayMode, 3> kModes = {
+            DisplayMode::BorderlessFullscreen,
+            DisplayMode::Fullscreen,
+            DisplayMode::Windowed,
+        };
+        static constexpr std::array<const char*, 3> kLabels = {
+            "BORDERLESS##DispMode0",
+            "FULLSCREEN##DispMode1",
+            "WINDOWED##DispMode2",
+        };
+        for (std::size_t mi = 0u; mi < kModes.size(); ++mi) {
+            if (mi > 0u) {
+                ImGui::SameLine(0.0f, 6.0f);
+            }
+            if (ui::toggle_pill(kLabels[mi], ui.display_config.mode == kModes[mi], true)) {
+                ui.display_config.mode = kModes[mi];
+                if (kModes[mi] != DisplayMode::Windowed) {
+                    ui.display_config.last_fullscreen_mode = kModes[mi];
+                }
+                ui.display_config_dirty = true;
+                ui.display_mode_apply_requested = true;
+            }
+        }
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "(Alt+Enter)");
+    }
+    ImGui::Spacing();
     if (ImGui::Checkbox("VSync", &ui.vsync_enabled)) {
         vsync_changed = true;
     }
@@ -584,6 +615,30 @@ bool draw_match_hud_and_lab_ui(
     ui.highlights.selected_hurtbox = -1;
     ui.highlights.selected_hitbox = -1;
 
+    // Subtle Brutalist Prism trim rails along the 16:9 playfield seam when pillarboxed or letterboxed
+    if (ui.ui_viewport.w > 0 && ui.ui_viewport.h > 0 &&
+        (ui.ui_viewport.pillarboxed || ui.ui_viewport.letterboxed)) {
+        ImDrawList* bg = ImGui::GetBackgroundDrawList();
+        const float x0 = static_cast<float>(ui.ui_viewport.x);
+        const float y0 = static_cast<float>(ui.ui_viewport.y);
+        const float x1 = x0 + static_cast<float>(ui.ui_viewport.w);
+        const float y1 = y0 + static_cast<float>(ui.ui_viewport.h);
+        const StageVisualTheme st_theme = stage_visual_theme_for(
+            static_cast<sim::StageId>(session.state().stage.stage_id));
+        const ui::UiColor trim_col{st_theme.deck_rim[0], st_theme.deck_rim[1], st_theme.deck_rim[2], 0.42f};
+        const ImU32 trim_u32 = ui::to_col32(trim_col);
+        const ImU32 outer_u32 = ui::to_col32(ui::kBorderSubtle.with_alpha(0.55f));
+        if (ui.ui_viewport.pillarboxed) {
+            bg->AddLine(ImVec2(x0 - 1.0f, y0), ImVec2(x0 - 1.0f, y1), trim_u32, 2.0f);
+            bg->AddLine(ImVec2(x0 - 5.0f, y0), ImVec2(x0 - 5.0f, y1), outer_u32, 1.0f);
+            bg->AddLine(ImVec2(x1 + 1.0f, y0), ImVec2(x1 + 1.0f, y1), trim_u32, 2.0f);
+            bg->AddLine(ImVec2(x1 + 5.0f, y0), ImVec2(x1 + 5.0f, y1), outer_u32, 1.0f);
+        } else if (ui.ui_viewport.letterboxed) {
+            bg->AddLine(ImVec2(x0, y0 - 1.0f), ImVec2(x1, y0 - 1.0f), trim_u32, 2.0f);
+            bg->AddLine(ImVec2(x0, y1 + 1.0f), ImVec2(x1, y1 + 1.0f), trim_u32, 2.0f);
+        }
+    }
+
     const uint64_t now_ms = net::steady_now_ms();
     if (ui.frontend.screen != FrontEndScreen::InMatch) {
 #if EDGECASE_ENABLE_STUDIO
@@ -599,16 +654,18 @@ bool draw_match_hud_and_lab_ui(
     const sim::GameState& st = session.state();
     const uint64_t chk = sim::checksum(st);
     const ImGuiIO& io = ImGui::GetIO();
-    const float disp_w = io.DisplaySize.x;
-    const float disp_h = io.DisplaySize.y;
+    const float pf_x = (ui.ui_viewport.w > 0) ? static_cast<float>(ui.ui_viewport.x) : 0.0f;
+    const float pf_y = (ui.ui_viewport.h > 0) ? static_cast<float>(ui.ui_viewport.y) : 0.0f;
+    const float disp_w = (ui.ui_viewport.w > 0) ? static_cast<float>(ui.ui_viewport.w) : io.DisplaySize.x;
+    const float disp_h = (ui.ui_viewport.h > 0) ? static_cast<float>(ui.ui_viewport.h) : io.DisplaySize.y;
     constexpr float kDrawerW = 376.0f;
 
-    // 1. Top-Left Minimal Cyber-Chamfer Match Header (hides raw dev hex checksum unless Perf Telemetry is on)
+    // 1. Top-Left Minimal Cyber-Chamfer Match Header (anchored inside 16:9 playfield)
     {
         const float max_strip_w = ui.show_lab_drawer
                                       ? std::max(320.0f, disp_w - kDrawerW - 24.0f)
                                       : std::max(320.0f, disp_w - 24.0f);
-        ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowPos(ImVec2(pf_x + 12.0f, pf_y + 12.0f), ImGuiCond_Always);
         ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(max_strip_w, disp_h));
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
@@ -783,10 +840,10 @@ bool draw_match_hud_and_lab_ui(
             const std::string& ch_name = ui.content_meta.character_names[cid_idx];
             const HudFighterVisual vis = ui.hud_impact.visual(i);
 
-            const float base_x = hud.start_x + static_cast<float>(i) * (hud.card_w + hud.gap);
+            const float base_x = pf_x + hud.start_x + static_cast<float>(i) * (hud.card_w + hud.gap);
             const ImVec2 win_pos(
-                std::clamp(base_x + vis.shake_x, 2.0f, std::max(2.0f, disp_w - hud.card_w - 2.0f)),
-                std::clamp(hud.y_pos + vis.shake_y, 2.0f, std::max(2.0f, disp_h - hud.card_h - 2.0f)));
+                std::clamp(base_x + vis.shake_x, pf_x + 2.0f, std::max(pf_x + 2.0f, pf_x + disp_w - hud.card_w - 2.0f)),
+                std::clamp(pf_y + hud.y_pos + vis.shake_y, pf_y + 2.0f, std::max(pf_y + 2.0f, pf_y + disp_h - hud.card_h - 2.0f)));
             ImGui::SetNextWindowPos(win_pos, ImGuiCond_Always);
             ImGui::SetNextWindowSize(ImVec2(hud.card_w, hud.card_h), ImGuiCond_Always);
             ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));

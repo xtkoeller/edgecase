@@ -4,6 +4,7 @@
 #include "app/content_io.hpp"
 #include "app/controls_config.hpp"
 #include "app/debug_ui.hpp"
+#include "app/display_config.hpp"
 #include "app/game_ui.hpp"
 #include "app/gl_loader.hpp"
 #include "app/input_driver.hpp"
@@ -30,6 +31,7 @@
 #include <imgui_impl_sdl3.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -40,6 +42,33 @@
 #if defined(__linux__)
 #include <unistd.h>
 #endif
+
+namespace {
+
+void apply_window_display_mode(SDL_Window* window, edgecase::app::DisplayMode mode) noexcept {
+    if (window == nullptr) {
+        return;
+    }
+    using edgecase::app::DisplayMode;
+    if (mode == DisplayMode::Windowed) {
+        (void)SDL_SetWindowFullscreen(window, false);
+        (void)SDL_SetWindowSize(window, 1280, 720);
+        (void)SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        return;
+    }
+    if (mode == DisplayMode::Fullscreen) {
+        const SDL_DisplayID did = SDL_GetDisplayForWindow(window);
+        const SDL_DisplayMode* desktop = (did != 0u) ? SDL_GetDesktopDisplayMode(did) : nullptr;
+        (void)SDL_SetWindowFullscreenMode(window, desktop);
+        (void)SDL_SetWindowFullscreen(window, true);
+        return;
+    }
+    // BorderlessFullscreen: nullptr fullscreen mode uses desktop borderless fullscreen in SDL3
+    (void)SDL_SetWindowFullscreenMode(window, nullptr);
+    (void)SDL_SetWindowFullscreen(window, true);
+}
+
+}  // namespace
 
 int main(int argc, char** argv) {
     using namespace edgecase::app;
@@ -589,10 +618,16 @@ int main(int argc, char** argv) {
 
     ControlsSaveDebouncer controls_save_debouncer{0.25f};
     ControlsSaveDebouncer audio_save_debouncer{0.25f};
+    ControlsSaveDebouncer display_save_debouncer{0.25f};
 
     InputDriver input{};
     input.init();
     if (smoke_test_frames == 0) {
+        DisplayConfig loaded_display = DisplayConfig::defaults();
+        (void)load_display_config_file(user_paths.display_json, loaded_display);
+        ui.display_config = loaded_display;
+        apply_window_display_mode(window, ui.display_config.mode);
+
         ControlsConfig loaded_controls = ControlsConfig::defaults();
         if (load_controls_file(user_paths.controls_json, loaded_controls)) {
             input.set_controls(loaded_controls);
@@ -724,6 +759,14 @@ int main(int argc, char** argv) {
                 user_requested_quit = true;
                 running = false;
             } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
+                if (smoke_test_frames == 0 &&
+                    (ev.key.mod & SDL_KMOD_ALT) != 0 &&
+                    (ev.key.scancode == SDL_SCANCODE_RETURN || ev.key.scancode == SDL_SCANCODE_KP_ENTER)) {
+                    (void)toggle_display_mode_alt_enter(ui.display_config);
+                    apply_window_display_mode(window, ui.display_config.mode);
+                    ui.display_config_dirty = true;
+                    continue;
+                }
                 const bool typing = ImGui::GetIO().WantTextInput;
                 if (!typing && !was_rebinding && !input.is_rebinding()) {
                     const bool in_online_match = (session.mode() == SessionMode::OnlineMatch);
@@ -969,6 +1012,13 @@ int main(int argc, char** argv) {
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
 
+        {
+            const ImGuiIO& nav_io = ImGui::GetIO();
+            ui.ui_viewport = compute_presentation_viewport(
+                static_cast<int>(std::lround(nav_io.DisplaySize.x)),
+                static_cast<int>(std::lround(nav_io.DisplaySize.y)));
+        }
+
         if (draw_match_hud_and_lab_ui(
                 session, input, audio, ui, smooth_fps, req_step_fwd, req_step_back)) {
             SDL_GL_SetSwapInterval(ui.vsync_enabled ? 1 : 0);
@@ -1011,6 +1061,17 @@ int main(int argc, char** argv) {
             }
             if (audio_save_debouncer.tick(static_cast<float>(frame_dt))) {
                 (void)save_audio_config_file(user_paths.audio_json, ui.audio_settings);
+            }
+            if (ui.display_mode_apply_requested) {
+                ui.display_mode_apply_requested = false;
+                apply_window_display_mode(window, ui.display_config.mode);
+            }
+            if (ui.display_config_dirty) {
+                ui.display_config_dirty = false;
+                display_save_debouncer.mark_dirty();
+            }
+            if (display_save_debouncer.tick(static_cast<float>(frame_dt))) {
+                (void)save_display_config_file(user_paths.display_json, ui.display_config);
             }
             {
                 AudioDirectorContext dctx{};
@@ -1129,6 +1190,7 @@ int main(int argc, char** argv) {
         int vp_w = 0;
         int vp_h = 0;
         SDL_GetWindowSizeInPixels(window, &vp_w, &vp_h);
+        const PresentationViewport pv = compute_presentation_viewport(vp_w, vp_h);
 
         camera.set_config(ui.camera_cfg);
         const GameState& render_curr = in_preview ? session.preview_state() : session.state();
@@ -1140,7 +1202,7 @@ int main(int argc, char** argv) {
 
 #if EDGECASE_ENABLE_STUDIO
         if (smoke_test_frames == 0 && ui.anim_editor.active) {
-            handle_anim_viewport_input(session, ui, camera, vp_w, vp_h);
+            handle_anim_viewport_input(session, ui, camera, pv.w > 0 ? pv.w : vp_w, pv.h > 0 ? pv.h : vp_h);
             camera.set_config(ui.camera_cfg);
             camera.update(session.preview_state(), stage, 0.0f);
         }
@@ -1155,7 +1217,7 @@ int main(int argc, char** argv) {
                 : 1.0f;
         renderer.render(
             final_prev, final_curr, interp_alpha,
-            session.rules(), camera, vp_w, vp_h, ui.overlays, render_tick, ui.highlights,
+            session.rules(), camera, pv, ui.overlays, render_tick, ui.highlights,
             (!final_in_preview && ui.vfx_enabled) ? &vfx : nullptr,
             static_cast<float>(anim_time_accum));
 
@@ -1196,6 +1258,9 @@ int main(int argc, char** argv) {
         }
         if (ui.audio_settings_dirty || audio_save_debouncer.is_dirty()) {
             (void)save_audio_config_file(user_paths.audio_json, ui.audio_settings);
+        }
+        if (ui.display_config_dirty || display_save_debouncer.is_dirty()) {
+            (void)save_display_config_file(user_paths.display_json, ui.display_config);
         }
         wipe_all_online_passwords(ui.online);
         ui.online.client.disconnect();
