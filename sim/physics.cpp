@@ -30,6 +30,15 @@ inline constexpr uint8_t kTechWindowFrames = 10u;
 inline constexpr uint8_t kTechArmValue = static_cast<uint8_t>(kTechLockoutFrames + kTechWindowFrames);
 inline constexpr uint8_t kLCancelArmValue = 10u;
 
+void clear_transient_special_state(FighterState& f) noexcept {
+    f.special_angle = 0u;
+    f.special_phase = 0u;
+    f.special_aux = 0u;
+    f.special_flags = static_cast<uint8_t>(
+        f.special_flags &
+        static_cast<uint8_t>(~(kSpecialFlagReflector | kSpecialFlagArmor | kSpecialFlagCounterStance)));
+}
+
 void set_state(FighterState& f, ActionState next) noexcept {
     f.action_state = next;
     f.state_frame = 0u;
@@ -43,8 +52,7 @@ void set_state(FighterState& f, ActionState next) noexcept {
     }
     if (next != ActionState::Attack) {
         f.release_charge = 0u;
-        f.special_flags = static_cast<uint8_t>(
-            f.special_flags & static_cast<uint8_t>(~(kSpecialFlagReflector | kSpecialFlagArmor)));
+        clear_transient_special_state(f);
     }
     if (next != ActionState::Attack && next != ActionState::SpecialCharge) {
         f.special_flags = static_cast<uint8_t>(
@@ -57,17 +65,23 @@ void start_move(FighterState& f, ActionState state_kind, MoveId move) noexcept {
     f.active_move_id = static_cast<uint16_t>(move);
     f.state_frame = 0u;
     f.hit_targets_mask = 0u;
+    f.special_angle = 0u;
+    f.special_phase = 0u;
+    f.special_aux = 0u;
     if (state_kind != ActionState::Attack) {
+        clear_transient_special_state(f);
+    } else {
         f.special_flags = static_cast<uint8_t>(
-            f.special_flags & static_cast<uint8_t>(~(kSpecialFlagReflector | kSpecialFlagArmor)));
+            f.special_flags &
+            static_cast<uint8_t>(~(kSpecialFlagReflector | kSpecialFlagArmor | kSpecialFlagCounterStance)));
     }
 }
 
 void start_special_move(FighterState& f, MoveId sp, const SimRules& rules) noexcept {
     f.release_charge = 0u;
+    clear_transient_special_state(f);
     f.special_flags = static_cast<uint8_t>(
-        f.special_flags &
-        static_cast<uint8_t>(~(kSpecialFlagReflector | kSpecialFlagArmor | kSpecialFlagUsingCopy)));
+        f.special_flags & static_cast<uint8_t>(~kSpecialFlagUsingCopy));
     if (sp == MoveId::NeutralSpecial &&
         rules.move(f.character_id, MoveId::NeutralSpecial).special_behavior == SpecialBehavior::InhaleCopy &&
         f.copied_character >= 0 &&
@@ -86,8 +100,21 @@ void start_special_move(FighterState& f, MoveId sp, const SimRules& rules) noexc
         }
     } else {
         start_move(f, ActionState::Attack, sp);
-        if (sm.special_behavior == SpecialBehavior::Reflector) {
-            f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagReflector);
+        switch (sm.special_behavior) {
+            case SpecialBehavior::Reflector:
+                f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagReflector);
+                f.special_phase = 0u;
+                break;
+            case SpecialBehavior::SplitDiveKick:
+            case SpecialBehavior::DrumSlam:
+                f.special_phase = (f.grounded != 0u) ? 0u : 1u;
+                f.special_aux = 0u;
+                break;
+            case SpecialBehavior::HelicopterSpin:
+                f.special_aux = f.grounded;
+                break;
+            default:
+                break;
         }
     }
 }
@@ -233,6 +260,37 @@ void spawn_projectile(
     }
 }
 
+void spawn_special_wave(
+    GameState& state,
+    std::size_t owner_idx,
+    CharacterId src_cid,
+    MoveId move_id,
+    int8_t dir,
+    Fixed32 x_off,
+    Fixed32 speed,
+    uint16_t lifetime,
+    uint8_t low_flags) noexcept {
+    const FighterState& owner = state.fighters[owner_idx];
+    for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
+        ProjectileState& proj = state.projectiles[p];
+        if (proj.active != 0u) {
+            continue;
+        }
+        proj.pos = Vec2{
+            owner.pos.x + (x_off * Fixed32::from_int(dir)),
+            owner.pos.y + Fixed32::from_ratio(35, 100),
+        };
+        proj.vel = Vec2{speed * Fixed32::from_int(dir), Fixed32::zero()};
+        proj.lifetime_frames = lifetime;
+        proj.move_id = static_cast<uint16_t>(move_id);
+        proj.owner = static_cast<int8_t>(owner_idx);
+        proj.facing = dir;
+        proj.flags = make_proj_flags(src_cid, low_flags);
+        proj.active = 1u;
+        return;
+    }
+}
+
 void step_projectiles(GameState& state, const StageDef& stage) noexcept {
     const uint8_t sc = effective_solid_count(stage);
     const Fixed32 kWaveHover = Fixed32::from_ratio(35, 100);
@@ -257,7 +315,7 @@ void step_projectiles(GameState& state, const StageDef& stage) noexcept {
             proj.pos.y < stage.blast_y_min || proj.pos.y > stage.blast_y_max;
         bool hit_stage = false;
 
-        if (proj_is_seismic(proj)) {
+        if (proj_is_seismic(proj) || proj_is_crescent(proj)) {
             const Fixed32 prev_foot = prev_y - kWaveHover;
             const Fixed32 curr_foot = proj.pos.y - kWaveHover;
             bool snapped = false;
@@ -611,7 +669,7 @@ bool is_on_passthrough_platform(const FighterState& f, const StageDef& stage) no
 }
 
 void try_grab_ledge(GameState& state, std::size_t idx, const CharacterDef& def,
-                    const StageDef& stage, Fixed32 sy) noexcept {
+                    const StageDef& stage, const SimRules& rules, Fixed32 sy) noexcept {
     FighterState& f = state.fighters[idx];
     if (f.grounded != 0u || f.ledge_cooldown > 0u) {
         return;
@@ -626,9 +684,24 @@ void try_grab_ledge(GameState& state, std::size_t idx, const CharacterDef& def,
     } else if (f.action_state == ActionState::Jump) {
         valid_state = (f.vel.y <= Fixed32::from_ratio(25, 100));
     } else if (f.action_state == ActionState::Attack) {
-        if (f.active_move_id == static_cast<uint16_t>(MoveId::UpSpecial)) {
-            valid_state = (f.state_frame >= 3u);
-        } else if (f.active_move_id == static_cast<uint16_t>(MoveId::SideSpecial)) {
+        const MoveId mid = static_cast<MoveId>(f.active_move_id);
+        const MoveDef& m = rules.move(effective_move_character(f, mid, rules), mid);
+        if (mid == MoveId::UpSpecial || is_recovery_up_behavior(m.special_behavior)) {
+            switch (m.special_behavior) {
+                case SpecialBehavior::AimableDashRise:
+                    valid_state = (f.special_phase == 1u && f.state_frame >= 20u);
+                    break;
+                case SpecialBehavior::CommandGrabRise:
+                    valid_state = (f.state_frame >= 4u);
+                    break;
+                case SpecialBehavior::ArcPlungeWave:
+                    valid_state = (f.special_phase == 0u) ? (f.state_frame >= 4u) : (f.special_phase == 1u);
+                    break;
+                default:
+                    valid_state = (f.state_frame >= 3u);
+                    break;
+            }
+        } else if (mid == MoveId::SideSpecial) {
             valid_state = (f.state_frame >= 4u && f.vel.y <= Fixed32::from_ratio(15, 100));
         }
     }
@@ -706,6 +779,53 @@ void on_land_surface(
     if (f.action_state == ActionState::Attack) {
         const MoveId mid = static_cast<MoveId>(f.active_move_id);
         const MoveDef& m = rules.move(effective_move_character(f, mid, rules), mid);
+        switch (m.special_behavior) {
+            case SpecialBehavior::SplitDiveKick:
+                if (f.special_phase == 1u) {
+                    if (f.state_frame <= 5u) {
+                        f.special_phase = 0u;
+                    } else if (f.state_frame <= 24u) {
+                        f.special_phase = 2u;
+                        f.state_frame = 0u;
+                        f.hit_targets_mask = 0u;
+                        f.vel.x = Fixed32::from_int(f.facing) * Fixed32::from_ratio(24, 100);
+                        f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                    } else {
+                        f.hit_targets_mask = 0u;
+                        f.tech_window = 0u;
+                        set_state(f, ActionState::Landing);
+                    }
+                }
+                return;
+            case SpecialBehavior::ArcPlungeWave:
+                if (f.special_phase == 1u) {
+                    f.special_phase = 2u;
+                    f.state_frame = 0u;
+                    f.hit_targets_mask = 0u;
+                    f.vel = Vec2::zero();
+                    f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                }
+                return;
+            case SpecialBehavior::MonolithDrop:
+                if (f.special_phase == 1u) {
+                    f.special_phase = 2u;
+                    f.state_frame = 0u;
+                    f.vel = Vec2::zero();
+                    f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                }
+                return;
+            case SpecialBehavior::DrumSlam:
+                if (f.special_phase == 1u) {
+                    f.hit_targets_mask = 0u;
+                    f.tech_window = 0u;
+                    set_state(f, ActionState::Landing);
+                }
+                return;
+            case SpecialBehavior::AimableDashRise:
+                return;
+            default:
+                break;
+        }
         if (m.is_aerial != 0u) {
             const uint8_t tap_timer = static_cast<uint8_t>(f.tech_window & kTechTimerMask);
             const bool l_cancelled =
@@ -1075,7 +1195,8 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
         // Clear 1-tick burst event flags unconditionally before hitlag early-continue.
         f.special_flags = static_cast<uint8_t>(
             f.special_flags &
-            static_cast<uint8_t>(~(kSpecialFlagCopyBurst | kSpecialFlagReflectBurst | kSpecialFlagArmorHit)));
+            static_cast<uint8_t>(~(kSpecialFlagCopyBurst | kSpecialFlagReflectBurst |
+                                   kSpecialFlagArmorHit | kSpecialFlagSpecialBurst)));
 
         const CharacterDef& def = rules.character(f.character_id);
         const PlayerInput& in = inputs.players[i];
@@ -1670,6 +1791,509 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 const CharacterId eff_cid = effective_move_character(f, move_id, rules);
                 const MoveDef& m = rules.move(eff_cid, move_id);
 
+                if (is_state_machine_special_behavior(m.special_behavior)) {
+                    f.special_flags = static_cast<uint8_t>(
+                        f.special_flags & static_cast<uint8_t>(~kSpecialFlagReflector));
+                    switch (m.special_behavior) {
+                        case SpecialBehavior::MultiHitRise: {
+                            if (f.state_frame == 4u) {
+                                f.grounded = 0u;
+                                f.fast_falling = 0u;
+                                f.vel.y = Fixed32::from_ratio(74, 100);
+                                f.vel.x = (abs(sx) >= phys.stick_deadzone)
+                                              ? (sx * Fixed32::from_ratio(36, 100))
+                                              : (Fixed32::from_int(f.facing) * Fixed32::from_ratio(18, 100));
+                            }
+                            if (f.state_frame == 7u) {
+                                f.hit_targets_mask = 0u;
+                            }
+                            if (f.grounded != 0u) {
+                                apply_ground_friction(f, def);
+                            } else {
+                                apply_air_drift_and_gravity(f, def, phys, sx, true);
+                            }
+                            if (f.state_frame >= 36u) {
+                                if (f.grounded == 0u) {
+                                    f.helpless = 1u;
+                                }
+                                set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::CounterRiposte: {
+                            if (f.special_phase == 0u) {
+                                if (f.state_frame >= 4u && f.state_frame <= 21u) {
+                                    f.special_flags = static_cast<uint8_t>(
+                                        f.special_flags | kSpecialFlagCounterStance);
+                                } else {
+                                    f.special_flags = static_cast<uint8_t>(
+                                        f.special_flags & static_cast<uint8_t>(~kSpecialFlagCounterStance));
+                                }
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    if (f.state_frame <= 12u && f.vel.y < Fixed32::from_ratio(-6, 100)) {
+                                        f.vel.y = Fixed32::from_ratio(-6, 100);
+                                    }
+                                }
+                                if (f.state_frame >= 42u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            } else {
+                                f.special_flags = static_cast<uint8_t>(
+                                    f.special_flags & static_cast<uint8_t>(~kSpecialFlagCounterStance));
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else if (f.state_frame <= 10u) {
+                                    f.vel = Vec2::zero();
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                }
+                                if (f.state_frame >= 20u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::CommandGrabRise: {
+                            if (f.special_phase == 0u) {
+                                if (f.state_frame == 4u) {
+                                    f.grounded = 0u;
+                                    f.fast_falling = 0u;
+                                    f.vel.y = Fixed32::from_ratio(80, 100);
+                                    f.vel.x = (abs(sx) >= phys.stick_deadzone)
+                                                  ? (sx * Fixed32::from_ratio(44, 100))
+                                                  : (Fixed32::from_int(f.facing) * Fixed32::from_ratio(22, 100));
+                                }
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                }
+                                if (f.state_frame >= 38u) {
+                                    if (f.grounded == 0u) {
+                                        f.helpless = 1u;
+                                    }
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            } else {
+                                if (f.state_frame == 2u) {
+                                    f.grounded = 0u;
+                                    f.fast_falling = 0u;
+                                    f.helpless = 0u;
+                                    f.vel.x = Fixed32::from_int(-f.facing) * Fixed32::from_ratio(16, 100);
+                                    f.vel.y = Fixed32::from_ratio(52, 100);
+                                } else if (f.state_frame > 2u) {
+                                    if (f.grounded != 0u) {
+                                        apply_ground_friction(f, def);
+                                    } else {
+                                        apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    }
+                                }
+                                if (f.state_frame >= 18u) {
+                                    f.helpless = 0u;
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::SplitDiveKick: {
+                            if (f.special_phase == 0u) {
+                                if (f.state_frame == 5u) {
+                                    f.vel.x = Fixed32::from_int(f.facing) * Fixed32::from_ratio(60, 100);
+                                    if (f.grounded != 0u) {
+                                        f.vel.y = Fixed32::zero();
+                                    }
+                                }
+                                if (f.grounded != 0u) {
+                                    if (f.state_frame >= 18u) {
+                                        apply_ground_friction(f, def);
+                                    } else if (f.state_frame > 5u) {
+                                        const Fixed32 half_fric = def.ground_friction / Fixed32::from_int(2);
+                                        if (f.vel.x > half_fric) {
+                                            f.vel.x -= half_fric;
+                                        } else if (f.vel.x < -half_fric) {
+                                            f.vel.x += half_fric;
+                                        } else {
+                                            f.vel.x = Fixed32::zero();
+                                        }
+                                    }
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                }
+                                if (f.state_frame >= 34u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            } else if (f.special_phase == 1u) {
+                                if (f.state_frame < 5u) {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                } else if (f.state_frame <= 24u) {
+                                    f.fast_falling = 0u;
+                                    f.vel.x = Fixed32::from_int(f.facing) * Fixed32::from_ratio(30, 100);
+                                    f.vel.y = Fixed32::from_ratio(-68, 100);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                }
+                                if (f.state_frame >= 34u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            } else {
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                }
+                                if (f.state_frame >= 12u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::AimableDashRise: {
+                            if (f.special_phase == 0u) {
+                                f.vel.x = (f.vel.x * Fixed32::from_ratio(72, 100));
+                                f.vel.y = (f.vel.y * Fixed32::from_ratio(72, 100));
+                                if (f.state_frame >= 19u) {
+                                    const Vec2 stick{sx, sy};
+                                    Angle16 ang = kAngle90;
+                                    if (stick.length() >= phys.stick_deadzone) {
+                                        ang = atan2_bam(sy, sx);
+                                        if (sx.raw > 0) {
+                                            f.facing = 1;
+                                        } else if (sx.raw < 0) {
+                                            f.facing = -1;
+                                        }
+                                    }
+                                    f.special_angle = ang;
+                                    f.special_phase = 1u;
+                                    f.hit_targets_mask = 0u;
+                                    f.fast_falling = 0u;
+                                    f.special_flags = static_cast<uint8_t>(
+                                        f.special_flags | kSpecialFlagSpecialBurst);
+                                    const Fixed32 dash_spd = Fixed32::from_ratio(66, 100);
+                                    const Fixed32 vx = cos_bam(ang) * dash_spd;
+                                    Fixed32 vy = sin_bam(ang) * dash_spd;
+                                    if (vy > Fixed32::zero()) {
+                                        f.grounded = 0u;
+                                    } else if (f.grounded != 0u) {
+                                        vy = Fixed32::zero();
+                                    }
+                                    f.vel = Vec2{vx, vy};
+                                }
+                            } else {
+                                if (f.state_frame <= 32u) {
+                                    const Fixed32 dash_spd = Fixed32::from_ratio(66, 100);
+                                    const Fixed32 vx = cos_bam(f.special_angle) * dash_spd;
+                                    Fixed32 vy = sin_bam(f.special_angle) * dash_spd;
+                                    if (f.grounded != 0u && vy < Fixed32::zero()) {
+                                        vy = Fixed32::zero();
+                                    }
+                                    f.vel = Vec2{vx, vy};
+                                } else {
+                                    f.vel.x = f.vel.x * Fixed32::from_ratio(80, 100);
+                                    f.vel.y = f.vel.y * Fixed32::from_ratio(80, 100);
+                                    if (f.grounded != 0u && f.vel.y < Fixed32::zero()) {
+                                        f.vel.y = Fixed32::zero();
+                                    }
+                                }
+                                if (f.state_frame >= 40u) {
+                                    if (f.grounded == 0u) {
+                                        f.helpless = 1u;
+                                    }
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::ArcPlungeWave: {
+                            if (f.special_phase == 0u) {
+                                if (f.state_frame == 4u) {
+                                    f.grounded = 0u;
+                                    f.fast_falling = 0u;
+                                    f.vel.y = Fixed32::from_ratio(72, 100);
+                                    f.vel.x = (abs(sx) >= phys.stick_deadzone)
+                                                  ? (sx * Fixed32::from_ratio(24, 100))
+                                                  : (Fixed32::from_int(f.facing) * Fixed32::from_ratio(14, 100));
+                                }
+                                if (f.state_frame >= 16u) {
+                                    f.special_phase = 1u;
+                                    f.hit_targets_mask = 0u;
+                                    f.grounded = 0u;
+                                    f.fast_falling = 0u;
+                                    f.vel.x = Fixed32::from_int(f.facing) * Fixed32::from_ratio(10, 100);
+                                    f.vel.y = Fixed32::from_ratio(-68, 100);
+                                } else if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                }
+                            } else if (f.special_phase == 1u) {
+                                f.fast_falling = 0u;
+                                f.vel.x = Fixed32::from_int(f.facing) * Fixed32::from_ratio(10, 100);
+                                f.vel.y = Fixed32::from_ratio(-68, 100);
+                                if (f.state_frame >= 44u) {
+                                    if (f.grounded == 0u) {
+                                        f.helpless = 1u;
+                                    }
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            } else {
+                                if (f.state_frame == 1u) {
+                                    spawn_special_wave(
+                                        state, i, eff_cid, MoveId::UpSpecial, f.facing,
+                                        Fixed32::from_ratio(85, 100), Fixed32::from_ratio(48, 100),
+                                        38u, kProjFlagCrescentWave);
+                                }
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                }
+                                if (f.state_frame >= 14u) {
+                                    f.helpless = 0u;
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::MonolithDrop: {
+                            if (f.special_phase == 0u) {
+                                f.vel = Vec2::zero();
+                                if (f.state_frame >= 5u) {
+                                    f.special_flags = static_cast<uint8_t>(
+                                        f.special_flags | kSpecialFlagArmor);
+                                }
+                                if (f.state_frame >= 7u) {
+                                    f.hit_targets_mask = 0u;
+                                    f.state_frame = 0u;
+                                    if (f.grounded != 0u) {
+                                        f.special_phase = 2u;
+                                        f.special_flags = static_cast<uint8_t>(
+                                            f.special_flags | kSpecialFlagArmor | kSpecialFlagSpecialBurst);
+                                    } else {
+                                        f.special_phase = 1u;
+                                        f.fast_falling = 0u;
+                                        f.vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-78, 100)};
+                                        f.special_flags = static_cast<uint8_t>(
+                                            f.special_flags | kSpecialFlagArmor);
+                                    }
+                                }
+                            } else if (f.special_phase == 1u) {
+                                f.special_flags = static_cast<uint8_t>(
+                                    f.special_flags | kSpecialFlagArmor);
+                                f.fast_falling = 0u;
+                                f.vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-78, 100)};
+                                if ((f.state_frame >= 16u && (special_pressed || jump_pressed)) ||
+                                    f.state_frame >= 42u) {
+                                    f.special_phase = 3u;
+                                    f.state_frame = 0u;
+                                    f.special_flags = static_cast<uint8_t>(
+                                        f.special_flags & static_cast<uint8_t>(~kSpecialFlagArmor));
+                                }
+                            } else if (f.special_phase == 2u) {
+                                f.special_flags = static_cast<uint8_t>(
+                                    f.special_flags | kSpecialFlagArmor);
+                                f.vel = Vec2::zero();
+                                if ((f.state_frame >= 14u && (special_pressed || jump_pressed)) ||
+                                    f.state_frame >= 75u) {
+                                    f.special_phase = 3u;
+                                    f.state_frame = 0u;
+                                    f.special_flags = static_cast<uint8_t>(
+                                        f.special_flags & static_cast<uint8_t>(~kSpecialFlagArmor));
+                                }
+                            } else {
+                                f.special_flags = static_cast<uint8_t>(
+                                    f.special_flags & static_cast<uint8_t>(~kSpecialFlagArmor));
+                                if (f.state_frame == 1u) {
+                                    f.grounded = 0u;
+                                    f.fast_falling = 0u;
+                                    f.helpless = 0u;
+                                    f.vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(42, 100)};
+                                } else if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                }
+                                if (f.state_frame >= 14u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::HelicopterSpin: {
+                            if (f.special_aux != 0u && f.state_frame >= 4u && f.state_frame <= 10u) {
+                                f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagArmor);
+                            } else {
+                                f.special_flags = static_cast<uint8_t>(
+                                    f.special_flags & static_cast<uint8_t>(~kSpecialFlagArmor));
+                            }
+                            if (f.state_frame == 4u) {
+                                if (f.grounded == 0u) {
+                                    f.fast_falling = 0u;
+                                    f.vel.y = Fixed32::from_ratio(48, 100);
+                                    f.vel.x = (abs(sx) >= phys.stick_deadzone)
+                                                  ? (sx * Fixed32::from_ratio(36, 100))
+                                                  : (Fixed32::from_int(f.facing) * Fixed32::from_ratio(28, 100));
+                                } else {
+                                    f.vel.x = (abs(sx) >= phys.stick_deadzone)
+                                                  ? (sx * Fixed32::from_ratio(16, 100))
+                                                  : (Fixed32::from_int(f.facing) * Fixed32::from_ratio(14, 100));
+                                }
+                            }
+                            if (f.state_frame == 12u || f.state_frame == 19u) {
+                                f.hit_targets_mask = 0u;
+                            }
+                            if (f.grounded != 0u) {
+                                if (f.state_frame >= 5u && f.state_frame <= 27u && abs(sx) >= phys.stick_deadzone) {
+                                    const Fixed32 target_vx = sx * Fixed32::from_ratio(16, 100);
+                                    const Fixed32 accel = Fixed32::from_ratio(25, 1000);
+                                    if (f.vel.x < target_vx) {
+                                        f.vel.x = min(target_vx, f.vel.x + accel);
+                                    } else {
+                                        f.vel.x = max(target_vx, f.vel.x - accel);
+                                    }
+                                } else {
+                                    apply_ground_friction(f, def);
+                                }
+                            } else if (f.state_frame >= 5u && f.state_frame <= 30u) {
+                                const Fixed32 target_vx =
+                                    (abs(sx) >= phys.stick_deadzone) ? (sx * Fixed32::from_ratio(34, 100)) : f.vel.x;
+                                const Fixed32 accel = Fixed32::from_ratio(35, 1000);
+                                if (f.vel.x < target_vx) {
+                                    f.vel.x = min(target_vx, f.vel.x + accel);
+                                } else {
+                                    f.vel.x = max(target_vx, f.vel.x - accel);
+                                }
+                                const Fixed32 grav = (def.gravity * Fixed32::from_ratio(45, 100));
+                                f.vel.y -= grav;
+                                if (f.vel.y < -def.max_fall_speed) {
+                                    f.vel.y = -def.max_fall_speed;
+                                }
+                            } else {
+                                apply_air_drift_and_gravity(f, def, phys, sx, true);
+                            }
+                            if (f.state_frame >= 44u) {
+                                if (f.grounded == 0u) {
+                                    f.helpless = 1u;
+                                }
+                                set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::DrumSlam: {
+                            if (f.special_phase == 0u) {
+                                if (f.state_frame == 8u || f.state_frame == 17u) {
+                                    f.hit_targets_mask = 0u;
+                                    f.special_flags = static_cast<uint8_t>(
+                                        f.special_flags | kSpecialFlagSpecialBurst);
+                                }
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                }
+                                if (f.state_frame == 22u &&
+                                    in.has_button(InputButton::Special) &&
+                                    f.special_aux < 2u &&
+                                    f.grounded != 0u) {
+                                    ++f.special_aux;
+                                    f.state_frame = 6u;
+                                } else if (f.state_frame >= 32u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            } else {
+                                if (f.state_frame == 6u && f.vel.y > Fixed32::from_ratio(-34, 100)) {
+                                    f.vel.y = Fixed32::from_ratio(-34, 100);
+                                }
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                }
+                                if (f.state_frame >= 34u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::ArmoredRise: {
+                            if (f.state_frame >= 3u && f.state_frame <= 12u) {
+                                f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagArmor);
+                            } else {
+                                f.special_flags = static_cast<uint8_t>(
+                                    f.special_flags & static_cast<uint8_t>(~kSpecialFlagArmor));
+                            }
+                            if (f.state_frame == 6u) {
+                                f.grounded = 0u;
+                                f.fast_falling = 0u;
+                                f.vel.y = Fixed32::from_ratio(80, 100);
+                                f.vel.x = (abs(sx) >= phys.stick_deadzone)
+                                              ? (sx * Fixed32::from_ratio(22, 100))
+                                              : (Fixed32::from_int(f.facing) * Fixed32::from_ratio(12, 100));
+                                f.special_flags = static_cast<uint8_t>(
+                                    f.special_flags | kSpecialFlagSpecialBurst);
+                            }
+                            if (f.state_frame == 12u) {
+                                f.hit_targets_mask = 0u;
+                            }
+                            if (f.grounded != 0u) {
+                                apply_ground_friction(f, def);
+                            } else {
+                                apply_air_drift_and_gravity(f, def, phys, sx, true);
+                            }
+                            if (f.state_frame >= 40u) {
+                                if (f.grounded == 0u) {
+                                    f.helpless = 1u;
+                                }
+                                set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::CitadelAnchor: {
+                            if (f.state_frame >= 5u && f.state_frame <= 14u) {
+                                f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagArmor);
+                            } else {
+                                f.special_flags = static_cast<uint8_t>(
+                                    f.special_flags & static_cast<uint8_t>(~kSpecialFlagArmor));
+                            }
+                            if (f.state_frame == 14u) {
+                                f.special_flags = static_cast<uint8_t>(
+                                    f.special_flags | kSpecialFlagSpecialBurst);
+                                if (f.grounded != 0u) {
+                                    spawn_special_wave(
+                                        state, i, eff_cid, MoveId::DownSpecial, 1,
+                                        Fixed32::from_ratio(115, 100), Fixed32::from_ratio(34, 100),
+                                        22u, kProjFlagSeismicWave);
+                                    spawn_special_wave(
+                                        state, i, eff_cid, MoveId::DownSpecial, -1,
+                                        Fixed32::from_ratio(115, 100), Fixed32::from_ratio(34, 100),
+                                        22u, kProjFlagSeismicWave);
+                                }
+                            }
+                            if (f.grounded == 0u && f.state_frame >= 4u && f.state_frame <= 13u) {
+                                f.fast_falling = 0u;
+                                f.vel.x = f.vel.x * Fixed32::from_ratio(85, 100);
+                                const Fixed32 drop = f.vel.y - Fixed32::from_ratio(6, 100);
+                                f.vel.y = (drop < Fixed32::from_ratio(-46, 100))
+                                              ? drop
+                                              : Fixed32::from_ratio(-46, 100);
+                            } else if (f.grounded != 0u) {
+                                apply_ground_friction(f, def);
+                            } else {
+                                apply_air_drift_and_gravity(f, def, phys, sx, true);
+                            }
+                            if (f.state_frame >= 42u) {
+                                set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                            }
+                            break;
+                        }
+                        default:
+                            break;
+                    }
+                    break;
+                }
+
                 if (m.special_behavior == SpecialBehavior::ChargePunch &&
                     f.release_charge >= 80u && m.hitbox_count > 0u) {
                     const uint16_t arm_start =
@@ -1686,27 +2310,53 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 }
 
                 if (m.special_behavior == SpecialBehavior::Reflector) {
-                    if (f.state_frame <= 18u) {
+                    if (f.special_phase == 0u) {
                         f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagReflector);
-                    } else {
-                        f.special_flags = static_cast<uint8_t>(f.special_flags & static_cast<uint8_t>(~kSpecialFlagReflector));
-                    }
-                    if (f.state_frame >= 4u && f.state_frame <= 18u && (jump_pressed || tap_jump)) {
-                        if (f.grounded != 0u) {
-                            set_state(f, ActionState::Jumpsquat);
-                            break;
-                        }
-                        if (f.jumps_remaining > 0u) {
-                            --f.jumps_remaining;
-                            f.vel.y = def.double_jump_vel;
-                            if (abs(sx) >= phys.stick_deadzone) {
-                                f.vel.x = sx * def.air_speed;
+                        if (f.state_frame >= 4u && (jump_pressed || tap_jump)) {
+                            if (f.grounded != 0u) {
+                                set_state(f, ActionState::Jumpsquat);
+                                break;
                             }
-                            f.fast_falling = 0u;
-                            set_state(f, ActionState::Jump);
-                            break;
+                            if (f.jumps_remaining > 0u) {
+                                --f.jumps_remaining;
+                                f.vel.y = def.double_jump_vel;
+                                if (abs(sx) >= phys.stick_deadzone) {
+                                    f.vel.x = sx * def.air_speed;
+                                }
+                                f.fast_falling = 0u;
+                                set_state(f, ActionState::Jump);
+                                break;
+                            }
+                        }
+                        if (f.grounded != 0u) {
+                            apply_ground_friction(f, def);
+                        } else {
+                            apply_air_drift_and_gravity(f, def, phys, sx, true);
+                            if (f.state_frame >= 1u && f.state_frame <= 12u &&
+                                f.vel.y < Fixed32::from_ratio(-5, 100)) {
+                                f.vel.y = Fixed32::from_ratio(-5, 100);
+                            }
+                        }
+                        if ((f.state_frame >= 14u && !in.has_button(InputButton::Special)) ||
+                            f.state_frame >= 45u) {
+                            f.special_phase = 1u;
+                            f.state_frame = 0u;
+                            f.special_flags = static_cast<uint8_t>(
+                                f.special_flags & static_cast<uint8_t>(~kSpecialFlagReflector));
+                        }
+                    } else {
+                        f.special_flags = static_cast<uint8_t>(
+                            f.special_flags & static_cast<uint8_t>(~kSpecialFlagReflector));
+                        if (f.grounded != 0u) {
+                            apply_ground_friction(f, def);
+                        } else {
+                            apply_air_drift_and_gravity(f, def, phys, sx, true);
+                        }
+                        if (f.state_frame >= 6u) {
+                            set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
                         }
                     }
+                    break;
                 } else {
                     f.special_flags = static_cast<uint8_t>(f.special_flags & static_cast<uint8_t>(~kSpecialFlagReflector));
                 }
@@ -1814,7 +2464,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
 
             if (f.grounded == 0u) {
                 resolve_stage_collision(f, prev_pos, def, stage, rules, sx);
-                try_grab_ledge(state, i, def, stage, sy);
+                try_grab_ledge(state, i, def, stage, rules, sy);
             } else {
                 clamp_grounded_against_cliff_walls(f, prev_pos, def, stage);
                 if (!snap_grounded_to_stage(f, stage)) {

@@ -311,21 +311,31 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
 
     switch (m.special_behavior) {
         case SpecialBehavior::MultiHitRise:
-            if (fr >= 4u && fr <= 7u) {
+            if (fr >= 3u && fr <= 6u) {
                 out_hitboxes[0] = HitboxDef{
                     BoneId::HandR, Vec3{F::from_ratio(10, 100), F::from_ratio(10, 100), F::zero()},
-                    F::from_ratio(44, 100), 4u, 7u,
-                    F::from_int(4), F::from_int(20), F::from_ratio(18, 100),
-                    degrees_to_bam(84), 0u, 0u, 0u};
-                return 1u;
+                    F::from_ratio(52, 100), 3u, 6u,
+                    F::from_int(4), F::from_int(115), F::from_ratio(6, 100),
+                    degrees_to_bam(82), 0u, 0u, 0u};
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::Chest, Vec3{F::from_ratio(10, 100), F::from_ratio(6, 100), F::zero()},
+                    F::from_ratio(52, 100), 3u, 6u,
+                    F::from_int(4), F::from_int(115), F::from_ratio(6, 100),
+                    degrees_to_bam(82), 1u, 0u, 0u};
+                return 2u;
             }
-            if (fr >= 8u && fr <= 17u) {
+            if (fr >= 7u && fr <= 17u) {
                 out_hitboxes[0] = HitboxDef{
                     BoneId::HandR, Vec3{F::from_ratio(12, 100), F::from_ratio(16, 100), F::zero()},
-                    F::from_ratio(46, 100), 8u, 17u,
+                    F::from_ratio(54, 100), 7u, 17u,
                     F::from_int(9), F::from_int(30), F::from_ratio(92, 100),
                     degrees_to_bam(76), 0u, 0u, 0u};
-                return 1u;
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::Chest, Vec3{F::from_ratio(10, 100), F::from_ratio(8, 100), F::zero()},
+                    F::from_ratio(54, 100), 7u, 17u,
+                    F::from_int(9), F::from_int(30), F::from_ratio(92, 100),
+                    degrees_to_bam(76), 1u, 0u, 0u};
+                return 2u;
             }
             return 0u;
 
@@ -342,15 +352,15 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
             return 0u;
 
         case SpecialBehavior::CommandGrabRise:
-            if (ph == 0u && fr >= 6u && fr <= 18u) {
+            if (ph == 0u && fr >= 4u && fr <= 18u) {
                 out_hitboxes[0] = HitboxDef{
                     BoneId::HandR, Vec3::zero(),
-                    F::from_ratio(56, 100), 6u, 18u,
+                    F::from_ratio(56, 100), 4u, 18u,
                     F::from_int(15), F::from_int(38), F::from_ratio(104, 100),
                     degrees_to_bam(52), 0u, 1u, 1u};
                 out_hitboxes[1] = HitboxDef{
-                    BoneId::Chest, Vec3{F::from_ratio(15, 100), F::from_ratio(10, 100), F::zero()},
-                    F::from_ratio(50, 100), 6u, 18u,
+                    BoneId::Chest, Vec3{F::from_ratio(15, 100), F::from_ratio(6, 100), F::zero()},
+                    F::from_ratio(62, 100), 4u, 18u,
                     F::from_int(15), F::from_int(38), F::from_ratio(104, 100),
                     degrees_to_bam(52), 1u, 1u, 1u};
                 return 2u;
@@ -468,25 +478,25 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
             if ((fr >= 5u && fr <= 10u) || (fr >= 12u && fr <= 17u)) {
                 out_hitboxes[0] = HitboxDef{
                     BoneId::HandR, Vec3::zero(),
-                    F::from_ratio(56, 100), 5u, 17u,
-                    F::from_int(5), F::from_int(18), F::from_ratio(18, 100),
-                    degrees_to_bam(68), 0u, 0u, 0u};
+                    F::from_ratio(66, 100), 5u, 17u,
+                    F::from_int(5), F::from_int(24), F::from_ratio(8, 100),
+                    degrees_to_bam(72), 0u, 0u, 0u};
                 out_hitboxes[1] = HitboxDef{
                     BoneId::HandL, Vec3::zero(),
-                    F::from_ratio(56, 100), 5u, 17u,
-                    F::from_int(5), F::from_int(18), F::from_ratio(18, 100),
-                    degrees_to_bam(112), 1u, 0u, 0u};
+                    F::from_ratio(66, 100), 5u, 17u,
+                    F::from_int(5), F::from_int(24), F::from_ratio(8, 100),
+                    degrees_to_bam(72), 1u, 0u, 0u};
                 return 2u;
             }
             if (fr >= 19u && fr <= 27u) {
                 out_hitboxes[0] = HitboxDef{
                     BoneId::HandR, Vec3::zero(),
-                    F::from_ratio(56, 100), 19u, 27u,
+                    F::from_ratio(64, 100), 19u, 27u,
                     F::from_int(8), F::from_int(32), F::from_ratio(92, 100),
                     degrees_to_bam(46), 0u, 0u, 0u};
                 out_hitboxes[1] = HitboxDef{
                     BoneId::HandL, Vec3::zero(),
-                    F::from_ratio(56, 100), 19u, 27u,
+                    F::from_ratio(64, 100), 19u, 27u,
                     F::from_int(8), F::from_int(32), F::from_ratio(92, 100),
                     degrees_to_bam(134), 1u, 0u, 0u};
                 return 2u;

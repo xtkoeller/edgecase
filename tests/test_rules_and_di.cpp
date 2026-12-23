@@ -518,7 +518,7 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
             rules.move(CharacterId::Quake, MoveId::NeutralSpecialProjectile).hitboxes[0].kb_base);
     }
 
-    // 5. LungeNoHelpless velocity boost fires at boost_frame without setting helpless
+    // 5. LungeNoHelpless velocity boost fires at boost_frame without setting helpless (Striker SideSpecial)
     {
         const std::array<CharacterId, kMaxPlayers> roster = {
             CharacterId::Striker, CharacterId::Base, CharacterId::Base,
@@ -530,10 +530,10 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
         s.fighters[0].action_state = ActionState::Fall;
         s.fighters[0].facing = 1;
 
-        FrameInputs dn_b{};
-        dn_b.players[0].stick_y = -127;
-        dn_b.players[0].buttons = InputButton::Special;
-        step_frame(s, dn_b, rules);
+        FrameInputs side_b{};
+        side_b.players[0].stick_x = 127;
+        side_b.players[0].buttons = InputButton::Special;
+        step_frame(s, side_b, rules);
         bool saw_lunge = false;
         for (int f = 0; f < 35; ++f) {
             step_frame(s, FrameInputs{}, rules);
@@ -1361,10 +1361,10 @@ EDGECASE_TEST(test_pass62_state_layout_special_behaviors_and_hitbox_resolver) {
     // Vanguard MultiHitRise & CounterRiposte
     {
         auto [c1, h1] = query_hbs(CharacterId::Base, MoveId::UpSpecial, 0u, 5u);
-        EXPECT_EQ(c1, static_cast<uint8_t>(1u));
+        EXPECT_EQ(c1, static_cast<uint8_t>(2u));
         EXPECT_EQ(h1[0].damage, Fixed32::from_int(4));
         auto [c2, h2] = query_hbs(CharacterId::Base, MoveId::UpSpecial, 0u, 10u);
-        EXPECT_EQ(c2, static_cast<uint8_t>(1u));
+        EXPECT_EQ(c2, static_cast<uint8_t>(2u));
         EXPECT_EQ(h2[0].damage, Fixed32::from_int(9));
 
         auto [cp0, hp0] = query_hbs(CharacterId::Base, MoveId::DownSpecial, 0u, 10u);
