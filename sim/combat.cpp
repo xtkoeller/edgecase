@@ -2,6 +2,7 @@
 
 #include "sim/anim.hpp"
 #include "sim/character.hpp"
+#include "sim/items.hpp"
 #include "sim/moves.hpp"
 #include "sim/physics.hpp"
 #include "sim/skeleton.hpp"
@@ -527,11 +528,68 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             prev_prio = next_prio;
 
             for (uint8_t h = 0u; h < active_hb_count; ++h) {
-                const HitboxDef& hb = active_hbs[h];
+                HitboxDef hb = active_hbs[h];
                 if (static_cast<int32_t>(hb.priority) != next_prio) {
                     continue;
                 }
+                if (atk.overclock_frames > 0u && hb.is_grab == 0u) {
+                    hb.damage = (hb.damage * Fixed32::from_int(6)) / Fixed32::from_int(5);
+                    hb.kb_base = (hb.kb_base * Fixed32::from_int(6)) / Fixed32::from_int(5);
+                    hb.kb_scaling = (hb.kb_scaling * Fixed32::from_int(6)) / Fixed32::from_int(5);
+                }
                 const Vec3 hb_pos = bone_world_point(poses[i], hb.bone, hb.local_offset);
+
+                // Fighter melee hitboxes can shatter DataCrates or detonate PulseMines & VoidBombs
+                if (hb.is_grab == 0u) {
+                    for (std::size_t s = 0u; s < kMaxItems; ++s) {
+                        ItemState& it = state.items[s];
+                        if (it.phase != ItemPhase::Grounded && it.phase != ItemPhase::Falling &&
+                            it.phase != ItemPhase::Armed) {
+                            continue;
+                        }
+                        if (it.kind != ItemKind::DataCrate &&
+                            it.kind != ItemKind::PulseMine &&
+                            it.kind != ItemKind::VoidBomb) {
+                            continue;
+                        }
+                        if ((it.flags & kItemFlagPickupGrace) != 0u) {
+                            continue;
+                        }
+                        const Fixed32 ir = (it.kind == ItemKind::DataCrate)
+                                               ? Fixed32::from_ratio(55, 100)
+                                               : Fixed32::from_ratio(45, 100);
+                        const Fixed32 top_y = (it.kind == ItemKind::DataCrate)
+                                                  ? (it.pos.y + Fixed32::from_ratio(95, 100))
+                                                  : (it.pos.y + Fixed32::from_ratio(80, 100));
+                        const Fixed32 item_cy = clamp(hb_pos.y, it.pos.y + Fixed32::from_ratio(20, 100), top_y);
+                        if (!circles_overlap_2d(hb_pos.x, hb_pos.y, hb.radius, it.pos.x, item_cy, ir)) {
+                            continue;
+                        }
+                        if (it.kind == ItemKind::DataCrate) {
+                            const uint8_t bit = static_cast<uint8_t>(1u << i);
+                            if ((it.hit_targets_mask & bit) != 0u) {
+                                continue;
+                            }
+                            it.hit_targets_mask = static_cast<uint8_t>(it.hit_targets_mask | bit);
+                            const int32_t dmg_hp = (round_int(hb.damage) > 1) ? round_int(hb.damage) : 1;
+                            if (static_cast<uint32_t>(dmg_hp) >= it.aux) {
+                                it.aux = 0u;
+                                it.phase = ItemPhase::Exploding;
+                                it.hit_targets_mask = 0u;
+                                if ((it.flags & kItemFlagVolatileCrate) != 0u) {
+                                    it.flags = static_cast<uint8_t>(it.flags | kItemFlagBlastHitsAll);
+                                }
+                            } else {
+                                it.aux = static_cast<uint16_t>(it.aux - static_cast<uint16_t>(dmg_hp));
+                            }
+                        } else {
+                            // PulseMine or VoidBomb struck by melee explodes hitting everyone in range!
+                            it.phase = ItemPhase::Exploding;
+                            it.flags = static_cast<uint8_t>(it.flags | kItemFlagBlastHitsAll);
+                            it.hit_targets_mask = 0u;
+                        }
+                    }
+                }
 
                 for (std::size_t d = 0; d < kMaxPlayers; ++d) {
                     if (d == i || !vulnerable[d] || pending[d].valid) {
@@ -570,13 +628,71 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         if (!resolve_projectile_hitbox(proj, rules, hb)) {
             continue;
         }
+        if (proj.owner >= 0 && static_cast<std::size_t>(proj.owner) < kMaxPlayers &&
+            state.fighters[static_cast<std::size_t>(proj.owner)].overclock_frames > 0u) {
+            hb.damage = (hb.damage * Fixed32::from_int(6)) / Fixed32::from_int(5);
+            hb.kb_base = (hb.kb_base * Fixed32::from_int(6)) / Fixed32::from_int(5);
+            hb.kb_scaling = (hb.kb_scaling * Fixed32::from_int(6)) / Fixed32::from_int(5);
+        }
+
+        // Projectiles can damage DataCrates or detonate PulseMines & VoidBombs
+        bool hit_item = false;
+        for (std::size_t s = 0u; s < kMaxItems; ++s) {
+            ItemState& it = state.items[s];
+            if (it.phase != ItemPhase::Grounded && it.phase != ItemPhase::Falling &&
+                it.phase != ItemPhase::Armed && it.phase != ItemPhase::Thrown) {
+                continue;
+            }
+            if (it.kind != ItemKind::DataCrate &&
+                it.kind != ItemKind::PulseMine &&
+                it.kind != ItemKind::VoidBomb) {
+                continue;
+            }
+            if ((it.flags & kItemFlagPickupGrace) != 0u) {
+                continue;
+            }
+            const Fixed32 ir = (it.kind == ItemKind::DataCrate)
+                                   ? Fixed32::from_ratio(55, 100)
+                                   : Fixed32::from_ratio(45, 100);
+            const Fixed32 top_y = (it.kind == ItemKind::DataCrate)
+                                      ? (it.pos.y + Fixed32::from_ratio(95, 100))
+                                      : (it.pos.y + Fixed32::from_ratio(80, 100));
+            const Fixed32 item_cy = clamp(proj.pos.y, it.pos.y + Fixed32::from_ratio(20, 100), top_y);
+            if (!circles_overlap_2d(proj.pos.x, proj.pos.y, hb.radius, it.pos.x, item_cy, ir)) {
+                continue;
+            }
+            consume_proj[p] = true;
+            hit_item = true;
+            if (it.kind == ItemKind::DataCrate) {
+                const int32_t dmg_hp = (round_int(hb.damage) > 1) ? round_int(hb.damage) : 1;
+                if (static_cast<uint32_t>(dmg_hp) >= it.aux) {
+                    it.aux = 0u;
+                    it.phase = ItemPhase::Exploding;
+                    it.hit_targets_mask = 0u;
+                    if ((it.flags & kItemFlagVolatileCrate) != 0u) {
+                        it.flags = static_cast<uint8_t>(it.flags | kItemFlagBlastHitsAll);
+                    }
+                } else {
+                    it.aux = static_cast<uint16_t>(it.aux - static_cast<uint16_t>(dmg_hp));
+                }
+            } else {
+                it.phase = ItemPhase::Exploding;
+                it.flags = static_cast<uint8_t>(it.flags | kItemFlagBlastHitsAll);
+                it.hit_targets_mask = 0u;
+            }
+            break;
+        }
+        if (hit_item) {
+            continue;
+        }
+
         for (std::size_t d = 0; d < kMaxPlayers; ++d) {
             if (static_cast<int8_t>(d) == proj.owner || !vulnerable[d] || pending[d].valid) {
                 continue;
             }
             // Anti-double-hit guard: unreflected move-spawned shockwaves (CitadelAnchor/ArcPlungeWave)
             // skip targets already struck/shielded by the spawning move on ANY slot (including Custom/remapped).
-            if (!proj_is_reflected(proj) &&
+            if (!proj_is_arc_bolt(proj) && !proj_is_reflected(proj) &&
                 proj.owner >= 0 && static_cast<std::size_t>(proj.owner) < kMaxPlayers) {
                 const FighterState& ow = state.fighters[static_cast<std::size_t>(proj.owner)];
                 if (ow.action_state == ActionState::Attack &&
@@ -645,6 +761,175 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                     pending[d] = PendingHit{true, -1, hazard_facing, -1, 0u, hazard_hb};
                 }
             }
+        }
+    }
+
+    // 5c. Thrown items vs vulnerable fighters (nearest target tie-break)
+    for (std::size_t s = 0u; s < kMaxItems; ++s) {
+        ItemState& it = state.items[s];
+        if (it.phase != ItemPhase::Thrown) {
+            continue;
+        }
+        Fixed32 hit_r = Fixed32::from_ratio(42, 100);
+        if (it.kind == ItemKind::DataCrate) hit_r = Fixed32::from_ratio(58, 100);
+        else if (it.kind == ItemKind::PrismBlade || it.kind == ItemKind::VoidBomb) hit_r = Fixed32::from_ratio(45, 100);
+        else if (it.kind == ItemKind::ArcBlaster || it.kind == ItemKind::PulseMine) hit_r = Fixed32::from_ratio(38, 100);
+
+        int best_d = -1;
+        uint64_t best_d2 = UINT64_MAX;
+        for (std::size_t d = 0u; d < kMaxPlayers; ++d) {
+            if (static_cast<int8_t>(d) == it.owner || !vulnerable[d] || pending[d].valid) {
+                continue;
+            }
+            if ((it.hit_targets_mask & static_cast<uint8_t>(1u << d)) != 0u) {
+                continue;
+            }
+            const CharacterDef& def_char = rules.character(state.fighters[d].character_id);
+            if (hitbox_overlaps_defender(it.pos.x, it.pos.y, hit_r, def_char, poses[d])) {
+                const uint64_t d2 = dist_sq_2d(it.pos.x, it.pos.y, state.fighters[d].pos.x, state.fighters[d].pos.y);
+                if (best_d < 0 || d2 < best_d2) {
+                    best_d = static_cast<int>(d);
+                    best_d2 = d2;
+                }
+            }
+        }
+        if (best_d < 0) {
+            continue;
+        }
+        const std::size_t d = static_cast<std::size_t>(best_d);
+        const int8_t hit_face = (it.vel.x.raw != 0)
+                                    ? ((it.vel.x.raw > 0) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1))
+                                    : it.facing;
+        if (it.kind == ItemKind::VoidBomb) {
+            it.phase = ItemPhase::Exploding;
+            it.hit_targets_mask = 0u;  // Spares thrower owner
+            continue;
+        }
+        if (it.kind == ItemKind::SingularityCore) {
+            it.phase = ItemPhase::Armed;
+            it.timer = 150u;
+            it.vel = Vec2::zero();
+            it.hit_targets_mask = 0u;
+            continue;
+        }
+
+        HitboxDef ihb{};
+        if (it.kind == ItemKind::DataCrate) {
+            ihb.damage = Fixed32::from_int(16);
+            ihb.kb_base = Fixed32::from_int(34);
+            ihb.kb_scaling = Fixed32::from_ratio(95, 100);
+            ihb.launch_angle = degrees_to_bam(48);
+            it.phase = ItemPhase::Exploding;
+            it.hit_targets_mask = static_cast<uint8_t>(1u << d);
+            if ((it.flags & kItemFlagVolatileCrate) != 0u) {
+                it.flags = static_cast<uint8_t>(it.flags | kItemFlagBlastHitsAll);
+            }
+        } else if (it.kind == ItemKind::PrismBlade) {
+            ihb.damage = Fixed32::from_int(13);
+            ihb.kb_base = Fixed32::from_int(30);
+            ihb.kb_scaling = Fixed32::from_ratio(88, 100);
+            ihb.launch_angle = degrees_to_bam(42);
+            if (it.aux == 0u) {
+                it = ItemState{};
+            } else {
+                it.phase = ItemPhase::Falling;
+                it.owner = -1;
+                it.timer = 1080u;
+                it.vel = Vec2{Fixed32::from_int(-hit_face) * Fixed32::from_ratio(12, 100), Fixed32::from_ratio(24, 100)};
+            }
+        } else if (it.kind == ItemKind::ArcBlaster) {
+            const bool empty = (it.aux == 0u);
+            ihb.damage = Fixed32::from_int(empty ? 11 : 9);
+            ihb.kb_base = Fixed32::from_int(empty ? 26 : 22);
+            ihb.kb_scaling = Fixed32::from_ratio(empty ? 80 : 72, 100);
+            ihb.launch_angle = degrees_to_bam(50);
+            if (empty) {
+                it = ItemState{};
+            } else {
+                it.phase = ItemPhase::Falling;
+                it.owner = -1;
+                it.timer = 1080u;
+                it.vel = Vec2{Fixed32::from_int(-hit_face) * Fixed32::from_ratio(12, 100), Fixed32::from_ratio(22, 100)};
+            }
+        } else if (it.kind == ItemKind::PulseMine) {
+            ihb.damage = Fixed32::from_int(7);
+            ihb.kb_base = Fixed32::from_int(18);
+            ihb.kb_scaling = Fixed32::from_ratio(55, 100);
+            ihb.launch_angle = degrees_to_bam(52);
+            it.phase = ItemPhase::Falling;  // Retains owner >= 0 so landing sticks & arms!
+            it.hit_targets_mask = static_cast<uint8_t>(it.hit_targets_mask | static_cast<uint8_t>(1u << d));
+            it.vel = Vec2{Fixed32::from_int(-hit_face) * Fixed32::from_ratio(14, 100), Fixed32::from_ratio(20, 100)};
+        }
+
+        pending[d] = PendingHit{true, it.owner, hit_face, 0, 0u, ihb};
+    }
+
+    // 5d. Symmetric ItemPhase::Exploding blast pass (interacts with Shield, CounterRiposte & Armor)
+    for (std::size_t s = 0u; s < kMaxItems; ++s) {
+        ItemState& it = state.items[s];
+        if (it.phase != ItemPhase::Exploding) {
+            continue;
+        }
+        if (it.kind == ItemKind::DataCrate && (it.flags & kItemFlagVolatileCrate) == 0u) {
+            continue;  // Normal crate shatter has no damage blast
+        }
+        Fixed32 blast_r = Fixed32::zero();
+        HitboxDef bhb{};
+        if (it.kind == ItemKind::DataCrate) {
+            blast_r = Fixed32::from_ratio(240, 100);
+            bhb.damage = Fixed32::from_int(18);
+            bhb.kb_base = Fixed32::from_int(42);
+            bhb.kb_scaling = Fixed32::from_ratio(102, 100);
+            bhb.launch_angle = degrees_to_bam(72);
+        } else if (it.kind == ItemKind::PulseMine) {
+            blast_r = Fixed32::from_ratio(260, 100);
+            bhb.damage = Fixed32::from_int(22);
+            bhb.kb_base = Fixed32::from_int(44);
+            bhb.kb_scaling = Fixed32::from_ratio(108, 100);
+            bhb.launch_angle = degrees_to_bam(76);
+        } else if (it.kind == ItemKind::VoidBomb) {
+            blast_r = Fixed32::from_ratio(320, 100);
+            bhb.damage = Fixed32::from_int(26);
+            bhb.kb_base = Fixed32::from_int(52);
+            bhb.kb_scaling = Fixed32::from_ratio(114, 100);
+            bhb.launch_angle = degrees_to_bam(68);
+        } else if (it.kind == ItemKind::SingularityCore) {
+            blast_r = Fixed32::from_ratio(290, 100);
+            bhb.damage = Fixed32::from_int(16);
+            bhb.kb_base = Fixed32::from_int(42);
+            bhb.kb_scaling = Fixed32::from_ratio(102, 100);
+            bhb.launch_angle = degrees_to_bam(45);
+        } else {
+            continue;
+        }
+
+        const bool hits_all = (it.flags & kItemFlagBlastHitsAll) != 0u;
+        for (std::size_t d = 0u; d < kMaxPlayers; ++d) {
+            if (!vulnerable[d] || pending[d].valid) {
+                continue;
+            }
+            if ((it.hit_targets_mask & static_cast<uint8_t>(1u << d)) != 0u) {
+                continue;
+            }
+            if (!hits_all && static_cast<int8_t>(d) == it.owner) {
+                continue;
+            }
+            const FighterState& def_f = state.fighters[d];
+            const CharacterDef& def_char = rules.character(def_f.character_id);
+            if (!hitbox_overlaps_defender(it.pos.x, it.pos.y, blast_r, def_char, poses[d])) {
+                continue;
+            }
+            const int8_t blast_face = (def_f.pos.x >= it.pos.x) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+            HitboxDef local_hb = bhb;
+            if (it.kind == ItemKind::SingularityCore) {
+                const Fixed32 dx = abs(def_f.pos.x - it.pos.x);
+                const Fixed32 dy = (def_f.pos.y + Fixed32::from_ratio(90, 100)) - it.pos.y;
+                if (dx.raw != 0 || dy.raw != 0) {
+                    local_hb.launch_angle = atan2_bam(dy, dx);
+                }
+            }
+            it.hit_targets_mask = static_cast<uint8_t>(it.hit_targets_mask | static_cast<uint8_t>(1u << d));
+            pending[d] = PendingHit{true, hits_all ? static_cast<int8_t>(-1) : it.owner, blast_face, 0, 0u, local_hb};
         }
     }
 
@@ -734,6 +1019,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 def_f.special_phase = 0u;
                 def_f.special_aux = 0u;
                 def_f.special_flags = static_cast<uint8_t>(def_f.special_flags & kClearActiveSpecialFlags);
+                drop_held_item(state, d, true);
             }
             continue;
         }
@@ -773,6 +1059,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 def_f.special_phase = 0u;
                 def_f.special_aux = 0u;
                 def_f.special_flags = static_cast<uint8_t>(def_f.special_flags & kClearActiveSpecialFlags);
+                drop_held_item(state, d, true);
             } else {
                 int32_t stun_i = floor_int(hb.damage * Fixed32::from_ratio(6, 10)) + 3;
                 if (stun_i < 4) {
@@ -821,6 +1108,9 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         }
 
         def_f.damage = post_hit_dmg;
+        if (kb >= Fixed32::from_int(55)) {
+            drop_held_item(state, d, true);
+        }
         if (def_f.copied_character >= 0 && kb >= Fixed32::from_int(85)) {
             def_f.copied_character = -1;
             def_f.special_charge = 0u;

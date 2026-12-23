@@ -4311,6 +4311,507 @@ EDGECASE_TEST(test_pass62_review_fixes_remapped_slots_3way_clash_and_coverage) {
     }
 }
 
+EDGECASE_TEST(test_pass63_item_spawner_cadence_pickup_ties_and_instant_cores) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. ItemsMode::Off spawns 0 items over 600 frames; High spawns deterministically & never over LavaZone
+    {
+        GameState off = init_game_state(6310u, 2u, roster, 3u, StageId::Arena, rules, true, ItemsMode::Off);
+        for (int f = 0; f < 600; ++f) {
+            step_frame(off, FrameInputs{}, rules);
+        }
+        int active_off = 0;
+        for (const ItemState& it : off.items) {
+            if (it.phase != ItemPhase::Inactive) ++active_off;
+        }
+        EXPECT_EQ(active_off, 0);
+
+        GameState hi = init_game_state(6311u, 2u, roster, 3u, StageId::CalderaForge, rules, true, ItemsMode::High);
+        const StageDef& caldera = rules.stage(StageId::CalderaForge);
+        int max_seen = 0;
+        for (int f = 0; f < 900; ++f) {
+            step_frame(hi, FrameInputs{}, rules);
+            int cur = 0;
+            for (const ItemState& it : hi.items) {
+                if (it.phase != ItemPhase::Inactive) {
+                    ++cur;
+                    if (it.phase == ItemPhase::Falling && it.timer == 1080u) {
+                        EXPECT_TRUE(!is_point_inside_lava(caldera, it.pos.x, Fixed32::zero()));
+                    }
+                }
+            }
+            if (cur > max_seen) max_seen = cur;
+        }
+        EXPECT_TRUE(max_seen >= 2 && max_seen <= static_cast<int>(kMaxItems));
+    }
+
+    // 2. Review Focus #2: Simultaneous same-tick Attack pickup tie grants held_item to ONLY ONE fighter
+    {
+        GameState st = init_game_state(6312u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        st.fighters[0].pos = Vec2{Fixed32::from_ratio(-40, 100), Fixed32::zero()};
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(40, 100), Fixed32::zero()};
+        const int8_t slot = spawn_item(st, ItemKind::PrismBlade, Vec2::zero(), rules.stage(StageId::FinalGrid));
+        EXPECT_EQ(slot, static_cast<int8_t>(0));
+        st.items[0].phase = ItemPhase::Grounded;
+        st.items[0].pos = Vec2::zero();
+
+        FrameInputs both_atk{};
+        both_atk.players[0].buttons = InputButton::Attack;
+        both_atk.players[1].buttons = InputButton::Attack;
+        step_frame(st, both_atk, rules);
+        const int holders = (st.fighters[0].held_item == 0 ? 1 : 0) + (st.fighters[1].held_item == 0 ? 1 : 0);
+        EXPECT_EQ(holders, 1);
+        EXPECT_EQ(st.items[0].phase, ItemPhase::Held);
+    }
+
+    // 3. MendCore instant touch heals -25% clamped >= 0 with MendPulse
+    {
+        GameState st = init_game_state(6313u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        st.fighters[0].pos = Vec2::zero();
+        st.fighters[0].damage = Fixed32::from_int(18);
+        const int8_t slot = spawn_item(st, ItemKind::MendCore, Vec2{Fixed32::zero(), Fixed32::from_ratio(50, 100)}, rules.stage(StageId::FinalGrid));
+        st.items[static_cast<std::size_t>(slot)].phase = ItemPhase::Grounded;
+        st.items[static_cast<std::size_t>(slot)].pos = Vec2::zero();
+        step_frame(st, FrameInputs{}, rules);
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::zero());
+        EXPECT_TRUE((st.fighters[0].item_flags & kFighterItemFlagMendPulse) != 0u);
+        EXPECT_EQ(st.items[static_cast<std::size_t>(slot)].phase, ItemPhase::Inactive);
+    }
+
+    // 4. OverclockShard: 480f duration, +25% speed, +20% melee dmg, expires cleanly & clears on KO
+    {
+        GameState st = init_game_state(6314u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        st.fighters[0].pos = Vec2::zero();
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(85, 100), Fixed32::zero()};
+        const int8_t slot = spawn_item(st, ItemKind::OverclockShard, Vec2::zero(), rules.stage(StageId::FinalGrid));
+        st.items[static_cast<std::size_t>(slot)].phase = ItemPhase::Grounded;
+        step_frame(st, FrameInputs{}, rules);
+        EXPECT_TRUE(st.fighters[0].overclock_frames >= 479u);
+        EXPECT_TRUE((st.fighters[0].item_flags & kFighterItemFlagOverclockPulse) != 0u);
+
+        // Overclocked Jab (base 4% -> +20% = 4.8%)
+        FrameInputs jab{};
+        jab.players[0].buttons = InputButton::Attack;
+        step_frame(st, jab, rules);
+        for (int f = 0; f < 8; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[1].damage, Fixed32::from_ratio(48, 10));
+
+        // Overclock run speed > normal base run_speed
+        GameState run_st = init_game_state(6315u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        run_st.fighters[0].overclock_frames = 200u;
+        FrameInputs run_r{};
+        run_r.players[0].stick_x = 127;
+        for (int f = 0; f < 15; ++f) {
+            step_frame(run_st, run_r, rules);
+        }
+        EXPECT_TRUE(run_st.fighters[0].vel.x > rules.character(CharacterId::Base).run_speed);
+
+        // KO clears overclock_frames
+        run_st.fighters[0].pos.y = rules.stage(StageId::FinalGrid).blast_y_min - Fixed32::one();
+        step_frame(run_st, FrameInputs{}, rules);
+        EXPECT_EQ(run_st.fighters[0].overclock_frames, static_cast<uint16_t>(0u));
+    }
+}
+
+EDGECASE_TEST(test_pass63_data_crate_prism_blade_and_arc_blaster) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Blitz, CharacterId::Zephyr,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const StageDef& fg = rules.stage(StageId::FinalGrid);
+
+    // 1. DataCrate: damaged by melee attacks -> breaks at 0 HP -> 1-tick Exploding -> spawns 1-2 non-crate items
+    {
+        GameState st = init_game_state(6320u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        st.fighters[0].pos = Vec2::zero();
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t cslot = spawn_item(st, ItemKind::DataCrate, Vec2{Fixed32::from_ratio(95, 100), Fixed32::zero()}, fg);
+        st.items[static_cast<std::size_t>(cslot)].phase = ItemPhase::Grounded;
+        st.items[static_cast<std::size_t>(cslot)].flags = 0u;  // Non-volatile crate
+
+        // ForwardStrong (16% >= 14 HP) shatters crate on hit!
+        FrameInputs fstr{};
+        fstr.players[0].stick_x = 127;
+        fstr.players[0].buttons = InputButton::Attack;
+        step_frame(st, fstr, rules);
+        bool saw_exploding = false;
+        int dropped_items = 0;
+        for (int f = 0; f < 22; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.items[static_cast<std::size_t>(cslot)].phase == ItemPhase::Exploding) {
+                saw_exploding = true;
+            }
+            if (saw_exploding) {
+                int non_crates = 0;
+                for (const ItemState& it : st.items) {
+                    if (it.phase != ItemPhase::Inactive && it.phase != ItemPhase::Exploding &&
+                        it.kind != ItemKind::DataCrate) {
+                        ++non_crates;
+                    }
+                }
+                if (non_crates > dropped_items) dropped_items = non_crates;
+            }
+        }
+        EXPECT_TRUE(saw_exploding);
+        EXPECT_TRUE(dropped_items >= 1 && dropped_items <= 2);
+
+        // Volatile crate blasts nearby defender for 18% (placed outside ForwardStrong reach, inside r=2.4 blast)
+        GameState vst = init_game_state(6321u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        vst.fighters[0].pos = Vec2::zero();
+        vst.fighters[0].facing = 1;
+        vst.fighters[1].pos = Vec2{Fixed32::from_ratio(240, 100), Fixed32::zero()};
+        const int8_t vs = spawn_item(vst, ItemKind::DataCrate, Vec2{Fixed32::from_ratio(95, 100), Fixed32::zero()}, fg);
+        vst.items[static_cast<std::size_t>(vs)].phase = ItemPhase::Grounded;
+        vst.items[static_cast<std::size_t>(vs)].flags = kItemFlagVolatileCrate;
+        step_frame(vst, fstr, rules);
+        for (int f = 0; f < 22; ++f) {
+            step_frame(vst, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(vst.fighters[1].damage, Fixed32::from_int(18));
+    }
+
+    // 2. PrismBlade: pickup sets HoldingBlade, amplifies Jab (4% -> 9%), throw & midair Grab catch by P1
+    {
+        GameState st = init_game_state(6322u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        st.fighters[0].pos = Vec2::zero();
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(95, 100), Fixed32::zero()};
+        const int8_t bs = spawn_item(st, ItemKind::PrismBlade, Vec2::zero(), fg);
+        st.items[static_cast<std::size_t>(bs)].phase = ItemPhase::Grounded;
+
+        FrameInputs p0_atk{};
+        p0_atk.players[0].buttons = InputButton::Attack;
+        step_frame(st, p0_atk, rules);  // Picks up blade
+        EXPECT_EQ(st.fighters[0].held_item, bs);
+        EXPECT_TRUE((st.fighters[0].item_flags & kFighterItemFlagHoldingBlade) != 0u);
+
+        step_frame(st, FrameInputs{}, rules);  // Release button
+        step_frame(st, p0_atk, rules);         // Blade-boosted Jab!
+        for (int f = 0; f < 10; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(9));  // Base 4% + 5% blade boost!
+        EXPECT_EQ(st.items[static_cast<std::size_t>(bs)].aux, static_cast<uint16_t>(11u));
+
+        // Throw PrismBlade with Grab -> P1 catches mid-flight with Grab!
+        GameState cst = init_game_state(6323u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        cst.fighters[0].pos = Vec2::zero();
+        cst.fighters[0].facing = 1;
+        cst.fighters[1].pos = Vec2{Fixed32::from_ratio(220, 100), Fixed32::from_ratio(40, 100)};
+        cst.fighters[1].grounded = 0u;
+        cst.fighters[1].action_state = ActionState::Fall;
+        cst.fighters[1].facing = -1;
+        const int8_t cs = spawn_item(cst, ItemKind::PrismBlade, Vec2::zero(), fg);
+        cst.items[static_cast<std::size_t>(cs)].phase = ItemPhase::Held;
+        cst.items[static_cast<std::size_t>(cs)].owner = 0;
+        cst.fighters[0].held_item = cs;
+        cst.fighters[0].item_flags = kFighterItemFlagHoldingBlade;
+
+        FrameInputs thr{};
+        thr.players[0].stick_x = 127;
+        thr.players[0].buttons = InputButton::Grab;
+        step_frame(cst, thr, rules);
+        EXPECT_EQ(cst.fighters[0].held_item, static_cast<int8_t>(-1));
+        EXPECT_EQ(cst.items[static_cast<std::size_t>(cs)].phase, ItemPhase::Thrown);
+
+        bool caught = false;
+        for (int f = 0; f < 8; ++f) {
+            FrameInputs cat{};
+            if (f == 0) {
+                cat.players[1].buttons = InputButton::Grab;
+            }
+            step_frame(cst, cat, rules);
+            if (cst.fighters[1].held_item == cs) {
+                caught = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(caught);
+        EXPECT_EQ(cst.fighters[1].damage, Fixed32::zero());
+        EXPECT_TRUE((cst.fighters[1].item_flags & kFighterItemFlagHoldingBlade) != 0u);
+    }
+
+    // 3. ArcBlaster: rapid fire kProjMoveIdArcBolt (6%), Blitz reflect (7.5% - Review Focus #1), empty throw (11%)
+    {
+        GameState st = init_game_state(6324u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        st.fighters[0].pos = Vec2::zero();
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(3), Fixed32::zero()};
+        st.fighters[1].facing = -1;
+        const int8_t gs = spawn_item(st, ItemKind::ArcBlaster, Vec2::zero(), fg);
+        st.items[static_cast<std::size_t>(gs)].phase = ItemPhase::Held;
+        st.items[static_cast<std::size_t>(gs)].owner = 0;
+        st.items[static_cast<std::size_t>(gs)].timer = 0u;
+        st.fighters[0].held_item = gs;
+
+        FrameInputs fire{};
+        fire.players[0].buttons = InputButton::Attack;
+        fire.players[1].stick_y = -127;
+        fire.players[1].buttons = InputButton::Special;  // Blitz Reflector!
+        step_frame(st, fire, rules);
+        EXPECT_EQ(st.items[static_cast<std::size_t>(gs)].aux, static_cast<uint16_t>(9u));
+        EXPECT_TRUE(st.fighters[0].action_state != ActionState::Attack);  // Run-and-gun without Jab lock!
+
+        bool saw_arc_bolt = false;
+        for (int f = 0; f < 16; ++f) {
+            FrameInputs hold_ref{};
+            hold_ref.players[1].buttons = InputButton::Special;
+            step_frame(st, hold_ref, rules);
+            for (const ProjectileState& p : st.projectiles) {
+                if (p.active != 0u && proj_is_arc_bolt(p)) saw_arc_bolt = true;
+            }
+        }
+        EXPECT_TRUE(saw_arc_bolt);
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::from_ratio(75, 10));  // Reflected 6 * 1.25 = 7.5% hit P0!
+
+        // Empty blaster (aux == 0) Attack throws it for 11% and shatters on hit
+        GameState em = init_game_state(6325u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        em.fighters[0].pos = Vec2::zero();
+        em.fighters[0].facing = 1;
+        em.fighters[1].pos = Vec2{Fixed32::from_ratio(160, 100), Fixed32::zero()};
+        const int8_t es = spawn_item(em, ItemKind::ArcBlaster, Vec2::zero(), fg);
+        em.items[static_cast<std::size_t>(es)].phase = ItemPhase::Held;
+        em.items[static_cast<std::size_t>(es)].owner = 0;
+        em.items[static_cast<std::size_t>(es)].aux = 0u;
+        em.fighters[0].held_item = es;
+        FrameInputs f0{};
+        f0.players[0].buttons = InputButton::Attack;
+        step_frame(em, f0, rules);
+        EXPECT_EQ(em.fighters[0].held_item, static_cast<int8_t>(-1));
+        for (int f = 0; f < 10; ++f) {
+            step_frame(em, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(em.fighters[1].damage, Fixed32::from_int(11));
+        EXPECT_EQ(em.items[static_cast<std::size_t>(es)].phase, ItemPhase::Inactive);
+    }
+}
+
+EDGECASE_TEST(test_pass63_pulse_mine_void_bomb_and_counter_riposte) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const StageDef& fg = rules.stage(StageId::FinalGrid);
+
+    // 1. PulseMine: bonks fighter (7%) when thrown into them, sticks on terrain, arms after 30f, blasts for 22%
+    {
+        GameState bk = init_game_state(6330u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        bk.fighters[0].pos = Vec2::zero();
+        bk.fighters[0].facing = 1;
+        bk.fighters[1].pos = Vec2{Fixed32::from_ratio(150, 100), Fixed32::zero()};
+        const int8_t ms = spawn_item(bk, ItemKind::PulseMine, Vec2::zero(), fg);
+        bk.items[static_cast<std::size_t>(ms)].phase = ItemPhase::Held;
+        bk.items[static_cast<std::size_t>(ms)].owner = 0;
+        bk.fighters[0].held_item = ms;
+        FrameInputs thr{};
+        thr.players[0].stick_x = 127;
+        thr.players[0].buttons = InputButton::Attack;
+        step_frame(bk, thr, rules);
+        for (int f = 0; f < 28; ++f) {
+            step_frame(bk, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(bk.fighters[1].damage, Fixed32::from_int(7));
+        EXPECT_EQ(bk.items[static_cast<std::size_t>(ms)].phase, ItemPhase::Armed);
+
+        // Armed mine ignores proximity before 30f, detonates after 30f (22% dmg, hitting anyone in r=2.6)
+        GameState arm = init_game_state(6331u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        arm.fighters[0].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+        arm.fighters[1].pos = Vec2{Fixed32::from_ratio(50, 100), Fixed32::zero()};
+        const int8_t as = spawn_item(arm, ItemKind::PulseMine, Vec2::zero(), fg);
+        arm.items[static_cast<std::size_t>(as)].phase = ItemPhase::Armed;
+        arm.items[static_cast<std::size_t>(as)].timer = 1200u;
+        arm.items[static_cast<std::size_t>(as)].flags = 0u;  // Not live yet (<30f)
+        for (int f = 0; f < 25; ++f) {
+            step_frame(arm, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(arm.fighters[1].damage, Fixed32::zero());  // Still arming!
+        for (int f = 0; f < 12; ++f) {
+            step_frame(arm, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(arm.fighters[1].damage, Fixed32::from_int(22));
+    }
+
+    // 2. Review Focus #3: VoidBomb throw spares owner, 240f hand-timeout & melee strike blast all, CounterRiposte counters blast!
+    {
+        // Thrown VoidBomb impact spares owner (P0) while blasting P1 for 26%
+        GameState th = init_game_state(6332u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        th.fighters[0].pos = Vec2::zero();
+        th.fighters[0].facing = 1;
+        th.fighters[1].pos = Vec2{Fixed32::from_ratio(140, 100), Fixed32::zero()};
+        const int8_t bs = spawn_item(th, ItemKind::VoidBomb, Vec2::zero(), fg);
+        th.items[static_cast<std::size_t>(bs)].phase = ItemPhase::Held;
+        th.items[static_cast<std::size_t>(bs)].owner = 0;
+        th.items[static_cast<std::size_t>(bs)].timer = 240u;
+        th.items[static_cast<std::size_t>(bs)].flags = kItemFlagArmedLive;
+        th.fighters[0].held_item = bs;
+        FrameInputs t_in{};
+        t_in.players[0].stick_x = 127;
+        t_in.players[0].buttons = InputButton::Attack;
+        step_frame(th, t_in, rules);
+        for (int f = 0; f < 10; ++f) {
+            step_frame(th, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(th.fighters[0].damage, Fixed32::zero());  // Thrower spared!
+        EXPECT_EQ(th.fighters[1].damage, Fixed32::from_int(26));
+
+        // Fuse timeout in hand blasts holder (kItemFlagBlastHitsAll)
+        GameState to = init_game_state(6333u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        to.fighters[0].pos = Vec2::zero();
+        to.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t ts = spawn_item(to, ItemKind::VoidBomb, Vec2::zero(), fg);
+        to.items[static_cast<std::size_t>(ts)].phase = ItemPhase::Held;
+        to.items[static_cast<std::size_t>(ts)].owner = 0;
+        to.items[static_cast<std::size_t>(ts)].timer = 3u;
+        to.items[static_cast<std::size_t>(ts)].flags = kItemFlagArmedLive;
+        to.fighters[0].held_item = ts;
+        for (int f = 0; f < 6; ++f) {
+            step_frame(to, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(to.fighters[0].damage, Fixed32::from_int(26));
+        EXPECT_EQ(to.fighters[0].held_item, static_cast<int8_t>(-1));
+
+        // Melee jab on grounded VoidBomb blasts striker too (kItemFlagBlastHitsAll)
+        GameState jb = init_game_state(6334u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        jb.fighters[0].pos = Vec2::zero();
+        jb.fighters[0].facing = 1;
+        jb.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t js = spawn_item(jb, ItemKind::VoidBomb, Vec2{Fixed32::from_ratio(85, 100), Fixed32::zero()}, fg);
+        jb.items[static_cast<std::size_t>(js)].phase = ItemPhase::Grounded;
+        FrameInputs jab{};
+        jab.players[0].buttons = InputButton::Attack;
+        step_frame(jb, jab, rules);
+        for (int f = 0; f < 10; ++f) {
+            step_frame(jb, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(jb.fighters[0].damage, Fixed32::from_int(26));
+
+        // Vanguard CounterRiposte cleanly counters PulseMine explosion with 0% damage taken
+        GameState ctr = init_game_state(6335u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        ctr.fighters[0].pos = Vec2::zero();
+        ctr.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t cs = spawn_item(ctr, ItemKind::PulseMine, Vec2{Fixed32::from_ratio(40, 100), Fixed32::zero()}, fg);
+        ctr.items[static_cast<std::size_t>(cs)].phase = ItemPhase::Armed;
+        ctr.items[static_cast<std::size_t>(cs)].timer = 1175u;  // 25f elapsed -> arms in 5f right during Counter f4..21!
+        ctr.items[static_cast<std::size_t>(cs)].flags = 0u;
+        FrameInputs dn_b{};
+        dn_b.players[0].stick_y = -127;
+        dn_b.players[0].buttons = InputButton::Special;
+        step_frame(ctr, dn_b, rules);
+        bool countered = false;
+        for (int f = 0; f < 14; ++f) {
+            step_frame(ctr, FrameInputs{}, rules);
+            if (ctr.fighters[0].special_phase == 1u) countered = true;
+        }
+        EXPECT_TRUE(countered);
+        EXPECT_EQ(ctr.fighters[0].damage, Fixed32::zero());
+    }
+}
+
+EDGECASE_TEST(test_pass63_singularity_core_forced_drops_and_6p_rollback_determinism) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
+        CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake,
+    };
+    const StageDef& fg = rules.stage(StageId::FinalGrid);
+
+    // 1. Review Focus #4: SingularityCore pulls unshielded grounded foe (and off edge -> Fall), Shield resists, radial burst 16%
+    {
+        GameState st = init_game_state(6340u, 3u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-8), Fixed32::zero()};  // Owner (spared)
+        st.fighters[1].pos = Vec2{Fixed32::from_int(3), Fixed32::zero()};   // Unshielded grounded target
+        st.fighters[2].pos = Vec2{Fixed32::from_int(-3), Fixed32::zero()};  // Shielded grounded target
+        const int8_t ss = spawn_item(st, ItemKind::SingularityCore, Vec2{Fixed32::zero(), Fixed32::from_int(2)}, fg);
+        st.items[static_cast<std::size_t>(ss)].phase = ItemPhase::Armed;
+        st.items[static_cast<std::size_t>(ss)].owner = 0;
+        st.items[static_cast<std::size_t>(ss)].timer = 150u;
+        st.items[static_cast<std::size_t>(ss)].pos = Vec2{Fixed32::zero(), Fixed32::from_int(2)};
+
+        FrameInputs hold_sh{};
+        hold_sh.players[2].buttons = InputButton::Shield;
+        for (int f = 0; f < 25; ++f) {
+            step_frame(st, hold_sh, rules);
+        }
+        // P1 pulled inward toward x=0; P2 holding Shield resisted pull!
+        EXPECT_TRUE(st.fighters[1].pos.x < Fixed32::from_ratio(200, 100));
+        EXPECT_TRUE(st.fighters[2].pos.x <= Fixed32::from_ratio(-280, 100));
+
+        // Step until 150f timer finishes -> radial outward 16% blast hits P1 (spares owner P0)
+        for (int f = 0; f < 132; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::zero());
+        EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(16));
+        EXPECT_EQ(st.items[static_cast<std::size_t>(ss)].phase, ItemPhase::Inactive);
+    }
+
+    // 2. Review Focus #2: Forced drop on high KB (>= 55) and KO keeps held_item & HoldingBlade consistent
+    {
+        GameState fd = init_game_state(6341u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        fd.fighters[0].pos = Vec2::zero();
+        fd.fighters[0].facing = 1;
+        fd.fighters[1].pos = Vec2{Fixed32::from_ratio(95, 100), Fixed32::zero()};
+        fd.fighters[1].damage = Fixed32::from_int(80);  // High % so FStrong KB >= 55 forces drop!
+        const int8_t bs = spawn_item(fd, ItemKind::PrismBlade, Vec2::zero(), fg);
+        fd.items[static_cast<std::size_t>(bs)].phase = ItemPhase::Held;
+        fd.items[static_cast<std::size_t>(bs)].owner = 1;
+        fd.fighters[1].held_item = bs;
+        fd.fighters[1].item_flags = kFighterItemFlagHoldingBlade;
+
+        FrameInputs fstr{};
+        fstr.players[0].stick_x = 127;
+        fstr.players[0].buttons = InputButton::Attack;
+        step_frame(fd, fstr, rules);
+        for (int f = 0; f < 18; ++f) {
+            step_frame(fd, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(fd.fighters[1].held_item, static_cast<int8_t>(-1));
+        EXPECT_EQ(static_cast<uint8_t>(fd.fighters[1].item_flags & kFighterItemFlagHoldingBlade), static_cast<uint8_t>(0u));
+        EXPECT_TRUE(fd.items[static_cast<std::size_t>(bs)].phase == ItemPhase::Falling ||
+                    fd.items[static_cast<std::size_t>(bs)].phase == ItemPhase::Grounded);
+    }
+
+    // 3. 6-player 300-frame active match with ItemsMode::High is bit-identical across runs
+    {
+        auto run_6p = [&]() {
+            GameState s = init_game_state(6342u, 6u, roster, 4u, StageId::Arena, rules, true, ItemsMode::High);
+            for (uint32_t f = 0u; f < 300u; ++f) {
+                FrameInputs in{};
+                for (std::size_t p = 0u; p < 6u; ++p) {
+                    const uint32_t h = (f * 31u + static_cast<uint32_t>(p) * 17u) % 24u;
+                    in.players[p].stick_x = (h < 10u) ? 127 : ((h < 20u) ? -127 : 0);
+                    if (h == 3u) in.players[p].buttons = InputButton::Attack;
+                    if (h == 9u) in.players[p].buttons = InputButton::Grab;
+                    if (h == 15u) in.players[p].buttons = InputButton::Jump;
+                }
+                step_frame(s, in, rules);
+                // Verify held_item referential integrity on every single tick!
+                for (std::size_t p = 0u; p < 6u; ++p) {
+                    const int8_t hi = s.fighters[p].held_item;
+                    if (hi >= 0) {
+                        EXPECT_TRUE(hi < static_cast<int8_t>(kMaxItems));
+                        EXPECT_EQ(s.items[static_cast<std::size_t>(hi)].phase, ItemPhase::Held);
+                        EXPECT_EQ(s.items[static_cast<std::size_t>(hi)].owner, static_cast<int8_t>(p));
+                    }
+                }
+            }
+            return checksum(s);
+        };
+        const uint64_t chk_a = run_6p();
+        const uint64_t chk_b = run_6p();
+        EXPECT_EQ(chk_a, chk_b);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

@@ -14,6 +14,13 @@ void release_ledge(GameState& state, std::size_t player_idx) noexcept;
 void release_grab_pair(GameState& state, std::size_t player_idx, const SimRules& rules) noexcept;
 void release_grab_pair(GameState& state, std::size_t player_idx) noexcept;
 
+void apply_external_fighter_pull(
+    FighterState& tgt,
+    Fixed32 dx,
+    Fixed32 dy,
+    const CharacterDef& def,
+    const StageDef& stage) noexcept;
+
 void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const SimRules& rules) noexcept;
 void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexcept;
 
