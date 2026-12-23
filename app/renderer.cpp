@@ -1395,6 +1395,21 @@ BloomFboDims compute_bloom_fbo_dims(int viewport_w, int viewport_h) noexcept {
     };
 }
 
+bool should_attempt_bloom_fbo_alloc(
+    int viewport_w,
+    int viewport_h,
+    int last_failed_w,
+    int last_failed_h) noexcept {
+    const BloomFboDims dims = compute_bloom_fbo_dims(viewport_w, viewport_h);
+    if (!dims.valid) {
+        return false;
+    }
+    if (dims.full_w == last_failed_w && dims.full_h == last_failed_h) {
+        return false;
+    }
+    return true;
+}
+
 FighterDropShadow compute_fighter_drop_shadow(
     const sim::StageDef& stage,
     float fighter_x,
@@ -2280,10 +2295,10 @@ bool TelemetryRenderer::ensure_bloom_targets(int viewport_w, int viewport_h) {
     if (blur_prog_ == 0u || composite_prog_ == 0u || empty_vao_ == 0u || !gl_bloom_fbo_supported()) {
         return false;
     }
-    const BloomFboDims dims = compute_bloom_fbo_dims(viewport_w, viewport_h);
-    if (!dims.valid) {
+    if (!should_attempt_bloom_fbo_alloc(viewport_w, viewport_h, bloom_failed_w_, bloom_failed_h_)) {
         return false;
     }
+    const BloomFboDims dims = compute_bloom_fbo_dims(viewport_w, viewport_h);
     if (bloom_ready_ && fbo_w_ == dims.full_w && fbo_h_ == dims.full_h) {
         return true;
     }
@@ -2386,6 +2401,8 @@ bool TelemetryRenderer::ensure_bloom_targets(int viewport_w, int viewport_h) {
 
     if (!blur_ok) {
         destroy_bloom_targets();
+        bloom_failed_w_ = dims.full_w;
+        bloom_failed_h_ = dims.full_h;
         while (glGetError() != GL_NO_ERROR) {}
         if (!bloom_logged_fallback_) {
             bloom_logged_fallback_ = true;
@@ -2396,6 +2413,8 @@ bool TelemetryRenderer::ensure_bloom_targets(int viewport_w, int viewport_h) {
 
     bloom_ready_ = true;
     bloom_use_msaa_ = msaa_ok;
+    bloom_failed_w_ = 0;
+    bloom_failed_h_ = 0;
     fbo_w_ = dims.full_w;
     fbo_h_ = dims.full_h;
     half_w_ = dims.half_w;
@@ -2405,6 +2424,9 @@ bool TelemetryRenderer::ensure_bloom_targets(int viewport_w, int viewport_h) {
 
 void TelemetryRenderer::shutdown() {
     destroy_bloom_targets();
+    bloom_failed_w_ = 0;
+    bloom_failed_h_ = 0;
+    bloom_logged_fallback_ = false;
 
     auto free_mesh = [](Mesh& m) {
         if (m.vbo != 0u) {

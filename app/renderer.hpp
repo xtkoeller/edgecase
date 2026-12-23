@@ -162,6 +162,11 @@ struct BloomFboDims {
 };
 
 [[nodiscard]] BloomFboDims compute_bloom_fbo_dims(int viewport_w, int viewport_h) noexcept;
+[[nodiscard]] bool should_attempt_bloom_fbo_alloc(
+    int viewport_w,
+    int viewport_h,
+    int last_failed_w,
+    int last_failed_h) noexcept;
 
 enum class ProjectileVisualStyle : uint8_t {
     CyberCrystal = 0,  // Vanguard (Base) — faceted glowing crystal + dual orthogonal rings
@@ -423,6 +428,8 @@ private:
     int fbo_h_{0};
     int half_w_{0};
     int half_h_{0};
+    int bloom_failed_w_{0};
+    int bloom_failed_h_{0};
     uint32_t empty_vao_{0};
     uint32_t msaa_fbo_{0};
     uint32_t msaa_color_rbo_{0};

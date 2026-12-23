@@ -5276,6 +5276,49 @@ EDGECASE_TEST(test_pass61_lethal_hit_zoom_impulse_and_camera_recovery) {
     }
 }
 
+EDGECASE_TEST(test_pass61_review_fixes_bloom_retry_latch_and_infinite_stock_zoom) {
+    // 1. Bloom FBO failure latch prevents unbounded per-frame GPU allocation retry churn
+    EXPECT_TRUE(should_attempt_bloom_fbo_alloc(1280, 720, 0, 0));
+    EXPECT_TRUE(!should_attempt_bloom_fbo_alloc(1280, 720, 1280, 720));
+    EXPECT_TRUE(should_attempt_bloom_fbo_alloc(1920, 1080, 1280, 720));
+    EXPECT_TRUE(!should_attempt_bloom_fbo_alloc(0, 720, 0, 0));
+    EXPECT_TRUE(!should_attempt_bloom_fbo_alloc(1280, 0, 0, 0));
+
+    // 2. Infinite-stock Training mode (stocks == 0u) must NOT misfire the final-stock lethal zoom branch
+    const SimRules& rules = default_rules();
+    GameState prev{};
+    prev.frame = 200u;
+    prev.stage.stage_id = static_cast<uint8_t>(StageId::Arena);
+    prev.fighters[0].active = 1u;
+    prev.fighters[0].stocks = 0u;
+    prev.fighters[1].active = 1u;
+    prev.fighters[1].stocks = 0u;  // Infinite stocks!
+    prev.fighters[1].pos = Vec2{Fixed32::from_int(12), Fixed32::from_int(2)};
+
+    GameState curr_mod = prev;
+    curr_mod.frame = 201u;
+    curr_mod.fighters[1].action_state = ActionState::Hitlag;
+    curr_mod.fighters[1].hitlag_frames = 8u;
+    curr_mod.fighters[1].hitstun_frames = 30u;
+    curr_mod.fighters[1].damage = Fixed32::from_int(12);
+    curr_mod.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(95, 100), Fixed32::from_ratio(10, 100)};
+    const LethalZoomImpulse inf_mod = compute_lethal_hit_impulse(prev, curr_mod, rules);
+    EXPECT_TRUE(!inf_mod.triggered);
+
+    // True heavy launch (kb >= 1.10) still triggers even in infinite-stock mode
+    GameState curr_heavy = curr_mod;
+    curr_heavy.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(135, 100), Fixed32::from_ratio(20, 100)};
+    const LethalZoomImpulse inf_heavy = compute_lethal_hit_impulse(prev, curr_heavy, rules);
+    EXPECT_TRUE(inf_heavy.triggered);
+
+    // True final stock (stocks == 1u) still triggers full-strength zoom on moderate blast trajectory
+    prev.fighters[1].stocks = 1u;
+    curr_mod.fighters[1].stocks = 1u;
+    const LethalZoomImpulse last_stock = compute_lethal_hit_impulse(prev, curr_mod, rules);
+    EXPECT_TRUE(last_stock.triggered);
+    EXPECT_TRUE(std::fabs(last_stock.strength - 1.0f) < 1e-3f);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

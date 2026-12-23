@@ -224,7 +224,7 @@ LethalZoomImpulse compute_lethal_hit_impulse(
             (proj_x <= bx0 || proj_x >= bx1 || proj_y <= by0 || proj_y >= by1);
 
         float strength = 0.0f;
-        if (cf.stocks <= 1u && kb_speed >= 0.80f && crosses_blast) {
+        if (cf.stocks == 1u && kb_speed >= 0.80f && crosses_blast) {
             strength = 1.0f;
         } else if (kb_speed >= 1.10f) {
             strength = std::clamp((kb_speed - 0.90f) / 0.60f, 0.65f, 1.0f);
