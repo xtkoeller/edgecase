@@ -477,7 +477,7 @@ bool try_fighter_item_interact(
     }
 
     // Priority B = Pick up Grounded/Falling item:
-    // Tight radius (0.72) on grounded Attack so players can punch/smash DataCrate & VoidBomb at jab range;
+    // Tight radius (0.72) on grounded Attack so players can punch/shatter DataCrate & VoidBomb at jab range;
     // generous radius (1.15) on grounded or airborne Grab.
     const bool allow_pickup = grab_pressed || (attack_pressed && f.grounded != 0u);
     if (!allow_pickup) {
