@@ -34,11 +34,21 @@ void set_state(FighterState& f, ActionState next) noexcept {
     f.action_state = next;
     f.state_frame = 0u;
     if (next != ActionState::Attack && next != ActionState::LedgeAttack &&
-        next != ActionState::Grab && next != ActionState::Landing) {
+        next != ActionState::Grab && next != ActionState::Landing &&
+        next != ActionState::SpecialCharge) {
         f.active_move_id = static_cast<uint16_t>(MoveId::None);
     }
     if (next != ActionState::Landing) {
         f.tech_window = static_cast<uint8_t>(f.tech_window & kTechTimerMask);
+    }
+    if (next != ActionState::Attack) {
+        f.release_charge = 0u;
+        f.special_flags = static_cast<uint8_t>(
+            f.special_flags & static_cast<uint8_t>(~(kSpecialFlagReflector | kSpecialFlagArmor)));
+    }
+    if (next != ActionState::Attack && next != ActionState::SpecialCharge) {
+        f.special_flags = static_cast<uint8_t>(
+            f.special_flags & static_cast<uint8_t>(~kSpecialFlagUsingCopy));
     }
 }
 
@@ -47,6 +57,39 @@ void start_move(FighterState& f, ActionState state_kind, MoveId move) noexcept {
     f.active_move_id = static_cast<uint16_t>(move);
     f.state_frame = 0u;
     f.hit_targets_mask = 0u;
+    if (state_kind != ActionState::Attack) {
+        f.special_flags = static_cast<uint8_t>(
+            f.special_flags & static_cast<uint8_t>(~(kSpecialFlagReflector | kSpecialFlagArmor)));
+    }
+}
+
+void start_special_move(FighterState& f, MoveId sp, const SimRules& rules) noexcept {
+    f.release_charge = 0u;
+    f.special_flags = static_cast<uint8_t>(
+        f.special_flags &
+        static_cast<uint8_t>(~(kSpecialFlagReflector | kSpecialFlagArmor | kSpecialFlagUsingCopy)));
+    if (sp == MoveId::NeutralSpecial &&
+        rules.move(f.character_id, MoveId::NeutralSpecial).special_behavior == SpecialBehavior::InhaleCopy &&
+        f.copied_character >= 0 &&
+        static_cast<std::size_t>(f.copied_character) < kCharacterCount) {
+        f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagUsingCopy);
+    }
+    const CharacterId eff_cid = effective_move_character(f, sp, rules);
+    const MoveDef& sm = rules.move(eff_cid, sp);
+    if (sm.special_behavior == SpecialBehavior::ChargePunch) {
+        if (f.special_charge >= 100u) {
+            f.release_charge = 100u;
+            f.special_charge = 0u;
+            start_move(f, ActionState::Attack, sp);
+        } else {
+            start_move(f, ActionState::SpecialCharge, sp);
+        }
+    } else {
+        start_move(f, ActionState::Attack, sp);
+        if (sm.special_behavior == SpecialBehavior::Reflector) {
+            f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagReflector);
+        }
+    }
 }
 
 void inc_state_frame(FighterState& f) noexcept {
@@ -144,34 +187,66 @@ MoveId select_special(FighterState& f, Fixed32 sx, Fixed32 sy, const PhysicsTuni
     return MoveId::NeutralSpecial;
 }
 
-void spawn_projectile(GameState& state, std::size_t owner_idx, const MoveDef& move) noexcept {
+void spawn_projectile(
+    GameState& state,
+    std::size_t owner_idx,
+    CharacterId src_cid,
+    const MoveDef& move) noexcept {
     const FighterState& owner = state.fighters[owner_idx];
     for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
         ProjectileState& proj = state.projectiles[p];
         if (proj.active != 0u) {
             continue;
         }
-        proj.pos = Vec2{
-            owner.pos.x + (Fixed32::from_ratio(75, 100) * Fixed32::from_int(owner.facing)),
-            owner.pos.y + Fixed32::from_ratio(115, 100),
-        };
-        proj.vel = Vec2{move.proj_speed * Fixed32::from_int(owner.facing), Fixed32::zero()};
+        if (move.special_behavior == SpecialBehavior::SeismicWave) {
+            if (owner.grounded != 0u) {
+                proj.pos = Vec2{
+                    owner.pos.x + (Fixed32::from_ratio(85, 100) * Fixed32::from_int(owner.facing)),
+                    owner.pos.y + Fixed32::from_ratio(35, 100),
+                };
+                proj.vel = Vec2{move.proj_speed * Fixed32::from_int(owner.facing), Fixed32::zero()};
+            } else {
+                proj.pos = Vec2{
+                    owner.pos.x + (Fixed32::from_ratio(75, 100) * Fixed32::from_int(owner.facing)),
+                    owner.pos.y + Fixed32::from_ratio(55, 100),
+                };
+                proj.vel = Vec2{
+                    move.proj_speed * Fixed32::from_int(owner.facing),
+                    Fixed32::from_ratio(-22, 100),
+                };
+            }
+            proj.flags = make_proj_flags(src_cid, kProjFlagSeismicWave);
+        } else {
+            proj.pos = Vec2{
+                owner.pos.x + (Fixed32::from_ratio(75, 100) * Fixed32::from_int(owner.facing)),
+                owner.pos.y + Fixed32::from_ratio(115, 100),
+            };
+            proj.vel = Vec2{move.proj_speed * Fixed32::from_int(owner.facing), Fixed32::zero()};
+            proj.flags = make_proj_flags(src_cid, 0u);
+        }
         proj.lifetime_frames = move.proj_lifetime;
         proj.move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
         proj.owner = static_cast<int8_t>(owner_idx);
         proj.facing = owner.facing;
         proj.active = 1u;
-        proj.flags = make_proj_flags(owner.character_id, 0u);
         return;
     }
 }
 
 void step_projectiles(GameState& state, const StageDef& stage) noexcept {
+    const uint8_t sc = effective_solid_count(stage);
+    const Fixed32 kWaveHover = Fixed32::from_ratio(35, 100);
+    const Fixed32 kWaveSnapTol = Fixed32::from_ratio(90, 100);
+    const Fixed32 kWaveWallMargin = Fixed32::from_ratio(55, 100);
+    const Fixed32 kWaveGravity = Fixed32::from_ratio(35, 1000);
+    const Fixed32 kWaveMaxFall = Fixed32::from_ratio(55, 100);
+
     for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
         ProjectileState& proj = state.projectiles[p];
         if (proj.active == 0u) {
             continue;
         }
+        const Fixed32 prev_y = proj.pos.y;
         proj.pos += proj.vel;
         if (proj.lifetime_frames > 0u) {
             --proj.lifetime_frames;
@@ -181,17 +256,76 @@ void step_projectiles(GameState& state, const StageDef& stage) noexcept {
             proj.pos.x < stage.blast_x_min || proj.pos.x > stage.blast_x_max ||
             proj.pos.y < stage.blast_y_min || proj.pos.y > stage.blast_y_max;
         bool hit_stage = false;
-        const uint8_t sc = effective_solid_count(stage);
-        for (uint8_t s = 0u; s < sc; ++s) {
-            const SolidBlockDef blk = effective_solid(stage, s);
-            if (proj.pos.x >= blk.x_min && proj.pos.x <= blk.x_max) {
-                const Fixed32 top_y = sample_solid_top_y(blk, proj.pos.x);
-                if (proj.pos.y <= top_y && proj.pos.y >= blk.bottom_y) {
-                    hit_stage = true;
-                    break;
+
+        if (proj_is_seismic(proj)) {
+            const Fixed32 prev_foot = prev_y - kWaveHover;
+            const Fixed32 curr_foot = proj.pos.y - kWaveHover;
+            bool snapped = false;
+            Fixed32 best_diff = Fixed32::max_val();
+            Fixed32 best_y = Fixed32::min_val();
+
+            auto consider_surface = [&](Fixed32 surf_y) noexcept {
+                const Fixed32 diff = abs(prev_foot - surf_y);
+                const bool within_step = (diff <= kWaveSnapTol);
+                const bool landed = (proj.vel.y <= Fixed32::zero() &&
+                                     prev_foot >= surf_y && curr_foot <= surf_y);
+                if (!within_step && !landed) {
+                    return;
+                }
+                if (!snapped || diff < best_diff || (diff == best_diff && surf_y > best_y)) {
+                    snapped = true;
+                    best_diff = diff;
+                    best_y = surf_y;
+                }
+            };
+
+            for (uint8_t s = 0u; s < sc; ++s) {
+                const SolidBlockDef blk = effective_solid(stage, s);
+                if (proj.pos.x >= blk.x_min && proj.pos.x <= blk.x_max) {
+                    consider_surface(sample_solid_top_y(blk, proj.pos.x));
+                }
+            }
+            for (uint8_t pl = 0u; pl < stage.platform_count && pl < kMaxPlatforms; ++pl) {
+                const PlatformDef& plat = stage.platforms[pl];
+                if (proj.pos.x >= plat.x_min && proj.pos.x <= plat.x_max) {
+                    consider_surface(plat.y);
+                }
+            }
+
+            if (snapped) {
+                proj.pos.y = best_y + kWaveHover;
+                proj.vel.y = Fixed32::zero();
+            } else {
+                for (uint8_t s = 0u; s < sc; ++s) {
+                    const SolidBlockDef blk = effective_solid(stage, s);
+                    if (proj.pos.x >= blk.x_min && proj.pos.x <= blk.x_max) {
+                        const Fixed32 top_y = sample_solid_top_y(blk, proj.pos.x);
+                        if (proj.pos.y < (top_y - kWaveWallMargin) && proj.pos.y >= blk.bottom_y) {
+                            hit_stage = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hit_stage) {
+                    proj.vel.y -= kWaveGravity;
+                    if (proj.vel.y < -kWaveMaxFall) {
+                        proj.vel.y = -kWaveMaxFall;
+                    }
+                }
+            }
+        } else {
+            for (uint8_t s = 0u; s < sc; ++s) {
+                const SolidBlockDef blk = effective_solid(stage, s);
+                if (proj.pos.x >= blk.x_min && proj.pos.x <= blk.x_max) {
+                    const Fixed32 top_y = sample_solid_top_y(blk, proj.pos.x);
+                    if (proj.pos.y <= top_y && proj.pos.y >= blk.bottom_y) {
+                        hit_stage = true;
+                        break;
+                    }
                 }
             }
         }
+
         if (expired || out_of_bounds || hit_stage) {
             proj = ProjectileState{};
         }
@@ -561,7 +695,8 @@ void on_land_surface(
     }
 
     if (f.action_state == ActionState::Attack) {
-        const MoveDef& m = rules.move(f.character_id, static_cast<MoveId>(f.active_move_id));
+        const MoveId mid = static_cast<MoveId>(f.active_move_id);
+        const MoveDef& m = rules.move(effective_move_character(f, mid, rules), mid);
         if (m.is_aerial != 0u) {
             const uint8_t tap_timer = static_cast<uint8_t>(f.tech_window & kTechTimerMask);
             const bool l_cancelled =
@@ -928,6 +1063,11 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             continue;
         }
 
+        // Clear 1-tick burst event flags unconditionally before hitlag early-continue.
+        f.special_flags = static_cast<uint8_t>(
+            f.special_flags &
+            static_cast<uint8_t>(~(kSpecialFlagCopyBurst | kSpecialFlagReflectBurst | kSpecialFlagArmorHit)));
+
         const CharacterDef& def = rules.character(f.character_id);
         const PlayerInput& in = inputs.players[i];
         const Fixed32 sx = in.stick_x_fixed();
@@ -1018,7 +1158,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     start_move(f, ActionState::Grab, MoveId::Grab);
                 } else if (special_pressed) {
                     const MoveId sp = select_special(f, sx, sy, phys);
-                    start_move(f, ActionState::Attack, sp);
+                    start_special_move(f, sp, rules);
                 } else if (attack_pressed) {
                     if (f.action_state == ActionState::Run && abs(sy) < Fixed32::from_ratio(25, 100)) {
                         start_move(f, ActionState::Attack, MoveId::DashAttack);
@@ -1080,7 +1220,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     break;
                 }
                 if (special_pressed && sy >= Fixed32::from_ratio(50, 100)) {
-                    start_move(f, ActionState::Attack, MoveId::UpSpecial);
+                    start_special_move(f, MoveId::UpSpecial, rules);
                     break;
                 }
                 inc_state_frame(f);
@@ -1121,8 +1261,12 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     set_state(f, ActionState::AirDodge);
                 } else if (f.helpless == 0u && special_pressed) {
                     const MoveId sp = select_special(f, sx, sy, phys);
-                    start_move(f, ActionState::Attack, sp);
+                    start_special_move(f, sp, rules);
                     apply_air_drift_and_gravity(f, def, phys, sx, true);
+                    if ((f.special_flags & kSpecialFlagReflector) != 0u &&
+                        f.vel.y < Fixed32::from_ratio(-5, 100)) {
+                        f.vel.y = Fixed32::from_ratio(-5, 100);
+                    }
                 } else if (f.helpless == 0u && attack_pressed) {
                     const MoveId air = select_air_attack(f, sx, sy);
                     start_move(f, ActionState::Attack, air);
@@ -1156,7 +1300,8 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 if ((f.tech_window & kWavedashLandingFlag) != 0u) {
                     lag = kWavedashLandingLag;
                 } else if (f.active_move_id != static_cast<uint16_t>(MoveId::None)) {
-                    const MoveDef& m = rules.move(f.character_id, static_cast<MoveId>(f.active_move_id));
+                    const MoveId mid = static_cast<MoveId>(f.active_move_id);
+                    const MoveDef& m = rules.move(effective_move_character(f, mid, rules), mid);
                     if (m.landing_lag_frames > 0u) {
                         lag = m.landing_lag_frames;
                     }
@@ -1206,6 +1351,13 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 inc_state_frame(f);
                 if (f.shieldstun_frames > 0u) {
                     --f.shieldstun_frames;
+                } else if (f.copied_character >= 0 && special_pressed &&
+                           sy <= -Fixed32::from_ratio(50, 100)) {
+                    f.copied_character = -1;
+                    f.special_charge = 0u;
+                    f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagCopyBurst);
+                    set_state(f, ActionState::Idle);
+                    break;
                 } else if (attack_pressed || grab_pressed) {
                     f.vel.x = Fixed32::zero();
                     start_move(f, ActionState::Grab, MoveId::Grab);
@@ -1435,12 +1587,123 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 break;
             }
 
+            case ActionState::SpecialCharge: {
+                inc_state_frame(f);
+                if (f.grounded != 0u) {
+                    apply_ground_friction(f, def);
+                } else {
+                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                }
+                if (f.special_charge < 100u) {
+                    ++f.special_charge;
+                }
+                if (f.state_frame >= 6u && (special_pressed || attack_pressed)) {
+                    f.release_charge = f.special_charge;
+                    f.special_charge = 0u;
+                    start_move(f, ActionState::Attack, static_cast<MoveId>(f.active_move_id));
+                    break;
+                }
+                if (f.state_frame >= 4u) {
+                    if (f.grounded != 0u && shield_pressed && abs(sx) >= phys.strong_stick_threshold) {
+                        f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+                        set_state(f, ActionState::Roll);
+                        break;
+                    }
+                    if (shield_pressed) {
+                        if (f.grounded != 0u) {
+                            set_state(f, ActionState::Shield);
+                        } else if (phys.air_dodge_enabled != 0u) {
+                            const Fixed32 ad_speed = Fixed32::from_ratio(62, 100);
+                            const Vec2 stick{sx, sy};
+                            const Fixed32 slen = stick.length();
+                            if (slen >= phys.stick_deadzone && slen.raw > 0) {
+                                f.vel.x = Fixed32::from_raw(
+                                    detail::clamp_to_i32((static_cast<int64_t>(sx.raw) * ad_speed.raw) / slen.raw));
+                                f.vel.y = Fixed32::from_raw(
+                                    detail::clamp_to_i32((static_cast<int64_t>(sy.raw) * ad_speed.raw) / slen.raw));
+                            } else {
+                                f.vel = Vec2::zero();
+                            }
+                            f.fast_falling = 0u;
+                            set_state(f, ActionState::AirDodge);
+                        } else {
+                            set_state(f, ActionState::Fall);
+                        }
+                        break;
+                    }
+                    if (jump_pressed || tap_jump) {
+                        if (f.grounded != 0u) {
+                            set_state(f, ActionState::Jumpsquat);
+                            break;
+                        }
+                        if (f.jumps_remaining > 0u) {
+                            --f.jumps_remaining;
+                            f.vel.y = def.double_jump_vel;
+                            if (abs(sx) >= phys.stick_deadzone) {
+                                f.vel.x = sx * def.air_speed;
+                            }
+                            f.fast_falling = 0u;
+                            set_state(f, ActionState::Jump);
+                            break;
+                        }
+                    }
+                }
+                if (f.special_charge >= 100u) {
+                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                }
+                break;
+            }
+
             case ActionState::LedgeAttack:
             case ActionState::Attack: {
                 inc_state_frame(f);
-                const MoveDef& m = rules.move(f.character_id, static_cast<MoveId>(f.active_move_id));
+                const MoveId move_id = static_cast<MoveId>(f.active_move_id);
+                const CharacterId eff_cid = effective_move_character(f, move_id, rules);
+                const MoveDef& m = rules.move(eff_cid, move_id);
+
+                if (m.special_behavior == SpecialBehavior::ChargePunch &&
+                    f.release_charge >= 80u && m.hitbox_count > 0u) {
+                    const uint16_t arm_start =
+                        (m.hitboxes[0].start_frame > 7u)
+                            ? static_cast<uint16_t>(m.hitboxes[0].start_frame - 6u)
+                            : static_cast<uint16_t>(1u);
+                    if (f.state_frame >= arm_start && f.state_frame <= m.hitboxes[0].end_frame) {
+                        f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagArmor);
+                    } else {
+                        f.special_flags = static_cast<uint8_t>(f.special_flags & static_cast<uint8_t>(~kSpecialFlagArmor));
+                    }
+                } else {
+                    f.special_flags = static_cast<uint8_t>(f.special_flags & static_cast<uint8_t>(~kSpecialFlagArmor));
+                }
+
+                if (m.special_behavior == SpecialBehavior::Reflector) {
+                    if (f.state_frame <= 18u) {
+                        f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagReflector);
+                    } else {
+                        f.special_flags = static_cast<uint8_t>(f.special_flags & static_cast<uint8_t>(~kSpecialFlagReflector));
+                    }
+                    if (f.state_frame >= 4u && f.state_frame <= 18u && (jump_pressed || tap_jump)) {
+                        if (f.grounded != 0u) {
+                            set_state(f, ActionState::Jumpsquat);
+                            break;
+                        }
+                        if (f.jumps_remaining > 0u) {
+                            --f.jumps_remaining;
+                            f.vel.y = def.double_jump_vel;
+                            if (abs(sx) >= phys.stick_deadzone) {
+                                f.vel.x = sx * def.air_speed;
+                            }
+                            f.fast_falling = 0u;
+                            set_state(f, ActionState::Jump);
+                            break;
+                        }
+                    }
+                } else {
+                    f.special_flags = static_cast<uint8_t>(f.special_flags & static_cast<uint8_t>(~kSpecialFlagReflector));
+                }
+
                 if (m.spawns_projectile != 0u && f.state_frame == m.projectile_spawn_frame) {
-                    spawn_projectile(state, i, m);
+                    spawn_projectile(state, i, eff_cid, m);
                 }
                 if (m.boost_mode == MoveBoostMode::UpSpecialHelpless && f.state_frame == m.boost_frame) {
                     f.grounded = 0u;
@@ -1462,6 +1725,11 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     apply_ground_friction(f, def);
                 } else {
                     apply_air_drift_and_gravity(f, def, phys, sx, true);
+                    if (m.special_behavior == SpecialBehavior::Reflector &&
+                        f.state_frame >= 1u && f.state_frame <= 6u &&
+                        f.vel.y < Fixed32::from_ratio(-5, 100)) {
+                        f.vel.y = Fixed32::from_ratio(-5, 100);
+                    }
                 }
                 if (m.total_frames == 0u || f.state_frame >= m.total_frames) {
                     if (m.boost_mode == MoveBoostMode::UpSpecialHelpless && f.grounded == 0u) {
@@ -1697,7 +1965,154 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
         }
     }
 
+    // Symmetric InhaleCopy fighter vortex pull (applied after pushbox).
+    {
+        std::array<Fixed32, kMaxPlayers> pull_dx{};
+        std::array<Fixed32, kMaxPlayers> pull_dy{};
+        const Fixed32 kConeMinX = Fixed32::from_ratio(20, 100);
+        const Fixed32 kConeMaxX = Fixed32::from_ratio(340, 100);
+        const Fixed32 kConeMinY = Fixed32::from_ratio(-80, 100);
+        const Fixed32 kConeMaxY = Fixed32::from_ratio(185, 100);
+        const Fixed32 kPullStepX = Fixed32::from_ratio(18, 100);
+        const Fixed32 kPullStepY = Fixed32::from_ratio(8, 100);
+
+        for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+            const FighterState& inh = state.fighters[i];
+            if (inh.active == 0u || inh.hitlag_frames > 0u ||
+                inh.action_state != ActionState::Attack ||
+                inh.active_move_id != static_cast<uint16_t>(MoveId::NeutralSpecial) ||
+                (inh.special_flags & kSpecialFlagUsingCopy) != 0u ||
+                inh.state_frame < 6u || inh.state_frame > 28u) {
+                continue;
+            }
+            if (rules.move(inh.character_id, MoveId::NeutralSpecial).special_behavior !=
+                SpecialBehavior::InhaleCopy) {
+                continue;
+            }
+            const Fixed32 mouth_x = inh.pos.x + (Fixed32::from_ratio(70, 100) * Fixed32::from_int(inh.facing));
+            const Fixed32 mouth_y = inh.pos.y + Fixed32::from_ratio(70, 100);
+            for (std::size_t d = 0; d < kMaxPlayers; ++d) {
+                if (d == i) {
+                    continue;
+                }
+                const FighterState& tgt = state.fighters[d];
+                if (tgt.active == 0u || tgt.invuln_frames > 0u ||
+                    tgt.action_state == ActionState::Shield ||
+                    tgt.action_state == ActionState::Grabbed ||
+                    tgt.action_state == ActionState::GrabHold ||
+                    tgt.action_state == ActionState::LedgeHang ||
+                    tgt.action_state == ActionState::LedgeClimb ||
+                    tgt.action_state == ActionState::Respawn ||
+                    tgt.action_state == ActionState::Inactive ||
+                    (inh.hit_targets_mask & static_cast<uint8_t>(1u << d)) != 0u) {
+                    continue;
+                }
+                const Fixed32 dx_fwd = (tgt.pos.x - inh.pos.x) * Fixed32::from_int(inh.facing);
+                const Fixed32 dy = tgt.pos.y - inh.pos.y;
+                if (dx_fwd < kConeMinX || dx_fwd > kConeMaxX || dy < kConeMinY || dy > kConeMaxY) {
+                    continue;
+                }
+                const Fixed32 rem_x = mouth_x - tgt.pos.x;
+                if (rem_x > kPullStepX) {
+                    pull_dx[d] += kPullStepX;
+                } else if (rem_x < -kPullStepX) {
+                    pull_dx[d] -= kPullStepX;
+                } else {
+                    pull_dx[d] += rem_x;
+                }
+                if (tgt.grounded == 0u) {
+                    const Fixed32 target_y = mouth_y - Fixed32::from_ratio(50, 100);
+                    const Fixed32 rem_y = target_y - tgt.pos.y;
+                    if (rem_y > kPullStepY) {
+                        pull_dy[d] += kPullStepY;
+                    } else if (rem_y < -kPullStepY) {
+                        pull_dy[d] -= kPullStepY;
+                    } else {
+                        pull_dy[d] += rem_y;
+                    }
+                }
+            }
+        }
+
+        for (std::size_t d = 0; d < kMaxPlayers; ++d) {
+            if (pull_dx[d].raw == 0 && pull_dy[d].raw == 0) {
+                continue;
+            }
+            FighterState& tgt = state.fighters[d];
+            const Vec2 before_pull = tgt.pos;
+            tgt.pos.x += pull_dx[d];
+            if (tgt.grounded != 0u) {
+                clamp_grounded_against_cliff_walls(tgt, before_pull, rules.character(tgt.character_id), stage);
+                if (!snap_grounded_to_stage(tgt, stage)) {
+                    tgt.grounded = 0u;
+                    if (tgt.action_state == ActionState::Idle ||
+                        tgt.action_state == ActionState::Walk ||
+                        tgt.action_state == ActionState::Run ||
+                        tgt.action_state == ActionState::Crouch ||
+                        tgt.action_state == ActionState::Roll ||
+                        tgt.action_state == ActionState::SpotDodge ||
+                        tgt.action_state == ActionState::Landing ||
+                        tgt.action_state == ActionState::Jumpsquat ||
+                        tgt.action_state == ActionState::Grab) {
+                        set_state(tgt, ActionState::Fall);
+                    }
+                }
+            } else {
+                tgt.pos.y += pull_dy[d];
+            }
+        }
+    }
+
     step_projectiles(state, stage);
+
+    // Symmetric InhaleCopy projectile vortex pull (runs after step_projectiles so pulled projectiles
+    // do not prematurely clip stage walls before step_combat checks swallow).
+    {
+        std::array<Fixed32, kMaxProjectiles> proj_pull_x{};
+        std::array<Fixed32, kMaxProjectiles> proj_pull_y{};
+        const Fixed32 kProjConeMaxX = Fixed32::from_ratio(360, 100);
+        const Fixed32 kProjConeMaxY = Fixed32::from_ratio(140, 100);
+        const Fixed32 kProjStepX = Fixed32::from_ratio(24, 100);
+        const Fixed32 kProjStepY = Fixed32::from_ratio(14, 100);
+
+        for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+            const FighterState& inh = state.fighters[i];
+            if (inh.active == 0u || inh.hitlag_frames > 0u ||
+                inh.action_state != ActionState::Attack ||
+                inh.active_move_id != static_cast<uint16_t>(MoveId::NeutralSpecial) ||
+                (inh.special_flags & kSpecialFlagUsingCopy) != 0u ||
+                inh.state_frame < 6u || inh.state_frame > 28u) {
+                continue;
+            }
+            if (rules.move(inh.character_id, MoveId::NeutralSpecial).special_behavior !=
+                SpecialBehavior::InhaleCopy) {
+                continue;
+            }
+            const Fixed32 mouth_x = inh.pos.x + (Fixed32::from_ratio(70, 100) * Fixed32::from_int(inh.facing));
+            const Fixed32 mouth_y = inh.pos.y + Fixed32::from_ratio(70, 100);
+            for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
+                const ProjectileState& proj = state.projectiles[p];
+                if (proj.active == 0u || proj.owner == static_cast<int8_t>(i)) {
+                    continue;
+                }
+                const Fixed32 dx_fwd = (proj.pos.x - inh.pos.x) * Fixed32::from_int(inh.facing);
+                const Fixed32 dy = abs(proj.pos.y - mouth_y);
+                if (dx_fwd < Fixed32::zero() || dx_fwd > kProjConeMaxX || dy > kProjConeMaxY) {
+                    continue;
+                }
+                const Fixed32 rx = mouth_x - proj.pos.x;
+                const Fixed32 ry = mouth_y - proj.pos.y;
+                proj_pull_x[p] += clamp(rx, -kProjStepX, kProjStepX);
+                proj_pull_y[p] += clamp(ry, -kProjStepY, kProjStepY);
+            }
+        }
+        for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
+            if (state.projectiles[p].active != 0u) {
+                state.projectiles[p].pos.x += proj_pull_x[p];
+                state.projectiles[p].pos.y += proj_pull_y[p];
+            }
+        }
+    }
 }
 
 void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexcept {
@@ -1737,6 +2152,10 @@ void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
                 f.knockback_vel = Vec2::zero();
                 f.hitlag_frames = 0u;
                 f.hitstun_frames = 0u;
+                f.special_charge = 0u;
+                f.release_charge = 0u;
+                f.copied_character = -1;
+                f.special_flags = 0u;
                 set_state(f, ActionState::Inactive);
                 continue;
             }
@@ -1759,6 +2178,10 @@ void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
         f.grounded = 0u;
         f.jumps_remaining = def.max_jumps;
         f.hit_targets_mask = 0u;
+        f.special_charge = 0u;
+        f.release_charge = 0u;
+        f.copied_character = -1;
+        f.special_flags = 0u;
         set_state(f, ActionState::Respawn);
     }
 }
