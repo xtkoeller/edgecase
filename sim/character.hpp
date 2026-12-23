@@ -163,6 +163,25 @@ namespace detail {
     def.hurtboxes[6] = HurtboxDef{BoneId::KneeR, Vec3::zero(), F::from_ratio(18, 100)};
 
     def.moves = kMoveDefs;
+    {
+        // Aegis Spiral multi-hit rising uppercut UpSpecial
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::UpSpecial)];
+        m.total_frames = 36;
+        m.special_behavior = SpecialBehavior::MultiHitRise;
+        m.boost_mode = MoveBoostMode::UpSpecialHelpless;
+        m.boost_frame = 4;
+        m.boost_vel_x = F::from_ratio(18, 100);
+        m.boost_vel_y = F::from_ratio(74, 100);
+    }
+    {
+        // Aegis Counter timed reactive energy riposte DownSpecial
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::DownSpecial)];
+        m.total_frames = 42;
+        m.special_behavior = SpecialBehavior::CounterRiposte;
+        m.boost_mode = MoveBoostMode::None;
+        m.boost_vel_x = F::zero();
+        m.boost_vel_y = F::zero();
+    }
     return def;
 }
 
@@ -306,31 +325,36 @@ namespace detail {
             degrees_to_bam(80), 1, 0, 0};
     }
     {
+        // Crimson Grapple rising command-grab leap UpSpecial
         auto& m = def.moves[static_cast<std::size_t>(MoveId::UpSpecial)];
+        m.total_frames = 38;
+        m.special_behavior = SpecialBehavior::CommandGrabRise;
         m.boost_mode = MoveBoostMode::UpSpecialHelpless;
         m.boost_frame = 4;
         m.boost_vel_x = F::from_ratio(22, 100);
-        m.boost_vel_y = F::from_ratio(78, 100);
+        m.boost_vel_y = F::from_ratio(80, 100);
     }
     {
-        // High-speed lunging dive kick
+        // Apex Surge (ground) / Meteor Dive (air) split DownSpecial
         auto& m = def.moves[static_cast<std::size_t>(MoveId::DownSpecial)];
         m.total_frames = 34;
+        m.landing_lag_frames = 10;
+        m.special_behavior = SpecialBehavior::SplitDiveKick;
         m.boost_mode = MoveBoostMode::LungeNoHelpless;
         m.boost_frame = 5;
-        m.boost_vel_x = F::from_ratio(52, 100);
-        m.boost_vel_y = F::from_ratio(-18, 100);
+        m.boost_vel_x = F::from_ratio(60, 100);
+        m.boost_vel_y = F::zero();
         m.hitbox_count = 2;
         m.hitboxes[0] = HitboxDef{
             BoneId::FootR, Vec3{F::from_ratio(16, 100), F::zero(), F::zero()},
             F::from_ratio(48, 100), 6, 18,
-            F::from_int(13), F::from_int(28), F::from_ratio(88, 100),
-            degrees_to_bam(42), 0, 0, 0};
+            F::from_int(13), F::from_int(28), F::from_ratio(90, 100),
+            degrees_to_bam(36), 0, 0, 0};
         m.hitboxes[1] = HitboxDef{
             BoneId::KneeR, Vec3{F::from_ratio(8, 100), F::zero(), F::zero()},
             F::from_ratio(44, 100), 6, 18,
-            F::from_int(12), F::from_int(26), F::from_ratio(82, 100),
-            degrees_to_bam(42), 1, 0, 0};
+            F::from_int(11), F::from_int(25), F::from_ratio(84, 100),
+            degrees_to_bam(36), 1, 0, 0};
     }
     {
         auto& m = def.moves[static_cast<std::size_t>(MoveId::DashAttack)];
@@ -464,11 +488,14 @@ namespace detail {
             degrees_to_bam(68), 0, 0, 0};
     }
     {
+        // Hyper-Vector Thruster hover-charge + 360-deg stick-aimed dash UpSpecial
         auto& m = def.moves[static_cast<std::size_t>(MoveId::UpSpecial)];
+        m.total_frames = 40;
+        m.special_behavior = SpecialBehavior::AimableDashRise;
         m.boost_mode = MoveBoostMode::UpSpecialHelpless;
-        m.boost_frame = 4;
-        m.boost_vel_x = F::from_ratio(24, 100);
-        m.boost_vel_y = F::from_ratio(80, 100);
+        m.boost_frame = 19;
+        m.boost_vel_x = F::zero();
+        m.boost_vel_y = F::from_ratio(66, 100);
     }
     {
         // Frame-2 Reflector Pulse (True Projectile Reflector)
@@ -590,26 +617,30 @@ namespace detail {
             degrees_to_bam(38), 1, 0, 0};
     }
     {
+        // Crescent Arc rise -> meteor plunge -> landing energy wave UpSpecial
         auto& m = def.moves[static_cast<std::size_t>(MoveId::UpSpecial)];
+        m.total_frames = 44;
+        m.special_behavior = SpecialBehavior::ArcPlungeWave;
         m.boost_mode = MoveBoostMode::UpSpecialHelpless;
         m.boost_frame = 4;
         m.boost_vel_x = F::from_ratio(14, 100);
-        m.boost_vel_y = F::from_ratio(76, 100);
+        m.boost_vel_y = F::from_ratio(72, 100);
     }
     {
-        // Stone-Drop vertical slam
+        // Monolith Drop heavy-armored prism-form plunge & cancelable stance DownSpecial
         auto& m = def.moves[static_cast<std::size_t>(MoveId::DownSpecial)];
-        m.total_frames = 34;
-        m.boost_mode = MoveBoostMode::LungeNoHelpless;
-        m.boost_frame = 6;
+        m.total_frames = 96;
+        m.special_behavior = SpecialBehavior::MonolithDrop;
+        m.boost_mode = MoveBoostMode::None;
+        m.boost_frame = 8;
         m.boost_vel_x = F::zero();
-        m.boost_vel_y = F::from_ratio(-62, 100);
+        m.boost_vel_y = F::from_ratio(-78, 100);
         m.hitbox_count = 1;
         m.hitboxes[0] = HitboxDef{
             BoneId::Pelvis, Vec3::zero(),
-            F::from_ratio(62, 100), 7, 22,
-            F::from_int(14), F::from_int(30), F::from_ratio(95, 100),
-            degrees_to_bam(65), 0, 0, 0};
+            F::from_ratio(66, 100), 1, 42,
+            F::from_int(18), F::from_int(36), F::from_ratio(106, 100),
+            degrees_to_bam(60), 0, 0, 0};
     }
     return def;
 }
@@ -741,35 +772,39 @@ namespace detail {
             degrees_to_bam(65), 1, 0, 0};
     }
     {
-        // Wide horizontal Spinning Lariat UpSpecial
+        // Cyclone Lariat sustained steerable 3-hit helicopter UpSpecial
         auto& m = def.moves[static_cast<std::size_t>(MoveId::UpSpecial)];
-        m.total_frames = 40;
+        m.total_frames = 44;
+        m.special_behavior = SpecialBehavior::HelicopterSpin;
         m.boost_mode = MoveBoostMode::UpSpecialHelpless;
         m.boost_frame = 4;
-        m.boost_vel_x = F::from_ratio(30, 100);
-        m.boost_vel_y = F::from_ratio(56, 100);
+        m.boost_vel_x = F::from_ratio(28, 100);
+        m.boost_vel_y = F::from_ratio(48, 100);
         m.hitbox_count = 2;
         m.hitboxes[0] = HitboxDef{
             BoneId::HandR, Vec3::zero(),
-            F::from_ratio(52, 100), 5, 24,
-            F::from_int(12), F::from_int(28), F::from_ratio(86, 100),
-            degrees_to_bam(48), 0, 0, 0};
+            F::from_ratio(56, 100), 5, 27,
+            F::from_int(8), F::from_int(32), F::from_ratio(92, 100),
+            degrees_to_bam(46), 0, 0, 0};
         m.hitboxes[1] = HitboxDef{
             BoneId::HandL, Vec3::zero(),
-            F::from_ratio(52, 100), 5, 24,
-            F::from_int(12), F::from_int(28), F::from_ratio(86, 100),
-            degrees_to_bam(132), 1, 0, 0};
+            F::from_ratio(56, 100), 5, 27,
+            F::from_int(8), F::from_int(32), F::from_ratio(92, 100),
+            degrees_to_bam(134), 1, 0, 0};
     }
     {
-        // Ground-slam Hand Slap DownSpecial
+        // Tremor-Slap (ground) / Meteor Hammer (air) DownSpecial
         auto& m = def.moves[static_cast<std::size_t>(MoveId::DownSpecial)];
-        m.total_frames = 34;
+        m.total_frames = 32;
+        m.landing_lag_frames = 12;
+        m.special_behavior = SpecialBehavior::DrumSlam;
+        m.boost_mode = MoveBoostMode::None;
         m.hitbox_count = 1;
         m.hitboxes[0] = HitboxDef{
-            BoneId::Pelvis, Vec3{F::zero(), F::from_ratio(-50, 100), F::zero()},
-            F::from_ratio(95, 100), 8, 16,
-            F::from_int(12), F::from_int(28), F::from_ratio(78, 100),
-            degrees_to_bam(82), 0, 0, 0};
+            BoneId::Pelvis, Vec3{F::zero(), F::from_ratio(-45, 100), F::zero()},
+            F::from_ratio(118, 100), 8, 20,
+            F::from_int(9), F::from_int(26), F::from_ratio(68, 100),
+            degrees_to_bam(84), 0, 0, 0};
     }
     return def;
 }
@@ -899,35 +934,39 @@ namespace detail {
             degrees_to_bam(40), 1, 0, 0};
     }
     {
-        // Tectonic Rise UpSpecial
+        // Bastion Launch armored vertical fortress rocket UpSpecial
         auto& m = def.moves[static_cast<std::size_t>(MoveId::UpSpecial)];
-        m.total_frames = 38;
+        m.total_frames = 40;
+        m.special_behavior = SpecialBehavior::ArmoredRise;
         m.boost_mode = MoveBoostMode::UpSpecialHelpless;
-        m.boost_frame = 4;
-        m.boost_vel_x = F::from_ratio(20, 100);
-        m.boost_vel_y = F::from_ratio(64, 100);
+        m.boost_frame = 6;
+        m.boost_vel_x = F::from_ratio(11, 100);
+        m.boost_vel_y = F::from_ratio(80, 100);
         m.hitbox_count = 2;
         m.hitboxes[0] = HitboxDef{
-            BoneId::HandR, Vec3{F::from_ratio(10, 100), F::from_ratio(14, 100), F::zero()},
-            F::from_ratio(52, 100), 5, 18,
-            F::from_int(13), F::from_int(30), F::from_ratio(88, 100),
+            BoneId::HandR, Vec3{F::from_ratio(10, 100), F::from_ratio(18, 100), F::zero()},
+            F::from_ratio(60, 100), 12, 21,
+            F::from_int(11), F::from_int(32), F::from_ratio(96, 100),
             degrees_to_bam(76), 0, 0, 0};
         m.hitboxes[1] = HitboxDef{
             BoneId::Chest, Vec3{F::from_ratio(8, 100), F::from_ratio(8, 100), F::zero()},
-            F::from_ratio(48, 100), 5, 18,
-            F::from_int(11), F::from_int(26), F::from_ratio(80, 100),
-            degrees_to_bam(76), 1, 0, 0};
+            F::from_ratio(56, 100), 6, 11,
+            F::from_int(6), F::from_int(22), F::from_ratio(22, 100),
+            degrees_to_bam(86), 1, 0, 0};
     }
     {
-        // Tremor Stomp DownSpecial
+        // Citadel Anchor armored gravity shock-dome & shield-breaker DownSpecial
         auto& m = def.moves[static_cast<std::size_t>(MoveId::DownSpecial)];
-        m.total_frames = 36;
+        m.total_frames = 42;
+        m.landing_lag_frames = 0;
+        m.special_behavior = SpecialBehavior::CitadelAnchor;
+        m.boost_mode = MoveBoostMode::None;
         m.hitbox_count = 1;
         m.hitboxes[0] = HitboxDef{
-            BoneId::Pelvis, Vec3{F::zero(), F::from_ratio(-55, 100), F::zero()},
-            F::from_ratio(105, 100), 9, 17,
-            F::from_int(13), F::from_int(30), F::from_ratio(84, 100),
-            degrees_to_bam(86), 0, 0, 0};
+            BoneId::Pelvis, Vec3{F::zero(), F::from_ratio(-35, 100), F::zero()},
+            F::from_ratio(128, 100), 14, 20,
+            F::from_int(13), F::from_int(30), F::from_ratio(86, 100),
+            degrees_to_bam(72), 0, 0, 0};
     }
     return def;
 }

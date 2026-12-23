@@ -428,8 +428,8 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     EXPECT_EQ(kStageCount, static_cast<std::size_t>(12));
     EXPECT_EQ(kMoveCount, static_cast<std::size_t>(25));
     EXPECT_TRUE(sizeof(SimRules) <= 64u * 1024u);
-    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(840));
-    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(72));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(864));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(76));
     EXPECT_EQ(sizeof(ProjectileState), static_cast<std::size_t>(24));
     EXPECT_EQ(sizeof(MoveDef), static_cast<std::size_t>(120));
 
@@ -781,8 +781,8 @@ EDGECASE_TEST(test_anim_bank_bezier_easing_sanitization_and_hitbox_sync) {
 
     // 2. Stack-safe POD layout invariants
     EXPECT_TRUE(sizeof(SimRules) <= 64u * 1024u);
-    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(840));
-    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(72));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(864));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(76));
 
     // 3. Canonical checksum_rules parity: anim_bank == nullptr matches empty AnimBank
     auto bank_a = std::make_unique<AnimBank>();
@@ -1289,6 +1289,202 @@ EDGECASE_TEST(test_pass54_special_behavior_helpers_sanitizer_and_charge_pose) {
             EXPECT_TRUE(pose.bones[static_cast<std::size_t>(BoneId::FootR)].pos.y >=
                         Fixed32::from_ratio(-5, 100));
         }
+    }
+}
+
+EDGECASE_TEST(test_pass62_state_layout_special_behaviors_and_hitbox_resolver) {
+    // 1. POD layout & new flag/projectile helpers
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(76));
+    EXPECT_EQ(sizeof(ProjectileState), static_cast<std::size_t>(24));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(864));
+    EXPECT_EQ(kSpecialFlagCounterStance, static_cast<uint8_t>(0x40u));
+    EXPECT_EQ(kSpecialFlagSpecialBurst, static_cast<uint8_t>(0x80u));
+    EXPECT_EQ(kProjFlagCrescentWave, static_cast<uint8_t>(0x08u));
+
+    auto rules = std::make_unique<SimRules>(SimRules::defaults());
+
+    // 2. Built-in roster UpSpecial & DownSpecial behavior defaults
+    EXPECT_EQ(rules->move(CharacterId::Base, MoveId::UpSpecial).special_behavior, SpecialBehavior::MultiHitRise);
+    EXPECT_EQ(rules->move(CharacterId::Base, MoveId::DownSpecial).special_behavior, SpecialBehavior::CounterRiposte);
+    EXPECT_EQ(rules->move(CharacterId::Striker, MoveId::UpSpecial).special_behavior, SpecialBehavior::CommandGrabRise);
+    EXPECT_EQ(rules->move(CharacterId::Striker, MoveId::DownSpecial).special_behavior, SpecialBehavior::SplitDiveKick);
+    EXPECT_EQ(rules->move(CharacterId::Blitz, MoveId::UpSpecial).special_behavior, SpecialBehavior::AimableDashRise);
+    EXPECT_EQ(rules->move(CharacterId::Blitz, MoveId::DownSpecial).special_behavior, SpecialBehavior::Reflector);
+    EXPECT_EQ(rules->move(CharacterId::Zephyr, MoveId::UpSpecial).special_behavior, SpecialBehavior::ArcPlungeWave);
+    EXPECT_EQ(rules->move(CharacterId::Zephyr, MoveId::DownSpecial).special_behavior, SpecialBehavior::MonolithDrop);
+    EXPECT_EQ(rules->move(CharacterId::Titan, MoveId::UpSpecial).special_behavior, SpecialBehavior::HelicopterSpin);
+    EXPECT_EQ(rules->move(CharacterId::Titan, MoveId::DownSpecial).special_behavior, SpecialBehavior::DrumSlam);
+    EXPECT_EQ(rules->move(CharacterId::Quake, MoveId::UpSpecial).special_behavior, SpecialBehavior::ArmoredRise);
+    EXPECT_EQ(rules->move(CharacterId::Quake, MoveId::DownSpecial).special_behavior, SpecialBehavior::CitadelAnchor);
+
+    // 3. Helper predicates & sanitizer bounds
+    EXPECT_TRUE(!is_state_machine_special_behavior(SpecialBehavior::Reflector));
+    EXPECT_TRUE(is_state_machine_special_behavior(SpecialBehavior::MultiHitRise));
+    EXPECT_TRUE(is_state_machine_special_behavior(SpecialBehavior::CitadelAnchor));
+    EXPECT_TRUE(is_recovery_up_behavior(SpecialBehavior::AimableDashRise));
+    EXPECT_TRUE(is_recovery_up_behavior(SpecialBehavior::ArcPlungeWave));
+    EXPECT_TRUE(!is_recovery_up_behavior(SpecialBehavior::CounterRiposte));
+    EXPECT_TRUE(!is_recovery_up_behavior(SpecialBehavior::MonolithDrop));
+
+    {
+        CharacterDef c1 = rules->character(CharacterId::Custom1);
+        c1.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior = SpecialBehavior::CitadelAnchor;
+        sanitize_character_def(c1);
+        EXPECT_EQ(c1.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior, SpecialBehavior::CitadelAnchor);
+
+        c1.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior = static_cast<SpecialBehavior>(16u);
+        sanitize_character_def(c1);
+        EXPECT_EQ(c1.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior, SpecialBehavior::Standard);
+
+        MoveDef preset_mv = c1.moves[static_cast<std::size_t>(MoveId::SideSpecial)];
+        apply_special_behavior_preset(preset_mv, SpecialBehavior::AimableDashRise);
+        EXPECT_EQ(preset_mv.special_behavior, SpecialBehavior::AimableDashRise);
+        EXPECT_EQ(preset_mv.total_frames, static_cast<uint16_t>(40u));
+        EXPECT_EQ(preset_mv.boost_mode, MoveBoostMode::UpSpecialHelpless);
+    }
+
+    // 4. Unified resolve_active_move_hitboxes across all 11 state-machine behaviors
+    auto query_hbs = [&](CharacterId cid, MoveId mid, uint8_t phase, uint16_t frame, uint8_t aux = 0u) {
+        FighterState f{};
+        f.active = 1u;
+        f.character_id = cid;
+        f.action_state = ActionState::Attack;
+        f.active_move_id = static_cast<uint16_t>(mid);
+        f.special_phase = phase;
+        f.state_frame = frame;
+        f.special_aux = aux;
+        std::array<HitboxDef, kMaxHitboxesPerMove> out{};
+        const uint8_t cnt = resolve_active_move_hitboxes(f, mid, *rules, out);
+        return std::pair<uint8_t, std::array<HitboxDef, kMaxHitboxesPerMove>>{cnt, out};
+    };
+
+    // Vanguard MultiHitRise & CounterRiposte
+    {
+        auto [c1, h1] = query_hbs(CharacterId::Base, MoveId::UpSpecial, 0u, 5u);
+        EXPECT_EQ(c1, static_cast<uint8_t>(1u));
+        EXPECT_EQ(h1[0].damage, Fixed32::from_int(4));
+        auto [c2, h2] = query_hbs(CharacterId::Base, MoveId::UpSpecial, 0u, 10u);
+        EXPECT_EQ(c2, static_cast<uint8_t>(1u));
+        EXPECT_EQ(h2[0].damage, Fixed32::from_int(9));
+
+        auto [cp0, hp0] = query_hbs(CharacterId::Base, MoveId::DownSpecial, 0u, 10u);
+        EXPECT_EQ(cp0, static_cast<uint8_t>(0u));
+        auto [cp1, hp1] = query_hbs(CharacterId::Base, MoveId::DownSpecial, 1u, 4u, 22u);
+        EXPECT_EQ(cp1, static_cast<uint8_t>(1u));
+        EXPECT_EQ(hp1[0].damage, Fixed32::from_int(22));
+        EXPECT_EQ(hp1[0].radius, Fixed32::from_ratio(115, 100));
+    }
+
+    // Striker CommandGrabRise & SplitDiveKick
+    {
+        auto [cg, hg] = query_hbs(CharacterId::Striker, MoveId::UpSpecial, 0u, 10u);
+        EXPECT_EQ(cg, static_cast<uint8_t>(2u));
+        EXPECT_EQ(hg[0].is_grab, static_cast<uint8_t>(1u));
+        EXPECT_EQ(hg[0].unblockable, static_cast<uint8_t>(1u));
+
+        auto [sd0, hd0] = query_hbs(CharacterId::Striker, MoveId::DownSpecial, 0u, 8u);
+        EXPECT_EQ(sd0, static_cast<uint8_t>(2u));
+        EXPECT_EQ(hd0[0].launch_angle, degrees_to_bam(36));
+        auto [sd1, hd1] = query_hbs(CharacterId::Striker, MoveId::DownSpecial, 1u, 10u);
+        EXPECT_EQ(sd1, static_cast<uint8_t>(2u));
+        EXPECT_EQ(hd1[0].launch_angle, degrees_to_bam(285));
+        auto [sd2, hd2] = query_hbs(CharacterId::Striker, MoveId::DownSpecial, 2u, 2u);
+        EXPECT_EQ(sd2, static_cast<uint8_t>(1u));
+        EXPECT_EQ(hd2[0].launch_angle, degrees_to_bam(62));
+    }
+
+    // Blitz AimableDashRise
+    {
+        auto [b0, hb0] = query_hbs(CharacterId::Blitz, MoveId::UpSpecial, 0u, 6u);
+        EXPECT_EQ(b0, static_cast<uint8_t>(1u));
+        EXPECT_EQ(hb0[0].damage, Fixed32::from_int(4));
+        auto [b1, hb1] = query_hbs(CharacterId::Blitz, MoveId::UpSpecial, 1u, 22u);
+        EXPECT_EQ(b1, static_cast<uint8_t>(2u));
+        EXPECT_EQ(hb1[0].damage, Fixed32::from_int(12));
+    }
+
+    // Zephyr ArcPlungeWave & MonolithDrop
+    {
+        auto [z0, hz0] = query_hbs(CharacterId::Zephyr, MoveId::UpSpecial, 0u, 8u);
+        EXPECT_EQ(z0, static_cast<uint8_t>(1u));
+        EXPECT_EQ(hz0[0].launch_angle, degrees_to_bam(86));
+        auto [z1, hz1] = query_hbs(CharacterId::Zephyr, MoveId::UpSpecial, 1u, 20u);
+        EXPECT_EQ(z1, static_cast<uint8_t>(1u));
+        EXPECT_EQ(hz1[0].launch_angle, degrees_to_bam(272));
+        auto [z2, hz2] = query_hbs(CharacterId::Zephyr, MoveId::UpSpecial, 2u, 2u);
+        EXPECT_EQ(z2, static_cast<uint8_t>(1u));
+        EXPECT_EQ(hz2[0].launch_angle, degrees_to_bam(55));
+
+        auto [m1, hm1] = query_hbs(CharacterId::Zephyr, MoveId::DownSpecial, 1u, 10u);
+        EXPECT_EQ(m1, static_cast<uint8_t>(1u));
+        EXPECT_EQ(hm1[0].damage, Fixed32::from_int(18));
+        auto [m2, hm2] = query_hbs(CharacterId::Zephyr, MoveId::DownSpecial, 2u, 2u);
+        EXPECT_EQ(m2, static_cast<uint8_t>(1u));
+        EXPECT_EQ(hm2[0].damage, Fixed32::from_int(14));
+    }
+
+    // Titan HelicopterSpin & DrumSlam
+    {
+        auto [t1, ht1] = query_hbs(CharacterId::Titan, MoveId::UpSpecial, 0u, 7u);
+        EXPECT_EQ(t1, static_cast<uint8_t>(2u));
+        EXPECT_EQ(ht1[0].damage, Fixed32::from_int(5));
+        auto [t3, ht3] = query_hbs(CharacterId::Titan, MoveId::UpSpecial, 0u, 22u);
+        EXPECT_EQ(t3, static_cast<uint8_t>(2u));
+        EXPECT_EQ(ht3[0].damage, Fixed32::from_int(8));
+
+        auto [d0, hd0] = query_hbs(CharacterId::Titan, MoveId::DownSpecial, 0u, 9u);
+        EXPECT_EQ(d0, static_cast<uint8_t>(1u));
+        EXPECT_EQ(hd0[0].launch_angle, degrees_to_bam(84));
+        auto [d1, hd1] = query_hbs(CharacterId::Titan, MoveId::DownSpecial, 1u, 11u);
+        EXPECT_EQ(d1, static_cast<uint8_t>(2u));
+        EXPECT_EQ(hd1[0].launch_angle, degrees_to_bam(270));
+    }
+
+    // Quake ArmoredRise & CitadelAnchor
+    {
+        auto [q1, hq1] = query_hbs(CharacterId::Quake, MoveId::UpSpecial, 0u, 8u);
+        EXPECT_EQ(q1, static_cast<uint8_t>(1u));
+        EXPECT_EQ(hq1[0].damage, Fixed32::from_int(6));
+        auto [q2, hq2] = query_hbs(CharacterId::Quake, MoveId::UpSpecial, 0u, 15u);
+        EXPECT_EQ(q2, static_cast<uint8_t>(1u));
+        EXPECT_EQ(hq2[0].damage, Fixed32::from_int(11));
+
+        auto [ca, hca] = query_hbs(CharacterId::Quake, MoveId::DownSpecial, 0u, 16u);
+        EXPECT_EQ(ca, static_cast<uint8_t>(1u));
+        EXPECT_EQ(hca[0].damage, Fixed32::from_int(13));
+        EXPECT_EQ(hca[0].radius, Fixed32::from_ratio(128, 100));
+    }
+
+    // 5. resolve_projectile_hitbox: CrescentWave (normal & reflected) + CitadelAnchor Custom1 (Review Focus #4)
+    {
+        ProjectileState cw{};
+        cw.active = 1u;
+        cw.move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+        cw.flags = make_proj_flags(CharacterId::Zephyr, kProjFlagCrescentWave);
+        EXPECT_TRUE(proj_is_crescent(cw));
+        HitboxDef hb{};
+        EXPECT_TRUE(resolve_projectile_hitbox(cw, *rules, hb));
+        EXPECT_EQ(hb.damage, Fixed32::from_int(9));
+        EXPECT_EQ(hb.radius, Fixed32::from_ratio(42, 100));
+        EXPECT_EQ(hb.launch_angle, degrees_to_bam(48));
+
+        cw.flags = make_proj_flags(CharacterId::Zephyr, kProjFlagCrescentWave | kProjFlagReflected);
+        EXPECT_TRUE(resolve_projectile_hitbox(cw, *rules, hb));
+        EXPECT_EQ(hb.damage, Fixed32::from_ratio(45, 4));  // 9 * 1.25 = 11.25
+
+        // Custom1 cloned from Blitz with CitadelAnchor must emit 8% seismic wave, NOT Blitz's 3% laser!
+        rules->characters[static_cast<std::size_t>(CharacterId::Custom1)] = rules->character(CharacterId::Blitz);
+        rules->characters[static_cast<std::size_t>(CharacterId::Custom1)]
+            .moves[static_cast<std::size_t>(MoveId::DownSpecial)]
+            .special_behavior = SpecialBehavior::CitadelAnchor;
+        ProjectileState ca_wave{};
+        ca_wave.active = 1u;
+        ca_wave.move_id = static_cast<uint16_t>(MoveId::DownSpecial);
+        ca_wave.flags = make_proj_flags(CharacterId::Custom1, kProjFlagSeismicWave);
+        EXPECT_TRUE(resolve_projectile_hitbox(ca_wave, *rules, hb));
+        EXPECT_EQ(hb.damage, Fixed32::from_int(8));
+        EXPECT_EQ(hb.radius, Fixed32::from_ratio(42, 100));
+        EXPECT_EQ(hb.launch_angle, degrees_to_bam(54));
     }
 }
 

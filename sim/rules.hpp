@@ -148,6 +148,19 @@ static_assert(sizeof(SimRules) <= 64u * 1024u);
             Fixed32::from_ratio(44, 100), 1, 60,
             Fixed32::from_int(10), Fixed32::from_int(24), Fixed32::from_ratio(65, 100),
             degrees_to_bam(36), 0, 0, 0};
+    } else if (proj_is_crescent(proj)) {
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3::zero(),
+            Fixed32::from_ratio(42, 100), 1, 60,
+            Fixed32::from_int(9), Fixed32::from_int(24), Fixed32::from_ratio(68, 100),
+            degrees_to_bam(48), 0, 0, 0};
+    } else if (proj_is_seismic(proj) && proj.move_id == static_cast<uint16_t>(MoveId::DownSpecial)) {
+        // CitadelAnchor dual short-range shockwaves resolve identically on Quake and Custom slots.
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3::zero(),
+            Fixed32::from_ratio(42, 100), 1, 30,
+            Fixed32::from_int(8), Fixed32::from_int(22), Fixed32::from_ratio(65, 100),
+            degrees_to_bam(54), 0, 0, 0};
     } else {
         const MoveDef& pm = rules.move(proj_source_char(proj), static_cast<MoveId>(proj.move_id));
         if (pm.hitbox_count == 0u) {
@@ -164,6 +177,398 @@ static_assert(sizeof(SimRules) <= 64u * 1024u);
             Fixed32::zero(), Fixed32::from_int(250));
     }
     return true;
+}
+
+constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noexcept {
+    using F = Fixed32;
+    m.special_behavior = sb;
+    switch (sb) {
+        case SpecialBehavior::MultiHitRise:
+            m.total_frames = 36u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::UpSpecialHelpless;
+            m.boost_frame = 4u;
+            m.boost_vel_x = F::from_ratio(18, 100);
+            m.boost_vel_y = F::from_ratio(74, 100);
+            break;
+        case SpecialBehavior::CounterRiposte:
+            m.total_frames = 42u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::CommandGrabRise:
+            m.total_frames = 38u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::UpSpecialHelpless;
+            m.boost_frame = 4u;
+            m.boost_vel_x = F::from_ratio(22, 100);
+            m.boost_vel_y = F::from_ratio(80, 100);
+            break;
+        case SpecialBehavior::SplitDiveKick:
+            m.total_frames = 34u;
+            m.landing_lag_frames = 10u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::LungeNoHelpless;
+            m.boost_frame = 5u;
+            m.boost_vel_x = F::from_ratio(60, 100);
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::AimableDashRise:
+            m.total_frames = 40u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::UpSpecialHelpless;
+            m.boost_frame = 19u;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::from_ratio(66, 100);
+            break;
+        case SpecialBehavior::ArcPlungeWave:
+            m.total_frames = 44u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::UpSpecialHelpless;
+            m.boost_frame = 4u;
+            m.boost_vel_x = F::from_ratio(14, 100);
+            m.boost_vel_y = F::from_ratio(72, 100);
+            break;
+        case SpecialBehavior::MonolithDrop:
+            m.total_frames = 96u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::from_ratio(-78, 100);
+            break;
+        case SpecialBehavior::HelicopterSpin:
+            m.total_frames = 44u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::UpSpecialHelpless;
+            m.boost_frame = 4u;
+            m.boost_vel_x = F::from_ratio(28, 100);
+            m.boost_vel_y = F::from_ratio(48, 100);
+            break;
+        case SpecialBehavior::DrumSlam:
+            m.total_frames = 32u;
+            m.landing_lag_frames = 12u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::ArmoredRise:
+            m.total_frames = 40u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::UpSpecialHelpless;
+            m.boost_frame = 6u;
+            m.boost_vel_x = F::from_ratio(11, 100);
+            m.boost_vel_y = F::from_ratio(80, 100);
+            break;
+        case SpecialBehavior::CitadelAnchor:
+            m.total_frames = 42u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        default:
+            break;
+    }
+}
+
+[[nodiscard]] constexpr uint8_t resolve_active_move_hitboxes(
+    const FighterState& f,
+    MoveId move_id,
+    const SimRules& rules,
+    std::array<HitboxDef, kMaxHitboxesPerMove>& out_hitboxes) noexcept {
+    using F = Fixed32;
+    out_hitboxes = {};
+    if (move_id == MoveId::None) {
+        return 0u;
+    }
+    const CharacterId eff_cid = effective_move_character(f, move_id, rules);
+    const MoveDef& m = rules.move(eff_cid, move_id);
+    const uint16_t fr = f.state_frame;
+    const uint8_t ph = f.special_phase;
+
+    switch (m.special_behavior) {
+        case SpecialBehavior::MultiHitRise:
+            if (fr >= 4u && fr <= 7u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::HandR, Vec3{F::from_ratio(10, 100), F::from_ratio(10, 100), F::zero()},
+                    F::from_ratio(44, 100), 4u, 7u,
+                    F::from_int(4), F::from_int(20), F::from_ratio(18, 100),
+                    degrees_to_bam(84), 0u, 0u, 0u};
+                return 1u;
+            }
+            if (fr >= 8u && fr <= 17u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::HandR, Vec3{F::from_ratio(12, 100), F::from_ratio(16, 100), F::zero()},
+                    F::from_ratio(46, 100), 8u, 17u,
+                    F::from_int(9), F::from_int(30), F::from_ratio(92, 100),
+                    degrees_to_bam(76), 0u, 0u, 0u};
+                return 1u;
+            }
+            return 0u;
+
+        case SpecialBehavior::CounterRiposte:
+            if (ph == 1u && fr >= 3u && fr <= 8u) {
+                const uint8_t dmg_i = (f.special_aux < 10u) ? 10u : (f.special_aux > 28u ? 28u : f.special_aux);
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::Chest, Vec3{F::from_ratio(25, 100), F::zero(), F::zero()},
+                    F::from_ratio(115, 100), 3u, 8u,
+                    F::from_int(static_cast<int32_t>(dmg_i)), F::from_int(34), F::from_ratio(98, 100),
+                    degrees_to_bam(40), 0u, 0u, 0u};
+                return 1u;
+            }
+            return 0u;
+
+        case SpecialBehavior::CommandGrabRise:
+            if (ph == 0u && fr >= 6u && fr <= 18u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::HandR, Vec3::zero(),
+                    F::from_ratio(56, 100), 6u, 18u,
+                    F::from_int(15), F::from_int(38), F::from_ratio(104, 100),
+                    degrees_to_bam(52), 0u, 1u, 1u};
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::Chest, Vec3{F::from_ratio(15, 100), F::from_ratio(10, 100), F::zero()},
+                    F::from_ratio(50, 100), 6u, 18u,
+                    F::from_int(15), F::from_int(38), F::from_ratio(104, 100),
+                    degrees_to_bam(52), 1u, 1u, 1u};
+                return 2u;
+            }
+            return 0u;
+
+        case SpecialBehavior::SplitDiveKick:
+            if (ph == 0u && fr >= 6u && fr <= 18u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::FootR, Vec3{F::from_ratio(16, 100), F::zero(), F::zero()},
+                    F::from_ratio(48, 100), 6u, 18u,
+                    F::from_int(13), F::from_int(28), F::from_ratio(90, 100),
+                    degrees_to_bam(36), 0u, 0u, 0u};
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::KneeR, Vec3{F::from_ratio(8, 100), F::zero(), F::zero()},
+                    F::from_ratio(44, 100), 6u, 18u,
+                    F::from_int(11), F::from_int(25), F::from_ratio(84, 100),
+                    degrees_to_bam(36), 1u, 0u, 0u};
+                return 2u;
+            }
+            if (ph == 1u && fr >= 6u && fr <= 24u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::FootR, Vec3{F::from_ratio(12, 100), F::from_ratio(-8, 100), F::zero()},
+                    F::from_ratio(48, 100), 6u, 24u,
+                    F::from_int(14), F::from_int(28), F::from_ratio(96, 100),
+                    degrees_to_bam(285), 0u, 0u, 0u};
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::KneeR, Vec3{F::from_ratio(4, 100), F::zero(), F::zero()},
+                    F::from_ratio(44, 100), 6u, 24u,
+                    F::from_int(12), F::from_int(24), F::from_ratio(86, 100),
+                    degrees_to_bam(48), 1u, 0u, 0u};
+                return 2u;
+            }
+            if (ph == 2u && fr >= 1u && fr <= 3u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::FootR, Vec3{F::from_ratio(10, 100), F::zero(), F::zero()},
+                    F::from_ratio(62, 100), 1u, 3u,
+                    F::from_int(7), F::from_int(24), F::from_ratio(65, 100),
+                    degrees_to_bam(62), 0u, 0u, 0u};
+                return 1u;
+            }
+            return 0u;
+
+        case SpecialBehavior::AimableDashRise:
+            if (ph == 0u && fr >= 4u && fr <= 14u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::Chest, Vec3::zero(),
+                    F::from_ratio(52, 100), 4u, 14u,
+                    F::from_int(4), F::from_int(16), F::from_ratio(20, 100),
+                    degrees_to_bam(78), 0u, 0u, 0u};
+                return 1u;
+            }
+            if (ph == 1u && fr >= 19u && fr <= 32u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::Head, Vec3::zero(),
+                    F::from_ratio(50, 100), 19u, 32u,
+                    F::from_int(12), F::from_int(30), F::from_ratio(88, 100),
+                    degrees_to_bam(56), 0u, 0u, 0u};
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::Chest, Vec3::zero(),
+                    F::from_ratio(48, 100), 19u, 32u,
+                    F::from_int(11), F::from_int(28), F::from_ratio(82, 100),
+                    degrees_to_bam(56), 1u, 0u, 0u};
+                return 2u;
+            }
+            return 0u;
+
+        case SpecialBehavior::ArcPlungeWave:
+            if (ph == 0u && fr >= 5u && fr <= 14u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::HandR, Vec3{F::from_ratio(16, 100), F::from_ratio(12, 100), F::zero()},
+                    F::from_ratio(48, 100), 5u, 14u,
+                    F::from_int(6), F::from_int(24), F::from_ratio(25, 100),
+                    degrees_to_bam(86), 0u, 0u, 0u};
+                return 1u;
+            }
+            if (ph == 1u && fr >= 17u && fr <= 42u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::FootR, Vec3{F::from_ratio(12, 100), F::from_ratio(-10, 100), F::zero()},
+                    F::from_ratio(50, 100), 17u, 42u,
+                    F::from_int(8), F::from_int(26), F::from_ratio(72, 100),
+                    degrees_to_bam(272), 0u, 0u, 0u};
+                return 1u;
+            }
+            if (ph == 2u && fr >= 1u && fr <= 4u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::HandR, Vec3{F::from_ratio(18, 100), F::zero(), F::zero()},
+                    F::from_ratio(56, 100), 1u, 4u,
+                    F::from_int(7), F::from_int(24), F::from_ratio(70, 100),
+                    degrees_to_bam(55), 0u, 0u, 0u};
+                return 1u;
+            }
+            return 0u;
+
+        case SpecialBehavior::MonolithDrop:
+            if (ph == 1u && fr >= 1u && fr <= 42u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::Pelvis, Vec3::zero(),
+                    F::from_ratio(66, 100), 1u, 42u,
+                    F::from_int(18), F::from_int(36), F::from_ratio(106, 100),
+                    degrees_to_bam(60), 0u, 0u, 0u};
+                return 1u;
+            }
+            if (ph == 2u && fr >= 1u && fr <= 4u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::Pelvis, Vec3::zero(),
+                    F::from_ratio(74, 100), 1u, 4u,
+                    F::from_int(14), F::from_int(32), F::from_ratio(94, 100),
+                    degrees_to_bam(65), 0u, 0u, 0u};
+                return 1u;
+            }
+            return 0u;
+
+        case SpecialBehavior::HelicopterSpin:
+            if ((fr >= 5u && fr <= 10u) || (fr >= 12u && fr <= 17u)) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::HandR, Vec3::zero(),
+                    F::from_ratio(56, 100), 5u, 17u,
+                    F::from_int(5), F::from_int(18), F::from_ratio(18, 100),
+                    degrees_to_bam(68), 0u, 0u, 0u};
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::HandL, Vec3::zero(),
+                    F::from_ratio(56, 100), 5u, 17u,
+                    F::from_int(5), F::from_int(18), F::from_ratio(18, 100),
+                    degrees_to_bam(112), 1u, 0u, 0u};
+                return 2u;
+            }
+            if (fr >= 19u && fr <= 27u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::HandR, Vec3::zero(),
+                    F::from_ratio(56, 100), 19u, 27u,
+                    F::from_int(8), F::from_int(32), F::from_ratio(92, 100),
+                    degrees_to_bam(46), 0u, 0u, 0u};
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::HandL, Vec3::zero(),
+                    F::from_ratio(56, 100), 19u, 27u,
+                    F::from_int(8), F::from_int(32), F::from_ratio(92, 100),
+                    degrees_to_bam(134), 1u, 0u, 0u};
+                return 2u;
+            }
+            return 0u;
+
+        case SpecialBehavior::DrumSlam:
+            if (ph == 0u && ((fr >= 8u && fr <= 11u) || (fr >= 17u && fr <= 20u))) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::Pelvis, Vec3{F::zero(), F::from_ratio(-45, 100), F::zero()},
+                    F::from_ratio(118, 100), 8u, 20u,
+                    F::from_int(9), F::from_int(26), F::from_ratio(68, 100),
+                    degrees_to_bam(84), 0u, 0u, 0u};
+                return 1u;
+            }
+            if (ph == 1u && fr >= 9u && fr <= 15u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::HandR, Vec3{F::from_ratio(12, 100), F::from_ratio(-16, 100), F::zero()},
+                    F::from_ratio(58, 100), 9u, 15u,
+                    F::from_int(15), F::from_int(30), F::from_ratio(98, 100),
+                    degrees_to_bam(270), 0u, 0u, 0u};
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::Chest, Vec3{F::from_ratio(8, 100), F::from_ratio(-6, 100), F::zero()},
+                    F::from_ratio(46, 100), 9u, 15u,
+                    F::from_int(12), F::from_int(26), F::from_ratio(86, 100),
+                    degrees_to_bam(58), 1u, 0u, 0u};
+                return 2u;
+            }
+            return 0u;
+
+        case SpecialBehavior::ArmoredRise:
+            if (fr >= 6u && fr <= 11u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::Chest, Vec3{F::from_ratio(8, 100), F::from_ratio(8, 100), F::zero()},
+                    F::from_ratio(56, 100), 6u, 11u,
+                    F::from_int(6), F::from_int(22), F::from_ratio(22, 100),
+                    degrees_to_bam(86), 0u, 0u, 0u};
+                return 1u;
+            }
+            if (fr >= 12u && fr <= 21u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::HandR, Vec3{F::from_ratio(10, 100), F::from_ratio(18, 100), F::zero()},
+                    F::from_ratio(60, 100), 12u, 21u,
+                    F::from_int(11), F::from_int(32), F::from_ratio(96, 100),
+                    degrees_to_bam(76), 0u, 0u, 0u};
+                return 1u;
+            }
+            return 0u;
+
+        case SpecialBehavior::CitadelAnchor:
+            if (fr >= 14u && fr <= 20u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::Pelvis, Vec3{F::zero(), F::from_ratio(-35, 100), F::zero()},
+                    F::from_ratio(128, 100), 14u, 20u,
+                    F::from_int(13), F::from_int(30), F::from_ratio(86, 100),
+                    degrees_to_bam(72), 0u, 0u, 0u};
+                return 1u;
+            }
+            return 0u;
+
+        case SpecialBehavior::Reflector:
+            if (ph != 0u) {
+                return 0u;
+            }
+            break;
+
+        default:
+            break;
+    }
+
+    uint8_t count = 0u;
+    for (uint8_t h = 0u; h < m.hitbox_count && h < kMaxHitboxesPerMove; ++h) {
+        const HitboxDef& raw_hb = m.hitboxes[h];
+        if (fr < raw_hb.start_frame || fr > raw_hb.end_frame) {
+            continue;
+        }
+        out_hitboxes[count++] =
+            (m.special_behavior == SpecialBehavior::ChargePunch && f.release_charge > 0u)
+                ? scale_charge_punch_hitbox(raw_hb, f.release_charge)
+                : raw_hb;
+    }
+    return count;
 }
 
 constexpr void sanitize_stage_def(StageDef& s) noexcept {
@@ -419,7 +824,7 @@ constexpr void sanitize_character_def(CharacterDef& c) noexcept {
         if (static_cast<uint8_t>(m.boost_mode) > static_cast<uint8_t>(MoveBoostMode::LungeNoHelpless)) {
             m.boost_mode = MoveBoostMode::None;
         }
-        if (static_cast<uint8_t>(m.special_behavior) > static_cast<uint8_t>(SpecialBehavior::Reflector)) {
+        if (static_cast<uint8_t>(m.special_behavior) > static_cast<uint8_t>(SpecialBehavior::CitadelAnchor)) {
             m.special_behavior = SpecialBehavior::Standard;
         }
         if (m.boost_frame < 1u) {

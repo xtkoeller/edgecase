@@ -53,7 +53,40 @@ enum class SpecialBehavior : uint8_t {
     SeismicWave = 2,
     InhaleCopy = 3,
     Reflector = 4,
+    MultiHitRise = 5,
+    CounterRiposte = 6,
+    CommandGrabRise = 7,
+    SplitDiveKick = 8,
+    AimableDashRise = 9,
+    ArcPlungeWave = 10,
+    MonolithDrop = 11,
+    HelicopterSpin = 12,
+    DrumSlam = 13,
+    ArmoredRise = 14,
+    CitadelAnchor = 15,
 };
+
+inline constexpr std::size_t kSpecialBehaviorCount = 16u;
+
+[[nodiscard]] constexpr bool is_state_machine_special_behavior(SpecialBehavior sb) noexcept {
+    const uint8_t v = static_cast<uint8_t>(sb);
+    return v >= static_cast<uint8_t>(SpecialBehavior::MultiHitRise) &&
+           v <= static_cast<uint8_t>(SpecialBehavior::CitadelAnchor);
+}
+
+[[nodiscard]] constexpr bool is_recovery_up_behavior(SpecialBehavior sb) noexcept {
+    switch (sb) {
+        case SpecialBehavior::MultiHitRise:
+        case SpecialBehavior::CommandGrabRise:
+        case SpecialBehavior::AimableDashRise:
+        case SpecialBehavior::ArcPlungeWave:
+        case SpecialBehavior::HelicopterSpin:
+        case SpecialBehavior::ArmoredRise:
+            return true;
+        default:
+            return false;
+    }
+}
 
 struct HitboxDef {
     BoneId bone{BoneId::HandR};
