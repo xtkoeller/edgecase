@@ -3701,7 +3701,8 @@ void TelemetryRenderer::render(
         const Vec3f mod_scale{mod, mod, mod};
         const Mat4 chest_m = make_bone_mat(chest_bt, jitter, Vec3f{}, mod_scale);
         const Mat4 pelvis_m = make_bone_mat(pelvis_bt, jitter, Vec3f{}, mod_scale);
-        const Mat4 head_m = make_bone_mat(head_bt, jitter, Vec3f{}, mod_scale);
+        // Seat helmet snugly onto Neck collar (sim Head sits 0.25u above Neck)
+        const Mat4 head_m = make_bone_mat(head_bt, jitter, Vec3f{0.0f, -0.055f * mod, 0.0f}, mod_scale);
 
         auto bone_fwd = [](const RenderBoneTransform& bt) noexcept -> Vec3f {
             return Vec3f{bt.rot[0], bt.rot[3], bt.rot[6]};
@@ -3712,13 +3713,14 @@ void TelemetryRenderer::render(
             push_sculpted(kit.chest, chest_m);
             push_sculpted(kit.back_gear, chest_m);
         } else {
-            // Slim dark matte obsidian inner joint connectors prevent gaps during extreme kicks/twists
-            add_inner_joint(sim::BoneId::Pelvis, sim::BoneId::Spine, sil.torso_rx * 0.42f * mod, sil.torso_rz * 0.42f * mod);
-            add_inner_joint(sim::BoneId::Chest, sim::BoneId::Neck, 0.086f * mod, 0.086f * mod);
-            add_inner_joint(sim::BoneId::Chest, sim::BoneId::ShoulderL, sil.upper_arm_r * 0.48f * mod, sil.upper_arm_r * 0.48f * mod);
-            add_inner_joint(sim::BoneId::Chest, sim::BoneId::ShoulderR, sil.upper_arm_r * 0.48f * mod, sil.upper_arm_r * 0.48f * mod);
-            add_inner_joint(sim::BoneId::Pelvis, sim::BoneId::HipL, sil.thigh_r * 0.48f * mod, sil.thigh_r * 0.48f * mod);
-            add_inner_joint(sim::BoneId::Pelvis, sim::BoneId::HipR, sil.thigh_r * 0.48f * mod, sil.thigh_r * 0.48f * mod);
+            // Slim dark matte obsidian inner joint connectors (including Neck -> Head so helmets never float!)
+            add_inner_joint(sim::BoneId::Pelvis, sim::BoneId::Spine, sil.torso_rx * 0.40f * mod, sil.torso_rz * 0.40f * mod);
+            add_inner_joint(sim::BoneId::Chest, sim::BoneId::Neck, 0.078f * mod, 0.078f * mod);
+            add_inner_joint(sim::BoneId::Neck, sim::BoneId::Head, 0.068f * mod, 0.068f * mod);
+            add_inner_joint(sim::BoneId::Chest, sim::BoneId::ShoulderL, sil.upper_arm_r * 0.45f * mod, sil.upper_arm_r * 0.45f * mod);
+            add_inner_joint(sim::BoneId::Chest, sim::BoneId::ShoulderR, sil.upper_arm_r * 0.45f * mod, sil.upper_arm_r * 0.45f * mod);
+            add_inner_joint(sim::BoneId::Pelvis, sim::BoneId::HipL, sil.thigh_r * 0.45f * mod, sil.thigh_r * 0.45f * mod);
+            add_inner_joint(sim::BoneId::Pelvis, sim::BoneId::HipR, sil.thigh_r * 0.45f * mod, sil.thigh_r * 0.45f * mod);
 
             push_sculpted(kit.pelvis, pelvis_m);
             push_sculpted(kit.tail, pelvis_m);
@@ -3769,8 +3771,13 @@ void TelemetryRenderer::render(
         const auto& el_r_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::ElbowR)];
 
         const Vec3f chest_right{chest_bt.rot[2], chest_bt.rot[5], chest_bt.rot[8]};
-        const Vec3f arm_off_r = sil.round_core ? scale_v(chest_right, 0.24f * mod) : Vec3f{};
-        const Vec3f arm_off_l = sil.round_core ? scale_v(chest_right, -0.24f * mod) : Vec3f{};
+        // Outward cosmetic arm clearance: aligns Zephyr's arms onto orb side sockets (+-0.24) and keeps
+        // Heavy/Siege (Titan & Quake) brawler guard forearms/fists cleanly outside their armored breastplates!
+        const bool is_heavy_rig =
+            (def.anim_style == sim::AnimStyle::Heavy || def.anim_style == sim::AnimStyle::Siege);
+        const float arm_out_dist = sil.round_core ? (0.24f * mod) : (is_heavy_rig ? (0.09f * mod) : 0.0f);
+        const Vec3f arm_off_r = scale_v(chest_right, arm_out_dist);
+        const Vec3f arm_off_l = scale_v(chest_right, -arm_out_dist);
 
         push_sculpted(kit.upper_arm, make_oriented_segment_mat(
             add(bone_pos(sim::BoneId::ShoulderL), arm_off_l),
