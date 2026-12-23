@@ -1096,16 +1096,25 @@ bool draw_match_hud_and_lab_ui(
                     }
                 }
 
-                // Stage Picker (all 8 slots)
+                // Stage Picker (all 12 slots)
                 int active_st = static_cast<int>(session.active_stage());
                 ImGui::SetNextItemWidth(190.0f);
                 if (combo_stage_slot("Stage", active_st, ui.content_meta)) {
                     exit_move_preview(session, ui);
                     session.set_stage(static_cast<sim::StageId>(active_st));
+                    session.set_hazards_enabled(ui.local_hazards_enabled);
                     session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
 #if EDGECASE_ENABLE_STUDIO
                     ui.studio_stage_slot = active_st;
 #endif
+                }
+                if (ImGui::Checkbox("Stage Hazards##DrwHz", &ui.local_hazards_enabled)) {
+                    exit_move_preview(session, ui);
+                    session.set_hazards_enabled(ui.local_hazards_enabled);
+                }
+                if (!sim::stage_has_hazards(session.rules().stage(session.active_stage()))) {
+                    ImGui::SameLine(0.0f, 8.0f);
+                    ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "(Pure stage)");
                 }
 
                 // Per-Player Character Pickers (P1..P6, including P2 Dummy!)
@@ -1353,13 +1362,22 @@ bool draw_match_hud_and_lab_ui(
                     sim::StageDef& edit_st = edited.stages[active_sidx];
 
                     if (ui::begin_card("##StageGeomCard", "GEOMETRY & PLATFORMS", &ui.fonts)) {
+                        const bool is_multi_solid = (edit_st.solid_count > 0u);
+                        if (is_multi_solid) {
+                            ImGui::TextColored(
+                                ui::to_imvec4(ui::kAccentAmber),
+                                "Multi-solid sloped stage (%u blocks, envelope read-only)",
+                                static_cast<unsigned>(edit_st.solid_count));
+                        }
                         bool deck_edited = false;
+                        ImGui::BeginDisabled(is_multi_solid);
                         deck_edited |= slider_fixed("Floor X Min", edit_st.floor_x_min, -40.0f, -2.0f, "%.2f");
                         deck_edited |= slider_fixed("Floor X Max", edit_st.floor_x_max, 2.0f, 40.0f, "%.2f");
                         deck_edited |= slider_fixed("Floor Y", edit_st.floor_y, -10.0f, 10.0f, "%.2f");
                         deck_edited |= slider_fixed("Bottom Y", edit_st.bottom_y, -20.0f, 5.0f, "%.2f");
                         ImGui::Checkbox("Auto-Sync Ledges to Deck", &ui.studio_auto_sync_ledges);
-                        if (deck_edited) {
+                        ImGui::EndDisabled();
+                        if (!is_multi_solid && deck_edited) {
                             changed = true;
                             if (ui.studio_auto_sync_ledges) {
                                 edit_st.ledges[0].grab_pos = sim::Vec2{edit_st.floor_x_min, edit_st.floor_y};
@@ -1372,9 +1390,13 @@ bool draw_match_hud_and_lab_ui(
                         }
 
                         if (ImGui::TreeNode("Manual Ledges")) {
-                            for (std::size_t l = 0; l < sim::kMaxLedges; ++l) {
+                            const std::size_t ln = std::min<std::size_t>(edit_st.ledge_count, sim::kMaxLedges);
+                            for (std::size_t l = 0; l < ln; ++l) {
                                 ImGui::PushID(static_cast<int>(l));
-                                ImGui::Text("Ledge %zu (%s)", l, l == 0u ? "Left" : "Right");
+                                ImGui::Text(
+                                    "Ledge #%zu (%s)",
+                                    l + 1u,
+                                    edit_st.ledges[l].facing >= 0 ? "Left" : "Right");
                                 changed |= slider_fixed("Grab X", edit_st.ledges[l].grab_pos.x, -40.0f, 40.0f, "%.2f");
                                 changed |= slider_fixed("Grab Y", edit_st.ledges[l].grab_pos.y, -15.0f, 15.0f, "%.2f");
                                 changed |= slider_fixed("Stand X", edit_st.ledges[l].stand_pos.x, -40.0f, 40.0f, "%.2f");
@@ -1384,7 +1406,7 @@ bool draw_match_hud_and_lab_ui(
                             ImGui::TreePop();
                         }
 
-                        if (ImGui::TreeNodeEx("Platforms (0-4)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        if (ImGui::TreeNodeEx("Platforms (0-6)", ImGuiTreeNodeFlags_DefaultOpen)) {
                             if (ImGui::SmallButton("+ Add Platform") && edit_st.platform_count < sim::kMaxPlatforms) {
                                 const uint8_t idx = edit_st.platform_count++;
                                 edit_st.platforms[idx] = sim::PlatformDef{
@@ -2194,7 +2216,16 @@ bool draw_match_hud_and_lab_ui(
                                 ui.content_meta.character_names[cid_idx].c_str(),
                                 anim_style_name(session.rules().character(f.character_id).anim_style));
                     ImGui::Text("State:   %s (f=%u)", action_state_name(f.action_state), f.state_frame);
-                    ImGui::Text("Move:    %s", move_id_name(f.active_move_id));
+                    if (f.action_state == sim::ActionState::LedgeClimb) {
+                        ImGui::Text("Move:    Ledge #%u", static_cast<unsigned>(f.active_move_id + 1u));
+                    } else if (f.action_state == sim::ActionState::Attack ||
+                               f.action_state == sim::ActionState::LedgeAttack ||
+                               f.action_state == sim::ActionState::Grab ||
+                               f.action_state == sim::ActionState::Landing) {
+                        ImGui::Text("Move:    %s", move_id_name(f.active_move_id));
+                    } else {
+                        ImGui::Text("Move:    None");
+                    }
                     ImGui::Text("Pos:     (%.3f, %.3f) %s",
                                 static_cast<double>(fx_to_f(f.pos.x)),
                                 static_cast<double>(fx_to_f(f.pos.y)),

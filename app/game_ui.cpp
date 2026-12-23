@@ -283,9 +283,9 @@ void draw_local_setup_screen(
 
         ImGui::Spacing();
 
-        // Match Rules Strip (Stage selector + Players + Stocks)
+        // Match Rules Strip (12-Stage 4x3 Grid + Players + Stocks + Stage Hazards)
         if (ui::begin_cyber_panel("##LocalRulesPanel", "STAGE & MATCH RULES", ImVec2(0.0f, 0.0f), &ui.fonts, 10.0f)) {
-            // Stage chips (clicking switches live 3D arena immediately!)
+            // Stage chips (4x3 compact grid; clicking switches live 3D arena immediately!)
             const int cur_stage = static_cast<int>(session.active_stage());
             for (int s = 0; s < static_cast<int>(sim::kStageCount); ++s) {
                 if (s > 0 && (s % 4) != 0) {
@@ -293,8 +293,9 @@ void draw_local_setup_screen(
                 }
                 char slbl[64]{};
                 std::snprintf(slbl, sizeof(slbl), "%s##LocStg%d", stage_name_safe(ui.content_meta, s), s);
-                if (ui::toggle_pill(slbl, s == cur_stage, false)) {
+                if (ui::toggle_pill(slbl, s == cur_stage, true)) {
                     session.set_stage(static_cast<sim::StageId>(s));
+                    session.set_hazards_enabled(ui.local_hazards_enabled);
                     session.reset_match(
                         SessionMode::LocalVersus,
                         static_cast<uint8_t>(ui.local_player_count),
@@ -310,11 +311,12 @@ void draw_local_setup_screen(
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "PLAYERS:");
             for (int pc = 2; pc <= 6; ++pc) {
-                ImGui::SameLine(0.0f, 6.0f);
+                ImGui::SameLine(0.0f, 5.0f);
                 char plbl[24]{};
                 std::snprintf(plbl, sizeof(plbl), "%dP##LocPC%d", pc, pc);
                 if (ui::toggle_pill(plbl, ui.local_player_count == pc, true)) {
                     ui.local_player_count = pc;
+                    session.set_hazards_enabled(ui.local_hazards_enabled);
                     session.reset_match(
                         SessionMode::LocalVersus,
                         static_cast<uint8_t>(ui.local_player_count),
@@ -324,12 +326,12 @@ void draw_local_setup_screen(
                 }
             }
 
-            ImGui::SameLine(0.0f, 22.0f);
+            ImGui::SameLine(0.0f, 16.0f);
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "STOCKS:");
             static constexpr std::array<int, 7> kStockChoices = {0, 2, 3, 4, 5, 6, 8};
             for (int sk : kStockChoices) {
-                ImGui::SameLine(0.0f, 5.0f);
+                ImGui::SameLine(0.0f, 4.0f);
                 char sklbl[24]{};
                 if (sk == 0) {
                     std::snprintf(sklbl, sizeof(sklbl), "INF##LocSk0");
@@ -338,12 +340,34 @@ void draw_local_setup_screen(
                 }
                 if (ui::toggle_pill(sklbl, ui.local_stocks == sk, true)) {
                     ui.local_stocks = sk;
+                    session.set_hazards_enabled(ui.local_hazards_enabled);
                     session.reset_match(
                         SessionMode::LocalVersus,
                         static_cast<uint8_t>(ui.local_player_count),
                         static_cast<uint8_t>(ui.local_stocks));
                     sync_local_presentation_colors(session, ui);
                 }
+            }
+
+            ImGui::Spacing();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "STAGE HAZARDS:");
+            ImGui::SameLine(0.0f, 6.0f);
+            if (ui::toggle_pill("ON##LocHzOn", ui.local_hazards_enabled, true)) {
+                ui.local_hazards_enabled = true;
+                session.set_hazards_enabled(true);
+            }
+            ImGui::SameLine(0.0f, 5.0f);
+            if (ui::toggle_pill("OFF##LocHzOff", !ui.local_hazards_enabled, true)) {
+                ui.local_hazards_enabled = false;
+                session.set_hazards_enabled(false);
+            }
+            const bool active_stg_has_hz =
+                sim::stage_has_hazards(session.rules().stage(session.active_stage()));
+            if (!active_stg_has_hz) {
+                ImGui::SameLine(0.0f, 10.0f);
+                ui::ScopedFont mf(ui.fonts.mono);
+                ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "NO HAZARDS ON THIS STAGE");
             }
 
             ImGui::SameLine(0.0f, 18.0f);
@@ -488,6 +512,7 @@ void draw_local_setup_screen(
             exit_move_preview(session, ui);
             sync_local_presentation_colors(session, ui);
             input.configure_defaults_for_local(static_cast<uint8_t>(pcount), true);
+            session.set_hazards_enabled(ui.local_hazards_enabled);
             session.reset_match(
                 SessionMode::LocalVersus,
                 static_cast<uint8_t>(pcount),

@@ -1071,6 +1071,7 @@ void sync_online_client_and_session(
         mp.seed = ms.match_seed;
         mp.roster.fill(sim::CharacterId::Base);
         mp.use_default_rules = use_default_for_match;
+        mp.hazards_enabled = (ms.hazards_enabled != 0u);
 
         ui.online.presentation = MatchPresentationMeta{};
         ui.online.presentation.use_player_names = true;
@@ -1322,6 +1323,12 @@ void draw_online_overlay_and_results(
                     ui::badge_pill("CASUAL", ui::kBgInput, ui::kTextMuted, &ui.fonts, true);
                 }
                 ImGui::SameLine(0.0f, 8.0f);
+                if (room.hazards_enabled != 0u) {
+                    ui::badge_pill("HAZARDS ON", ui::rgba_hex(0x2B2214u), ui::kAccentAmber, &ui.fonts, true);
+                } else {
+                    ui::badge_pill("HAZARDS OFF", ui::kBgInput, ui::kTextMuted, &ui.fonts, true);
+                }
+                ImGui::SameLine(0.0f, 8.0f);
                 if (room.rules_checksum == active_rchk) {
                     ui::badge_pill("RULES SYNCED", ui::rgba_hex(0x13261Bu), ui::kStatusSuccess, &ui.fonts, true);
                 } else {
@@ -1339,6 +1346,7 @@ void draw_online_overlay_and_results(
                     int maxp_i = static_cast<int>(room.max_players);
                     int dly_i = static_cast<int>(room.input_delay);
                     bool ranked_b = (room.ranked != 0u);
+                    bool hazards_b = (room.hazards_enabled != 0u);
                     bool settings_dirty = false;
 
                     ImGui::SetNextItemWidth(165.0f);
@@ -1367,7 +1375,7 @@ void draw_online_overlay_and_results(
                     if (ImGui::SliderInt("Delay(f)##LobDly", &dly_i, 1, 4)) {
                         settings_dirty = true;
                     }
-                    ImGui::SameLine(0.0f, 12.0f);
+                    ImGui::SameLine(0.0f, 10.0f);
                     const bool can_toggle_ranked = !any_guest_in_room && (room.rules_checksum == def_rules_chk);
                     ImGui::BeginDisabled(!can_toggle_ranked && !ranked_b);
                     if (ImGui::Checkbox("Ranked##LobRnk", &ranked_b)) {
@@ -1377,6 +1385,10 @@ void draw_online_overlay_and_results(
                     if (!can_toggle_ranked && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                         ImGui::SetTooltip("Ranked requires all players signed in and Default Online Rules");
                     }
+                    ImGui::SameLine(0.0f, 10.0f);
+                    if (ImGui::Checkbox("Hazards##LobHz", &hazards_b)) {
+                        settings_dirty = true;
+                    }
                     if (settings_dirty) {
                         oc.update_room_settings(
                             static_cast<uint8_t>(st_i),
@@ -1384,18 +1396,20 @@ void draw_online_overlay_and_results(
                             static_cast<uint8_t>(maxp_i),
                             static_cast<uint8_t>(dly_i),
                             ranked_b,
+                            hazards_b,
                             now_ms);
                     }
                 } else {
                     ui::ScopedFont mf(ui.fonts.mono);
                     ImGui::TextColored(
                         ui::to_imvec4(ui::kTextSecondary),
-                        "Stage: %s  |  Stocks: %u  |  Players: %zu/%u  |  Input Delay: %uf",
+                        "Stage: %s  |  Stocks: %u  |  Players: %zu/%u  |  Delay: %uf  |  Hazards: %s",
                         stage_label(ui.content_meta, room.stage_id),
                         static_cast<unsigned>(room.stocks),
                         room.members.size(),
                         static_cast<unsigned>(room.max_players),
-                        static_cast<unsigned>(room.input_delay));
+                        static_cast<unsigned>(room.input_delay),
+                        room.hazards_enabled != 0u ? "ON" : "OFF");
                 }
             }
             ui::end_cyber_panel();
@@ -1818,6 +1832,12 @@ void draw_online_overlay_and_results(
                                         r_ok ? ui::rgba_hex(0x13261Bu) : ui::kDangerBg,
                                         r_ok ? ui::kStatusSuccess : ui::kDangerText,
                                         &ui.fonts, true);
+                                    ImGui::SameLine(0.0f, 6.0f);
+                                    ui::badge_pill(
+                                        rs.hazards_enabled != 0u ? "HAZARDS" : "NO HAZARDS",
+                                        rs.hazards_enabled != 0u ? ui::rgba_hex(0x2B2214u) : ui::kBgInput,
+                                        rs.hazards_enabled != 0u ? ui::kAccentAmber : ui::kTextMuted,
+                                        &ui.fonts, true);
                                     dl->PopClipRect();
 
                                     // Visual player slot pips on bottom-right
@@ -1906,13 +1926,25 @@ void draw_online_overlay_and_results(
                     ImGui::Spacing();
                     const bool can_rank = in_browser && !oc.is_guest() && (active_rchk == def_rules_chk);
                     bool display_ranked = can_rank && ui.online.create_ranked;
+                    if (!ui.online.create_hazards_manual) {
+                        ui.online.create_hazards_enabled = !display_ranked;
+                    }
                     ImGui::BeginDisabled(!can_rank);
                     if (ImGui::Checkbox("Ranked (ELO)##CRRank", &display_ranked)) {
                         ui.online.create_ranked = display_ranked;
+                        if (!ui.online.create_hazards_manual) {
+                            ui.online.create_hazards_enabled = !display_ranked;
+                        }
                     }
                     ImGui::EndDisabled();
                     if (!can_rank && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                         ImGui::SetTooltip("Sign in with an account and use Default Online Rules for Ranked matches");
+                    }
+                    if (ImGui::Checkbox("Stage Hazards##CRHz", &ui.online.create_hazards_enabled)) {
+                        ui.online.create_hazards_manual = true;
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("Casual defaults ON, Ranked defaults OFF (always toggleable)");
                     }
 
                     if (ImGui::Checkbox("Use Default Online Rules", &ui.online.config.use_default_online_rules)) {
@@ -1939,6 +1971,7 @@ void draw_online_overlay_and_results(
                             static_cast<uint8_t>(ui.online.create_max_players),
                             static_cast<uint8_t>(ui.online.create_input_delay),
                             can_rank && ui.online.create_ranked,
+                            ui.online.create_hazards_enabled,
                             now_ms);
                         net::secure_wipe(cr_pw);
                     }
