@@ -98,7 +98,73 @@ struct SimRules {
     }
 };
 
-static_assert(sizeof(SimRules) <= 48u * 1024u);
+static_assert(sizeof(SimRules) <= 64u * 1024u);
+
+[[nodiscard]] constexpr CharacterId effective_move_character(
+    const FighterState& f,
+    MoveId mid,
+    const SimRules& /*rules*/) noexcept {
+    if (mid == MoveId::NeutralSpecial &&
+        (f.special_flags & kSpecialFlagUsingCopy) != 0u &&
+        f.copied_character >= 0 &&
+        static_cast<std::size_t>(f.copied_character) < kCharacterCount) {
+        return static_cast<CharacterId>(f.copied_character);
+    }
+    return f.character_id;
+}
+
+[[nodiscard]] constexpr HitboxDef scale_charge_punch_hitbox(
+    const HitboxDef& hb,
+    uint8_t release_charge) noexcept {
+    if (release_charge == 0u) {
+        return hb;
+    }
+    const uint8_t clamped_chg = release_charge > 100u ? 100u : release_charge;
+    const Fixed32 c = Fixed32::from_ratio(clamped_chg, 100);
+    HitboxDef out = hb;
+    out.damage = clamp(hb.damage + (hb.damage * c), Fixed32::zero(), Fixed32::from_int(99));
+    out.kb_base = clamp(
+        hb.kb_base + ((hb.kb_base * c * Fixed32::from_int(3)) / Fixed32::from_int(4)),
+        Fixed32::zero(), Fixed32::from_int(250));
+    out.kb_scaling = clamp(
+        hb.kb_scaling + ((hb.kb_scaling * c * Fixed32::from_int(55)) / Fixed32::from_int(100)),
+        Fixed32::zero(), Fixed32::from_int(5));
+    out.radius = clamp(
+        hb.radius + (Fixed32::from_ratio(16, 100) * c),
+        Fixed32::from_ratio(5, 100), Fixed32::from_ratio(25, 10));
+    return out;
+}
+
+[[nodiscard]] constexpr bool resolve_projectile_hitbox(
+    const ProjectileState& proj,
+    const SimRules& rules,
+    HitboxDef& out_hb) noexcept {
+    if (proj.active == 0u) {
+        return false;
+    }
+    if (proj_is_spit_star(proj)) {
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3::zero(),
+            Fixed32::from_ratio(44, 100), 1, 60,
+            Fixed32::from_int(10), Fixed32::from_int(24), Fixed32::from_ratio(65, 100),
+            degrees_to_bam(36), 0, 0, 0};
+    } else {
+        const MoveDef& pm = rules.move(proj_source_char(proj), static_cast<MoveId>(proj.move_id));
+        if (pm.hitbox_count == 0u) {
+            return false;
+        }
+        out_hb = pm.hitboxes[0];
+    }
+    if (proj_is_reflected(proj)) {
+        out_hb.damage = clamp(
+            (out_hb.damage * Fixed32::from_int(5)) / Fixed32::from_int(4),
+            Fixed32::zero(), Fixed32::from_int(99));
+        out_hb.kb_base = clamp(
+            (out_hb.kb_base * Fixed32::from_int(6)) / Fixed32::from_int(5),
+            Fixed32::zero(), Fixed32::from_int(250));
+    }
+    return true;
+}
 
 constexpr void sanitize_stage_def(StageDef& s) noexcept {
     using F = Fixed32;
@@ -295,7 +361,7 @@ constexpr void sanitize_character_def(CharacterDef& c) noexcept {
     } else if (c.jumpsquat_frames > 15u) {
         c.jumpsquat_frames = 15u;
     }
-    if (static_cast<uint8_t>(c.anim_style) > static_cast<uint8_t>(AnimStyle::Heavy)) {
+    if (static_cast<uint8_t>(c.anim_style) > static_cast<uint8_t>(AnimStyle::Siege)) {
         c.anim_style = AnimStyle::Balanced;
     }
 
@@ -352,6 +418,9 @@ constexpr void sanitize_character_def(CharacterDef& c) noexcept {
         }
         if (static_cast<uint8_t>(m.boost_mode) > static_cast<uint8_t>(MoveBoostMode::LungeNoHelpless)) {
             m.boost_mode = MoveBoostMode::None;
+        }
+        if (static_cast<uint8_t>(m.special_behavior) > static_cast<uint8_t>(SpecialBehavior::Reflector)) {
+            m.special_behavior = SpecialBehavior::Standard;
         }
         if (m.boost_frame < 1u) {
             m.boost_frame = 1u;
@@ -494,6 +563,7 @@ constexpr void fnv1a_mix_vec3(uint64_t& hash, Vec3 v) noexcept {
             detail::fnv1a_mix_u64(h, m.projectile_spawn_frame);
             detail::fnv1a_mix_u64(h, static_cast<uint8_t>(m.boost_mode));
             detail::fnv1a_mix_u64(h, m.boost_frame);
+            detail::fnv1a_mix_u64(h, static_cast<uint8_t>(m.special_behavior));
             detail::fnv1a_mix_fixed(h, m.boost_vel_x);
             detail::fnv1a_mix_fixed(h, m.boost_vel_y);
             detail::fnv1a_mix_fixed(h, m.proj_speed);

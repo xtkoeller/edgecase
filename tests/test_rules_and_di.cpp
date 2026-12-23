@@ -424,12 +424,14 @@ EDGECASE_TEST(test_articulated_walk_run_knees_and_elbows) {
 
 EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     // 1. Multi-slot capacities & stack-safe POD guarantees
-    EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(8));
+    EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(12));
     EXPECT_EQ(kStageCount, static_cast<std::size_t>(12));
     EXPECT_EQ(kMoveCount, static_cast<std::size_t>(25));
-    EXPECT_TRUE(sizeof(SimRules) <= 48u * 1024u);
-    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(816));
-    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(68));
+    EXPECT_TRUE(sizeof(SimRules) <= 64u * 1024u);
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(840));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(72));
+    EXPECT_EQ(sizeof(ProjectileState), static_cast<std::size_t>(24));
+    EXPECT_EQ(sizeof(MoveDef), static_cast<std::size_t>(120));
 
     const SimRules rules = SimRules::defaults();
     const CharacterDef& base = rules.character(CharacterId::Base);
@@ -437,6 +439,7 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     const CharacterDef& blitz = rules.character(CharacterId::Blitz);
     const CharacterDef& zephyr = rules.character(CharacterId::Zephyr);
     const CharacterDef& titan = rules.character(CharacterId::Titan);
+    const CharacterDef& quake = rules.character(CharacterId::Quake);
 
     // 2. Distinct archetype physics & combat kits
     EXPECT_TRUE(striker.run_speed > base.run_speed);
@@ -445,8 +448,27 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     EXPECT_EQ(blitz.jumpsquat_frames, static_cast<uint8_t>(3));
     EXPECT_TRUE(blitz.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].proj_speed >
                 base.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].proj_speed);
+    EXPECT_EQ(blitz.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior,
+              SpecialBehavior::Reflector);
     EXPECT_EQ(zephyr.max_jumps, static_cast<uint8_t>(5));
+    EXPECT_EQ(zephyr.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior,
+              SpecialBehavior::InhaleCopy);
+    EXPECT_EQ(zephyr.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].spawns_projectile,
+              static_cast<uint8_t>(0));
     EXPECT_TRUE(titan.weight_factor < base.weight_factor);
+    EXPECT_EQ(titan.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior,
+              SpecialBehavior::ChargePunch);
+    EXPECT_EQ(titan.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].spawns_projectile,
+              static_cast<uint8_t>(0));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Quake), static_cast<uint8_t>(5));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom1), static_cast<uint8_t>(6));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom6), static_cast<uint8_t>(11));
+    EXPECT_EQ(quake.anim_style, AnimStyle::Siege);
+    EXPECT_EQ(quake.weight_factor, Fixed32::from_ratio(74, 100));
+    EXPECT_EQ(quake.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior,
+              SpecialBehavior::SeismicWave);
+    EXPECT_EQ(quake.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].spawns_projectile,
+              static_cast<uint8_t>(1));
 
     // 3. Distinct preloaded stage layouts
     const StageDef& arena = rules.stage(StageId::Arena);
@@ -462,7 +484,7 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     // 4. Per-character projectile & move lookup independence (Review Focus #5)
     {
         const std::array<CharacterId, kMaxPlayers> roster = {
-            CharacterId::Blitz, CharacterId::Titan, CharacterId::Base,
+            CharacterId::Blitz, CharacterId::Quake, CharacterId::Base,
             CharacterId::Base, CharacterId::Base, CharacterId::Base,
         };
         GameState s = init_game_state(42u, 2u, roster, 4u, StageId::FinalGrid, rules);
@@ -480,20 +502,20 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
             step_frame(s, FrameInputs{}, rules);
         }
         Fixed32 blitz_speed = Fixed32::zero();
-        Fixed32 titan_speed = Fixed32::zero();
+        Fixed32 quake_speed = Fixed32::zero();
         for (const ProjectileState& p : s.projectiles) {
             if (p.active != 0u && p.owner == 0) {
                 blitz_speed = abs(p.vel.x);
             } else if (p.active != 0u && p.owner == 1) {
-                titan_speed = abs(p.vel.x);
+                quake_speed = abs(p.vel.x);
             }
         }
         EXPECT_TRUE(blitz_speed > Fixed32::zero());
-        EXPECT_TRUE(titan_speed > Fixed32::zero());
-        EXPECT_TRUE(blitz_speed > titan_speed);
+        EXPECT_TRUE(quake_speed > Fixed32::zero());
+        EXPECT_TRUE(blitz_speed > quake_speed);
         EXPECT_TRUE(
             rules.move(CharacterId::Blitz, MoveId::NeutralSpecialProjectile).hitboxes[0].kb_base <
-            rules.move(CharacterId::Titan, MoveId::NeutralSpecialProjectile).hitboxes[0].kb_base);
+            rules.move(CharacterId::Quake, MoveId::NeutralSpecialProjectile).hitboxes[0].kb_base);
     }
 
     // 5. LungeNoHelpless velocity boost fires at boost_frame without setting helpless
@@ -758,9 +780,9 @@ EDGECASE_TEST(test_anim_bank_bezier_easing_sanitization_and_hitbox_sync) {
     }
 
     // 2. Stack-safe POD layout invariants
-    EXPECT_TRUE(sizeof(SimRules) <= 48u * 1024u);
-    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(816));
-    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(68));
+    EXPECT_TRUE(sizeof(SimRules) <= 64u * 1024u);
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(840));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(72));
 
     // 3. Canonical checksum_rules parity: anim_bank == nullptr matches empty AnimBank
     auto bank_a = std::make_unique<AnimBank>();
@@ -1026,12 +1048,13 @@ EDGECASE_TEST(test_archetype_animation_styles_and_idle_phase_offset) {
         return false;
     };
 
-    const std::array<AnimStyle, 5> styles = {
+    const std::array<AnimStyle, 6> styles = {
         AnimStyle::Balanced,
         AnimStyle::Rushdown,
         AnimStyle::Spacie,
         AnimStyle::Floaty,
         AnimStyle::Heavy,
+        AnimStyle::Siege,
     };
 
     // 1. All 5 AnimStyles produce pairwise-distinct Idle stances (at both peak and mid breathing frames)
@@ -1097,12 +1120,13 @@ EDGECASE_TEST(test_archetype_animation_styles_and_idle_phase_offset) {
 
 EDGECASE_TEST(test_review_fixes_fk_head_focus_and_floor_grounding) {
     const SimRules rules = SimRules::defaults();
-    const std::array<CharacterId, 5> chars = {
+    const std::array<CharacterId, 6> chars = {
         CharacterId::Base,
         CharacterId::Striker,
         CharacterId::Blitz,
         CharacterId::Zephyr,
         CharacterId::Titan,
+        CharacterId::Quake,
     };
 
     // Important #2: ForwardThrow, DownTilt, and DashAttack keep Head aimed toward the fight (head_fwd.x >= 0.70)
@@ -1146,6 +1170,124 @@ EDGECASE_TEST(test_review_fixes_fk_head_focus_and_floor_grounding) {
                 EXPECT_TRUE(pose.bones[static_cast<std::size_t>(BoneId::FootR)].pos.y >=
                             Fixed32::from_ratio(-12, 100));
             }
+        }
+    }
+}
+
+EDGECASE_TEST(test_pass54_special_behavior_helpers_sanitizer_and_charge_pose) {
+    // 1. Sanitizer clamps invalid AnimStyle (> Siege) & SpecialBehavior (> Reflector), and checksum_rules reacts
+    auto r1 = std::make_unique<SimRules>(SimRules::defaults());
+    auto r2 = std::make_unique<SimRules>(SimRules::defaults());
+    CharacterDef& c1 = r1->characters[static_cast<std::size_t>(CharacterId::Custom1)];
+    c1.anim_style = static_cast<AnimStyle>(99u);
+    c1.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior =
+        static_cast<SpecialBehavior>(99u);
+    sanitize_character_def(c1);
+    EXPECT_EQ(c1.anim_style, AnimStyle::Balanced);
+    EXPECT_EQ(c1.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior,
+              SpecialBehavior::Standard);
+
+    c1.anim_style = AnimStyle::Siege;
+    c1.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior =
+        SpecialBehavior::SeismicWave;
+    sanitize_character_def(c1);
+    EXPECT_EQ(c1.anim_style, AnimStyle::Siege);
+    EXPECT_EQ(c1.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior,
+              SpecialBehavior::SeismicWave);
+    EXPECT_TRUE(checksum_rules(*r1) != checksum_rules(*r2));
+
+    // 2. ProjectileState flags encode all 12 CharacterIds cleanly, mask low bits, clamp invalid source to Base
+    for (std::size_t cid = 0; cid < kCharacterCount; ++cid) {
+        ProjectileState p{};
+        p.active = 1u;
+        p.flags = make_proj_flags(
+            static_cast<CharacterId>(cid),
+            static_cast<uint8_t>(kProjFlagReflected | kProjFlagSeismicWave | 0xF0u));
+        EXPECT_EQ(static_cast<std::size_t>(proj_source_char(p)), cid);
+        EXPECT_TRUE(proj_is_reflected(p));
+        EXPECT_TRUE(proj_is_seismic(p));
+        EXPECT_TRUE(!proj_is_spit_star(p));
+    }
+    {
+        ProjectileState invalid_src{};
+        invalid_src.flags = static_cast<uint8_t>((15u << 4) | kProjFlagSpitStar);
+        EXPECT_EQ(proj_source_char(invalid_src), CharacterId::Base);
+        EXPECT_TRUE(proj_is_spit_star(invalid_src));
+    }
+
+    // 3. effective_move_character requires kSpecialFlagUsingCopy latch on NeutralSpecial
+    {
+        FighterState z{};
+        z.character_id = CharacterId::Zephyr;
+        z.copied_character = static_cast<int8_t>(CharacterId::Titan);
+        z.special_flags = 0u;
+        EXPECT_EQ(effective_move_character(z, MoveId::NeutralSpecial, *r2), CharacterId::Zephyr);
+        z.special_flags = kSpecialFlagUsingCopy;
+        EXPECT_EQ(effective_move_character(z, MoveId::NeutralSpecial, *r2), CharacterId::Titan);
+        EXPECT_EQ(effective_move_character(z, MoveId::SideSpecial, *r2), CharacterId::Zephyr);
+    }
+
+    // 4. scale_charge_punch_hitbox scales Titan's NeutralSpecial cleanly and clamps to ceilings
+    {
+        const HitboxDef base_hb = r2->move(CharacterId::Titan, MoveId::NeutralSpecial).hitboxes[0];
+        const HitboxDef full_hb = scale_charge_punch_hitbox(base_hb, 100u);
+        EXPECT_EQ(full_hb.damage, Fixed32::from_int(24));
+        EXPECT_EQ(full_hb.kb_base, Fixed32::from_int(42));
+        EXPECT_TRUE(abs(full_hb.kb_scaling - Fixed32::from_ratio(1271, 1000)) <= Fixed32::from_ratio(1, 100));
+        EXPECT_EQ(full_hb.radius, Fixed32::from_ratio(72, 100));
+
+        HitboxDef huge{};
+        huge.damage = Fixed32::from_int(90);
+        huge.kb_base = Fixed32::from_int(200);
+        huge.kb_scaling = Fixed32::from_int(4);
+        huge.radius = Fixed32::from_ratio(245, 100);
+        const HitboxDef clamped = scale_charge_punch_hitbox(huge, 100u);
+        EXPECT_EQ(clamped.damage, Fixed32::from_int(99));
+        EXPECT_EQ(clamped.kb_base, Fixed32::from_int(250));
+        EXPECT_EQ(clamped.kb_scaling, Fixed32::from_int(5));
+        EXPECT_EQ(clamped.radius, Fixed32::from_ratio(25, 10));
+    }
+
+    // 5. resolve_projectile_hitbox handles SpitStar + reflected boost + source_char_nibble
+    {
+        ProjectileState p{};
+        p.active = 1u;
+        p.move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+        p.flags = make_proj_flags(CharacterId::Quake, 0u);
+        HitboxDef hb{};
+        EXPECT_TRUE(resolve_projectile_hitbox(p, *r2, hb));
+        EXPECT_EQ(hb.damage, Fixed32::from_int(12));
+
+        p.flags = make_proj_flags(CharacterId::Quake, kProjFlagReflected);
+        EXPECT_TRUE(resolve_projectile_hitbox(p, *r2, hb));
+        EXPECT_EQ(hb.damage, Fixed32::from_int(15));
+        EXPECT_EQ(hb.kb_base, Fixed32::from_ratio(312, 10));
+
+        ProjectileState star{};
+        star.active = 1u;
+        star.move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+        star.flags = make_proj_flags(CharacterId::Zephyr, kProjFlagSpitStar);
+        EXPECT_TRUE(resolve_projectile_hitbox(star, *r2, hb));
+        EXPECT_EQ(hb.damage, Fixed32::from_int(10));
+        EXPECT_EQ(hb.radius, Fixed32::from_ratio(44, 100));
+    }
+
+    // 6. ActionState::SpecialCharge pose keeps feet planted >= -0.05 on all built-ins
+    for (CharacterId cid : {CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
+                            CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake}) {
+        FighterState f{};
+        f.active = 1u;
+        f.character_id = cid;
+        f.facing = 1;
+        f.action_state = ActionState::SpecialCharge;
+        f.active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        for (uint16_t fr = 0u; fr < 30u; fr += 5u) {
+            f.state_frame = fr;
+            const SkeletonWorldPose pose = sample_fighter_pose(f, *r2, 0u);
+            EXPECT_TRUE(pose.bones[static_cast<std::size_t>(BoneId::FootL)].pos.y >=
+                        Fixed32::from_ratio(-5, 100));
+            EXPECT_TRUE(pose.bones[static_cast<std::size_t>(BoneId::FootR)].pos.y >=
+                        Fixed32::from_ratio(-5, 100));
         }
     }
 }

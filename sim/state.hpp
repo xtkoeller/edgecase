@@ -44,7 +44,21 @@ enum class ActionState : uint8_t {
     Grabbed = 23,
     AirDodge = 24,
     SpotDodge = 25,
+    SpecialCharge = 26,
 };
+
+inline constexpr uint8_t kSpecialFlagReflector = 0x01u;
+inline constexpr uint8_t kSpecialFlagArmor = 0x02u;
+inline constexpr uint8_t kSpecialFlagCopyBurst = 0x04u;
+inline constexpr uint8_t kSpecialFlagReflectBurst = 0x08u;
+inline constexpr uint8_t kSpecialFlagUsingCopy = 0x10u;
+inline constexpr uint8_t kSpecialFlagArmorHit = 0x20u;
+
+inline constexpr uint8_t kProjFlagReflected = 0x01u;
+inline constexpr uint8_t kProjFlagSeismicWave = 0x02u;
+inline constexpr uint8_t kProjFlagSpitStar = 0x04u;
+
+static_assert(kCharacterCount <= 16u);
 
 struct FighterState {
     Vec2 pos{};
@@ -78,11 +92,15 @@ struct FighterState {
     uint8_t helpless{0};
     // Bit 7 (0x80): L-cancel active in Landing; bits 0..6 (0x7F): Shield tap window (0..10f).
     uint8_t tech_window{0};
+    uint8_t special_charge{0};
+    uint8_t release_charge{0};
+    int8_t copied_character{-1};
+    uint8_t special_flags{0};
 
     [[nodiscard]] constexpr bool operator==(const FighterState&) const noexcept = default;
 };
 
-static_assert(sizeof(FighterState) == 68);
+static_assert(sizeof(FighterState) == 72);
 static_assert(std::is_trivially_copyable_v<FighterState>);
 static_assert(std::is_standard_layout_v<FighterState>);
 static_assert(std::has_unique_object_representations_v<FighterState>);
@@ -95,10 +113,35 @@ struct ProjectileState {
     int8_t owner{-1};
     int8_t facing{1};
     uint8_t active{0};
-    uint8_t _pad{0};
+    // Bits 0..3: kProjFlag* bits; Bits 4..7: source CharacterId nibble (0..11).
+    uint8_t flags{0};
 
     [[nodiscard]] constexpr bool operator==(const ProjectileState&) const noexcept = default;
 };
+
+[[nodiscard]] constexpr uint8_t make_proj_flags(CharacterId src_cid, uint8_t low_bits) noexcept {
+    const uint8_t hi = static_cast<uint8_t>((static_cast<uint8_t>(src_cid) & 0x0Fu) << 4u);
+    return static_cast<uint8_t>(hi | (low_bits & 0x0Fu));
+}
+
+[[nodiscard]] constexpr CharacterId proj_source_char(const ProjectileState& p) noexcept {
+    const uint8_t raw = static_cast<uint8_t>((p.flags >> 4u) & 0x0Fu);
+    return (raw < static_cast<uint8_t>(kCharacterCount))
+               ? static_cast<CharacterId>(raw)
+               : CharacterId::Base;
+}
+
+[[nodiscard]] constexpr bool proj_is_reflected(const ProjectileState& p) noexcept {
+    return (p.flags & kProjFlagReflected) != 0u;
+}
+
+[[nodiscard]] constexpr bool proj_is_seismic(const ProjectileState& p) noexcept {
+    return (p.flags & kProjFlagSeismicWave) != 0u;
+}
+
+[[nodiscard]] constexpr bool proj_is_spit_star(const ProjectileState& p) noexcept {
+    return (p.flags & kProjFlagSpitStar) != 0u;
+}
 
 static_assert(sizeof(ProjectileState) == 24);
 static_assert(std::is_trivially_copyable_v<ProjectileState>);
@@ -132,7 +175,7 @@ struct GameState {
     [[nodiscard]] constexpr bool operator==(const GameState&) const noexcept = default;
 };
 
-static_assert(sizeof(GameState) == 816);
+static_assert(sizeof(GameState) == 840);
 static_assert(std::is_trivially_copyable_v<GameState>);
 static_assert(std::is_standard_layout_v<GameState>);
 static_assert(std::has_unique_object_representations_v<GameState>);

@@ -391,9 +391,13 @@ EDGECASE_TEST(test_gamestate_pod_and_poisoned_memory_checksum) {
     EXPECT_EQ(clean._pad[2], static_cast<uint8_t>(0));
     for (const auto& f : clean.fighters) {
         EXPECT_EQ(f.tech_window, static_cast<uint8_t>(0));
+        EXPECT_EQ(f.special_charge, static_cast<uint8_t>(0));
+        EXPECT_EQ(f.release_charge, static_cast<uint8_t>(0));
+        EXPECT_EQ(f.copied_character, static_cast<int8_t>(-1));
+        EXPECT_EQ(f.special_flags, static_cast<uint8_t>(0));
     }
     for (const auto& proj : clean.projectiles) {
-        EXPECT_EQ(proj._pad, static_cast<uint8_t>(0));
+        EXPECT_EQ(proj.flags, static_cast<uint8_t>(0));
     }
 
     // memcpy round-trip produces identical state & checksum.

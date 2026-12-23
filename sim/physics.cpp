@@ -161,7 +161,7 @@ void spawn_projectile(GameState& state, std::size_t owner_idx, const MoveDef& mo
         proj.owner = static_cast<int8_t>(owner_idx);
         proj.facing = owner.facing;
         proj.active = 1u;
-        proj._pad = 0u;
+        proj.flags = make_proj_flags(owner.character_id, 0u);
         return;
     }
 }

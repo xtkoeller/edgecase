@@ -47,6 +47,14 @@ enum class MoveBoostMode : uint8_t {
     LungeNoHelpless = 2,
 };
 
+enum class SpecialBehavior : uint8_t {
+    Standard = 0,
+    ChargePunch = 1,
+    SeismicWave = 2,
+    InhaleCopy = 3,
+    Reflector = 4,
+};
+
 struct HitboxDef {
     BoneId bone{BoneId::HandR};
     Vec3 local_offset{};
@@ -71,6 +79,7 @@ struct MoveDef {
     uint8_t projectile_spawn_frame{0};
     MoveBoostMode boost_mode{MoveBoostMode::None};
     uint8_t boost_frame{4};
+    SpecialBehavior special_behavior{SpecialBehavior::Standard};
     Fixed32 boost_vel_x{};
     Fixed32 boost_vel_y{};
     Fixed32 proj_speed{};
