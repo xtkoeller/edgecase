@@ -499,9 +499,9 @@ namespace detail {
 
     s.solid_count = 5u;
     // Lower aft hull sloping up into midship dorsal fin
-    s.solids[0] = SolidBlockDef{F::from_ratio(-165, 10), F::from_ratio(-35, 10), F::from_ratio(-12, 10), F::from_ratio(4, 10), F::from_ratio(-48, 10), 1u};
-    // Center dorsal fin hook cliff (runnable sloped left flank, steep vertical right cliff drop)
-    s.solids[1] = SolidBlockDef{F::from_ratio(-35, 10), F::from_ratio(12, 10), F::from_ratio(4, 10), F::from_ratio(32, 10), F::from_ratio(-48, 10), 1u};
+    s.solids[0] = SolidBlockDef{F::from_ratio(-165, 10), F::from_ratio(-35, 10), F::from_ratio(-12, 10), F::from_ratio(1, 10), F::from_ratio(-48, 10), 1u};
+    // Center dorsal fin hook cliff (runnable sloped left flank, lower 1.7u drop-down cliff clearable by lowest short-hopper)
+    s.solids[1] = SolidBlockDef{F::from_ratio(-35, 10), F::from_ratio(12, 10), F::from_ratio(1, 10), F::from_ratio(15, 10), F::from_ratio(-48, 10), 1u};
     // Forward bow hull deck sloping gently down to prow
     s.solids[2] = SolidBlockDef{F::from_ratio(12, 10), F::from_ratio(175, 10), F::from_ratio(-2, 10), F::from_ratio(-18, 10), F::from_ratio(-46, 10), 1u};
     // Elevated upper aft bridge solid deck (second main fighting level with real ceiling)
@@ -509,9 +509,8 @@ namespace detail {
     // Forward wing spoiler / cannon deck
     s.solids[4] = SolidBlockDef{F::from_ratio(75, 10), F::from_ratio(145, 10), F::from_ratio(42, 10), F::from_ratio(34, 10), F::from_ratio(28, 10), 1u};
 
-    s.platform_count = 2u;
-    s.platforms[0] = PlatformDef{F::from_ratio(18, 10), F::from_ratio(68, 10), F::from_ratio(32, 10)};
-    s.platforms[1] = PlatformDef{F::from_ratio(-115, 10), F::from_ratio(-65, 10), F::from_ratio(94, 10)};
+    s.platform_count = 1u;
+    s.platforms[0] = PlatformDef{F::from_ratio(-115, 10), F::from_ratio(-65, 10), F::from_ratio(94, 10)};
 
     s.ledge_count = 4u;
     s.ledges[0] = LedgeDef{Vec2{F::from_ratio(-165, 10), F::from_ratio(-12, 10)},

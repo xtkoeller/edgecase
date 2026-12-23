@@ -4420,7 +4420,7 @@ EDGECASE_TEST(test_pass_5_2_review_fixes_rumble_shield_inset_studio_guard_and_in
 EDGECASE_TEST(test_terrain_aware_slope_foot_ik_boot_angles_hip_tilt_and_zephyr_safety) {
     const SimRules rules = SimRules::defaults();
     const StageDef& ship = rules.stage(StageId::StarshipCruiser);
-    // solids[1] is the rising central dorsal fin ramp: x in [-4.5, 1.2], y from -0.2 to +2.9 (slope ~ +0.544)
+    // solids[1] is the rising central dorsal fin ramp: x in [-3.5, 1.2], y from +0.1 to +1.5 (slope ~ +0.298)
     const SolidBlockDef& ramp = ship.solids[1];
     const float slope = static_cast<float>(sample_solid_slope(ramp).raw) / static_cast<float>(kOneRaw);
     const float inv_n = 1.0f / std::sqrt(slope * slope + 1.0f);
@@ -4495,13 +4495,13 @@ EDGECASE_TEST(test_terrain_aware_slope_foot_ik_boot_angles_hip_tilt_and_zephyr_s
             EXPECT_TRUE(pose.bones[kFootR].pos.y >= surf_r - 0.03f);
 
             if (st_kind == ActionState::Idle) {
-                // Both feet conform to the exact sloped plane; wide stances separate > 0.08u, compact Zephyr > 0.03u
+                // Both feet conform to the exact sloped plane; wide stances separate > 0.08u, compact Zephyr > 0.02u
                 const float dx_feet = pose.bones[kFootR].pos.x - pose.bones[kFootL].pos.x;
                 const float dy_feet = pose.bones[kFootR].pos.y - pose.bones[kFootL].pos.y;
                 EXPECT_TRUE(std::fabs(dy_feet - dx_feet * slope) < 0.02f);
                 const float hi_y = std::max(pose.bones[kFootL].pos.y, pose.bones[kFootR].pos.y);
                 const float lo_y = std::min(pose.bones[kFootL].pos.y, pose.bones[kFootR].pos.y);
-                const float min_sep = (cid == CharacterId::Zephyr) ? 0.03f : 0.08f;
+                const float min_sep = (cid == CharacterId::Zephyr) ? 0.02f : 0.08f;
                 EXPECT_TRUE((hi_y - lo_y) > min_sep);
 
                 const auto& rL = pose.bones[kFootL].rot;
@@ -4511,8 +4511,12 @@ EDGECASE_TEST(test_terrain_aware_slope_foot_ik_boot_angles_hip_tilt_and_zephyr_s
                 EXPECT_TRUE(dot_l > 0.98f);
                 EXPECT_TRUE(dot_r > 0.98f);
 
-                // Pelvis tilts subtly with the slope (non-zero Z-roll)
-                EXPECT_TRUE(std::fabs(pose.bones[kPelvis].rot[1]) > 0.04f);
+                // Pelvis tilts subtly with the slope relative to flat-ground Idle pose (non-zero Z-roll delta)
+                FighterState flat_ref = f;
+                flat_ref.pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+                const RenderSkeletonPose flat_ref_pose =
+                    interpolate_fighter_pose(flat_ref, flat_ref, rules, 1.0f, 0u, StageId::Arena);
+                EXPECT_TRUE(std::fabs(pose.bones[kPelvis].rot[1] - flat_ref_pose.bones[kPelvis].rot[1]) > 0.06f);
             }
         }
     }

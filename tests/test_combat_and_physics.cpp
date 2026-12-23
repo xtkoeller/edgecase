@@ -1962,7 +1962,7 @@ EDGECASE_TEST(test_sloped_multi_solid_terrain_seams_cavern_4ledges_and_sanitizer
                 s.fighters[0].pos.x < Fixed32::from_ratio(8, 10)) {
                 reached_fin = true;
                 EXPECT_EQ(s.fighters[0].grounded, static_cast<uint8_t>(1));
-                EXPECT_TRUE(s.fighters[0].pos.y > start_y + Fixed32::from_ratio(5, 10));
+                EXPECT_TRUE(s.fighters[0].pos.y > start_y + Fixed32::from_ratio(25, 100));
             }
         }
         EXPECT_TRUE(reached_fin);
@@ -1997,6 +1997,38 @@ EDGECASE_TEST(test_sloped_multi_solid_terrain_seams_cavern_4ledges_and_sanitizer
         }
         const Fixed32 cliff_face = ship.solids[1].x_max + base_def.ecb_half_width;
         EXPECT_TRUE(wall.fighters[0].pos.x >= cliff_face - Fixed32::from_ratio(2, 100));
+
+        // No pass-through platform overlapping the open space immediately right of the fin (x in [1.2, 7.5])
+        for (uint8_t p = 0u; p < ship.platform_count && p < kMaxPlatforms; ++p) {
+            const bool overlaps_fin_space =
+                ship.platforms[p].x_max > ship.solids[1].x_max &&
+                ship.platforms[p].x_min < ship.solids[4].x_min;
+            EXPECT_TRUE(!overlaps_fin_space);
+        }
+
+        // Lowest jumper (Blitz) clears the fin drop-down cliff from the bow deck to the aft side with a single short hop
+        {
+            std::array<CharacterId, kMaxPlayers> blitz_roster = roster;
+            blitz_roster[0] = CharacterId::Blitz;
+            GameState sh = init_game_state(11u, 1u, blitz_roster, 4u, StageId::StarshipCruiser, rules, false);
+            const Fixed32 start_bow_x = Fixed32::from_ratio(19, 10);
+            sh.fighters[0].pos = Vec2{start_bow_x, sample_solid_top_y(ship.solids[2], start_bow_x)};
+            sh.fighters[0].grounded = 1u;
+            sh.fighters[0].facing = -1;
+            FrameInputs tap_jump{};
+            tap_jump.players[0].buttons = InputButton::Jump;
+            tap_jump.players[0].stick_x = -127;
+            step_frame(sh, tap_jump, rules);  // 1-frame tap -> short hop!
+            bool cleared_to_other_side = false;
+            for (int f = 0; f < 30; ++f) {
+                step_frame(sh, left, rules);
+                if (sh.fighters[0].pos.x < ship.solids[1].x_max - Fixed32::from_ratio(2, 10)) {
+                    cleared_to_other_side = true;
+                    break;
+                }
+            }
+            EXPECT_TRUE(cleared_to_other_side);
+        }
     }
 
     // 2. Obsidian Citadel (StageId::Spire): cavern ceiling bounce, sloped floor landing, no seam ping-pong, cavern platform survives sanitize
