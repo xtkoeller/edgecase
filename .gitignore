@@ -1,5 +1,6 @@
 # Build directories
 build/
+build_*/
 out/
 cmake-build-*/
 
@@ -10,10 +11,13 @@ cmake-build-*/
 *.sln.docstates
 CMakeUserPresets.json
 
-# Superpowers local execution scratch
+# Local scratch, planning notes & runtime data
 .superpowers/
+docs/superpowers/
 imgui.ini
 edgecase_controls.json
 edgecase_online.json
 data/
+server_data/
 dist/
+dist_ci/
