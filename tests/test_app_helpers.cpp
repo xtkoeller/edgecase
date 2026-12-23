@@ -7,6 +7,7 @@
 #include "app/camera.hpp"
 #include "app/content_io.hpp"
 #include "app/controls_config.hpp"
+#include "app/fighter_meshes.hpp"
 #include "app/game_ui_state.hpp"
 #include "app/input_driver.hpp"
 #include "app/renderer.hpp"
@@ -4848,6 +4849,167 @@ EDGECASE_TEST(test_pass54_review_fixes_hud_copy_badge_armor_vfx_and_summary_widt
                             CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake}) {
         const std::string s = fighter_special_summary(rules.character(cid));
         EXPECT_TRUE(!s.empty() && s.size() <= 36u);
+    }
+}
+
+EDGECASE_TEST(test_pass61_fighter_mesh_kits_valid_normals_and_bounds) {
+    // 1. Geodesic icosphere (subdivisions=1) has exact 80 flat-shaded triangles (240 verts) on unit sphere
+    const std::vector<MeshVertex> ico = build_geodesic_icosphere_mesh(1);
+    EXPECT_EQ(ico.size(), static_cast<std::size_t>(240u));
+    for (std::size_t i = 0u; i < ico.size(); i += 3u) {
+        float cx = 0.0f, cy = 0.0f, cz = 0.0f;
+        for (std::size_t k = 0u; k < 3u; ++k) {
+            const MeshVertex& v = ico[i + k];
+            EXPECT_TRUE(std::isfinite(v.px) && std::isfinite(v.py) && std::isfinite(v.pz));
+            EXPECT_TRUE(std::isfinite(v.nx) && std::isfinite(v.ny) && std::isfinite(v.nz));
+            const float r = std::sqrt(v.px * v.px + v.py * v.py + v.pz * v.pz);
+            EXPECT_TRUE(r >= 0.99f && r <= 1.01f);
+            const float nl = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+            EXPECT_TRUE(std::fabs(nl - 1.0f) < 1e-3f);
+            cx += v.px;
+            cy += v.py;
+            cz += v.pz;
+        }
+        // Outward face normal check
+        const float outward = (cx / 3.0f) * ico[i].nx + (cy / 3.0f) * ico[i].ny + (cz / 3.0f) * ico[i].nz;
+        EXPECT_TRUE(outward > 0.5f);
+    }
+
+    auto validate_submesh_list = [](const std::vector<SculptedSubMesh>& parts,
+                                    bool& seen_obs, bool& seen_acc, bool& seen_em) {
+        for (const SculptedSubMesh& sm : parts) {
+            EXPECT_TRUE(sm.vertices.size() >= 12u);
+            EXPECT_EQ(sm.vertices.size() % 3u, static_cast<std::size_t>(0u));
+            if (sm.role == ArmorMaterialRole::Obsidian) seen_obs = true;
+            if (sm.role == ArmorMaterialRole::Accent) seen_acc = true;
+            if (sm.role == ArmorMaterialRole::Emissive) seen_em = true;
+            for (const MeshVertex& v : sm.vertices) {
+                EXPECT_TRUE(std::isfinite(v.px) && std::isfinite(v.py) && std::isfinite(v.pz));
+                EXPECT_TRUE(std::isfinite(v.nx) && std::isfinite(v.ny) && std::isfinite(v.nz));
+                const float nl = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+                EXPECT_TRUE(std::fabs(nl - 1.0f) < 1e-3f);
+            }
+        }
+    };
+
+    const std::array<AnimStyle, 6> styles = {
+        AnimStyle::Balanced, AnimStyle::Rushdown, AnimStyle::Spacie,
+        AnimStyle::Floaty,   AnimStyle::Heavy,    AnimStyle::Siege,
+    };
+
+    float balanced_pauldron_width = 0.0f;
+    float siege_pauldron_width = 0.0f;
+
+    for (AnimStyle st : styles) {
+        const ArchetypeMeshKitData kit = build_archetype_mesh_kit(st);
+        bool seen_obs = false, seen_acc = false, seen_em = false;
+
+        EXPECT_TRUE(!kit.head.empty() || st == AnimStyle::Floaty);
+        EXPECT_TRUE(!kit.chest.empty());
+        EXPECT_TRUE(!kit.forearm.empty());
+        EXPECT_TRUE(!kit.hand.empty());
+        EXPECT_TRUE(!kit.shin.empty());
+        EXPECT_TRUE(!kit.foot.empty());
+        if (st != AnimStyle::Floaty) {
+            EXPECT_TRUE(!kit.pelvis.empty());
+            EXPECT_TRUE(!kit.pauldron_l.empty());
+            EXPECT_TRUE(!kit.pauldron_r.empty());
+        }
+
+        validate_submesh_list(kit.head, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.head_accessory, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.chest, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.back_gear, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.pelvis, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.tail, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.pauldron_l, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.pauldron_r, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.upper_arm, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.forearm, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.hand, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.thigh, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.knee_guard, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.shin, seen_obs, seen_acc, seen_em);
+        validate_submesh_list(kit.foot, seen_obs, seen_acc, seen_em);
+
+        EXPECT_TRUE(seen_obs);
+        EXPECT_TRUE(seen_acc);
+        EXPECT_TRUE(seen_em);
+
+        // Archetype-specific Brutalist Prism silhouette checks
+        if (st == AnimStyle::Spacie) {
+            // Blitz jagged lightning-bolt tail extending rearward (px < -0.35) with Emissive part
+            EXPECT_TRUE(!kit.tail.empty());
+            float min_tail_x = 1e9f;
+            bool tail_emissive = false;
+            for (const auto& sm : kit.tail) {
+                if (sm.role == ArmorMaterialRole::Emissive) tail_emissive = true;
+                for (const auto& v : sm.vertices) min_tail_x = std::min(min_tail_x, v.px);
+            }
+            EXPECT_TRUE(min_tail_x < -0.35f);
+            EXPECT_TRUE(tail_emissive);
+        } else if (st == AnimStyle::Floaty) {
+            // Zephyr 80-tri geodesic icosphere chest + rear hover-vent back_gear (px < -0.25)
+            bool has_ico = false;
+            for (const auto& sm : kit.chest) {
+                if (sm.vertices.size() == 240u) has_ico = true;
+            }
+            EXPECT_TRUE(has_ico);
+            EXPECT_TRUE(!kit.back_gear.empty());
+            float min_back_x = 1e9f;
+            for (const auto& sm : kit.back_gear) {
+                for (const auto& v : sm.vertices) min_back_x = std::min(min_back_x, v.px);
+            }
+            EXPECT_TRUE(min_back_x < -0.25f);
+        } else if (st == AnimStyle::Heavy) {
+            // Titan twin dorsal pylons reaching py > 0.25 + asymmetric horns (right peak > left peak)
+            EXPECT_TRUE(!kit.back_gear.empty());
+            float max_pylon_y = -1e9f;
+            for (const auto& sm : kit.back_gear) {
+                for (const auto& v : sm.vertices) max_pylon_y = std::max(max_pylon_y, v.py);
+            }
+            EXPECT_TRUE(max_pylon_y > 0.25f);
+            float left_horn_max_y = -1e9f;
+            float right_horn_max_y = -1e9f;
+            for (const auto& sm : kit.head_accessory) {
+                for (const auto& v : sm.vertices) {
+                    if (v.pz < -0.05f) left_horn_max_y = std::max(left_horn_max_y, v.py);
+                    if (v.pz > 0.05f) right_horn_max_y = std::max(right_horn_max_y, v.py);
+                }
+            }
+            EXPECT_TRUE(right_horn_max_y > left_horn_max_y + 0.03f);
+        } else if (st == AnimStyle::Rushdown) {
+            // Striker popped collar + asymmetric diagonal jacket lapel in chest
+            EXPECT_TRUE(kit.chest.size() >= 3u);
+        }
+
+        auto measure_z_span = [](const std::vector<SculptedSubMesh>& parts) {
+            float mn = 1e9f, mx = -1e9f;
+            for (const auto& sm : parts) {
+                for (const auto& v : sm.vertices) {
+                    mn = std::min(mn, v.pz);
+                    mx = std::max(mx, v.pz);
+                }
+            }
+            return (mx > mn) ? (mx - mn) : 0.0f;
+        };
+        if (st == AnimStyle::Balanced) balanced_pauldron_width = measure_z_span(kit.pauldron_r);
+        if (st == AnimStyle::Siege) siege_pauldron_width = measure_z_span(kit.pauldron_r);
+    }
+    EXPECT_TRUE(siege_pauldron_width > balanced_pauldron_width * 1.45f);
+
+    // Copied headgear for Zephyr (for_round_core=true) clears crown cleanly (all py >= -0.02)
+    for (AnimStyle copied : {AnimStyle::Balanced, AnimStyle::Rushdown, AnimStyle::Spacie,
+                             AnimStyle::Heavy, AnimStyle::Siege}) {
+        const std::vector<SculptedSubMesh> gear = build_copied_headgear_meshes(copied, true);
+        EXPECT_TRUE(!gear.empty());
+        bool so = false, sa = false, se = false;
+        validate_submesh_list(gear, so, sa, se);
+        for (const auto& sm : gear) {
+            for (const auto& v : sm.vertices) {
+                EXPECT_TRUE(v.py >= -0.02f);
+            }
+        }
     }
 }
 
