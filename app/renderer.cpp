@@ -3543,48 +3543,56 @@ void TelemetryRenderer::render(
             return add(pose.bones[static_cast<std::size_t>(bid)].pos, jitter);
         };
 
-        // Brutalist Prism 3-role material palette tinted cleanly by player's selected 6-color swatch
+        // Brutalist Prism 3-role material palette tinted cleanly by player's selected 6-color swatch:
+        // Rich sculpted gunmetal-obsidian facets + vibrant anodized accent plates + saturated glowing trim/visors!
         std::array<float, 3> obsidian_base = {
-            0.066f + acc[0] * 0.048f,
-            0.072f + acc[1] * 0.048f,
-            0.090f + acc[2] * 0.048f,
+            0.118f + acc[0] * 0.042f,
+            0.125f + acc[1] * 0.042f,
+            0.148f + acc[2] * 0.042f,
         };
         std::array<float, 3> accent_base = {
-            std::min(1.0f, 0.12f + acc[0] * 0.74f),
-            std::min(1.0f, 0.12f + acc[1] * 0.74f),
-            std::min(1.0f, 0.12f + acc[2] * 0.74f),
+            std::min(1.0f, 0.07f + acc[0] * 0.84f),
+            std::min(1.0f, 0.07f + acc[1] * 0.84f),
+            std::min(1.0f, 0.07f + acc[2] * 0.84f),
         };
         std::array<float, 3> emissive_base = {
-            std::min(1.0f, acc[0] * 0.62f + 0.38f),
-            std::min(1.0f, acc[1] * 0.62f + 0.38f),
-            std::min(1.0f, acc[2] * 0.62f + 0.38f),
+            std::min(1.0f, acc[0] * 0.88f + 0.12f),
+            std::min(1.0f, acc[1] * 0.88f + 0.12f),
+            std::min(1.0f, acc[2] * 0.88f + 0.12f),
         };
-        std::array<float, 3> body_rim = {acc[0], acc[1], acc[2]};
+        std::array<float, 3> body_rim = {acc[0] * 0.68f, acc[1] * 0.68f, acc[2] * 0.68f};
         std::array<float, 3> accent_rim = {
-            std::min(1.0f, acc[0] + 0.24f),
-            std::min(1.0f, acc[1] + 0.24f),
-            std::min(1.0f, acc[2] + 0.24f),
+            std::min(1.0f, acc[0] * 0.90f + 0.16f),
+            std::min(1.0f, acc[1] * 0.90f + 0.16f),
+            std::min(1.0f, acc[2] * 0.90f + 0.16f),
+        };
+        std::array<float, 3> emissive_rim = {
+            std::min(1.0f, acc[0] * 0.68f + 0.32f),
+            std::min(1.0f, acc[1] * 0.68f + 0.32f),
+            std::min(1.0f, acc[2] * 0.68f + 0.32f),
         };
         float body_alpha = 1.0f;
         float emissive_scale = 1.0f;
         float bloom_scale = 1.0f;
 
         if (f.helpless != 0u) {
-            obsidian_base = {0.09f, 0.10f, 0.12f};
-            accent_base = {0.16f, 0.18f, 0.22f};
+            obsidian_base = {0.10f, 0.11f, 0.13f};
+            accent_base = {0.18f, 0.20f, 0.24f};
             emissive_base = {0.32f, 0.36f, 0.42f};
-            body_rim = {0.34f, 0.39f, 0.46f};
+            body_rim = {0.32f, 0.37f, 0.44f};
             accent_rim = {0.42f, 0.48f, 0.56f};
-            emissive_scale = 0.20f;
+            emissive_rim = {0.50f, 0.56f, 0.64f};
+            emissive_scale = 0.18f;
             bloom_scale = 0.0f;
         }
         if (f.hitlag_frames > 0u) {
-            obsidian_base = {0.46f, 0.54f, 0.62f};
-            accent_base = {0.78f, 0.86f, 0.92f};
+            obsidian_base = {0.48f, 0.56f, 0.64f};
+            accent_base = {0.80f, 0.88f, 0.94f};
             emissive_base = {1.0f, 1.0f, 1.0f};
             body_rim = {1.0f, 1.0f, 1.0f};
             accent_rim = {1.0f, 1.0f, 1.0f};
-            emissive_scale = 1.45f;
+            emissive_rim = {1.0f, 1.0f, 1.0f};
+            emissive_scale = 1.40f;
         } else if (f.invuln_frames > 0u && ((render_tick / 3u) & 1u) == 0u) {
             body_rim = {0.75f, 0.96f, 1.0f};
             accent_rim = {0.88f, 0.98f, 1.0f};
@@ -3604,20 +3612,20 @@ void TelemetryRenderer::render(
                 std::array<float, 3> col = obsidian_base;
                 std::array<float, 3> rim = (override_rim != nullptr) ? *override_rim : body_rim;
                 float em = 0.0f;
-                float fc = 0.34f;
+                float fc = 0.42f;
                 float bb = 0.0f;
                 if (role == ArmorMaterialRole::Accent) {
                     col = accent_base;
                     rim = (override_rim != nullptr) ? *override_rim : accent_rim;
-                    em = sm.emissive * emissive_scale;
-                    fc = 0.28f;
-                    bb = 0.68f * bloom_scale;
+                    em = sm.emissive * 0.55f * emissive_scale;
+                    fc = 0.34f;
+                    bb = 0.36f * bloom_scale;
                 } else if (role == ArmorMaterialRole::Emissive) {
                     col = (override_rim != nullptr) ? *override_rim : emissive_base;
-                    rim = {1.0f, 1.0f, 1.0f};
-                    em = std::max(0.84f, sm.emissive) * emissive_scale;
-                    fc = 0.10f;
-                    bb = 1.25f * bloom_scale;
+                    rim = (override_rim != nullptr) ? *override_rim : emissive_rim;
+                    em = std::clamp(sm.emissive, 0.60f, 0.92f) * emissive_scale;
+                    fc = 0.14f;
+                    bb = 0.95f * bloom_scale;
                 } else if (f.hitlag_frames > 0u) {
                     em = 0.32f;
                     bb = 0.50f;
@@ -3717,35 +3725,53 @@ void TelemetryRenderer::render(
             }
         }
 
-        // Asymmetric sculpted left/right shoulder pauldrons
+        // Asymmetric sculpted left/right shoulder pauldrons:
+        // Anchor at ShoulderL/R position while inheriting Chest torso orientation so raised-guard poses
+        // keep shoulder armor framed squarely like an armored fighter rather than swinging across the visor!
         if (!kit.pauldron_l.empty()) {
-            const auto& sh_l = pose.bones[static_cast<std::size_t>(sim::BoneId::ShoulderL)];
-            push_sculpted(kit.pauldron_l, make_bone_mat(sh_l, jitter, Vec3f{}, mod_scale));
+            RenderBoneTransform pad_l = chest_bt;
+            pad_l.pos = pose.bones[static_cast<std::size_t>(sim::BoneId::ShoulderL)].pos;
+            push_sculpted(kit.pauldron_l, make_bone_mat(pad_l, jitter, Vec3f{}, mod_scale));
         }
         if (!kit.pauldron_r.empty()) {
-            const auto& sh_r = pose.bones[static_cast<std::size_t>(sim::BoneId::ShoulderR)];
-            push_sculpted(kit.pauldron_r, make_bone_mat(sh_r, jitter, Vec3f{}, mod_scale));
+            RenderBoneTransform pad_r = chest_bt;
+            pad_r.pos = pose.bones[static_cast<std::size_t>(sim::BoneId::ShoulderR)].pos;
+            push_sculpted(kit.pauldron_r, make_bone_mat(pad_r, jitter, Vec3f{}, mod_scale));
         }
 
-        // Arms & Forearms (oriented segment matrices preserve elbow spurs & outer seams for both facing +-1)
+        // Arms & Forearms (oriented segment matrices preserve elbow spurs & outer seams for both facing +-1;
+        // for round_core Zephyr, shift arms cleanly outward onto the orb's side sockets along chest +-Z!)
         const auto& sh_l_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::ShoulderL)];
         const auto& sh_r_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::ShoulderR)];
         const auto& el_l_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::ElbowL)];
         const auto& el_r_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::ElbowR)];
 
+        const Vec3f chest_right{chest_bt.rot[2], chest_bt.rot[5], chest_bt.rot[8]};
+        const Vec3f arm_off_r = sil.round_core ? scale_v(chest_right, 0.24f * mod) : Vec3f{};
+        const Vec3f arm_off_l = sil.round_core ? scale_v(chest_right, -0.24f * mod) : Vec3f{};
+
         push_sculpted(kit.upper_arm, make_oriented_segment_mat(
-            bone_pos(sim::BoneId::ShoulderL), bone_pos(sim::BoneId::ElbowL), bone_fwd(sh_l_bt), mod, mod));
+            add(bone_pos(sim::BoneId::ShoulderL), arm_off_l),
+            add(bone_pos(sim::BoneId::ElbowL), arm_off_l),
+            bone_fwd(sh_l_bt), mod, mod));
         push_sculpted(kit.forearm, make_oriented_segment_mat(
-            bone_pos(sim::BoneId::ElbowL), bone_pos(sim::BoneId::HandL), bone_fwd(el_l_bt), mod, mod));
+            add(bone_pos(sim::BoneId::ElbowL), arm_off_l),
+            add(bone_pos(sim::BoneId::HandL), arm_off_l),
+            bone_fwd(el_l_bt), mod, mod));
         push_sculpted(kit.upper_arm, make_oriented_segment_mat(
-            bone_pos(sim::BoneId::ShoulderR), bone_pos(sim::BoneId::ElbowR), bone_fwd(sh_r_bt), mod, mod));
+            add(bone_pos(sim::BoneId::ShoulderR), arm_off_r),
+            add(bone_pos(sim::BoneId::ElbowR), arm_off_r),
+            bone_fwd(sh_r_bt), mod, mod));
         push_sculpted(kit.forearm, make_oriented_segment_mat(
-            bone_pos(sim::BoneId::ElbowR), bone_pos(sim::BoneId::HandR), bone_fwd(el_r_bt), mod, mod));
+            add(bone_pos(sim::BoneId::ElbowR), arm_off_r),
+            add(bone_pos(sim::BoneId::HandR), arm_off_r),
+            bone_fwd(el_r_bt), mod, mod));
 
         // Armored Fists / Mitts
         for (sim::BoneId hand_id : {sim::BoneId::HandL, sim::BoneId::HandR}) {
             const auto& hbt = pose.bones[static_cast<std::size_t>(hand_id)];
-            push_sculpted(kit.hand, make_bone_mat(hbt, jitter, Vec3f{}, mod_scale));
+            const Vec3f h_off = (hand_id == sim::BoneId::HandR) ? arm_off_r : arm_off_l;
+            push_sculpted(kit.hand, make_bone_mat(hbt, add(jitter, h_off), Vec3f{}, mod_scale));
         }
 
         // Legs, Sculpted Knee Shields & Flared Shin Greaves
@@ -4721,7 +4747,7 @@ void TelemetryRenderer::render(
             gl::Uniform1i(u_comp_bloom_, 1);
         }
         if (u_comp_strength_ >= 0) {
-            gl::Uniform1f(u_comp_strength_, 0.72f);
+            gl::Uniform1f(u_comp_strength_, 0.56f);
         }
         glDrawArrays(GL_TRIANGLES, 0, 3);
 

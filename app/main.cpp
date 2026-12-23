@@ -35,6 +35,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <vector>
 
 #if defined(__linux__)
 #include <unistd.h>
@@ -45,6 +46,9 @@ int main(int argc, char** argv) {
     using namespace edgecase::sim;
 
     int smoke_test_frames = 0;
+    std::string capture_roster_path{};
+    std::string capture_angle = "threequarter";
+    int capture_slot = -1;
     std::string cli_server_override{};
     std::string cli_name_override{};
     std::string cli_manifest_url_override{};
@@ -61,6 +65,12 @@ int main(int argc, char** argv) {
             if (smoke_test_frames < 1) {
                 smoke_test_frames = 1;
             }
+        } else if (std::strcmp(argv[i], "--capture-roster") == 0 && i + 1 < argc) {
+            capture_roster_path = argv[++i];
+        } else if (std::strcmp(argv[i], "--capture-angle") == 0 && i + 1 < argc) {
+            capture_angle = argv[++i];
+        } else if (std::strcmp(argv[i], "--capture-slot") == 0 && i + 1 < argc) {
+            capture_slot = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
             cli_server_override = argv[++i];
         } else if (std::strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
@@ -71,6 +81,8 @@ int main(int argc, char** argv) {
             no_update_check = true;
         }
     }
+
+    const bool headless_cli = (smoke_test_frames > 0 || !capture_roster_path.empty());
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "[edgecase] SDL_Init failed: %s\n", SDL_GetError());
@@ -86,7 +98,7 @@ int main(int argc, char** argv) {
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4);
 
     SDL_WindowFlags win_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (smoke_test_frames > 0) {
+    if (headless_cli) {
         win_flags |= SDL_WINDOW_HIDDEN;
     }
 
@@ -118,7 +130,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_GL_MakeCurrent(window, gl_ctx);
-    SDL_GL_SetSwapInterval(smoke_test_frames > 0 ? 0 : 1);
+    SDL_GL_SetSwapInterval(headless_cli ? 0 : 1);
 
     if (!load_gl_functions()) {
         std::fprintf(stderr, "[edgecase] Failed to load OpenGL 3.3 Core functions.\n");
@@ -130,8 +142,8 @@ int main(int argc, char** argv) {
 
     UserConfigPaths user_paths{};
     std::string imgui_ini_storage{};
-    const std::string self_exe_path = (smoke_test_frames == 0) ? current_executable_path() : std::string{};
-    if (smoke_test_frames == 0) {
+    const std::string self_exe_path = (!headless_cli) ? current_executable_path() : std::string{};
+    if (!headless_cli) {
         cleanup_stale_backup_binary(self_exe_path);
         user_paths = resolve_runtime_user_config_paths();
         (void)migrate_legacy_file_if_missing("edgecase_controls.json", user_paths.controls_json);
@@ -143,11 +155,11 @@ int main(int argc, char** argv) {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    ImGui::GetIO().IniFilename = (smoke_test_frames > 0 || imgui_ini_storage.empty())
+    ImGui::GetIO().IniFilename = (headless_cli || imgui_ini_storage.empty())
                                      ? nullptr
                                      : imgui_ini_storage.c_str();
     LabUiState ui{};
-    const float pixel_density = (smoke_test_frames > 0)
+    const float pixel_density = headless_cli
                                     ? 1.0f
                                     : std::clamp(SDL_GetWindowPixelDensity(window), 1.0f, 2.5f);
     ui::apply_edgecase_theme(ui.fonts, pixel_density);
@@ -164,6 +176,120 @@ int main(int argc, char** argv) {
         SDL_DestroyWindow(window);
         SDL_Quit();
         return 1;
+    }
+
+    if (!capture_roster_path.empty()) {
+        const SimRules& cap_rules = default_rules();
+        GameState cap_state{};
+        cap_state.frame = 12u;
+        cap_state.stage.stage_id = static_cast<uint8_t>(StageId::Arena);
+        cap_state.stage.hazards_enabled = 0u;
+
+        static constexpr std::array<CharacterId, 6> kShowcaseChars = {{
+            CharacterId::Base,
+            CharacterId::Striker,
+            CharacterId::Blitz,
+            CharacterId::Zephyr,
+            CharacterId::Titan,
+            CharacterId::Quake,
+        }};
+        static constexpr std::array<int, 6> kShowcaseX100 = {{-650, -390, -130, 130, 390, 650}};
+
+        const bool single_slot = (capture_slot >= 0 && capture_slot < 6);
+        for (std::size_t idx = 0u; idx < 6u; ++idx) {
+            if (single_slot && static_cast<int>(idx) != capture_slot) {
+                continue;
+            }
+            FighterState& f = cap_state.fighters[idx];
+            f.active = 1u;
+            f.grounded = 1u;
+            f.facing = 1;
+            f.stocks = 3u;
+            f.character_id = kShowcaseChars[idx];
+            f.action_state = ActionState::Idle;
+            f.pos = Vec2{
+                single_slot ? Fixed32::zero() : Fixed32::from_ratio(kShowcaseX100[idx], 100),
+                Fixed32::zero(),
+            };
+        }
+
+        EditorVisualHighlights cap_hi{};
+        cap_hi.player_color_slots = {1u, 5u, 0u, 2u, 1u, 4u};  // Amber, Coral, Cyan, Magenta, Gold/Amber, Violet
+
+        CameraConfig cap_cam_cfg{};
+        cap_cam_cfg.orbit_mode = true;
+        cap_cam_cfg.orbit_target = Vec3f{0.0f, 1.05f, 0.0f};
+        cap_cam_cfg.orbit_pitch_rad = 0.09f;
+        if (capture_angle == "side") {
+            cap_cam_cfg.orbit_yaw_rad = 0.0f;
+            cap_cam_cfg.orbit_distance = single_slot ? 4.2f : 14.5f;
+        } else if (capture_angle == "front") {
+            cap_cam_cfg.orbit_yaw_rad = single_slot ? 1.50f : 0.72f;
+            cap_cam_cfg.orbit_distance = single_slot ? 4.2f : 13.6f;
+        } else {
+            // "threequarter" default heroic 3/4 view showing faces, visors, lapels, horns, pauldrons & tails
+            cap_cam_cfg.orbit_yaw_rad = single_slot ? 0.62f : 0.42f;
+            cap_cam_cfg.orbit_distance = single_slot ? 4.2f : 15.2f;
+        }
+
+        ArenaCamera cap_cam{};
+        cap_cam.set_config(cap_cam_cfg);
+        cap_cam.update(cap_state, cap_rules.stage(StageId::Arena), 0.0f);
+
+        int vp_w = 1280;
+        int vp_h = 720;
+        SDL_GetWindowSizeInPixels(window, &vp_w, &vp_h);
+        if (vp_w <= 0 || vp_h <= 0) {
+            vp_w = 1280;
+            vp_h = 720;
+        }
+
+        RenderOverlays no_ov{};
+        for (int rf = 0; rf < 2; ++rf) {
+            renderer.render(
+                cap_state, cap_rules, cap_cam, vp_w, vp_h, no_ov,
+                static_cast<uint32_t>(rf + 1), cap_hi, nullptr, 0.5f);
+            SDL_GL_SwapWindow(window);
+        }
+        // Re-render final frame into backbuffer and read back BEFORE swap so GL_BACK pixels are guaranteed valid
+        renderer.render(
+            cap_state, cap_rules, cap_cam, vp_w, vp_h, no_ov,
+            3u, cap_hi, nullptr, 0.5f);
+        glFinish();
+
+        std::vector<uint8_t> raw_pixels(static_cast<std::size_t>(vp_w) * static_cast<std::size_t>(vp_h) * 4u);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadBuffer(GL_BACK);
+        glReadPixels(0, 0, vp_w, vp_h, GL_RGBA, GL_UNSIGNED_BYTE, raw_pixels.data());
+        const GLenum gl_err = glGetError();
+
+        SDL_Surface* surf = SDL_CreateSurface(vp_w, vp_h, SDL_PIXELFORMAT_RGBA32);
+        bool saved_ok = false;
+        if (surf != nullptr) {
+            const std::size_t row_bytes = static_cast<std::size_t>(vp_w) * 4u;
+            uint8_t* dst_base = static_cast<uint8_t*>(surf->pixels);
+            for (int y = 0; y < vp_h; ++y) {
+                const uint8_t* src_row = raw_pixels.data() + static_cast<std::size_t>(vp_h - 1 - y) * row_bytes;
+                uint8_t* dst_row = dst_base + static_cast<std::size_t>(y) * static_cast<std::size_t>(surf->pitch);
+                std::memcpy(dst_row, src_row, row_bytes);
+            }
+            saved_ok = SDL_SaveBMP(surf, capture_roster_path.c_str());
+            SDL_DestroySurface(surf);
+        }
+
+        std::printf(
+            "[capture] saved=%s w=%d h=%d ok=%d gl_err=%u\n",
+            capture_roster_path.c_str(), vp_w, vp_h, saved_ok ? 1 : 0, static_cast<unsigned>(gl_err));
+        std::fflush(stdout);
+
+        renderer.shutdown();
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        SDL_GL_DestroyContext(gl_ctx);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return (saved_ok && gl_err == GL_NO_ERROR) ? 0 : 1;
     }
 
     ControlsSaveDebouncer controls_save_debouncer{0.25f};
