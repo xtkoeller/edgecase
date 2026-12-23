@@ -5422,6 +5422,73 @@ EDGECASE_TEST(test_pass62_vfx_audio_and_rumble_for_special_bursts) {
     }
 }
 
+EDGECASE_TEST(test_pass62_content_io_special_behaviors_and_css_summaries) {
+    // 1. All 16 SpecialBehavior values have unique non-empty names and round-trip cleanly through JSON
+    std::vector<std::string> seen_names;
+    const SimRules& rules = default_rules();
+    for (uint8_t v = 0u; v < static_cast<uint8_t>(kSpecialBehaviorCount); ++v) {
+        const auto sb = static_cast<SpecialBehavior>(v);
+        const std::string name = special_behavior_name(sb);
+        EXPECT_TRUE(!name.empty());
+        for (const std::string& prev_n : seen_names) {
+            EXPECT_TRUE(prev_n != name);
+        }
+        seen_names.push_back(name);
+
+        CharacterDef ch = rules.character(CharacterId::Base);
+        ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior = sb;
+        const std::string json = serialize_character_json("SpecRT", ch, 6);
+        std::string out_name;
+        CharacterDef out_ch{};
+        int out_slot = -1;
+        EXPECT_TRUE(deserialize_character_json(json, out_name, out_ch, out_slot));
+        EXPECT_EQ(out_ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior, sb);
+    }
+
+    // Unknown special_behavior string falls back safely to Standard without crashing
+    {
+        CharacterDef ch = rules.character(CharacterId::Base);
+        std::string bad_json = serialize_character_json("UnknownSpec", ch, 6);
+        const std::size_t pos = bad_json.find("\"CounterRiposte\"");
+        EXPECT_TRUE(pos != std::string::npos);
+        bad_json.replace(pos, std::string("\"CounterRiposte\"").size(), "\"FutureMysteryBehavior\"");
+        std::string out_name;
+        CharacterDef out_ch{};
+        int out_slot = -1;
+        EXPECT_TRUE(deserialize_character_json(bad_json, out_name, out_ch, out_slot));
+        EXPECT_EQ(
+            out_ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior,
+            SpecialBehavior::Standard);
+    }
+
+    // 2. Concise multi-special CSS summaries cover NeutralB, UpB, and DownB (all <= 36 chars for 6P cards)
+    const std::string s_base = fighter_special_summary(rules.character(CharacterId::Base));
+    const std::string s_striker = fighter_special_summary(rules.character(CharacterId::Striker));
+    const std::string s_blitz = fighter_special_summary(rules.character(CharacterId::Blitz));
+    const std::string s_zephyr = fighter_special_summary(rules.character(CharacterId::Zephyr));
+    const std::string s_titan = fighter_special_summary(rules.character(CharacterId::Titan));
+    const std::string s_quake = fighter_special_summary(rules.character(CharacterId::Quake));
+
+    EXPECT_TRUE(s_base.find("Counter") != std::string::npos);
+    EXPECT_TRUE(s_striker.find("Grapple") != std::string::npos);
+    EXPECT_TRUE(s_blitz.find("Thruster") != std::string::npos);
+    EXPECT_TRUE(s_zephyr.find("Monolith") != std::string::npos);
+    EXPECT_TRUE(s_titan.find("Lariat") != std::string::npos);
+    EXPECT_TRUE(s_quake.find("Citadel") != std::string::npos);
+
+    for (const std::string& s : {s_base, s_striker, s_blitz, s_zephyr, s_titan, s_quake}) {
+        EXPECT_TRUE(!s.empty() && s.size() <= 36u);
+    }
+
+    // Custom fighter swapping UpSpecial to AimableDashRise and DownSpecial to CounterRiposte updates dynamically
+    CharacterDef custom = rules.character(CharacterId::Base);
+    custom.moves[static_cast<std::size_t>(MoveId::UpSpecial)].special_behavior = SpecialBehavior::AimableDashRise;
+    custom.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior = SpecialBehavior::CounterRiposte;
+    const std::string s_custom = fighter_special_summary(custom);
+    EXPECT_TRUE(s_custom.find("Thruster") != std::string::npos);
+    EXPECT_TRUE(s_custom.find("Counter") != std::string::npos);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

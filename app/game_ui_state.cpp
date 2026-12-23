@@ -547,29 +547,57 @@ HudCopyBadgeRect compute_hud_copy_badge_rect(
     return HudCopyBadgeRect{card_x, y1 - pill_h, card_x + w, y1};
 }
 
-std::string fighter_special_summary(const sim::CharacterDef& ch) {
-    const sim::MoveDef& nb = ch.moves[static_cast<std::size_t>(sim::MoveId::NeutralSpecial)];
-    const sim::MoveDef& db = ch.moves[static_cast<std::size_t>(sim::MoveId::DownSpecial)];
-    switch (nb.special_behavior) {
-        case sim::SpecialBehavior::ChargePunch:
-            return "NeutralB: Megaton Windup Punch";
-        case sim::SpecialBehavior::SeismicWave:
-            return "NeutralB: Terrain Seismic Wave";
-        case sim::SpecialBehavior::InhaleCopy:
-            return "NeutralB: Vortex Inhale & Copy";
-        case sim::SpecialBehavior::Reflector:
-            return "NeutralB: Projectile Reflector";
+namespace {
+
+[[nodiscard]] const char* special_kit_tag(const sim::MoveDef& mv, sim::MoveId slot) noexcept {
+    switch (mv.special_behavior) {
+        case sim::SpecialBehavior::ChargePunch: return "Windup";
+        case sim::SpecialBehavior::SeismicWave: return "Seismic";
+        case sim::SpecialBehavior::InhaleCopy: return "Inhale";
+        case sim::SpecialBehavior::Reflector: return "Reflector";
+        case sim::SpecialBehavior::MultiHitRise: return "Spiral";
+        case sim::SpecialBehavior::CounterRiposte: return "Counter";
+        case sim::SpecialBehavior::CommandGrabRise: return "Grapple";
+        case sim::SpecialBehavior::SplitDiveKick: return "Dive Kick";
+        case sim::SpecialBehavior::AimableDashRise: return "Thruster";
+        case sim::SpecialBehavior::ArcPlungeWave: return "Crescent";
+        case sim::SpecialBehavior::MonolithDrop: return "Monolith";
+        case sim::SpecialBehavior::HelicopterSpin: return "Lariat";
+        case sim::SpecialBehavior::DrumSlam: return "Tremor";
+        case sim::SpecialBehavior::ArmoredRise: return "Bastion";
+        case sim::SpecialBehavior::CitadelAnchor: return "Citadel";
         case sim::SpecialBehavior::Standard:
         default:
             break;
     }
-    if (db.special_behavior == sim::SpecialBehavior::Reflector) {
-        return "NeutralB: Laser | DownB: Reflector";
+    if (slot == sim::MoveId::NeutralSpecial) {
+        if (mv.spawns_projectile != 0u) {
+            return (mv.proj_speed.raw >= sim::Fixed32::from_ratio(60, 100).raw)
+                       ? "Laser"
+                       : "Projectile";
+        }
+        return "Melee";
     }
-    if (nb.spawns_projectile != 0u) {
-        return "NeutralB: Energy Projectile";
+    if (slot == sim::MoveId::UpSpecial) {
+        return "Rise";
     }
-    return "NeutralB: Heavy Melee Burst";
+    return (mv.spawns_projectile != 0u) ? "Shot" : "Strike";
+}
+
+}  // namespace
+
+std::string fighter_special_summary(const sim::CharacterDef& ch) {
+    const sim::MoveDef& nb = ch.moves[static_cast<std::size_t>(sim::MoveId::NeutralSpecial)];
+    const sim::MoveDef& ub = ch.moves[static_cast<std::size_t>(sim::MoveId::UpSpecial)];
+    const sim::MoveDef& db = ch.moves[static_cast<std::size_t>(sim::MoveId::DownSpecial)];
+    std::string out;
+    out.reserve(36u);
+    out += special_kit_tag(nb, sim::MoveId::NeutralSpecial);
+    out += " | ";
+    out += special_kit_tag(ub, sim::MoveId::UpSpecial);
+    out += " | ";
+    out += special_kit_tag(db, sim::MoveId::DownSpecial);
+    return out;
 }
 
 }  // namespace edgecase::app

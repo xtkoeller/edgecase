@@ -173,7 +173,7 @@ void read_vec3_array(const nlohmann::json& arr, sim::Vec3& dst) noexcept {
 }
 
 [[nodiscard]] std::optional<sim::SpecialBehavior> parse_special_behavior(const std::string& name) noexcept {
-    for (uint8_t i = 0u; i <= static_cast<uint8_t>(sim::SpecialBehavior::Reflector); ++i) {
+    for (uint8_t i = 0u; i < static_cast<uint8_t>(sim::kSpecialBehaviorCount); ++i) {
         const auto sb = static_cast<sim::SpecialBehavior>(i);
         if (name == special_behavior_name(sb)) {
             return sb;
@@ -473,6 +473,17 @@ const char* special_behavior_name(sim::SpecialBehavior behavior) noexcept {
         case sim::SpecialBehavior::SeismicWave: return "SeismicWave";
         case sim::SpecialBehavior::InhaleCopy: return "InhaleCopy";
         case sim::SpecialBehavior::Reflector: return "Reflector";
+        case sim::SpecialBehavior::MultiHitRise: return "MultiHitRise";
+        case sim::SpecialBehavior::CounterRiposte: return "CounterRiposte";
+        case sim::SpecialBehavior::CommandGrabRise: return "CommandGrabRise";
+        case sim::SpecialBehavior::SplitDiveKick: return "SplitDiveKick";
+        case sim::SpecialBehavior::AimableDashRise: return "AimableDashRise";
+        case sim::SpecialBehavior::ArcPlungeWave: return "ArcPlungeWave";
+        case sim::SpecialBehavior::MonolithDrop: return "MonolithDrop";
+        case sim::SpecialBehavior::HelicopterSpin: return "HelicopterSpin";
+        case sim::SpecialBehavior::DrumSlam: return "DrumSlam";
+        case sim::SpecialBehavior::ArmoredRise: return "ArmoredRise";
+        case sim::SpecialBehavior::CitadelAnchor: return "CitadelAnchor";
     }
     return "Standard";
 }
@@ -1084,6 +1095,8 @@ bool deserialize_character_json(
                 if (const auto sbit = mobj.find("special_behavior"); sbit != mobj.end() && sbit->is_string()) {
                     if (const auto sb = parse_special_behavior(sbit->get<std::string>()); sb.has_value()) {
                         m.special_behavior = *sb;
+                    } else {
+                        m.special_behavior = sim::SpecialBehavior::Standard;
                     }
                 }
                 read_fixed_field(mobj, "boost_vel_x", m.boost_vel_x);

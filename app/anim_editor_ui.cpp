@@ -6,6 +6,8 @@
 #include "app/ui_theme.hpp"
 #include "sim/anim.hpp"
 #include "sim/moves.hpp"
+#include "sim/rules.hpp"
+#include "sim/state.hpp"
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -1371,14 +1373,61 @@ void draw_anim_editor_bottom_timeline(
             const auto mid = static_cast<sim::MoveId>(
                 std::clamp(ui.studio_move_idx, 1, static_cast<int>(sim::kMoveCount) - 1));
             const sim::MoveDef& mv = session.rules().move(cid, mid);
-            for (uint8_t h = 0u; h < mv.hitbox_count && h < sim::kMaxHitboxesPerMove; ++h) {
-                const sim::HitboxDef& hb = mv.hitboxes[h];
-                const float hx0 = frame_to_x(static_cast<int>(hb.start_frame));
-                const float hx1 = std::max(hx0 + 4.0f, frame_to_x(static_cast<int>(hb.end_frame)));
-                const ImU32 col = (hb.is_grab != 0u)
-                                      ? IM_COL32(198, 72, 245, 200)
-                                      : ui::to_col32(ui::kStatusDanger.with_alpha(0.80f));
-                dl->AddRectFilled(ImVec2(hx0, hb_y0 + 3.0f), ImVec2(hx1, hb_y1 - 3.0f), col, 2.0f);
+            if (sim::is_state_machine_special_behavior(mv.special_behavior)) {
+                sim::FighterState preview{};
+                preview.character_id = cid;
+                preview.copied_character = -1;
+                preview.action_state = sim::ActionState::Attack;
+                preview.active_move_id = static_cast<uint16_t>(mid);
+                const uint16_t max_fr = std::max<uint16_t>(1u, mv.total_frames);
+                std::array<sim::HitboxDef, sim::kMaxHitboxesPerMove> resolved{};
+                for (uint16_t fr = 0u; fr <= max_fr; ++fr) {
+                    preview.state_frame = fr;
+                    preview.special_phase = 0u;
+                    if (mv.special_behavior == sim::SpecialBehavior::AimableDashRise && fr >= 19u) {
+                        preview.special_phase = 1u;
+                    } else if (mv.special_behavior == sim::SpecialBehavior::ArcPlungeWave && fr >= 16u) {
+                        preview.special_phase = 1u;
+                    } else if (mv.special_behavior == sim::SpecialBehavior::MonolithDrop && fr >= 9u) {
+                        preview.special_phase = 1u;
+                    }
+                    const uint8_t cnt = sim::resolve_active_move_hitboxes(
+                        preview, mid, session.rules(), resolved);
+                    if (cnt == 0u) {
+                        continue;
+                    }
+                    bool has_grab = false;
+                    bool has_melee = false;
+                    for (uint8_t h = 0u; h < cnt && h < sim::kMaxHitboxesPerMove; ++h) {
+                        if (resolved[h].is_grab != 0u) {
+                            has_grab = true;
+                        } else {
+                            has_melee = true;
+                        }
+                    }
+                    const float hx0 = frame_to_x(static_cast<int>(fr));
+                    const float hx1 = std::max(hx0 + 3.0f, frame_to_x(static_cast<int>(fr + 1u)));
+                    if (has_melee) {
+                        dl->AddRectFilled(
+                            ImVec2(hx0, hb_y0 + 3.0f), ImVec2(hx1, hb_y1 - 3.0f),
+                            ui::to_col32(ui::kStatusDanger.with_alpha(0.80f)), 1.5f);
+                    }
+                    if (has_grab) {
+                        dl->AddRectFilled(
+                            ImVec2(hx0, hb_y0 + 3.0f), ImVec2(hx1, hb_y1 - 3.0f),
+                            IM_COL32(198, 72, 245, 200), 1.5f);
+                    }
+                }
+            } else {
+                for (uint8_t h = 0u; h < mv.hitbox_count && h < sim::kMaxHitboxesPerMove; ++h) {
+                    const sim::HitboxDef& hb = mv.hitboxes[h];
+                    const float hx0 = frame_to_x(static_cast<int>(hb.start_frame));
+                    const float hx1 = std::max(hx0 + 4.0f, frame_to_x(static_cast<int>(hb.end_frame)));
+                    const ImU32 col = (hb.is_grab != 0u)
+                                          ? IM_COL32(198, 72, 245, 200)
+                                          : ui::to_col32(ui::kStatusDanger.with_alpha(0.80f));
+                    dl->AddRectFilled(ImVec2(hx0, hb_y0 + 3.0f), ImVec2(hx1, hb_y1 - 3.0f), col, 2.0f);
+                }
             }
             dl->AddText(ImVec2(x0, hb_y0 + 4.0f), ui::to_col32(ui::kTextSecondary), "Hitbox Active Frames");
         } else {

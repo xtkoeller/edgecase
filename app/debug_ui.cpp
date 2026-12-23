@@ -1855,6 +1855,32 @@ bool draw_match_hud_and_lab_ui(
                     const int max_pf = std::max<int>(1, static_cast<int>(mv.total_frames));
 
                     if (ui::begin_card("##MoveDataCard", "TIMING, BOOST & HITBOXES", &ui.fonts)) {
+                        const char* spec_labels[] = {
+                            "Standard", "ChargePunch", "SeismicWave", "InhaleCopy", "Reflector",
+                            "MultiHitRise", "CounterRiposte", "CommandGrabRise", "SplitDiveKick",
+                            "AimableDashRise", "ArcPlungeWave", "MonolithDrop", "HelicopterSpin",
+                            "DrumSlam", "ArmoredRise", "CitadelAnchor"};
+                        static_assert(IM_ARRAYSIZE(spec_labels) == sim::kSpecialBehaviorCount);
+                        int spb = static_cast<int>(mv.special_behavior);
+                        ImGui::SetNextItemWidth(195.0f);
+                        if (ImGui::Combo("Special Behavior", &spb, spec_labels, IM_ARRAYSIZE(spec_labels))) {
+                            const auto new_sb = static_cast<sim::SpecialBehavior>(spb);
+                            if (sim::is_state_machine_special_behavior(new_sb)) {
+                                sim::apply_special_behavior_preset(mv, new_sb);
+                            } else {
+                                mv.special_behavior = new_sb;
+                            }
+                            changed = true;
+                        }
+                        const bool state_machine_driven =
+                            sim::is_state_machine_special_behavior(mv.special_behavior);
+                        if (state_machine_driven) {
+                            ImGui::TextColored(
+                                ui::to_imvec4(ui::kAccentAmber),
+                                "Driven by SpecialBehavior state machine");
+                        }
+
+                        ImGui::BeginDisabled(state_machine_driven);
                         int tot_f = static_cast<int>(mv.total_frames);
                         if (ImGui::SliderInt("Total Frames", &tot_f, 1, 120)) {
                             mv.total_frames = static_cast<uint16_t>(tot_f);
@@ -1900,14 +1926,6 @@ bool draw_match_hud_and_lab_ui(
                         ImGui::SetNextItemWidth(175.0f);
                         if (ImGui::Combo("Velocity Boost", &bmode, boost_labels, IM_ARRAYSIZE(boost_labels))) {
                             mv.boost_mode = static_cast<sim::MoveBoostMode>(bmode);
-                            changed = true;
-                        }
-                        const char* spec_labels[] = {
-                            "Standard", "ChargePunch", "SeismicWave", "InhaleCopy", "Reflector"};
-                        int spb = static_cast<int>(mv.special_behavior);
-                        ImGui::SetNextItemWidth(175.0f);
-                        if (ImGui::Combo("Special Behavior", &spb, spec_labels, IM_ARRAYSIZE(spec_labels))) {
-                            mv.special_behavior = static_cast<sim::SpecialBehavior>(spb);
                             changed = true;
                         }
                         if (mv.boost_mode != sim::MoveBoostMode::None) {
@@ -2003,6 +2021,7 @@ bool draw_match_hud_and_lab_ui(
                             }
                             ui.highlights.selected_hitbox = ui.studio_hitbox_idx;
                         }
+                        ImGui::EndDisabled();
                     }
                     ui::end_card();
 
