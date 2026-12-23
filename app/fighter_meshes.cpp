@@ -456,19 +456,20 @@ void append_submesh(
 }
 
 // Reusable sculpted Brutalist Prism limb templates (y in [-0.5, +0.5], +X forward)
+// Shrink-wrapped close to bone axes with athletic joint pinches & crisp faceted armor tapers!
 void add_standard_upper_arm(std::vector<SculptedSubMesh>& dst, float r, float cuff_accent_frac = 0.0f) {
     std::vector<MeshVertex> obs;
     append_lofted_prism(obs, {
-        make_hex_ring(-0.50f, 0.0f, 0.0f, r * 1.12f, r * 1.12f),
-        make_hex_ring(-0.15f, 0.01f, 0.0f, r * 1.04f, r * 1.00f),
-        make_hex_ring(0.32f, 0.0f, 0.0f, r * 0.88f, r * 0.88f),
-        make_hex_ring(0.50f, 0.0f, 0.0f, r * 0.78f, r * 0.78f),
+        make_hex_ring(-0.48f, 0.0f, 0.0f, r * 0.98f, r * 0.94f),
+        make_hex_ring(-0.14f, 0.01f * r, 0.0f, r * 0.94f, r * 0.86f),
+        make_hex_ring(0.24f, 0.0f, 0.0f, r * 0.72f, r * 0.68f),
+        make_hex_ring(0.48f, 0.0f, 0.0f, r * 0.64f, r * 0.62f),
     });
-    append_submesh(dst, std::move(obs), ArmorMaterialRole::Obsidian, 0.72f, 0.0f);
+    append_submesh(dst, std::move(obs), ArmorMaterialRole::Obsidian, 0.74f, 0.0f);
 
     if (cuff_accent_frac > 0.01f) {
         std::vector<MeshVertex> acc;
-        append_beveled_block(acc, r * 0.60f, 0.0f, 0.0f, r * 0.65f, 0.34f * cuff_accent_frac, r * 0.90f, 0.18f);
+        append_beveled_block(acc, r * 0.56f, 0.0f, 0.0f, r * 0.52f, 0.30f * cuff_accent_frac, r * 0.78f, 0.18f);
         append_submesh(dst, std::move(acc), ArmorMaterialRole::Accent, 0.85f, 0.18f);
     }
 }
@@ -479,52 +480,54 @@ void add_flared_gauntlet_forearm(
     float flare,
     bool accent_main_shell,
     bool add_elbow_spur) {
+    // Sleek pinched elbow -> sculpted angular mid-gauntlet -> crisp flared cuff -> fitted wrist
     std::vector<MeshVertex> main_shell;
     append_lofted_prism(main_shell, {
-        make_sym_oct_ring(-0.46f, 0.0f, 0.0f, r * 0.84f, r * 0.84f, 0.25f),
-        make_oct_ring(-0.18f, 0.02f * r, 0.0f, r * 1.08f, r * 1.00f, r * 1.00f, r * 1.00f, 0.24f),
-        make_oct_ring(0.24f, 0.03f * r, 0.0f, r * (1.06f * flare), r * (0.98f * flare), r * (1.02f * flare), r * (1.02f * flare), 0.22f),
-        make_sym_oct_ring(0.42f, 0.02f * r, 0.0f, r * (0.98f * flare), r * (0.96f * flare), 0.24f),
+        make_sym_oct_ring(-0.46f, 0.0f, 0.0f, r * 0.68f, r * 0.66f, 0.26f),
+        make_oct_ring(-0.14f, 0.02f * r, 0.0f, r * 1.00f, r * 0.92f, r * 0.90f, r * 0.90f, 0.24f),
+        make_oct_ring(0.22f, 0.03f * r, 0.0f, r * (1.02f * flare), r * (0.94f * flare), r * (0.96f * flare), r * (0.96f * flare), 0.22f),
+        make_sym_oct_ring(0.44f, 0.01f * r, 0.0f, r * (0.82f * flare), r * (0.80f * flare), 0.26f),
     });
     append_submesh(
         dst, std::move(main_shell),
         accent_main_shell ? ArmorMaterialRole::Accent : ArmorMaterialRole::Obsidian,
         0.86f, accent_main_shell ? 0.08f : 0.0f);
 
-    // Crisp accent wrist cuff ring + outer armored seam
+    // Crisp slim accent wrist cuff band + outer glowing seam
     std::vector<MeshVertex> cuff;
     append_lofted_prism(cuff, {
-        make_sym_oct_ring(0.22f, 0.02f * r, 0.0f, r * (1.14f * flare), r * (1.10f * flare), 0.20f),
-        make_sym_oct_ring(0.40f, 0.02f * r, 0.0f, r * (1.10f * flare), r * (1.06f * flare), 0.20f),
+        make_sym_oct_ring(0.20f, 0.02f * r, 0.0f, r * (1.08f * flare), r * (1.04f * flare), 0.22f),
+        make_sym_oct_ring(0.36f, 0.02f * r, 0.0f, r * (1.04f * flare), r * (1.00f * flare), 0.22f),
     });
     append_submesh(dst, std::move(cuff), ArmorMaterialRole::Accent, 0.90f, 0.16f);
 
     std::vector<MeshVertex> seam;
-    append_beveled_block(seam, r * (1.04f * flare), 0.04f, 0.0f, r * 0.28f, 0.44f, r * 0.30f, 0.18f);
+    append_beveled_block(seam, r * (0.98f * flare), 0.04f, 0.0f, r * 0.24f, 0.42f, r * 0.24f, 0.18f);
     append_submesh(dst, std::move(seam), ArmorMaterialRole::Emissive, 0.92f, 0.62f);
 
     if (add_elbow_spur) {
-        // Striker pointed backward-raked forearm blade fin along -X near elbow
+        // Striker razor backward-raked forearm blade fin along -X near elbow
         std::vector<MeshVertex> spur;
         append_extruded_xy_profile(spur, {
-            {-r * 0.72f, -0.28f},
-            {-r * 2.10f, -0.58f},
-            {-r * 1.40f, 0.16f},
-            {-r * 0.62f, 0.24f},
-        }, r * 0.38f);
+            {-r * 0.62f, -0.26f},
+            {-r * 2.05f, -0.56f},
+            {-r * 1.32f, 0.14f},
+            {-r * 0.56f, 0.22f},
+        }, r * 0.30f);
         append_submesh(dst, std::move(spur), ArmorMaterialRole::Accent, 0.90f, 0.20f);
     }
 }
 
 void add_tapered_thigh(std::vector<SculptedSubMesh>& dst, float r) {
+    // Athletic shrink-wrapped quad: sculpted upper thigh tapering sharply into a lean knee joint
     std::vector<MeshVertex> obs;
     append_lofted_prism(obs, {
-        make_oct_ring(-0.48f, 0.0f, 0.0f, r * 1.14f, r * 1.02f, r * 1.04f, r * 1.04f, 0.26f),
-        make_oct_ring(-0.12f, 0.03f * r, 0.0f, r * 1.18f, r * 0.96f, r * 1.02f, r * 1.02f, 0.26f),
-        make_oct_ring(0.30f, 0.02f * r, 0.0f, r * 0.92f, r * 0.84f, r * 0.84f, r * 0.84f, 0.26f),
-        make_sym_oct_ring(0.46f, 0.0f, 0.0f, r * 0.80f, r * 0.78f, 0.26f),
+        make_oct_ring(-0.48f, 0.0f, 0.0f, r * 1.04f, r * 0.94f, r * 0.94f, r * 0.94f, 0.28f),
+        make_oct_ring(-0.18f, 0.03f * r, 0.0f, r * 1.12f, r * 0.88f, r * 0.92f, r * 0.92f, 0.26f),
+        make_oct_ring(0.20f, 0.01f * r, 0.0f, r * 0.80f, r * 0.72f, r * 0.74f, r * 0.74f, 0.28f),
+        make_sym_oct_ring(0.48f, 0.0f, 0.0f, r * 0.66f, r * 0.64f, 0.28f),
     });
-    append_submesh(dst, std::move(obs), ArmorMaterialRole::Obsidian, 0.76f, 0.0f);
+    append_submesh(dst, std::move(obs), ArmorMaterialRole::Obsidian, 0.78f, 0.0f);
 }
 
 void add_flared_shin_greave(
@@ -533,21 +536,21 @@ void add_flared_shin_greave(
     float flare_bottom,
     float front_ridge,
     bool accent_ankle_band) {
-    // Ends cleanly at y = +0.34 (ankle collar above boot sole) so knee bend never pokes below y = 0!
+    // Sleek pinched knee -> crisp faceted angular calf ridge -> tapered ankle pinch -> clean collar above boot!
     std::vector<MeshVertex> obs;
     append_lofted_prism(obs, {
-        make_oct_ring(-0.46f, 0.02f * r, 0.0f, r * 0.92f, r * 0.80f, r * 0.84f, r * 0.84f, 0.26f),
-        make_oct_ring(-0.14f, 0.04f * r, 0.0f, r * (1.14f + front_ridge), r * 1.04f, r * 0.98f, r * 0.98f, 0.24f),
-        make_oct_ring(0.14f, 0.03f * r, 0.0f, r * (1.10f * flare_bottom), r * (1.00f * flare_bottom), r * (1.04f * flare_bottom), r * (1.04f * flare_bottom), 0.22f),
-        make_oct_ring(0.34f, 0.05f * r, 0.0f, r * (1.20f * flare_bottom), r * (1.04f * flare_bottom), r * (1.10f * flare_bottom), r * (1.10f * flare_bottom), 0.20f),
+        make_oct_ring(-0.48f, 0.01f * r, 0.0f, r * 0.72f, r * 0.66f, r * 0.68f, r * 0.68f, 0.28f),
+        make_oct_ring(-0.12f, 0.05f * r, 0.0f, r * (1.08f + front_ridge), r * 0.94f, r * 0.88f, r * 0.88f, 0.24f),
+        make_oct_ring(0.18f, 0.02f * r, 0.0f, r * (0.82f * flare_bottom), r * (0.74f * flare_bottom), r * (0.76f * flare_bottom), r * (0.76f * flare_bottom), 0.24f),
+        make_oct_ring(0.36f, 0.04f * r, 0.0f, r * (0.94f * flare_bottom), r * (0.82f * flare_bottom), r * (0.86f * flare_bottom), r * (0.86f * flare_bottom), 0.22f),
     });
-    append_submesh(dst, std::move(obs), ArmorMaterialRole::Obsidian, 0.80f, 0.0f);
+    append_submesh(dst, std::move(obs), ArmorMaterialRole::Obsidian, 0.82f, 0.0f);
 
     if (accent_ankle_band) {
         std::vector<MeshVertex> band;
         append_lofted_prism(band, {
-            make_oct_ring(0.18f, 0.04f * r, 0.0f, r * (1.22f * flare_bottom), r * (1.06f * flare_bottom), r * (1.14f * flare_bottom), r * (1.14f * flare_bottom), 0.20f),
-            make_oct_ring(0.33f, 0.05f * r, 0.0f, r * (1.25f * flare_bottom), r * (1.08f * flare_bottom), r * (1.16f * flare_bottom), r * (1.16f * flare_bottom), 0.20f),
+            make_oct_ring(0.22f, 0.03f * r, 0.0f, r * (0.92f * flare_bottom), r * (0.80f * flare_bottom), r * (0.84f * flare_bottom), r * (0.84f * flare_bottom), 0.22f),
+            make_oct_ring(0.35f, 0.04f * r, 0.0f, r * (1.00f * flare_bottom), r * (0.86f * flare_bottom), r * (0.90f * flare_bottom), r * (0.90f * flare_bottom), 0.22f),
         });
         append_submesh(dst, std::move(band), ArmorMaterialRole::Accent, 0.88f, 0.16f);
     }
@@ -556,10 +559,10 @@ void add_flared_shin_greave(
 void add_armored_fist(std::vector<SculptedSubMesh>& dst, float s, bool accent_knuckle_shell) {
     std::vector<MeshVertex> main_fist;
     append_lofted_prism(main_fist, {
-        make_oct_ring(-s * 0.44f, 0.0f, 0.0f, s * 0.46f, s * 0.40f, s * 0.44f, s * 0.44f, 0.24f),
-        make_oct_ring(-s * 0.06f, s * 0.03f, 0.0f, s * 0.56f, s * 0.46f, s * 0.50f, s * 0.50f, 0.20f),
-        make_oct_ring(s * 0.32f, s * 0.02f, 0.0f, s * 0.50f, s * 0.44f, s * 0.48f, s * 0.48f, 0.22f),
-        make_oct_ring(s * 0.48f, 0.0f, 0.0f, s * 0.38f, s * 0.34f, s * 0.36f, s * 0.36f, 0.24f),
+        make_oct_ring(-s * 0.42f, 0.0f, 0.0f, s * 0.42f, s * 0.36f, s * 0.38f, s * 0.38f, 0.26f),
+        make_oct_ring(-s * 0.05f, s * 0.03f, 0.0f, s * 0.50f, s * 0.42f, s * 0.44f, s * 0.44f, 0.22f),
+        make_oct_ring(s * 0.30f, s * 0.02f, 0.0f, s * 0.46f, s * 0.40f, s * 0.42f, s * 0.42f, 0.24f),
+        make_oct_ring(s * 0.46f, 0.0f, 0.0f, s * 0.34f, s * 0.30f, s * 0.32f, s * 0.32f, 0.26f),
     });
     append_submesh(
         dst, std::move(main_fist),
@@ -568,11 +571,11 @@ void add_armored_fist(std::vector<SculptedSubMesh>& dst, float s, bool accent_kn
 
     // Armored knuckle guard plate on +X face
     std::vector<MeshVertex> knuck;
-    append_beveled_block(knuck, s * 0.40f, 0.0f, 0.0f, s * 0.26f, s * 0.54f, s * 0.78f, 0.18f);
+    append_beveled_block(knuck, s * 0.36f, 0.0f, 0.0f, s * 0.22f, s * 0.50f, s * 0.68f, 0.18f);
     append_submesh(dst, std::move(knuck), ArmorMaterialRole::Accent, 0.90f, 0.20f);
 }
 
-// Armored street-fighter boot with flat sole strictly at y = 0.0 (zero hover/sink!)
+// Sleek angular street-fighter boot with flat sole strictly at y = 0.0 (zero hover/sink!)
 void add_armored_boot(
     std::vector<SculptedSubMesh>& dst,
     float len,
@@ -580,35 +583,35 @@ void add_armored_boot(
     float w,
     bool glowing_sole_trim,
     bool skate_hover_pad = false) {
-    const float sole_h = h * 0.28f;
+    const float sole_h = h * 0.26f;
     // Glowing/accent sole platform resting on y = 0.0
     std::vector<MeshVertex> sole;
     append_lofted_prism(sole, {
-        make_oct_ring(0.0f, len * 0.12f, 0.0f, len * 0.54f, len * 0.34f, w * 0.54f, w * 0.54f, 0.22f),
-        make_oct_ring(sole_h, len * 0.11f, 0.0f, len * 0.52f, len * 0.33f, w * 0.52f, w * 0.52f, 0.22f),
+        make_oct_ring(0.0f, len * 0.12f, 0.0f, len * 0.52f, len * 0.30f, w * 0.50f, w * 0.50f, 0.24f),
+        make_oct_ring(sole_h, len * 0.11f, 0.0f, len * 0.50f, len * 0.29f, w * 0.48f, w * 0.48f, 0.24f),
     });
     append_submesh(
         dst, std::move(sole),
         glowing_sole_trim ? ArmorMaterialRole::Accent : ArmorMaterialRole::Obsidian,
         0.88f, glowing_sole_trim ? 0.18f : 0.0f);
 
-    // Dark sculpted armored boot upper
+    // Dark sculpted armored boot upper tapering sleekly toward toe & ankle
     std::vector<MeshVertex> upper;
     append_lofted_prism(upper, {
-        make_oct_ring(sole_h, len * 0.10f, 0.0f, len * 0.50f, len * 0.31f, w * 0.48f, w * 0.48f, 0.24f),
-        make_oct_ring(h * 0.72f, len * 0.04f, 0.0f, len * 0.34f, len * 0.28f, w * 0.43f, w * 0.43f, 0.26f),
-        make_oct_ring(h * 1.05f, -len * 0.02f, 0.0f, len * 0.24f, len * 0.24f, w * 0.39f, w * 0.39f, 0.26f),
+        make_oct_ring(sole_h, len * 0.10f, 0.0f, len * 0.48f, len * 0.27f, w * 0.44f, w * 0.44f, 0.26f),
+        make_oct_ring(h * 0.68f, len * 0.03f, 0.0f, len * 0.30f, len * 0.24f, w * 0.38f, w * 0.38f, 0.28f),
+        make_oct_ring(h * 1.02f, -len * 0.02f, 0.0f, len * 0.20f, len * 0.20f, w * 0.34f, w * 0.34f, 0.28f),
     });
     append_submesh(dst, std::move(upper), ArmorMaterialRole::Obsidian, 0.80f, 0.0f);
 
     // Angular ankle tongue/strap accent
     std::vector<MeshVertex> strap;
-    append_beveled_block(strap, len * 0.12f, h * 0.74f, 0.0f, len * 0.32f, h * 0.24f, w * 0.82f, 0.18f);
+    append_beveled_block(strap, len * 0.10f, h * 0.72f, 0.0f, len * 0.26f, h * 0.22f, w * 0.72f, 0.18f);
     append_submesh(dst, std::move(strap), ArmorMaterialRole::Accent, 0.88f, 0.16f);
 
     if (skate_hover_pad) {
         std::vector<MeshVertex> pad;
-        append_beveled_block(pad, len * 0.10f, sole_h * 0.42f, 0.0f, len * 0.86f, sole_h * 0.55f, w * 1.02f, 0.18f);
+        append_beveled_block(pad, len * 0.10f, sole_h * 0.42f, 0.0f, len * 0.82f, sole_h * 0.55f, w * 0.94f, 0.18f);
         append_submesh(dst, std::move(pad), ArmorMaterialRole::Emissive, 0.94f, 0.72f);
     }
 }
@@ -616,28 +619,28 @@ void add_armored_boot(
 void add_knee_shield(std::vector<SculptedSubMesh>& dst, float sx, float sy, float sz, bool emissive_core) {
     std::vector<MeshVertex> shield;
     append_lofted_prism(shield, {
-        make_hex_ring(-sy * 0.50f, sx * 0.45f, 0.0f, sx * 0.42f, sz * 0.42f),
-        make_hex_ring(0.0f, sx * 0.65f, 0.0f, sx * 0.56f, sz * 0.56f),
-        make_hex_ring(sy * 0.50f, sx * 0.38f, 0.0f, sx * 0.36f, sz * 0.38f),
+        make_hex_ring(-sy * 0.50f, sx * 0.42f, 0.0f, sx * 0.36f, sz * 0.36f),
+        make_hex_ring(0.0f, sx * 0.62f, 0.0f, sx * 0.48f, sz * 0.48f),
+        make_hex_ring(sy * 0.50f, sx * 0.36f, 0.0f, sx * 0.30f, sz * 0.32f),
     });
     append_submesh(
         dst, std::move(shield),
         emissive_core ? ArmorMaterialRole::Emissive : ArmorMaterialRole::Accent,
-        0.90f, emissive_core ? 0.78f : 0.30f);
+        0.90f, emissive_core ? 0.74f : 0.22f);
 }
 
 void add_pelvis_belt(std::vector<SculptedSubMesh>& dst, float rx, float rz, float h) {
     std::vector<MeshVertex> obs;
     append_lofted_prism(obs, {
-        make_oct_ring(-h * 0.55f, 0.0f, 0.0f, rx * 0.88f, rx * 0.86f, rz * 0.82f, rz * 0.82f, 0.26f),
-        make_oct_ring(0.0f, 0.01f, 0.0f, rx * 1.06f, rx * 1.00f, rz * 1.08f, rz * 1.08f, 0.24f),
-        make_oct_ring(h * 0.55f, 0.0f, 0.0f, rx * 0.96f, rx * 0.94f, rz * 0.96f, rz * 0.96f, 0.26f),
+        make_oct_ring(-h * 0.52f, 0.0f, 0.0f, rx * 0.82f, rx * 0.80f, rz * 0.78f, rz * 0.78f, 0.28f),
+        make_oct_ring(0.0f, 0.01f, 0.0f, rx * 0.98f, rx * 0.92f, rz * 1.00f, rz * 1.00f, 0.26f),
+        make_oct_ring(h * 0.52f, 0.0f, 0.0f, rx * 0.88f, rx * 0.86f, rz * 0.88f, rz * 0.88f, 0.28f),
     });
     append_submesh(dst, std::move(obs), ArmorMaterialRole::Obsidian, 0.78f, 0.0f);
 
     std::vector<MeshVertex> trim;
-    append_beveled_block(trim, rx * 0.96f, h * 0.08f, 0.0f, 0.06f, h * 0.38f, rz * 1.25f, 0.18f);
-    append_submesh(dst, std::move(trim), ArmorMaterialRole::Accent, 0.90f, 0.42f);
+    append_beveled_block(trim, rx * 0.90f, h * 0.08f, 0.0f, 0.05f, h * 0.36f, rz * 1.15f, 0.18f);
+    append_submesh(dst, std::move(trim), ArmorMaterialRole::Accent, 0.90f, 0.28f);
 }
 
 // =========================================================================
@@ -815,70 +818,70 @@ ArchetypeMeshKitData build_vanguard_kit() {
     }
     build_vanguard_head_accessory(kit.head_accessory, 0.12f);
 
-    // Chest: beveled heroic brawler chest wedge + asymmetric glowing chest core bar + waist trim
+    // Chest: sleek athletic V-taper brawler chest wedge + asymmetric glowing core bar
     {
         std::vector<MeshVertex> torso;
         append_lofted_prism(torso, {
-            make_oct_ring(-0.27f, 0.0f, 0.0f, 0.145f, 0.135f, 0.165f, 0.165f, 0.26f),
-            make_oct_ring(-0.14f, 0.02f, 0.0f, 0.195f, 0.165f, 0.215f, 0.215f, 0.24f),
-            make_oct_ring(0.04f,  0.035f, 0.0f, 0.235f, 0.185f, 0.265f, 0.265f, 0.22f),
-            make_oct_ring(0.12f,  0.01f, 0.0f, 0.165f, 0.155f, 0.225f, 0.225f, 0.26f),
+            make_oct_ring(-0.27f, 0.0f, 0.0f, 0.115f, 0.110f, 0.135f, 0.135f, 0.28f),
+            make_oct_ring(-0.14f, 0.015f, 0.0f, 0.160f, 0.138f, 0.185f, 0.185f, 0.26f),
+            make_oct_ring(0.04f,  0.025f, 0.0f, 0.195f, 0.158f, 0.235f, 0.235f, 0.24f),
+            make_oct_ring(0.12f,  0.008f, 0.0f, 0.140f, 0.130f, 0.195f, 0.195f, 0.28f),
         });
         append_submesh(kit.chest, std::move(torso), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
 
         // Asymmetric glowing chest core badge on upper right pectoral
         std::vector<MeshVertex> core;
-        append_beveled_block(core, 0.245f, 0.01f, 0.075f, 0.045f, 0.045f, 0.11f, 0.20f);
-        append_submesh(kit.chest, std::move(core), ArmorMaterialRole::Emissive, 0.95f, 0.98f);
+        append_beveled_block(core, 0.218f, 0.01f, 0.065f, 0.042f, 0.044f, 0.10f, 0.20f);
+        append_submesh(kit.chest, std::move(core), ArmorMaterialRole::Emissive, 0.95f, 0.88f);
 
         // Collarbone accent trim bars
         for (float side : {-1.0f, 1.0f}) {
             std::vector<MeshVertex> trim;
-            append_beveled_block(trim, 0.12f, 0.095f, side * 0.15f, 0.16f, 0.045f, 0.11f, 0.18f);
-            append_submesh(kit.chest, std::move(trim), ArmorMaterialRole::Accent, 0.88f, 0.34f);
+            append_beveled_block(trim, 0.10f, 0.095f, side * 0.135f, 0.14f, 0.040f, 0.10f, 0.18f);
+            append_submesh(kit.chest, std::move(trim), ArmorMaterialRole::Accent, 0.88f, 0.22f);
         }
     }
     // Back thruster pack with glowing lower vent
     {
         std::vector<MeshVertex> pack;
         append_extruded_xy_profile(pack, {
-            {-0.15f, -0.14f},
-            {-0.28f, -0.04f},
-            {-0.26f, 0.10f},
-            {-0.15f, 0.12f},
-        }, 0.145f, 0.0f, 0.86f);
+            {-0.13f, -0.13f},
+            {-0.24f, -0.04f},
+            {-0.22f, 0.09f},
+            {-0.13f, 0.11f},
+        }, 0.125f, 0.0f, 0.86f);
         append_submesh(kit.back_gear, std::move(pack), ArmorMaterialRole::Obsidian, 0.82f, 0.0f);
 
         std::vector<MeshVertex> vent;
-        append_beveled_block(vent, -0.255f, -0.075f, 0.0f, 0.045f, 0.065f, 0.16f, 0.18f);
-        append_submesh(kit.back_gear, std::move(vent), ArmorMaterialRole::Emissive, 0.94f, 0.88f);
+        append_beveled_block(vent, -0.220f, -0.070f, 0.0f, 0.038f, 0.058f, 0.14f, 0.18f);
+        append_submesh(kit.back_gear, std::move(vent), ArmorMaterialRole::Emissive, 0.94f, 0.82f);
     }
 
-    add_pelvis_belt(kit.pelvis, 0.165f, 0.195f, 0.16f);
+    add_pelvis_belt(kit.pelvis, 0.135f, 0.160f, 0.14f);
 
     // Beveled hexagonal pauldrons (right built, mirrored to left)
     {
         std::vector<MeshVertex> pad;
         append_lofted_prism(pad, {
-            make_oct_ring(-0.08f, 0.0f, 0.03f, 0.125f, 0.125f, 0.135f, 0.095f, 0.24f),
-            make_oct_ring(0.03f,  0.0f, 0.04f, 0.145f, 0.145f, 0.155f, 0.105f, 0.22f),
-            make_oct_ring(0.11f,  0.0f, 0.02f, 0.105f, 0.105f, 0.115f, 0.085f, 0.24f),
+            make_oct_ring(-0.06f, 0.0f, 0.025f, 0.105f, 0.105f, 0.115f, 0.085f, 0.24f),
+            make_oct_ring(0.03f,  0.0f, 0.035f, 0.125f, 0.125f, 0.135f, 0.095f, 0.22f),
+            make_oct_ring(0.10f,  0.0f, 0.020f, 0.090f, 0.090f, 0.100f, 0.075f, 0.24f),
         });
         append_submesh(kit.pauldron_r, std::move(pad), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
 
         std::vector<MeshVertex> cap;
-        append_beveled_block(cap, 0.0f, 0.105f, 0.03f, 0.19f, 0.045f, 0.19f, 0.20f);
-        append_submesh(kit.pauldron_r, std::move(cap), ArmorMaterialRole::Accent, 0.90f, 0.36f);
+        append_beveled_block(cap, 0.0f, 0.095f, 0.025f, 0.16f, 0.040f, 0.16f, 0.20f);
+        append_submesh(kit.pauldron_r, std::move(cap), ArmorMaterialRole::Accent, 0.90f, 0.24f);
     }
     mirror_submeshes_z(kit.pauldron_r, kit.pauldron_l);
 
-    add_standard_upper_arm(kit.upper_arm, 0.105f);
-    add_flared_gauntlet_forearm(kit.forearm, 0.105f, 1.24f, false, false);
-    add_armored_fist(kit.hand, 0.22f, false);
-    add_tapered_thigh(kit.thigh, 0.13f);
-    add_knee_shield(kit.knee_guard, 0.11f, 0.16f, 0.12f, false);
-    add_flared_shin_greave(kit.shin, 0.115f, 1.28f, 0.18f, true);
-    add_armored_boot(kit.foot, 0.32f, 0.14f, 0.18f, true, false);
+    add_standard_upper_arm(kit.upper_arm, 0.074f);
+    add_flared_gauntlet_forearm(kit.forearm, 0.082f, 1.18f, false, false);
+    add_armored_fist(kit.hand, 0.185f, false);
+    add_tapered_thigh(kit.thigh, 0.096f);
+    add_knee_shield(kit.knee_guard, 0.086f, 0.135f, 0.092f, false);
+    add_flared_shin_greave(kit.shin, 0.090f, 1.16f, 0.16f, true);
+    add_armored_boot(kit.foot, 0.29f, 0.125f, 0.155f, true, false);
     return kit;
 }
 
@@ -911,14 +914,14 @@ ArchetypeMeshKitData build_striker_kit() {
     }
     build_striker_head_accessory(kit.head_accessory, 0.12f);
 
-    // Chest: tall lean V-taper + POPPED HIGH ANGULAR COLLAR + ASYMMETRIC DIAGONAL JACKET LAPEL!
+    // Chest: tall lean razor V-taper + POPPED HIGH ANGULAR COLLAR + ASYMMETRIC DIAGONAL JACKET LAPEL!
     {
         std::vector<MeshVertex> torso;
         append_lofted_prism(torso, {
-            make_oct_ring(-0.30f, 0.0f, 0.0f, 0.125f, 0.115f, 0.135f, 0.135f, 0.28f),
-            make_oct_ring(-0.14f, 0.02f, 0.0f, 0.175f, 0.145f, 0.195f, 0.195f, 0.26f),
-            make_oct_ring(0.05f,  0.035f, 0.0f, 0.215f, 0.165f, 0.255f, 0.255f, 0.22f),
-            make_oct_ring(0.13f,  0.00f, 0.0f, 0.155f, 0.145f, 0.215f, 0.215f, 0.26f),
+            make_oct_ring(-0.30f, 0.0f, 0.0f, 0.102f, 0.095f, 0.112f, 0.112f, 0.30f),
+            make_oct_ring(-0.14f, 0.015f, 0.0f, 0.145f, 0.122f, 0.165f, 0.165f, 0.26f),
+            make_oct_ring(0.05f,  0.025f, 0.0f, 0.182f, 0.142f, 0.225f, 0.225f, 0.24f),
+            make_oct_ring(0.13f,  0.00f, 0.0f, 0.132f, 0.122f, 0.188f, 0.188f, 0.28f),
         });
         append_submesh(kit.chest, std::move(torso), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
 
@@ -927,83 +930,83 @@ ArchetypeMeshKitData build_striker_kit() {
         for (float side : {-1.0f, 1.0f}) {
             std::vector<MeshVertex> wing;
             append_extruded_xy_profile(wing, {
-                {-0.14f, 0.09f},
-                {0.12f,  0.09f},
-                {0.16f,  0.22f},
-                {-0.18f, 0.24f},
-            }, 0.022f, side * 0.14f);
+                {-0.12f, 0.09f},
+                {0.10f,  0.09f},
+                {0.14f,  0.22f},
+                {-0.16f, 0.24f},
+            }, 0.020f, side * 0.125f);
             transform_vertices(wing, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, side * 0.24f, 0.0f);
             collar.insert(collar.end(), wing.begin(), wing.end());
         }
-        append_beveled_block(collar, -0.14f, 0.165f, 0.0f, 0.05f, 0.14f, 0.28f, 0.18f);
-        append_submesh(kit.chest, std::move(collar), ArmorMaterialRole::Accent, 0.88f, 0.34f);
+        append_beveled_block(collar, -0.125f, 0.165f, 0.0f, 0.045f, 0.135f, 0.25f, 0.18f);
+        append_submesh(kit.chest, std::move(collar), ArmorMaterialRole::Accent, 0.88f, 0.24f);
 
         // Asymmetric diagonal jacket-lapel slash running across front chest (top-left to lower-right!)
         std::vector<MeshVertex> lapel;
         append_extruded_zy_profile(lapel, {
-            {-0.18f, 0.06f},
-            {0.20f,  0.09f},
-            {0.18f, -0.02f},
-            {-0.10f, -0.22f},
-            {-0.19f, -0.18f},
-        }, 0.028f, 0.215f);
+            {-0.16f, 0.06f},
+            {0.18f,  0.09f},
+            {0.16f, -0.02f},
+            {-0.09f, -0.22f},
+            {-0.16f, -0.18f},
+        }, 0.024f, 0.182f);
         append_submesh(kit.chest, std::move(lapel), ArmorMaterialRole::Obsidian, 0.88f, 0.0f);
 
         std::vector<MeshVertex> lapel_edge;
         append_extruded_zy_profile(lapel_edge, {
-            {-0.19f, 0.065f},
-            {0.21f,  0.095f},
-            {0.21f,  0.065f},
-            {-0.15f, 0.035f},
-            {-0.08f, -0.23f},
-            {-0.12f, -0.23f},
-        }, 0.022f, 0.232f);
-        append_submesh(kit.chest, std::move(lapel_edge), ArmorMaterialRole::Emissive, 0.94f, 0.86f);
+            {-0.17f, 0.065f},
+            {0.19f,  0.095f},
+            {0.19f,  0.065f},
+            {-0.13f, 0.035f},
+            {-0.07f, -0.23f},
+            {-0.105f, -0.23f},
+        }, 0.018f, 0.198f);
+        append_submesh(kit.chest, std::move(lapel_edge), ArmorMaterialRole::Emissive, 0.94f, 0.78f);
     }
 
     // Back spine ridge
     {
         std::vector<MeshVertex> spine;
         append_extruded_xy_profile(spine, {
-            {-0.14f, -0.18f},
-            {-0.22f, 0.02f},
-            {-0.19f, 0.14f},
-            {-0.13f, 0.10f},
-        }, 0.065f);
-        append_submesh(kit.back_gear, std::move(spine), ArmorMaterialRole::Accent, 0.86f, 0.30f);
+            {-0.12f, -0.18f},
+            {-0.19f, 0.02f},
+            {-0.17f, 0.14f},
+            {-0.11f, 0.10f},
+        }, 0.055f);
+        append_submesh(kit.back_gear, std::move(spine), ArmorMaterialRole::Accent, 0.86f, 0.22f);
     }
 
-    add_pelvis_belt(kit.pelvis, 0.14f, 0.165f, 0.15f);
+    add_pelvis_belt(kit.pelvis, 0.112f, 0.135f, 0.135f);
 
     // Outward-raked razor triangular shoulder wings
     {
         std::vector<MeshVertex> wing;
         append_extruded_zy_profile(wing, {
-            {-0.05f, 0.00f},
-            {0.21f,  0.10f},
-            {0.14f, -0.08f},
-            {-0.06f, -0.06f},
-        }, 0.115f, 0.0f);
+            {-0.04f, 0.00f},
+            {0.19f,  0.10f},
+            {0.12f, -0.06f},
+            {-0.05f, -0.05f},
+        }, 0.095f, 0.0f);
         append_submesh(kit.pauldron_r, std::move(wing), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
 
         std::vector<MeshVertex> rim;
         append_extruded_zy_profile(rim, {
-            {-0.04f, 0.01f},
-            {0.225f, 0.115f},
-            {0.21f,  0.075f},
-            {-0.04f, -0.025f},
-        }, 0.125f, 0.0f);
-        append_submesh(kit.pauldron_r, std::move(rim), ArmorMaterialRole::Accent, 0.92f, 0.42f);
+            {-0.03f, 0.01f},
+            {0.205f, 0.112f},
+            {0.19f,  0.076f},
+            {-0.03f, -0.020f},
+        }, 0.104f, 0.0f);
+        append_submesh(kit.pauldron_r, std::move(rim), ArmorMaterialRole::Accent, 0.92f, 0.28f);
     }
     mirror_submeshes_z(kit.pauldron_r, kit.pauldron_l);
 
-    add_standard_upper_arm(kit.upper_arm, 0.090f);
-    add_flared_gauntlet_forearm(kit.forearm, 0.095f, 1.28f, false, true);  // Elbow blade spur!
-    add_armored_fist(kit.hand, 0.20f, false);
-    add_tapered_thigh(kit.thigh, 0.115f);
-    add_knee_shield(kit.knee_guard, 0.12f, 0.19f, 0.11f, false);
-    add_flared_shin_greave(kit.shin, 0.105f, 1.44f, 0.28f, true);  // Dramatic street-kick greaves!
-    add_armored_boot(kit.foot, 0.35f, 0.12f, 0.16f, true, false);
+    add_standard_upper_arm(kit.upper_arm, 0.062f);
+    add_flared_gauntlet_forearm(kit.forearm, 0.072f, 1.22f, false, true);  // Razor elbow blade spur!
+    add_armored_fist(kit.hand, 0.170f, false);
+    add_tapered_thigh(kit.thigh, 0.086f);
+    add_knee_shield(kit.knee_guard, 0.092f, 0.165f, 0.086f, false);
+    add_flared_shin_greave(kit.shin, 0.084f, 1.32f, 0.24f, true);  // Sleek flared street-kick greaves!
+    add_armored_boot(kit.foot, 0.31f, 0.112f, 0.138f, true, false);
     return kit;
 }
 
@@ -1043,73 +1046,73 @@ ArchetypeMeshKitData build_blitz_kit() {
     }
     build_blitz_head_accessory(kit.head_accessory, 0.11f, true);
 
-    // Chest: cropped open-front neon-trimmed combat vest + collar + glowing chest diamond
+    // Chest: cropped sleek open-front neon-trimmed combat vest + collar + glowing chest diamond
     {
         std::vector<MeshVertex> core_torso;
         append_lofted_prism(core_torso, {
-            make_oct_ring(-0.24f, 0.0f, 0.0f, 0.125f, 0.120f, 0.145f, 0.145f, 0.28f),
-            make_oct_ring(-0.08f, 0.015f, 0.0f, 0.165f, 0.150f, 0.195f, 0.195f, 0.26f),
-            make_oct_ring(0.08f,  0.020f, 0.0f, 0.180f, 0.160f, 0.215f, 0.215f, 0.24f),
+            make_oct_ring(-0.24f, 0.0f, 0.0f, 0.102f, 0.098f, 0.120f, 0.120f, 0.30f),
+            make_oct_ring(-0.08f, 0.012f, 0.0f, 0.138f, 0.125f, 0.165f, 0.165f, 0.26f),
+            make_oct_ring(0.08f,  0.016f, 0.0f, 0.152f, 0.136f, 0.188f, 0.188f, 0.24f),
         });
         append_submesh(kit.chest, std::move(core_torso), ArmorMaterialRole::Obsidian, 0.82f, 0.0f);
 
         // Open-front cropped vest panels + cyan neon trim
         std::vector<MeshVertex> vest_trim;
         for (float side : {-1.0f, 1.0f}) {
-            append_beveled_block(vest_trim, 0.12f, -0.01f, side * 0.145f, 0.14f, 0.21f, 0.095f, 0.20f);
-            append_beveled_block(vest_trim, 0.02f, 0.105f, side * 0.135f, 0.24f, 0.06f, 0.075f, 0.20f);
+            append_beveled_block(vest_trim, 0.105f, -0.01f, side * 0.125f, 0.12f, 0.19f, 0.082f, 0.20f);
+            append_beveled_block(vest_trim, 0.015f, 0.100f, side * 0.115f, 0.21f, 0.055f, 0.068f, 0.20f);
         }
-        append_submesh(kit.chest, std::move(vest_trim), ArmorMaterialRole::Accent, 0.90f, 0.42f);
+        append_submesh(kit.chest, std::move(vest_trim), ArmorMaterialRole::Accent, 0.90f, 0.28f);
 
         // Glowing cyan chest core diamond
         std::vector<MeshVertex> core;
-        append_beveled_block(core, 0.175f, 0.015f, 0.0f, 0.045f, 0.075f, 0.085f, 0.22f);
-        append_submesh(kit.chest, std::move(core), ArmorMaterialRole::Emissive, 0.96f, 1.05f);
+        append_beveled_block(core, 0.166f, 0.015f, 0.0f, 0.042f, 0.072f, 0.078f, 0.22f);
+        append_submesh(kit.chest, std::move(core), ArmorMaterialRole::Emissive, 0.96f, 0.90f);
     }
 
     // Back vest collar vent
     {
         std::vector<MeshVertex> back;
-        append_beveled_block(back, -0.155f, 0.02f, 0.0f, 0.06f, 0.18f, 0.24f, 0.20f);
-        append_submesh(kit.back_gear, std::move(back), ArmorMaterialRole::Accent, 0.88f, 0.34f);
+        append_beveled_block(back, -0.135f, 0.02f, 0.0f, 0.052f, 0.16f, 0.21f, 0.20f);
+        append_submesh(kit.back_gear, std::move(back), ArmorMaterialRole::Accent, 0.88f, 0.24f);
     }
 
-    add_pelvis_belt(kit.pelvis, 0.14f, 0.16f, 0.14f);
+    add_pelvis_belt(kit.pelvis, 0.115f, 0.132f, 0.125f);
 
     // Jagged glowing electric lightning-bolt tail anchored on Pelvis extending rearward (-X)
     {
         std::vector<MeshVertex> tail_base;
-        append_beveled_block(tail_base, -0.14f, -0.02f, 0.0f, 0.10f, 0.08f, 0.08f, 0.24f);
+        append_beveled_block(tail_base, -0.12f, -0.02f, 0.0f, 0.09f, 0.07f, 0.07f, 0.24f);
         append_submesh(kit.tail, std::move(tail_base), ArmorMaterialRole::Obsidian, 0.82f, 0.0f);
 
         std::vector<MeshVertex> bolt;
         append_extruded_xy_profile(bolt, {
-            {-0.14f,  0.00f},
+            {-0.12f,  0.00f},
             {-0.33f, -0.14f},
             {-0.36f, -0.01f},
             {-0.68f, -0.22f},
             {-0.46f,  0.08f},
             {-0.43f, -0.04f},
-            {-0.16f,  0.07f},
-        }, 0.026f, 0.0f, 0.85f);
-        append_submesh(kit.tail, std::move(bolt), ArmorMaterialRole::Emissive, 0.96f, 1.05f);
+            {-0.14f,  0.07f},
+        }, 0.024f, 0.0f, 0.85f);
+        append_submesh(kit.tail, std::move(bolt), ArmorMaterialRole::Emissive, 0.96f, 0.86f);
     }
 
     // Compact cropped vest shoulder caps
     {
         std::vector<MeshVertex> pad;
-        append_beveled_block(pad, 0.0f, 0.03f, 0.02f, 0.14f, 0.095f, 0.14f, 0.22f);
-        append_submesh(kit.pauldron_r, std::move(pad), ArmorMaterialRole::Accent, 0.88f, 0.34f);
+        append_beveled_block(pad, 0.0f, 0.03f, 0.02f, 0.115f, 0.082f, 0.118f, 0.22f);
+        append_submesh(kit.pauldron_r, std::move(pad), ArmorMaterialRole::Accent, 0.88f, 0.24f);
     }
     mirror_submeshes_z(kit.pauldron_r, kit.pauldron_l);
 
-    add_standard_upper_arm(kit.upper_arm, 0.090f);
-    add_flared_gauntlet_forearm(kit.forearm, 0.092f, 1.24f, false, false);
-    add_armored_fist(kit.hand, 0.19f, false);
-    add_tapered_thigh(kit.thigh, 0.115f);
-    add_knee_shield(kit.knee_guard, 0.10f, 0.14f, 0.11f, true);  // Glowing cyan hexagonal knee pads!
-    add_flared_shin_greave(kit.shin, 0.098f, 1.26f, 0.16f, true);
-    add_armored_boot(kit.foot, 0.30f, 0.125f, 0.17f, true, false);  // Street-cyber sneakers!
+    add_standard_upper_arm(kit.upper_arm, 0.062f);
+    add_flared_gauntlet_forearm(kit.forearm, 0.070f, 1.18f, false, false);
+    add_armored_fist(kit.hand, 0.160f, false);
+    add_tapered_thigh(kit.thigh, 0.084f);
+    add_knee_shield(kit.knee_guard, 0.080f, 0.120f, 0.088f, true);  // Glowing cyan hexagonal knee pads!
+    add_flared_shin_greave(kit.shin, 0.076f, 1.18f, 0.14f, true);
+    add_armored_boot(kit.foot, 0.27f, 0.115f, 0.148f, true, false);  // Sleek street-cyber sneakers!
     return kit;
 }
 
@@ -1158,15 +1161,15 @@ ArchetypeMeshKitData build_zephyr_kit() {
         append_submesh(kit.back_gear, std::move(vent_glow), ArmorMaterialRole::Emissive, 0.94f, 0.78f);
     }
 
-    // Chunky faceted pink-trimmed arms/mitts & oversized skate hover-boots
-    add_standard_upper_arm(kit.upper_arm, 0.072f);
-    add_flared_gauntlet_forearm(kit.forearm, 0.105f, 1.32f, true, false);
-    add_armored_fist(kit.hand, 0.25f, true);
-    add_tapered_thigh(kit.thigh, 0.078f);
-    add_knee_shield(kit.knee_guard, 0.075f, 0.10f, 0.085f, false);
-    add_flared_shin_greave(kit.shin, 0.080f, 1.18f, 0.08f, false);
-    // Oversized chunky flared hover-skate boots with glowing under-sole pads!
-    add_armored_boot(kit.foot, 0.42f, 0.20f, 0.26f, true, true);
+    // Slim dark cyber-joint stalks flaring into chunky faceted pink mitts & signature skate hover-boots!
+    add_standard_upper_arm(kit.upper_arm, 0.048f);
+    add_flared_gauntlet_forearm(kit.forearm, 0.088f, 1.26f, true, false);
+    add_armored_fist(kit.hand, 0.22f, true);
+    add_tapered_thigh(kit.thigh, 0.052f);
+    add_knee_shield(kit.knee_guard, 0.058f, 0.080f, 0.068f, false);
+    add_flared_shin_greave(kit.shin, 0.054f, 1.10f, 0.06f, false);
+    // Chunky flared hover-skate boots with glowing under-sole pads (contrast against slim cyber-stalk legs!)
+    add_armored_boot(kit.foot, 0.38f, 0.185f, 0.23f, true, true);
     return kit;
 }
 
@@ -1199,24 +1202,24 @@ ArchetypeMeshKitData build_titan_kit() {
     }
     build_titan_head_accessory(kit.head_accessory, 0.11f, true);
 
-    // Chest: massive sloped obsidian carapace + glowing golden core bar + heavy lower trim
+    // Chest: broad heroic V-taper obsidian carapace (sleek front-back depth, tight waist!)
     {
         std::vector<MeshVertex> torso;
         append_lofted_prism(torso, {
-            make_oct_ring(-0.34f, 0.0f, 0.0f, 0.22f, 0.20f, 0.24f, 0.24f, 0.24f),
-            make_oct_ring(-0.14f, 0.04f, 0.0f, 0.30f, 0.25f, 0.33f, 0.33f, 0.22f),
-            make_oct_ring(0.08f,  0.06f, 0.0f, 0.34f, 0.28f, 0.38f, 0.38f, 0.20f),
-            make_oct_ring(0.18f,  0.01f, 0.0f, 0.25f, 0.24f, 0.31f, 0.31f, 0.24f),
+            make_oct_ring(-0.34f, 0.0f, 0.0f, 0.165f, 0.155f, 0.190f, 0.190f, 0.26f),
+            make_oct_ring(-0.14f, 0.03f, 0.0f, 0.235f, 0.195f, 0.285f, 0.285f, 0.24f),
+            make_oct_ring(0.08f,  0.045f, 0.0f, 0.270f, 0.220f, 0.345f, 0.345f, 0.22f),
+            make_oct_ring(0.18f,  0.01f, 0.0f, 0.205f, 0.195f, 0.275f, 0.275f, 0.26f),
         });
         append_submesh(kit.chest, std::move(torso), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
 
         std::vector<MeshVertex> bar;
-        append_beveled_block(bar, 0.345f, 0.05f, 0.0f, 0.055f, 0.075f, 0.26f, 0.18f);
-        append_submesh(kit.chest, std::move(bar), ArmorMaterialRole::Emissive, 0.96f, 1.04f);
+        append_beveled_block(bar, 0.312f, 0.05f, 0.0f, 0.052f, 0.070f, 0.24f, 0.18f);
+        append_submesh(kit.chest, std::move(bar), ArmorMaterialRole::Emissive, 0.96f, 0.90f);
 
         std::vector<MeshVertex> trim;
-        append_beveled_block(trim, 0.26f, -0.14f, 0.0f, 0.12f, 0.065f, 0.44f, 0.18f);
-        append_submesh(kit.chest, std::move(trim), ArmorMaterialRole::Accent, 0.88f, 0.34f);
+        append_beveled_block(trim, 0.245f, -0.14f, 0.0f, 0.10f, 0.058f, 0.38f, 0.18f);
+        append_submesh(kit.chest, std::move(trim), ArmorMaterialRole::Accent, 0.88f, 0.24f);
     }
 
     // Twin tall swept dorsal shoulder pylons rising behind Titan's shoulders!
@@ -1224,51 +1227,51 @@ ArchetypeMeshKitData build_titan_kit() {
         for (float side : {-1.0f, 1.0f}) {
             std::vector<MeshVertex> pylon;
             append_extruded_xy_profile(pylon, {
-                {-0.14f, -0.10f},
-                {-0.32f, 0.04f},
-                {-0.46f, 0.44f},
-                {-0.32f, 0.48f},
-                {-0.08f, 0.18f},
-            }, 0.058f, side * 0.24f, 0.84f);
+                {-0.12f, -0.08f},
+                {-0.28f, 0.04f},
+                {-0.42f, 0.44f},
+                {-0.29f, 0.48f},
+                {-0.07f, 0.18f},
+            }, 0.050f, side * 0.22f, 0.84f);
             append_submesh(kit.back_gear, std::move(pylon), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
 
             std::vector<MeshVertex> edge;
             append_extruded_xy_profile(edge, {
-                {-0.31f, 0.04f},
-                {-0.47f, 0.445f},
-                {-0.42f, 0.455f},
-                {-0.27f, 0.06f},
-            }, 0.036f, side * 0.24f);
-            append_submesh(kit.back_gear, std::move(edge), ArmorMaterialRole::Accent, 0.90f, 0.44f);
+                {-0.27f, 0.04f},
+                {-0.43f, 0.445f},
+                {-0.38f, 0.455f},
+                {-0.24f, 0.06f},
+            }, 0.032f, side * 0.22f);
+            append_submesh(kit.back_gear, std::move(edge), ArmorMaterialRole::Accent, 0.90f, 0.30f);
         }
     }
 
-    add_pelvis_belt(kit.pelvis, 0.23f, 0.26f, 0.20f);
+    add_pelvis_belt(kit.pelvis, 0.175f, 0.205f, 0.175f);
 
     // Cantilevered sloped shoulder cap pauldrons with crisp golden upper rim (sits cleanly above shoulder!)
     {
         std::vector<MeshVertex> pad;
         append_lofted_prism(pad, {
-            make_oct_ring(-0.04f, 0.0f, 0.04f, 0.15f, 0.14f, 0.18f, 0.11f, 0.20f),
-            make_oct_ring(0.08f,  0.0f, 0.06f, 0.175f, 0.16f, 0.21f, 0.12f, 0.18f),
-            make_oct_ring(0.16f,  0.0f, 0.03f, 0.13f, 0.12f, 0.15f, 0.10f, 0.20f),
+            make_oct_ring(-0.03f, 0.0f, 0.035f, 0.135f, 0.125f, 0.165f, 0.100f, 0.20f),
+            make_oct_ring(0.08f,  0.0f, 0.055f, 0.155f, 0.145f, 0.190f, 0.110f, 0.18f),
+            make_oct_ring(0.15f,  0.0f, 0.025f, 0.115f, 0.110f, 0.135f, 0.090f, 0.20f),
         });
         append_submesh(kit.pauldron_r, std::move(pad), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
 
         std::vector<MeshVertex> trim;
-        append_beveled_block(trim, 0.0f, 0.155f, 0.04f, 0.28f, 0.055f, 0.26f, 0.18f);
+        append_beveled_block(trim, 0.0f, 0.148f, 0.035f, 0.25f, 0.048f, 0.24f, 0.18f);
         append_submesh(kit.pauldron_r, std::move(trim), ArmorMaterialRole::Accent, 0.90f, 0.22f);
     }
     mirror_submeshes_z(kit.pauldron_r, kit.pauldron_l);
 
-    add_standard_upper_arm(kit.upper_arm, 0.125f);
-    // Heroic accent-armored golden hammer-gauntlets & power fists (proportioned cleanly to 2.08u rig!)
-    add_flared_gauntlet_forearm(kit.forearm, 0.140f, 1.20f, true, false);
-    add_armored_fist(kit.hand, 0.29f, true);
-    add_tapered_thigh(kit.thigh, 0.145f);
-    add_knee_shield(kit.knee_guard, 0.13f, 0.18f, 0.14f, false);
-    add_flared_shin_greave(kit.shin, 0.125f, 1.18f, 0.16f, true);
-    add_armored_boot(kit.foot, 0.35f, 0.155f, 0.22f, true, false);
+    add_standard_upper_arm(kit.upper_arm, 0.088f);
+    // Bold golden hammer-gauntlets & power fists contrasting cleanly against lean tapered upper arms!
+    add_flared_gauntlet_forearm(kit.forearm, 0.110f, 1.18f, true, false);
+    add_armored_fist(kit.hand, 0.245f, true);
+    add_tapered_thigh(kit.thigh, 0.112f);
+    add_knee_shield(kit.knee_guard, 0.105f, 0.155f, 0.112f, false);
+    add_flared_shin_greave(kit.shin, 0.100f, 1.14f, 0.14f, true);
+    add_armored_boot(kit.foot, 0.31f, 0.140f, 0.185f, true, false);
     return kit;
 }
 
@@ -1279,77 +1282,77 @@ ArchetypeMeshKitData build_quake_kit() {
     {
         std::vector<MeshVertex> helm;
         append_lofted_prism(helm, {
-            make_oct_ring(-0.15f, 0.02f, 0.0f, 0.185f, 0.175f, 0.185f, 0.185f, 0.20f),
-            make_oct_ring(0.00f,  0.02f, 0.0f, 0.205f, 0.190f, 0.205f, 0.205f, 0.20f),
-            make_oct_ring(0.11f,  0.01f, 0.0f, 0.195f, 0.185f, 0.200f, 0.200f, 0.20f),
+            make_oct_ring(-0.15f, 0.02f, 0.0f, 0.175f, 0.165f, 0.175f, 0.175f, 0.20f),
+            make_oct_ring(0.00f,  0.02f, 0.0f, 0.195f, 0.180f, 0.195f, 0.195f, 0.20f),
+            make_oct_ring(0.11f,  0.01f, 0.0f, 0.185f, 0.175f, 0.190f, 0.190f, 0.20f),
         });
         append_submesh(kit.head, std::move(helm), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
 
         std::vector<MeshVertex> visor;
-        append_beveled_block(visor, 0.202f, 0.02f, 0.0f, 0.060f, 0.082f, 0.31f, 0.18f);
-        append_submesh(kit.head, std::move(visor), ArmorMaterialRole::Emissive, 0.96f, 0.92f);
+        append_beveled_block(visor, 0.192f, 0.02f, 0.0f, 0.055f, 0.078f, 0.29f, 0.18f);
+        append_submesh(kit.head, std::move(visor), ArmorMaterialRole::Emissive, 0.96f, 0.90f);
     }
     build_quake_head_accessory(kit.head_accessory, 0.09f, true);
 
-    // Chest: extra-broad fortress slab + glowing violet core bar + lower siege trim
+    // Chest: broad fortified V-slab (wide shoulders, leaner waist & depth so fortress silhouette pops!)
     {
         std::vector<MeshVertex> torso;
         append_lofted_prism(torso, {
-            make_oct_ring(-0.30f, 0.0f, 0.0f, 0.21f, 0.20f, 0.25f, 0.25f, 0.18f),
-            make_oct_ring(-0.11f, 0.03f, 0.0f, 0.27f, 0.24f, 0.33f, 0.33f, 0.18f),
-            make_oct_ring(0.09f,  0.04f, 0.0f, 0.29f, 0.25f, 0.37f, 0.37f, 0.16f),
-            make_oct_ring(0.17f,  0.01f, 0.0f, 0.24f, 0.23f, 0.31f, 0.31f, 0.18f),
+            make_oct_ring(-0.30f, 0.0f, 0.0f, 0.165f, 0.155f, 0.200f, 0.200f, 0.20f),
+            make_oct_ring(-0.11f, 0.025f, 0.0f, 0.220f, 0.195f, 0.290f, 0.290f, 0.18f),
+            make_oct_ring(0.09f,  0.035f, 0.0f, 0.240f, 0.205f, 0.340f, 0.340f, 0.16f),
+            make_oct_ring(0.17f,  0.01f, 0.0f, 0.195f, 0.185f, 0.275f, 0.275f, 0.18f),
         });
         append_submesh(kit.chest, std::move(torso), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
 
         std::vector<MeshVertex> bar;
-        append_beveled_block(bar, 0.295f, 0.05f, 0.0f, 0.055f, 0.075f, 0.26f, 0.18f);
-        append_submesh(kit.chest, std::move(bar), ArmorMaterialRole::Emissive, 0.96f, 0.92f);
+        append_beveled_block(bar, 0.276f, 0.05f, 0.0f, 0.052f, 0.070f, 0.24f, 0.18f);
+        append_submesh(kit.chest, std::move(bar), ArmorMaterialRole::Emissive, 0.96f, 0.90f);
     }
 
     // Compact fortified back-carapace thruster vents (broad & stocky, tucked cleanly to upper back)
     {
         std::vector<MeshVertex> pack;
         append_lofted_prism(pack, {
-            make_oct_ring(-0.14f, -0.25f, 0.0f, 0.10f, 0.11f, 0.22f, 0.22f, 0.18f),
-            make_oct_ring(0.02f,  -0.28f, 0.0f, 0.11f, 0.12f, 0.25f, 0.25f, 0.18f),
-            make_oct_ring(0.14f,  -0.24f, 0.0f, 0.09f, 0.10f, 0.20f, 0.20f, 0.20f),
+            make_oct_ring(-0.13f, -0.21f, 0.0f, 0.09f, 0.10f, 0.20f, 0.20f, 0.18f),
+            make_oct_ring(0.02f,  -0.24f, 0.0f, 0.10f, 0.11f, 0.23f, 0.23f, 0.18f),
+            make_oct_ring(0.14f,  -0.20f, 0.0f, 0.08f, 0.09f, 0.18f, 0.18f, 0.20f),
         });
         append_submesh(kit.back_gear, std::move(pack), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
 
         std::vector<MeshVertex> vents;
         for (float side : {-1.0f, 1.0f}) {
-            append_beveled_block(vents, -0.37f, -0.02f, side * 0.11f, 0.038f, 0.13f, 0.07f, 0.18f);
+            append_beveled_block(vents, -0.325f, -0.02f, side * 0.10f, 0.034f, 0.12f, 0.065f, 0.18f);
         }
         append_submesh(kit.back_gear, std::move(vents), ArmorMaterialRole::Emissive, 0.94f, 0.72f);
     }
 
-    add_pelvis_belt(kit.pelvis, 0.22f, 0.26f, 0.18f);
+    add_pelvis_belt(kit.pelvis, 0.175f, 0.210f, 0.165f);
 
     // Extra-wide outward-canted FORTRESS-SLAB pauldrons seated proudly on top of shoulders!
     {
         std::vector<MeshVertex> slab;
         append_lofted_prism(slab, {
-            make_oct_ring(-0.04f, 0.0f, 0.05f, 0.165f, 0.160f, 0.22f, 0.11f, 0.16f),
-            make_oct_ring(0.09f,  0.0f, 0.08f, 0.190f, 0.180f, 0.25f, 0.12f, 0.16f),
-            make_oct_ring(0.18f,  0.0f, 0.05f, 0.145f, 0.140f, 0.20f, 0.11f, 0.18f),
+            make_oct_ring(-0.03f, 0.0f, 0.045f, 0.145f, 0.140f, 0.195f, 0.100f, 0.16f),
+            make_oct_ring(0.08f,  0.0f, 0.070f, 0.165f, 0.155f, 0.220f, 0.110f, 0.16f),
+            make_oct_ring(0.16f,  0.0f, 0.040f, 0.130f, 0.125f, 0.175f, 0.095f, 0.18f),
         });
         append_submesh(kit.pauldron_r, std::move(slab), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
 
         std::vector<MeshVertex> trim;
-        append_beveled_block(trim, 0.0f, 0.175f, 0.07f, 0.31f, 0.055f, 0.34f, 0.16f);
-        append_beveled_block(trim, 0.0f, 0.06f, 0.31f, 0.28f, 0.15f, 0.055f, 0.16f);
+        append_beveled_block(trim, 0.0f, 0.158f, 0.060f, 0.27f, 0.048f, 0.30f, 0.16f);
+        append_beveled_block(trim, 0.0f, 0.055f, 0.275f, 0.24f, 0.135f, 0.048f, 0.16f);
         append_submesh(kit.pauldron_r, std::move(trim), ArmorMaterialRole::Accent, 0.92f, 0.24f);
     }
     mirror_submeshes_z(kit.pauldron_r, kit.pauldron_l);
 
-    add_standard_upper_arm(kit.upper_arm, 0.130f);
-    add_flared_gauntlet_forearm(kit.forearm, 0.150f, 1.20f, false, false);  // Heavy pile-driver gauntlets
-    add_armored_fist(kit.hand, 0.31f, false);
-    add_tapered_thigh(kit.thigh, 0.155f);
-    add_knee_shield(kit.knee_guard, 0.14f, 0.19f, 0.16f, false);
-    add_flared_shin_greave(kit.shin, 0.135f, 1.22f, 0.18f, true);
-    add_armored_boot(kit.foot, 0.36f, 0.165f, 0.24f, true, false);
+    add_standard_upper_arm(kit.upper_arm, 0.092f);
+    add_flared_gauntlet_forearm(kit.forearm, 0.115f, 1.18f, false, false);  // Sleek heavy pile-driver gauntlets
+    add_armored_fist(kit.hand, 0.255f, false);
+    add_tapered_thigh(kit.thigh, 0.116f);
+    add_knee_shield(kit.knee_guard, 0.110f, 0.160f, 0.120f, false);
+    add_flared_shin_greave(kit.shin, 0.105f, 1.16f, 0.16f, true);
+    add_armored_boot(kit.foot, 0.32f, 0.145f, 0.195f, true, false);
     return kit;
 }
 

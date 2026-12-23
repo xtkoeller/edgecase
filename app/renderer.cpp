@@ -3712,13 +3712,13 @@ void TelemetryRenderer::render(
             push_sculpted(kit.chest, chest_m);
             push_sculpted(kit.back_gear, chest_m);
         } else {
-            // Dark matte obsidian inner joint connectors prevent gaps during extreme kicks/twists
-            add_inner_joint(sim::BoneId::Pelvis, sim::BoneId::Spine, sil.torso_rx * 0.56f * mod, sil.torso_rz * 0.56f * mod);
-            add_inner_joint(sim::BoneId::Chest, sim::BoneId::Neck, 0.105f * mod, 0.105f * mod);
-            add_inner_joint(sim::BoneId::Chest, sim::BoneId::ShoulderL, sil.upper_arm_r * 0.72f * mod, sil.upper_arm_r * 0.72f * mod);
-            add_inner_joint(sim::BoneId::Chest, sim::BoneId::ShoulderR, sil.upper_arm_r * 0.72f * mod, sil.upper_arm_r * 0.72f * mod);
-            add_inner_joint(sim::BoneId::Pelvis, sim::BoneId::HipL, sil.thigh_r * 0.72f * mod, sil.thigh_r * 0.72f * mod);
-            add_inner_joint(sim::BoneId::Pelvis, sim::BoneId::HipR, sil.thigh_r * 0.72f * mod, sil.thigh_r * 0.72f * mod);
+            // Slim dark matte obsidian inner joint connectors prevent gaps during extreme kicks/twists
+            add_inner_joint(sim::BoneId::Pelvis, sim::BoneId::Spine, sil.torso_rx * 0.42f * mod, sil.torso_rz * 0.42f * mod);
+            add_inner_joint(sim::BoneId::Chest, sim::BoneId::Neck, 0.086f * mod, 0.086f * mod);
+            add_inner_joint(sim::BoneId::Chest, sim::BoneId::ShoulderL, sil.upper_arm_r * 0.48f * mod, sil.upper_arm_r * 0.48f * mod);
+            add_inner_joint(sim::BoneId::Chest, sim::BoneId::ShoulderR, sil.upper_arm_r * 0.48f * mod, sil.upper_arm_r * 0.48f * mod);
+            add_inner_joint(sim::BoneId::Pelvis, sim::BoneId::HipL, sil.thigh_r * 0.48f * mod, sil.thigh_r * 0.48f * mod);
+            add_inner_joint(sim::BoneId::Pelvis, sim::BoneId::HipR, sil.thigh_r * 0.48f * mod, sil.thigh_r * 0.48f * mod);
 
             push_sculpted(kit.pelvis, pelvis_m);
             push_sculpted(kit.tail, pelvis_m);
