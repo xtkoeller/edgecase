@@ -110,11 +110,13 @@ public:
     void mark_controls_dirty() noexcept { controls_dirty_ = true; }
     [[nodiscard]] bool consume_controls_dirty() noexcept;
 
-    // Post-rebind swallow-until-release helpers (prevents newly bound key/button leaking into sim)
+    // Post-rebind and post-menu-dismissal swallow-until-release helpers
     void apply_keyboard_swallow(sim::KeyboardState& kb, bool keyboard_suppressed) noexcept;
     void update_gamepad_swallow(int gp_slot, uint16_t curr_buttons) noexcept;
     void apply_gamepad_swallow(int gp_slot, sim::GamepadState& gs) const noexcept;
     void arm_gamepad_swallow_for_test(int gp_slot, uint16_t bit) noexcept;
+    void arm_menu_exit_gamepad_swallow(int gp_slot, uint16_t held_mask) noexcept;
+    void swallow_all_held_gamepad_buttons() noexcept;
 
 private:
     struct RebindState {
@@ -141,6 +143,7 @@ private:
     sim::KeyCode swallow_key_{sim::KeyCode::None};
     int swallow_gamepad_slot_{-1};
     uint16_t swallow_gamepad_bit_{0u};
+    std::array<uint16_t, GamepadSlotTable::kMaxSlots> menu_swallow_masks_{};
     bool controls_dirty_{false};
     bool prev_any_start_{false};
     bool pending_start_press_{false};

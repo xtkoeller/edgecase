@@ -751,6 +751,8 @@ int main(int argc, char** argv) {
     SessionMode prev_session_mode = session.mode();
     uint32_t prev_vfx_sim_frame = session.state().frame;
     bool prev_rumble_blocked = true;
+    bool prev_suppress_local_inputs = true;
+    bool prev_frame_popup_open = false;
 
     while (running) {
         const uint64_t now = SDL_GetPerformanceCounter();
@@ -793,7 +795,7 @@ int main(int argc, char** argv) {
                     const bool in_match_screen = (ui.frontend.screen == FrontEndScreen::InMatch);
                     switch (ev.key.scancode) {
                         case SDL_SCANCODE_F1:
-                            if (in_match_screen && !ui.frontend.pause_menu_open && !ui.online.modal_open) {
+                            if (can_toggle_lab_drawer(ui.frontend, ui.online.modal_open)) {
                                 ui.show_lab_drawer = !ui.show_lab_drawer;
                             }
                             break;
@@ -820,12 +822,8 @@ int main(int argc, char** argv) {
                                     session.match_result().match_over &&
                                     (in_online_match || !session.match_result().dismissed);
                                 if (in_online_match) {
-                                    if (can_toggle_online_match_menu(ui.frontend.screen, session.mode(), results_visible)) {
-                                        ui.frontend.online_match_menu_open = !ui.frontend.online_match_menu_open;
-                                        if (!ui.frontend.online_match_menu_open) {
-                                            ui.frontend.show_controls_cheatsheet = false;
-                                        }
-                                    }
+                                    (void)toggle_online_match_menu(
+                                        ui.frontend, ui.show_lab_drawer, session.mode(), results_visible);
                                 } else if (session.is_move_preview_active()) {
                                     exit_move_preview(session, ui);
                                     prev_render_state = session.state();
@@ -885,6 +883,10 @@ int main(int argc, char** argv) {
 
         const bool suppress_local_inputs =
             should_suppress_local_match_inputs(ui.frontend, ui.online.modal_open, session.mode());
+        if (prev_suppress_local_inputs && !suppress_local_inputs) {
+            input.swallow_all_held_gamepad_buttons();
+        }
+        prev_suppress_local_inputs = suppress_local_inputs;
         const bool suppress_kb = ImGui::GetIO().WantCaptureKeyboard || suppress_local_inputs;
         FrameInputs live_inputs = input.poll_frame_inputs(suppress_kb);
         if (suppress_local_inputs) {
@@ -898,10 +900,12 @@ int main(int argc, char** argv) {
                 ui.frontend,
                 ui.online.modal_open,
                 ImGui::GetIO().WantTextInput,
-                input.is_rebinding());
+                input.is_rebinding(),
+                prev_frame_popup_open);
             switch (cact) {
                 case GamepadCancelAction::CloseSettings:
                     close_settings(ui.frontend);
+                    input.swallow_all_held_gamepad_buttons();
                     break;
                 case GamepadCancelAction::BackToTitle:
                     ui.frontend.screen = FrontEndScreen::Title;
@@ -909,10 +913,12 @@ int main(int argc, char** argv) {
                 case GamepadCancelAction::ClosePause:
                     ui.frontend.pause_menu_open = false;
                     session.set_paused(false);
+                    input.swallow_all_held_gamepad_buttons();
                     break;
                 case GamepadCancelAction::CloseOnlineMatchMenu:
                     ui.frontend.online_match_menu_open = false;
                     ui.frontend.show_controls_cheatsheet = false;
+                    input.swallow_all_held_gamepad_buttons();
                     break;
                 case GamepadCancelAction::OnlineEscape: {
                     const OnlineEscapeAction act = evaluate_online_escape(ui.online.client.state());
@@ -939,12 +945,8 @@ int main(int argc, char** argv) {
             !ui.online.modal_open &&
             !results_visible_start) {
             if (session.mode() == SessionMode::OnlineMatch) {
-                if (can_toggle_online_match_menu(ui.frontend.screen, session.mode(), results_visible_start)) {
-                    ui.frontend.online_match_menu_open = !ui.frontend.online_match_menu_open;
-                    if (!ui.frontend.online_match_menu_open) {
-                        ui.frontend.show_controls_cheatsheet = false;
-                    }
-                }
+                (void)toggle_online_match_menu(
+                    ui.frontend, ui.show_lab_drawer, session.mode(), results_visible_start);
             } else if (session.is_move_preview_active()) {
                 exit_move_preview(session, ui);
                 prev_render_state = session.state();
@@ -1144,6 +1146,7 @@ int main(int argc, char** argv) {
                 session, input, audio, ui, smooth_fps, req_step_fwd, req_step_back)) {
             SDL_GL_SetSwapInterval(ui.vsync_enabled ? 1 : 0);
         }
+        prev_frame_popup_open = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
 
         // Clear stale VFX/HUD/splash transitions BEFORE audio_director triggers new match callouts (e.g. FIGHT!)
         const bool in_preview_pre = session.is_move_preview_active();
@@ -1323,7 +1326,7 @@ int main(int argc, char** argv) {
 
 #if EDGECASE_ENABLE_STUDIO
         if (smoke_test_frames == 0 && ui.anim_editor.active) {
-            handle_anim_viewport_input(session, ui, camera, pv.w > 0 ? pv.w : vp_w, pv.h > 0 ? pv.h : vp_h);
+            handle_anim_viewport_input(session, ui, camera, pv);
             camera.set_config(ui.camera_cfg);
             camera.update(session.preview_state(), stage, 0.0f);
         }

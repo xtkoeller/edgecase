@@ -794,7 +794,7 @@ void draw_online_match_overlay(
         ImVec2(0.0f, 0.0f), ImVec2(disp_w, disp_h),
         ui::to_col32(ui::kBgVoid.with_alpha(0.46f)));
 
-    const float win_w = ui.frontend.show_controls_cheatsheet ? 472.0f : 408.0f;
+    const float win_w = ui.frontend.show_controls_cheatsheet ? 560.0f : 408.0f;
     ImGui::SetNextWindowPos(ImVec2(disp_w * 0.5f, disp_h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(win_w, 0.0f), ImGuiCond_Always);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
@@ -858,17 +858,38 @@ void draw_online_match_overlay(
                 const auto& kb = input.controls().profiles[0].keyboard;
                 const auto& gp = input.controls().profiles[0].gamepad;
                 ui::ScopedFont mf(ui.fonts.mono);
-                ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "ACTION       KEYBOARD      GAMEPAD");
-                ImGui::Separator();
-                ImGui::Text("Move         %s/%s/%s/%s       Left Stick / D-Pad",
-                            key_code_name(kb.move_up), key_code_name(kb.move_left),
-                            key_code_name(kb.move_down), key_code_name(kb.move_right));
-                ImGui::Text("Jump         %-13s %s", key_code_name(kb.jump), gamepad_mask_label(gp.jump_mask).c_str());
-                ImGui::Text("Attack       %-13s %s", key_code_name(kb.attack), gamepad_mask_label(gp.attack_mask).c_str());
-                ImGui::Text("Special      %-13s %s", key_code_name(kb.special), gamepad_mask_label(gp.special_mask).c_str());
-                ImGui::Text("Shield/Dodge %-13s %s", key_code_name(kb.shield), gamepad_mask_label(gp.shield_mask).c_str());
-                ImGui::Text("Grab / Item  %-13s %s", key_code_name(kb.grab), gamepad_mask_label(gp.grab_mask).c_str());
-                ImGui::Text("Taunt        %-13s %s", key_code_name(kb.taunt), gamepad_mask_label(gp.taunt_mask).c_str());
+                const ImGuiTableFlags tflags =
+                    ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
+                if (ImGui::BeginTable("##CheatControlsTbl", 3, tflags)) {
+                    ImGui::TableSetupColumn("ACTION", ImGuiTableColumnFlags_WidthStretch, 0.34f);
+                    ImGui::TableSetupColumn("KEYBOARD", ImGuiTableColumnFlags_WidthStretch, 0.34f);
+                    ImGui::TableSetupColumn("GAMEPAD", ImGuiTableColumnFlags_WidthStretch, 0.32f);
+                    ImGui::TableHeadersRow();
+
+                    auto add_row = [](const char* act, const std::string& kb_txt, const std::string& gp_txt) {
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0);
+                        ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "%s", act);
+                        ImGui::TableSetColumnIndex(1);
+                        ImGui::TextUnformatted(kb_txt.c_str());
+                        ImGui::TableSetColumnIndex(2);
+                        ImGui::TextUnformatted(gp_txt.c_str());
+                    };
+
+                    const std::string mv_kb =
+                        std::string(key_code_name(kb.move_up)) + "/" +
+                        key_code_name(kb.move_left) + "/" +
+                        key_code_name(kb.move_down) + "/" +
+                        key_code_name(kb.move_right);
+                    add_row("Move", mv_kb, "L-Stick / D-Pad");
+                    add_row("Jump", key_code_name(kb.jump), gamepad_mask_compact_label(gp.jump_mask));
+                    add_row("Attack", key_code_name(kb.attack), gamepad_mask_compact_label(gp.attack_mask));
+                    add_row("Special", key_code_name(kb.special), gamepad_mask_compact_label(gp.special_mask));
+                    add_row("Shield / Dodge", key_code_name(kb.shield), gamepad_mask_compact_label(gp.shield_mask));
+                    add_row("Grab / Item", key_code_name(kb.grab), gamepad_mask_compact_label(gp.grab_mask));
+                    add_row("Taunt", key_code_name(kb.taunt), gamepad_mask_compact_label(gp.taunt_mask));
+                    ImGui::EndTable();
+                }
             }
             ui::end_cyber_panel();
         }
@@ -882,16 +903,7 @@ void draw_online_match_overlay(
 
         ImGui::Dummy(ImVec2(0.0f, 10.0f));
         if (ui::cyber_button("LEAVE MATCH##OnlineLeave", ImVec2(-1.0f, 40.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
-            ui.frontend.online_match_menu_open = false;
-            ui.frontend.show_controls_cheatsheet = false;
-            ui.show_lab_drawer = false;
-            ui.online.match_end_reported = false;
-            ui.online.client.leave_room(now_ms);
-            session.set_paused(false);
-            session.reset_match(SessionMode::TrainingLab, 2u, 0u);
-            ui.hud_impact.reset();
-            ui.callout_splash.clear();
-            enter_online_screen(ui.frontend, ui.online.modal_open);
+            leave_online_match_to_hub(session, ui, now_ms);
         }
     }
     ImGui::End();

@@ -313,10 +313,12 @@ void draw_music_editor_bottom_timeline(
     MusicTrackDef& tr = ui.music_bank.tracks[tidx];
     const MusicPlaybackSnapshot snap = audio.music_playback_snapshot();
 
+    const float pf_x = (ui.ui_viewport.w > 0) ? static_cast<float>(ui.ui_viewport.x) : 0.0f;
+    const float pf_y = (ui.ui_viewport.h > 0) ? static_cast<float>(ui.ui_viewport.y) : 0.0f;
     const float dock_h = 228.0f;
     const float margin = 10.0f;
     const float avail_w = std::max(460.0f, disp_w - right_drawer_w - margin * (right_drawer_w > 0.0f ? 3.0f : 2.0f));
-    const ImVec2 pos(margin, std::max(40.0f, disp_h - dock_h - margin));
+    const ImVec2 pos(pf_x + margin, pf_y + std::max(40.0f, disp_h - dock_h - margin));
 
     ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(avail_w, dock_h), ImGuiCond_Always);

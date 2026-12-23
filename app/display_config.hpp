@@ -36,6 +36,25 @@ struct PresentationViewport {
 // taller ratios (16:10/4:3) letterbox; degenerate/zero sizes stay safely bounded.
 [[nodiscard]] PresentationViewport compute_presentation_viewport(int win_w, int win_h) noexcept;
 
+// Anchors a right-side Studio/Lab drawer inside the centered 16:9 playfield.
+void compute_right_drawer_origin(
+    const PresentationViewport& pv,
+    float drawer_w,
+    float margin_x,
+    float margin_y,
+    float& out_x,
+    float& out_y) noexcept;
+
+// Translates logical ImGui mouse coordinates into pixel coordinates local to the centered 16:9 GL viewport.
+void translate_mouse_to_viewport_pixels(
+    float logical_mx,
+    float logical_my,
+    float fb_scale_x,
+    float fb_scale_y,
+    const PresentationViewport& pixel_pv,
+    float& out_px,
+    float& out_py) noexcept;
+
 // Toggles between Windowed and the last fullscreen mode (default BorderlessFullscreen).
 [[nodiscard]] DisplayMode toggle_display_mode_alt_enter(DisplayConfig& cfg) noexcept;
 

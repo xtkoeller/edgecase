@@ -179,6 +179,7 @@ void InputDriver::shutdown() {
     swallow_key_ = sim::KeyCode::None;
     swallow_gamepad_slot_ = -1;
     swallow_gamepad_bit_ = 0u;
+    menu_swallow_masks_.fill(0u);
 }
 
 void InputDriver::open_gamepad(SDL_JoystickID id) {
@@ -457,12 +458,15 @@ void InputDriver::apply_keyboard_swallow(sim::KeyboardState& kb, bool keyboard_s
 }
 
 void InputDriver::update_gamepad_swallow(int gp_slot, uint16_t curr_buttons) noexcept {
-    if (swallow_gamepad_slot_ < 0 || swallow_gamepad_bit_ == 0u || gp_slot != swallow_gamepad_slot_) {
-        return;
+    if (swallow_gamepad_slot_ >= 0 && swallow_gamepad_bit_ != 0u && gp_slot == swallow_gamepad_slot_) {
+        if ((curr_buttons & swallow_gamepad_bit_) == 0u) {
+            swallow_gamepad_slot_ = -1;
+            swallow_gamepad_bit_ = 0u;
+        }
     }
-    if ((curr_buttons & swallow_gamepad_bit_) == 0u) {
-        swallow_gamepad_slot_ = -1;
-        swallow_gamepad_bit_ = 0u;
+    if (gp_slot >= 0 && static_cast<std::size_t>(gp_slot) < GamepadSlotTable::kMaxSlots) {
+        uint16_t& m = menu_swallow_masks_[static_cast<std::size_t>(gp_slot)];
+        m = static_cast<uint16_t>(m & curr_buttons);
     }
 }
 
@@ -470,11 +474,35 @@ void InputDriver::apply_gamepad_swallow(int gp_slot, sim::GamepadState& gs) cons
     if (swallow_gamepad_slot_ >= 0 && swallow_gamepad_bit_ != 0u && gp_slot == swallow_gamepad_slot_) {
         gs.buttons = static_cast<uint16_t>(gs.buttons & static_cast<uint16_t>(~swallow_gamepad_bit_));
     }
+    if (gp_slot >= 0 && static_cast<std::size_t>(gp_slot) < GamepadSlotTable::kMaxSlots) {
+        const uint16_t m = menu_swallow_masks_[static_cast<std::size_t>(gp_slot)];
+        if (m != 0u) {
+            gs.buttons = static_cast<uint16_t>(gs.buttons & static_cast<uint16_t>(~m));
+        }
+    }
 }
 
 void InputDriver::arm_gamepad_swallow_for_test(int gp_slot, uint16_t bit) noexcept {
     swallow_gamepad_slot_ = gp_slot;
     swallow_gamepad_bit_ = bit;
+}
+
+void InputDriver::arm_menu_exit_gamepad_swallow(int gp_slot, uint16_t held_mask) noexcept {
+    if (gp_slot >= 0 && static_cast<std::size_t>(gp_slot) < GamepadSlotTable::kMaxSlots) {
+        menu_swallow_masks_[static_cast<std::size_t>(gp_slot)] =
+            static_cast<uint16_t>(menu_swallow_masks_[static_cast<std::size_t>(gp_slot)] | held_mask);
+    }
+}
+
+void InputDriver::swallow_all_held_gamepad_buttons() noexcept {
+    for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
+        if (slot_table_.is_connected(g) && handles_[g] != nullptr) {
+            const uint16_t held = poll_gamepad_state(handles_[g]).buttons;
+            menu_swallow_masks_[g] = static_cast<uint16_t>(menu_swallow_masks_[g] | held);
+        } else {
+            menu_swallow_masks_[g] = 0u;
+        }
+    }
 }
 
 sim::KeyboardState InputDriver::poll_keyboard_state() const noexcept {
@@ -651,13 +679,21 @@ sim::FrameInputs InputDriver::poll_frame_inputs(bool suppress_keyboard) {
     apply_keyboard_swallow(raw_kb, false);
     const sim::KeyboardState kb = suppress_keyboard ? sim::KeyboardState{} : raw_kb;
 
-    if (swallow_gamepad_slot_ >= 0 && swallow_gamepad_bit_ != 0u) {
-        const std::size_t sw_idx = static_cast<std::size_t>(swallow_gamepad_slot_);
-        if (sw_idx >= GamepadSlotTable::kMaxSlots || !slot_table_.is_connected(sw_idx) || handles_[sw_idx] == nullptr) {
-            swallow_gamepad_slot_ = -1;
-            swallow_gamepad_bit_ = 0u;
+    for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
+        const bool need_update =
+            (swallow_gamepad_slot_ == static_cast<int>(g) && swallow_gamepad_bit_ != 0u) ||
+            (menu_swallow_masks_[g] != 0u);
+        if (!need_update) {
+            continue;
+        }
+        if (!slot_table_.is_connected(g) || handles_[g] == nullptr) {
+            if (swallow_gamepad_slot_ == static_cast<int>(g)) {
+                swallow_gamepad_slot_ = -1;
+                swallow_gamepad_bit_ = 0u;
+            }
+            menu_swallow_masks_[g] = 0u;
         } else {
-            update_gamepad_swallow(swallow_gamepad_slot_, poll_gamepad_state(handles_[sw_idx]).buttons);
+            update_gamepad_swallow(static_cast<int>(g), poll_gamepad_state(handles_[g]).buttons);
         }
     }
 

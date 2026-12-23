@@ -2,6 +2,7 @@
 
 #include "app/anim_gizmo.hpp"
 #include "app/camera.hpp"
+#include "app/display_config.hpp"
 #include "sim/anim_bank.hpp"
 #include "sim/skeleton.hpp"
 
@@ -90,7 +91,6 @@ void handle_anim_viewport_input(
     SessionController& session,
     LabUiState& ui,
     const ArenaCamera& camera,
-    int vp_w,
-    int vp_h);
+    const PresentationViewport& pixel_pv);
 
 }  // namespace edgecase::app

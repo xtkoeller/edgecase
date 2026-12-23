@@ -283,6 +283,58 @@ std::string gamepad_mask_label(uint16_t mask) {
     return out.empty() ? std::string("Unbound") : out;
 }
 
+std::string gamepad_mask_compact_label(uint16_t mask) {
+    if (mask == 0u) {
+        return "None";
+    }
+    auto short_name = [](sim::GamepadButton btn) noexcept -> const char* {
+        switch (btn) {
+            case sim::GamepadButton::South: return "A";
+            case sim::GamepadButton::East: return "B";
+            case sim::GamepadButton::West: return "X";
+            case sim::GamepadButton::North: return "Y";
+            case sim::GamepadButton::LeftShoulder: return "LB";
+            case sim::GamepadButton::RightShoulder: return "RB";
+            case sim::GamepadButton::LeftTrigger: return "LT";
+            case sim::GamepadButton::RightTrigger: return "RT";
+            case sim::GamepadButton::DPadUp: return "D-Up";
+            case sim::GamepadButton::DPadDown: return "D-Dn";
+            case sim::GamepadButton::DPadLeft: return "D-Lt";
+            case sim::GamepadButton::DPadRight: return "D-Rt";
+            case sim::GamepadButton::Select: return "Back";
+            case sim::GamepadButton::Start: return "Start";
+            case sim::GamepadButton::Count: break;
+        }
+        return "?";
+    };
+    static constexpr std::array<sim::GamepadButton, 14> kOrder = {
+        sim::GamepadButton::South,
+        sim::GamepadButton::East,
+        sim::GamepadButton::West,
+        sim::GamepadButton::North,
+        sim::GamepadButton::LeftShoulder,
+        sim::GamepadButton::RightShoulder,
+        sim::GamepadButton::LeftTrigger,
+        sim::GamepadButton::RightTrigger,
+        sim::GamepadButton::DPadUp,
+        sim::GamepadButton::DPadDown,
+        sim::GamepadButton::DPadLeft,
+        sim::GamepadButton::DPadRight,
+        sim::GamepadButton::Select,
+        sim::GamepadButton::Start,
+    };
+    std::string out;
+    for (sim::GamepadButton btn : kOrder) {
+        if ((mask & sim::gamepad_bit(btn)) != 0u) {
+            if (!out.empty()) {
+                out += " / ";
+            }
+            out += short_name(btn);
+        }
+    }
+    return out.empty() ? std::string("None") : out;
+}
+
 sim::KeyCode* keyboard_action_slot(sim::KeyboardBinding& kb, ControlAction action) noexcept {
     switch (action) {
         case ControlAction::MoveLeft: return &kb.move_left;

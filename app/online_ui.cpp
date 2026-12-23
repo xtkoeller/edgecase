@@ -393,13 +393,7 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
             }
             ImGui::SameLine(0.0f, 10.0f);
             if (ui::cyber_button("LEAVE ROOM##ResLeave", ImVec2(146.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
-                session.end_online_match();
-                reset_presentation_to_defaults(ui);
-                ui.online.client.leave_room(now_ms);
-                enter_online_screen(ui.frontend, ui.online.modal_open);
-                ui.online.match_end_reported = false;
-                ui.online.leaderboard_fetched = false;
-                ui.online.profile_fetched = false;
+                leave_online_match_to_hub(session, ui, now_ms);
             }
             ImGui::SameLine(0.0f, 10.0f);
             if (ui::cyber_button("MAIN MENU##ResMainOn", ImVec2(142.0f, 40.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
@@ -1133,6 +1127,28 @@ void sync_online_client_and_session(
             mr.remaining_stocks,
             now_ms);
     }
+}
+
+void leave_online_match_to_hub(
+    SessionController& session,
+    LabUiState& ui,
+    uint64_t now_ms) {
+    session.end_online_match();
+    reset_presentation_to_defaults(ui);
+    reset_online_leave_match_flags(
+        ui.online.presentation.use_player_names,
+        ui.online.match_end_reported,
+        ui.online.leaderboard_fetched,
+        ui.online.profile_fetched,
+        ui.highlights.player_color_slots,
+        ui.frontend.local_color_slots);
+    ui.frontend.online_match_menu_open = false;
+    ui.frontend.show_controls_cheatsheet = false;
+    ui.show_lab_drawer = false;
+    ui.hud_impact.reset();
+    ui.callout_splash.clear();
+    ui.online.client.leave_room(now_ms);
+    enter_online_screen(ui.frontend, ui.online.modal_open);
 }
 
 void draw_online_overlay_and_results(

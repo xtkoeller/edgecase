@@ -69,6 +69,34 @@ PresentationViewport compute_presentation_viewport(int win_w, int win_h) noexcep
     return pv;
 }
 
+void compute_right_drawer_origin(
+    const PresentationViewport& pv,
+    float drawer_w,
+    float margin_x,
+    float margin_y,
+    float& out_x,
+    float& out_y) noexcept {
+    const float ox = (pv.w > 0) ? static_cast<float>(pv.x) : 0.0f;
+    const float oy = (pv.h > 0) ? static_cast<float>(pv.y) : 0.0f;
+    const float pw = (pv.w > 0) ? static_cast<float>(pv.w) : static_cast<float>(pv.full_w);
+    out_x = ox + std::max(12.0f, pw - drawer_w - margin_x);
+    out_y = oy + margin_y;
+}
+
+void translate_mouse_to_viewport_pixels(
+    float logical_mx,
+    float logical_my,
+    float fb_scale_x,
+    float fb_scale_y,
+    const PresentationViewport& pixel_pv,
+    float& out_px,
+    float& out_py) noexcept {
+    const float sx = (fb_scale_x > 0.0f) ? fb_scale_x : 1.0f;
+    const float sy = (fb_scale_y > 0.0f) ? fb_scale_y : 1.0f;
+    out_px = logical_mx * sx - static_cast<float>(pixel_pv.x);
+    out_py = logical_my * sy - static_cast<float>(pixel_pv.y);
+}
+
 DisplayMode toggle_display_mode_alt_enter(DisplayConfig& cfg) noexcept {
     if (cfg.mode == DisplayMode::Windowed) {
         const DisplayMode target = (cfg.last_fullscreen_mode == DisplayMode::Fullscreen)

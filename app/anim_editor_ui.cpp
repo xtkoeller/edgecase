@@ -983,9 +983,11 @@ void draw_anim_editor_bottom_timeline(
     }
     ensure_working_clip_loaded(session, ui);
 
+    const float pf_x = (ui.ui_viewport.w > 0) ? static_cast<float>(ui.ui_viewport.x) : 0.0f;
+    const float pf_y = (ui.ui_viewport.h > 0) ? static_cast<float>(ui.ui_viewport.y) : 0.0f;
     const float avail_w = std::max(540.0f, disp_w - drawer_w - 20.0f);
     const float bar_h = 262.0f;
-    ImGui::SetNextWindowPos(ImVec2(10.0f, std::max(60.0f, disp_h - bar_h - 10.0f)), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImVec2(pf_x + 10.0f, pf_y + std::max(60.0f, disp_h - bar_h - 10.0f)), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(avail_w, bar_h), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.95f);
 
@@ -1509,9 +1511,10 @@ void handle_anim_viewport_input(
     SessionController& session,
     LabUiState& ui,
     const ArenaCamera& camera,
-    int vp_w,
-    int vp_h) {
+    const PresentationViewport& pixel_pv) {
     AnimEditorState& ae = ui.anim_editor;
+    const int vp_w = (pixel_pv.w > 0) ? pixel_pv.w : pixel_pv.full_w;
+    const int vp_h = (pixel_pv.h > 0) ? pixel_pv.h : pixel_pv.full_h;
     if (!ae.active || vp_w <= 0 || vp_h <= 0) {
         return;
     }
@@ -1538,8 +1541,12 @@ void handle_anim_viewport_input(
         }
     }
 
-    const float mx = io.MousePos.x * io.DisplayFramebufferScale.x;
-    const float my = io.MousePos.y * io.DisplayFramebufferScale.y;
+    float mx = 0.0f;
+    float my = 0.0f;
+    translate_mouse_to_viewport_pixels(
+        io.MousePos.x, io.MousePos.y,
+        io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y,
+        pixel_pv, mx, my);
 
     sim::SkeletonLocalPose local_pose{};
     const sim::SkeletonWorldPose pose = evaluate_studio_world_pose(session, ui, &local_pose);

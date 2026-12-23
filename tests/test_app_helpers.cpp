@@ -6505,6 +6505,119 @@ EDGECASE_TEST(test_pass65_brutalist_prism_app_icon_rgba_geometry_and_palette) {
     EXPECT_TRUE(inner_core[0] < 35u && inner_core[1] < 35u && inner_core[2] < 45u);
 }
 
+EDGECASE_TEST(test_pass65_review_fixes_online_drawer_exclusivity_popup_guard_menu_swallow_and_compact_labels) {
+    // Critical #1: Online Match Overlay & F1 Lab Drawer are mutually exclusive
+    {
+        FrontEndState fe{};
+        fe.screen = FrontEndScreen::InMatch;
+        bool show_drawer = true;
+        EXPECT_TRUE(toggle_online_match_menu(fe, show_drawer, SessionMode::OnlineMatch, false));
+        EXPECT_TRUE(fe.online_match_menu_open);
+        EXPECT_TRUE(!show_drawer);
+        EXPECT_TRUE(!can_toggle_lab_drawer(fe, false));
+
+        // Toggling off closes overlay + cheatsheet cleanly and re-enables drawer gating
+        fe.show_controls_cheatsheet = true;
+        EXPECT_TRUE(toggle_online_match_menu(fe, show_drawer, SessionMode::OnlineMatch, false));
+        EXPECT_TRUE(!fe.online_match_menu_open);
+        EXPECT_TRUE(!fe.show_controls_cheatsheet);
+        EXPECT_TRUE(can_toggle_lab_drawer(fe, false));
+
+        // Blocked while results are visible
+        EXPECT_TRUE(!toggle_online_match_menu(fe, show_drawer, SessionMode::OnlineMatch, true));
+    }
+
+    // Important #2: Ultrawide / 16:10 right-drawer anchoring & 3D gizmo mouse pixel offset
+    {
+        const PresentationViewport pv_uw = compute_presentation_viewport(3440, 1440);
+        float dx = 0.0f;
+        float dy = 0.0f;
+        compute_right_drawer_origin(pv_uw, 376.0f, 10.0f, 10.0f, dx, dy);
+        EXPECT_TRUE(std::fabs(dx - (440.0f + 2560.0f - 376.0f - 10.0f)) < 0.5f);
+        EXPECT_TRUE(std::fabs(dy - 10.0f) < 0.5f);
+
+        const PresentationViewport pv_1610 = compute_presentation_viewport(1920, 1200);
+        compute_right_drawer_origin(pv_1610, 376.0f, 10.0f, 10.0f, dx, dy);
+        EXPECT_TRUE(std::fabs(dx - (1920.0f - 376.0f - 10.0f)) < 0.5f);
+        EXPECT_TRUE(std::fabs(dy - 70.0f) < 0.5f);
+
+        float vx = 0.0f;
+        float vy = 0.0f;
+        translate_mouse_to_viewport_pixels(1000.0f, 500.0f, 1.0f, 1.0f, pv_uw, vx, vy);
+        EXPECT_TRUE(std::fabs(vx - 560.0f) < 0.5f);
+        EXPECT_TRUE(std::fabs(vy - 500.0f) < 0.5f);
+        translate_mouse_to_viewport_pixels(500.0f, 250.0f, 2.0f, 2.0f, pv_uw, vx, vy);
+        EXPECT_TRUE(std::fabs(vx - 560.0f) < 0.5f);
+        EXPECT_TRUE(std::fabs(vy - 500.0f) < 0.5f);
+    }
+
+    // Important #3: Clean Leave Match presentation & cache reset helper
+    {
+        bool use_names = true;
+        bool match_end_rep = true;
+        bool lb_fetched = true;
+        bool prof_fetched = true;
+        std::array<uint8_t, kMaxPlayers> active_colors{3u, 4u, 5u, 0u, 1u, 2u};
+        const std::array<uint8_t, kMaxPlayers> local_colors{0u, 1u, 2u, 3u, 4u, 5u};
+        reset_online_leave_match_flags(
+            use_names, match_end_rep, lb_fetched, prof_fetched, active_colors, local_colors);
+        EXPECT_TRUE(!use_names);
+        EXPECT_TRUE(!match_end_rep);
+        EXPECT_TRUE(!lb_fetched);
+        EXPECT_TRUE(!prof_fetched);
+        EXPECT_EQ(active_colors[0], static_cast<uint8_t>(0u));
+        EXPECT_EQ(active_colors[1], static_cast<uint8_t>(1u));
+    }
+
+    // Important #4: Gamepad A/B held during menu dismissal are swallowed until physically released
+    {
+        InputDriver drv{};
+        const uint16_t a_bit = gamepad_bit(GamepadButton::South);
+        const uint16_t b_bit = gamepad_bit(GamepadButton::East);
+        const uint16_t x_bit = gamepad_bit(GamepadButton::West);
+        drv.arm_menu_exit_gamepad_swallow(0, static_cast<uint16_t>(a_bit | b_bit));
+
+        GamepadState gs{};
+        gs.buttons = static_cast<uint16_t>(a_bit | b_bit | x_bit);
+        drv.update_gamepad_swallow(0, gs.buttons);
+        drv.apply_gamepad_swallow(0, gs);
+        EXPECT_EQ(gs.buttons, x_bit);  // A and B swallowed; unrelated X passes through
+
+        // Releasing A clears A's swallow bit while B remains swallowed until released
+        drv.update_gamepad_swallow(0, b_bit);
+        GamepadState gs2{};
+        gs2.buttons = static_cast<uint16_t>(a_bit | b_bit);
+        drv.apply_gamepad_swallow(0, gs2);
+        EXPECT_EQ(gs2.buttons, a_bit);
+    }
+
+    // Important #5: Gamepad B cancel returns None when an ImGui Combo/Popup is open
+    {
+        FrontEndState fe{};
+        fe.screen = FrontEndScreen::LocalSetup;
+        EXPECT_EQ(evaluate_gamepad_cancel_action(fe, false, false, false, false), GamepadCancelAction::BackToTitle);
+        EXPECT_EQ(evaluate_gamepad_cancel_action(fe, false, false, false, true), GamepadCancelAction::None);
+
+        fe.screen = FrontEndScreen::Online;
+        EXPECT_EQ(evaluate_gamepad_cancel_action(fe, true, false, false, true), GamepadCancelAction::None);
+
+        fe.screen = FrontEndScreen::Settings;
+        EXPECT_EQ(evaluate_gamepad_cancel_action(fe, false, false, false, true), GamepadCancelAction::None);
+    }
+
+    // Important #6: Compact gamepad mask labels fit cleanly in cheat-sheet table without clipping
+    {
+        const auto def_gp = default_gamepad_binding();
+        EXPECT_EQ(gamepad_mask_compact_label(def_gp.attack_mask), std::string("A"));
+        EXPECT_EQ(gamepad_mask_compact_label(def_gp.special_mask), std::string("B"));
+        EXPECT_EQ(gamepad_mask_compact_label(def_gp.shield_mask), std::string("LT / RT"));
+        EXPECT_EQ(gamepad_mask_compact_label(def_gp.grab_mask), std::string("LB / RB"));
+        EXPECT_TRUE(gamepad_mask_compact_label(def_gp.jump_mask).size() <= 14u);
+        EXPECT_TRUE(gamepad_mask_compact_label(def_gp.shield_mask).size() <= 14u);
+        EXPECT_TRUE(gamepad_mask_compact_label(def_gp.grab_mask).size() <= 14u);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

@@ -62,7 +62,27 @@ enum class GamepadCancelAction : uint8_t {
     const FrontEndState& fe,
     bool online_modal_open,
     bool typing_text,
-    bool rebinding_active) noexcept;
+    bool rebinding_active,
+    bool popup_open = false) noexcept;
+
+[[nodiscard]] bool can_toggle_lab_drawer(
+    const FrontEndState& fe,
+    bool online_modal_open) noexcept;
+
+// Toggles the Online Match Overlay cleanly and ensures mutual exclusivity with show_lab_drawer.
+[[nodiscard]] bool toggle_online_match_menu(
+    FrontEndState& fe,
+    bool& show_lab_drawer,
+    SessionMode mode,
+    bool match_results_visible) noexcept;
+
+void reset_online_leave_match_flags(
+    bool& use_player_names,
+    bool& match_end_reported,
+    bool& leaderboard_fetched,
+    bool& profile_fetched,
+    std::array<uint8_t, sim::kMaxPlayers>& active_color_slots,
+    const std::array<uint8_t, sim::kMaxPlayers>& local_color_slots) noexcept;
 
 [[nodiscard]] bool is_frontend_blocking_gameplay(
     const FrontEndState& fe,

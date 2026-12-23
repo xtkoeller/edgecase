@@ -63,8 +63,9 @@ GamepadCancelAction evaluate_gamepad_cancel_action(
     const FrontEndState& fe,
     bool online_modal_open,
     bool typing_text,
-    bool rebinding_active) noexcept {
-    if (typing_text || rebinding_active) {
+    bool rebinding_active,
+    bool popup_open) noexcept {
+    if (typing_text || rebinding_active || popup_open) {
         return GamepadCancelAction::None;
     }
     if (fe.screen == FrontEndScreen::Settings) {
@@ -85,6 +86,47 @@ GamepadCancelAction evaluate_gamepad_cancel_action(
         }
     }
     return GamepadCancelAction::None;
+}
+
+bool can_toggle_lab_drawer(
+    const FrontEndState& fe,
+    bool online_modal_open) noexcept {
+    return (fe.screen == FrontEndScreen::InMatch) &&
+           !fe.pause_menu_open &&
+           !fe.online_match_menu_open &&
+           !online_modal_open;
+}
+
+bool toggle_online_match_menu(
+    FrontEndState& fe,
+    bool& show_lab_drawer,
+    SessionMode mode,
+    bool match_results_visible) noexcept {
+    if (!can_toggle_online_match_menu(fe.screen, mode, match_results_visible)) {
+        return false;
+    }
+    fe.online_match_menu_open = !fe.online_match_menu_open;
+    if (fe.online_match_menu_open) {
+        show_lab_drawer = false;
+    } else {
+        fe.show_controls_cheatsheet = false;
+    }
+    return true;
+}
+
+void reset_online_leave_match_flags(
+    bool& use_player_names,
+    bool& match_end_reported,
+    bool& leaderboard_fetched,
+    bool& profile_fetched,
+    std::array<uint8_t, sim::kMaxPlayers>& active_color_slots,
+    const std::array<uint8_t, sim::kMaxPlayers>& local_color_slots) noexcept {
+    use_player_names = false;
+    match_end_reported = false;
+    leaderboard_fetched = false;
+    profile_fetched = false;
+    active_color_slots = local_color_slots;
+    sanitize_local_color_slots(active_color_slots);
 }
 
 void open_settings(FrontEndState& fe, int initial_tab) noexcept {

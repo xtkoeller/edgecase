@@ -40,6 +40,7 @@ struct ControlsConfig {
 [[nodiscard]] const char* key_code_name(sim::KeyCode key) noexcept;
 [[nodiscard]] const char* gamepad_button_name(sim::GamepadButton btn) noexcept;
 [[nodiscard]] std::string gamepad_mask_label(uint16_t mask);
+[[nodiscard]] std::string gamepad_mask_compact_label(uint16_t mask);
 
 [[nodiscard]] sim::KeyCode* keyboard_action_slot(sim::KeyboardBinding& kb, ControlAction action) noexcept;
 [[nodiscard]] const sim::KeyCode* keyboard_action_slot(const sim::KeyboardBinding& kb, ControlAction action) noexcept;

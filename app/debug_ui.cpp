@@ -745,12 +745,8 @@ bool draw_match_hud_and_lab_ui(
                 ImGui::SameLine(0.0f, 12.0f);
                 if (ui::ghost_button("MENU [ESC]##TopMenuBtn", ImVec2(0.0f, 0.0f), true)) {
                     if (is_online_match) {
-                        if (can_toggle_online_match_menu(ui.frontend.screen, session.mode(), results_visible)) {
-                            ui.frontend.online_match_menu_open = !ui.frontend.online_match_menu_open;
-                            if (!ui.frontend.online_match_menu_open) {
-                                ui.frontend.show_controls_cheatsheet = false;
-                            }
-                        }
+                        (void)toggle_online_match_menu(
+                            ui.frontend, ui.show_lab_drawer, session.mode(), results_visible);
                     } else if (can_toggle_local_pause_menu(ui.frontend.screen, session.mode(), results_visible)) {
                         if (session.is_move_preview_active()) {
                             exit_move_preview(session, ui);
@@ -830,7 +826,7 @@ bool draw_match_hud_and_lab_ui(
                 if (is_online_match) {
                     ImGui::TextColored(
                         ui::to_imvec4(ui::kTextMuted),
-                        "F1/Esc Online Menu  |  Controls: WASD + Space/J/K/L/I or Gamepad");
+                        "Esc/Start Match Menu  |  F1 Telemetry Drawer  |  WASD+Space/J/K/L/I or Gamepad");
                 } else {
 #if EDGECASE_ENABLE_STUDIO
                     ImGui::TextColored(
@@ -1099,17 +1095,25 @@ bool draw_match_hud_and_lab_ui(
         return vsync_changed;
     }
 
-    // 3b. Locked-Down Online Match Menu (disables pause/scrub/Studio/physics during live online play)
+    // 3b. Locked-Down Online Match Telemetry Drawer (F1; mutually exclusive with Esc/Start Online Overlay)
     if (session.mode() == SessionMode::OnlineMatch) {
 #if EDGECASE_ENABLE_STUDIO
         ui.music_editor.active = false;
 #endif
         const float drawer_w = kDrawerW;
-        ImGui::SetNextWindowPos(ImVec2(std::max(12.0f, disp_w - drawer_w - 10.0f), 10.0f), ImGuiCond_Always);
+        float dr_x = 0.0f;
+        float dr_y = 0.0f;
+        const PresentationViewport eff_pv =
+            (ui.ui_viewport.w > 0)
+                ? ui.ui_viewport
+                : PresentationViewport{0, 0, static_cast<int>(disp_w), static_cast<int>(disp_h),
+                                       static_cast<int>(disp_w), static_cast<int>(disp_h), false, false};
+        compute_right_drawer_origin(eff_pv, drawer_w, 10.0f, 10.0f, dr_x, dr_y);
+        ImGui::SetNextWindowPos(ImVec2(dr_x, dr_y), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(drawer_w, std::max(200.0f, disp_h - 20.0f)), ImGuiCond_Always);
         const ImGuiWindowFlags dflags =
             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse;
-        if (ImGui::Begin("ONLINE MATCH MENU (F1/Esc)", &ui.show_lab_drawer, dflags)) {
+        if (ImGui::Begin("ONLINE TELEMETRY (F1)", &ui.show_lab_drawer, dflags)) {
             if (ui::begin_card("##OnlineLiveCard", "ACTIVE ONLINE MATCH", &ui.fonts)) {
                 const auto& room = ui.online.client.current_room();
                 ImGui::TextColored(
@@ -1129,11 +1133,7 @@ bool draw_match_hud_and_lab_ui(
                 }
                 ImGui::Spacing();
                 if (ui::danger_button("Leave Online Match", ImVec2(-1.0f, 30.0f))) {
-                    session.end_online_match();
-                    sync_local_presentation_colors(session, ui);
-                    ui.online.client.leave_room(now_ms);
-                    enter_online_screen(ui.frontend, ui.online.modal_open);
-                    ui.show_lab_drawer = false;
+                    leave_online_match_to_hub(session, ui, now_ms);
                 }
             }
             ui::end_card();
@@ -1168,6 +1168,7 @@ bool draw_match_hud_and_lab_ui(
         }
         ImGui::End();
         draw_online_overlay_and_results(session, ui, now_ms);
+        vsync_changed |= draw_frontend_and_pause_overlays(session, input, audio, ui, now_ms);
         draw_callout_splash_overlay(ui);
         return vsync_changed;
     }
@@ -1179,7 +1180,15 @@ bool draw_match_hud_and_lab_ui(
 #endif
 
     const float drawer_w = kDrawerW;
-    ImGui::SetNextWindowPos(ImVec2(std::max(12.0f, disp_w - drawer_w - 10.0f), 10.0f), ImGuiCond_Always);
+    float dr_x = 0.0f;
+    float dr_y = 0.0f;
+    const PresentationViewport eff_pv_lab =
+        (ui.ui_viewport.w > 0)
+            ? ui.ui_viewport
+            : PresentationViewport{0, 0, static_cast<int>(disp_w), static_cast<int>(disp_h),
+                                   static_cast<int>(disp_w), static_cast<int>(disp_h), false, false};
+    compute_right_drawer_origin(eff_pv_lab, drawer_w, 10.0f, 10.0f, dr_x, dr_y);
+    ImGui::SetNextWindowPos(ImVec2(dr_x, dr_y), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(drawer_w, std::max(200.0f, disp_h - 20.0f)), ImGuiCond_Always);
 
     const ImGuiWindowFlags dflags =

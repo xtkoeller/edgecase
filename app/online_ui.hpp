@@ -77,4 +77,9 @@ void draw_online_overlay_and_results(
     LabUiState& ui,
     uint64_t now_ms);
 
+void leave_online_match_to_hub(
+    SessionController& session,
+    LabUiState& ui,
+    uint64_t now_ms);
+
 }  // namespace edgecase::app
