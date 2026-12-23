@@ -128,10 +128,40 @@ struct StageVisualTheme {
     std::array<float, 3> plat_rim{0.22f, 0.62f, 0.82f};
     std::array<float, 3> plat_rail{0.34f, 0.72f, 0.88f};
     std::array<float, 3> ledge_default{0.18f, 0.72f, 0.84f};
+    std::array<float, 3> key_light_dir{0.378f, 0.738f, 0.558f};  // Normalized per-stage directional key light
+    std::array<float, 3> key_light_color{1.00f, 0.98f, 0.96f};
+    std::array<float, 3> bounce_color{0.16f, 0.22f, 0.30f};
     StageBackdropStyle backdrop_style{StageBackdropStyle::BlueprintGrid};
 };
 
 [[nodiscard]] StageVisualTheme stage_visual_theme_for(sim::StageId id) noexcept;
+
+struct FighterDropShadow {
+    bool valid{false};
+    float world_x{0.0f};
+    float world_y{0.0f};
+    float slope_angle_rad{0.0f};
+    float radius_x{0.0f};
+    float radius_z{0.0f};
+    float alpha{0.0f};
+};
+
+[[nodiscard]] FighterDropShadow compute_fighter_drop_shadow(
+    const sim::StageDef& stage,
+    float fighter_x,
+    float fighter_y,
+    float base_radius_x,
+    float base_radius_z) noexcept;
+
+struct BloomFboDims {
+    bool valid{false};
+    int full_w{0};
+    int full_h{0};
+    int half_w{0};
+    int half_h{0};
+};
+
+[[nodiscard]] BloomFboDims compute_bloom_fbo_dims(int viewport_w, int viewport_h) noexcept;
 
 enum class ProjectileVisualStyle : uint8_t {
     CyberCrystal = 0,  // Vanguard (Base) — faceted glowing crystal + dual orthogonal rings
@@ -268,6 +298,31 @@ private:
         int vertex_count{0};
     };
 
+    struct GpuSculptedSubMesh {
+        Mesh mesh{};
+        uint8_t role{0u};  // Matches ArmorMaterialRole: 0=Obsidian, 1=Accent, 2=Emissive
+        float spec_strength{0.82f};
+        float emissive{0.0f};
+    };
+
+    struct GpuArchetypeKit {
+        std::vector<GpuSculptedSubMesh> head{};
+        std::vector<GpuSculptedSubMesh> head_accessory{};
+        std::vector<GpuSculptedSubMesh> chest{};
+        std::vector<GpuSculptedSubMesh> back_gear{};
+        std::vector<GpuSculptedSubMesh> pelvis{};
+        std::vector<GpuSculptedSubMesh> tail{};
+        std::vector<GpuSculptedSubMesh> pauldron_l{};
+        std::vector<GpuSculptedSubMesh> pauldron_r{};
+        std::vector<GpuSculptedSubMesh> upper_arm{};
+        std::vector<GpuSculptedSubMesh> forearm{};
+        std::vector<GpuSculptedSubMesh> hand{};
+        std::vector<GpuSculptedSubMesh> thigh{};
+        std::vector<GpuSculptedSubMesh> knee_guard{};
+        std::vector<GpuSculptedSubMesh> shin{};
+        std::vector<GpuSculptedSubMesh> foot{};
+    };
+
     struct LineVertex {
         float x{0.0f};
         float y{0.0f};
@@ -287,6 +342,8 @@ private:
         float spec_strength{0.55f};
         float emissive{0.0f};
         float fog_weight{0.0f};
+        float facet_contrast{0.0f};
+        float bloom_boost{1.0f};
     };
 
     void push_line(
@@ -323,16 +380,20 @@ private:
         const std::vector<SolidDraw>& list,
         const Mat4& vp,
         Vec3f cam_pos,
-        std::array<float, 3> fog_color);
+        const StageVisualTheme& theme);
     void flush_lines(
         const std::vector<LineVertex>& lines,
         const Mat4& vp);
     void flush_colored_tris(
         const std::vector<LineVertex>& tris,
         const Mat4& vp);
+    void destroy_bloom_targets() noexcept;
+    [[nodiscard]] bool ensure_bloom_targets(int viewport_w, int viewport_h);
 
     uint32_t solid_prog_{0};
     uint32_t line_prog_{0};
+    uint32_t blur_prog_{0};
+    uint32_t composite_prog_{0};
     int u_solid_vp_{-1};
     int u_solid_model_{-1};
     int u_solid_cam_{-1};
@@ -343,7 +404,36 @@ private:
     int u_solid_emissive_{-1};
     int u_solid_fog_weight_{-1};
     int u_solid_fog_color_{-1};
+    int u_solid_key_dir_{-1};
+    int u_solid_key_col_{-1};
+    int u_solid_bounce_col_{-1};
+    int u_solid_facet_contrast_{-1};
+    int u_solid_bloom_boost_{-1};
     int u_line_vp_{-1};
+    int u_blur_tex_{-1};
+    int u_blur_texel_{-1};
+    int u_comp_scene_{-1};
+    int u_comp_bloom_{-1};
+    int u_comp_strength_{-1};
+
+    bool bloom_ready_{false};
+    bool bloom_use_msaa_{false};
+    bool bloom_logged_fallback_{false};
+    int fbo_w_{0};
+    int fbo_h_{0};
+    int half_w_{0};
+    int half_h_{0};
+    uint32_t empty_vao_{0};
+    uint32_t msaa_fbo_{0};
+    uint32_t msaa_color_rbo_{0};
+    uint32_t msaa_bright_rbo_{0};
+    uint32_t msaa_depth_rbo_{0};
+    uint32_t resolve_fbo_{0};
+    uint32_t scene_color_tex_{0};
+    uint32_t scene_bright_tex_{0};
+    uint32_t resolve_depth_rbo_{0};
+    std::array<uint32_t, 2> bloom_fbo_{0u, 0u};
+    std::array<uint32_t, 2> bloom_tex_{0u, 0u};
 
     Mesh unit_box_{};
     Mesh unit_prism_{};
@@ -355,6 +445,10 @@ private:
     Mesh faceted_armor_{};
     Mesh hex_shield_{};
     Mesh unit_wedge_{};
+
+    std::array<GpuArchetypeKit, 6> fighter_kits_{};
+    std::array<std::vector<GpuSculptedSubMesh>, 6> copied_gear_round_{};
+    std::array<std::vector<GpuSculptedSubMesh>, 6> copied_gear_std_{};
 
     uint32_t line_vao_{0};
     uint32_t line_vbo_{0};

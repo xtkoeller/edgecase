@@ -5013,6 +5013,102 @@ EDGECASE_TEST(test_pass61_fighter_mesh_kits_valid_normals_and_bounds) {
     }
 }
 
+EDGECASE_TEST(test_pass61_drop_shadow_projection_slopes_platforms_and_abyss) {
+    const SimRules& rules = default_rules();
+    const StageDef& arena = rules.stage(StageId::Arena);
+
+    // 1. Grounded on flat Arena floor -> valid, y=0, slope=0, strong alpha
+    const FighterDropShadow s_ground = compute_fighter_drop_shadow(arena, 0.0f, 0.0f, 0.44f, 0.36f);
+    EXPECT_TRUE(s_ground.valid);
+    EXPECT_TRUE(std::fabs(s_ground.world_y) < 1e-3f);
+    EXPECT_TRUE(std::fabs(s_ground.slope_angle_rad) < 1e-3f);
+    EXPECT_TRUE(s_ground.alpha > 0.50f);
+
+    // 2. Airborne above a pass-through platform -> projects onto platform, not main floor
+    EXPECT_TRUE(arena.platform_count >= 1u);
+    const PlatformDef& pl = arena.platforms[0];
+    const float pl_mid_x = 0.5f * (static_cast<float>(pl.x_min.raw) / 65536.0f +
+                                   static_cast<float>(pl.x_max.raw) / 65536.0f);
+    const float pl_y = static_cast<float>(pl.y.raw) / 65536.0f;
+    const FighterDropShadow s_above_pl = compute_fighter_drop_shadow(arena, pl_mid_x, pl_y + 1.5f, 0.44f, 0.36f);
+    EXPECT_TRUE(s_above_pl.valid);
+    EXPECT_TRUE(std::fabs(s_above_pl.world_y - pl_y) < 0.05f);
+    EXPECT_TRUE(s_above_pl.radius_x < s_ground.radius_x);
+    EXPECT_TRUE(s_above_pl.alpha < s_ground.alpha);
+
+    // 3. Airborne below that platform -> projects onto main floor below
+    const FighterDropShadow s_below_pl = compute_fighter_drop_shadow(arena, pl_mid_x, pl_y - 0.8f, 0.44f, 0.36f);
+    EXPECT_TRUE(s_below_pl.valid);
+    EXPECT_TRUE(std::fabs(s_below_pl.world_y) < 0.05f);
+
+    // 4. Sloped stage block -> valid with non-zero slope angle matching incline sign
+    const StageDef& cruiser = rules.stage(StageId::StarshipCruiser);
+    bool found_slope = false;
+    const uint8_t sc = effective_solid_count(cruiser);
+    for (uint8_t si = 0u; si < sc; ++si) {
+        const SolidBlockDef blk = effective_solid(cruiser, si);
+        if (blk.top_y_left != blk.top_y_right) {
+            const float x0 = static_cast<float>(blk.x_min.raw) / 65536.0f;
+            const float x1 = static_cast<float>(blk.x_max.raw) / 65536.0f;
+            const float tl = static_cast<float>(blk.top_y_left.raw) / 65536.0f;
+            const float tr = static_cast<float>(blk.top_y_right.raw) / 65536.0f;
+            const float mx = 0.5f * (x0 + x1);
+            const float my = 0.5f * (tl + tr);
+            const FighterDropShadow s_slope = compute_fighter_drop_shadow(cruiser, mx, my + 0.5f, 0.44f, 0.36f);
+            EXPECT_TRUE(s_slope.valid);
+            EXPECT_TRUE(std::fabs(s_slope.slope_angle_rad) > 0.05f);
+            EXPECT_TRUE((tr > tl) ? (s_slope.slope_angle_rad > 0.0f) : (s_slope.slope_angle_rad < 0.0f));
+            found_slope = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(found_slope);
+
+    // 5. High altitude (> 9u above highest surface) or offstage over abyss -> valid == false
+    const StageDef& flat_grid = rules.stage(StageId::FinalGrid);
+    const FighterDropShadow s_high_grid = compute_fighter_drop_shadow(flat_grid, 0.0f, 12.0f, 0.44f, 0.36f);
+    EXPECT_TRUE(!s_high_grid.valid);
+    const FighterDropShadow s_high_arena = compute_fighter_drop_shadow(arena, 0.0f, 17.5f, 0.44f, 0.36f);
+    EXPECT_TRUE(!s_high_arena.valid);
+    const FighterDropShadow s_abyss = compute_fighter_drop_shadow(arena, -24.0f, 1.0f, 0.44f, 0.36f);
+    EXPECT_TRUE(!s_abyss.valid);
+}
+
+EDGECASE_TEST(test_pass61_bloom_fbo_dims_and_stage_lighting_valid) {
+    // 1. Zero/minimized viewport FBO safety
+    EXPECT_TRUE(!compute_bloom_fbo_dims(0, 720).valid);
+    EXPECT_TRUE(!compute_bloom_fbo_dims(1280, 0).valid);
+    EXPECT_TRUE(!compute_bloom_fbo_dims(-10, 720).valid);
+
+    const BloomFboDims tiny = compute_bloom_fbo_dims(1, 1);
+    EXPECT_TRUE(tiny.valid);
+    EXPECT_EQ(tiny.full_w, 1);
+    EXPECT_EQ(tiny.full_h, 1);
+    EXPECT_EQ(tiny.half_w, 1);
+    EXPECT_EQ(tiny.half_h, 1);
+
+    const BloomFboDims hd = compute_bloom_fbo_dims(1280, 720);
+    EXPECT_TRUE(hd.valid);
+    EXPECT_EQ(hd.full_w, 1280);
+    EXPECT_EQ(hd.full_h, 720);
+    EXPECT_EQ(hd.half_w, 640);
+    EXPECT_EQ(hd.half_h, 360);
+
+    // 2. Every stage theme has unit-length key_light_dir and bounded positive key/bounce colors
+    for (std::size_t s = 0u; s < kStageCount; ++s) {
+        const StageVisualTheme t = stage_visual_theme_for(static_cast<StageId>(s));
+        const float len = std::sqrt(
+            t.key_light_dir[0] * t.key_light_dir[0] +
+            t.key_light_dir[1] * t.key_light_dir[1] +
+            t.key_light_dir[2] * t.key_light_dir[2]);
+        EXPECT_TRUE(std::fabs(len - 1.0f) < 1e-3f);
+        for (int c = 0; c < 3; ++c) {
+            EXPECT_TRUE(t.key_light_color[c] >= 0.5f && t.key_light_color[c] <= 1.25f);
+            EXPECT_TRUE(t.bounce_color[c] >= 0.0f && t.bounce_color[c] <= 0.70f);
+        }
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

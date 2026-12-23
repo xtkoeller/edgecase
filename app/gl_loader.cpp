@@ -35,10 +35,29 @@ PFNGLGETUNIFORMLOCATIONPROC GetUniformLocation = nullptr;
 PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv = nullptr;
 PFNGLUNIFORM4FPROC Uniform4f = nullptr;
 PFNGLUNIFORM3FPROC Uniform3f = nullptr;
+PFNGLUNIFORM2FPROC Uniform2f = nullptr;
 PFNGLUNIFORM1FPROC Uniform1f = nullptr;
+PFNGLUNIFORM1IPROC Uniform1i = nullptr;
 
 PFNGLENABLEVERTEXATTRIBARRAYPROC EnableVertexAttribArray = nullptr;
 PFNGLVERTEXATTRIBPOINTERPROC VertexAttribPointer = nullptr;
+
+PFNGLGENFRAMEBUFFERSPROC GenFramebuffers = nullptr;
+PFNGLBINDFRAMEBUFFERPROC BindFramebuffer = nullptr;
+PFNGLDELETEFRAMEBUFFERSPROC DeleteFramebuffers = nullptr;
+PFNGLFRAMEBUFFERTEXTURE2DPROC FramebufferTexture2D = nullptr;
+PFNGLCHECKFRAMEBUFFERSTATUSPROC CheckFramebufferStatus = nullptr;
+PFNGLDRAWBUFFERSPROC DrawBuffers = nullptr;
+PFNGLBLITFRAMEBUFFERPROC BlitFramebuffer = nullptr;
+
+PFNGLGENRENDERBUFFERSPROC GenRenderbuffers = nullptr;
+PFNGLBINDRENDERBUFFERPROC BindRenderbuffer = nullptr;
+PFNGLDELETERENDERBUFFERSPROC DeleteRenderbuffers = nullptr;
+PFNGLRENDERBUFFERSTORAGEPROC RenderbufferStorage = nullptr;
+PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC RenderbufferStorageMultisample = nullptr;
+PFNGLFRAMEBUFFERRENDERBUFFERPROC FramebufferRenderbuffer = nullptr;
+
+PFNGLACTIVETEXTUREPROC ActiveTexture = nullptr;
 
 }  // namespace gl
 
@@ -87,7 +106,49 @@ bool load_gl_functions() noexcept {
 
     ok = load_proc(gl::EnableVertexAttribArray, "glEnableVertexAttribArray") && ok;
     ok = load_proc(gl::VertexAttribPointer, "glVertexAttribPointer") && ok;
+
+    // Optional GL 3.0/3.3 Core FBO/MRT/MSAA bloom extensions (graceful fallback if unavailable)
+    (void)load_proc(gl::Uniform2f, "glUniform2f");
+    (void)load_proc(gl::Uniform1i, "glUniform1i");
+    (void)load_proc(gl::GenFramebuffers, "glGenFramebuffers");
+    (void)load_proc(gl::BindFramebuffer, "glBindFramebuffer");
+    (void)load_proc(gl::DeleteFramebuffers, "glDeleteFramebuffers");
+    (void)load_proc(gl::FramebufferTexture2D, "glFramebufferTexture2D");
+    (void)load_proc(gl::CheckFramebufferStatus, "glCheckFramebufferStatus");
+    (void)load_proc(gl::DrawBuffers, "glDrawBuffers");
+    (void)load_proc(gl::BlitFramebuffer, "glBlitFramebuffer");
+    (void)load_proc(gl::GenRenderbuffers, "glGenRenderbuffers");
+    (void)load_proc(gl::BindRenderbuffer, "glBindRenderbuffer");
+    (void)load_proc(gl::DeleteRenderbuffers, "glDeleteRenderbuffers");
+    (void)load_proc(gl::RenderbufferStorage, "glRenderbufferStorage");
+    (void)load_proc(gl::RenderbufferStorageMultisample, "glRenderbufferStorageMultisample");
+    (void)load_proc(gl::FramebufferRenderbuffer, "glFramebufferRenderbuffer");
+    (void)load_proc(gl::ActiveTexture, "glActiveTexture");
+
     return ok;
+}
+
+bool gl_bloom_fbo_supported() noexcept {
+    return gl::GenFramebuffers != nullptr &&
+           gl::BindFramebuffer != nullptr &&
+           gl::DeleteFramebuffers != nullptr &&
+           gl::FramebufferTexture2D != nullptr &&
+           gl::CheckFramebufferStatus != nullptr &&
+           gl::DrawBuffers != nullptr &&
+           gl::GenRenderbuffers != nullptr &&
+           gl::BindRenderbuffer != nullptr &&
+           gl::DeleteRenderbuffers != nullptr &&
+           gl::RenderbufferStorage != nullptr &&
+           gl::FramebufferRenderbuffer != nullptr &&
+           gl::ActiveTexture != nullptr &&
+           gl::Uniform1i != nullptr &&
+           gl::Uniform2f != nullptr;
+}
+
+bool gl_msaa_blit_supported() noexcept {
+    return gl_bloom_fbo_supported() &&
+           gl::RenderbufferStorageMultisample != nullptr &&
+           gl::BlitFramebuffer != nullptr;
 }
 
 }  // namespace edgecase::app

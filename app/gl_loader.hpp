@@ -43,13 +43,34 @@ extern PFNGLGETUNIFORMLOCATIONPROC GetUniformLocation;
 extern PFNGLUNIFORMMATRIX4FVPROC UniformMatrix4fv;
 extern PFNGLUNIFORM4FPROC Uniform4f;
 extern PFNGLUNIFORM3FPROC Uniform3f;
+extern PFNGLUNIFORM2FPROC Uniform2f;
 extern PFNGLUNIFORM1FPROC Uniform1f;
+extern PFNGLUNIFORM1IPROC Uniform1i;
 
 extern PFNGLENABLEVERTEXATTRIBARRAYPROC EnableVertexAttribArray;
 extern PFNGLVERTEXATTRIBPOINTERPROC VertexAttribPointer;
 
+extern PFNGLGENFRAMEBUFFERSPROC GenFramebuffers;
+extern PFNGLBINDFRAMEBUFFERPROC BindFramebuffer;
+extern PFNGLDELETEFRAMEBUFFERSPROC DeleteFramebuffers;
+extern PFNGLFRAMEBUFFERTEXTURE2DPROC FramebufferTexture2D;
+extern PFNGLCHECKFRAMEBUFFERSTATUSPROC CheckFramebufferStatus;
+extern PFNGLDRAWBUFFERSPROC DrawBuffers;
+extern PFNGLBLITFRAMEBUFFERPROC BlitFramebuffer;
+
+extern PFNGLGENRENDERBUFFERSPROC GenRenderbuffers;
+extern PFNGLBINDRENDERBUFFERPROC BindRenderbuffer;
+extern PFNGLDELETERENDERBUFFERSPROC DeleteRenderbuffers;
+extern PFNGLRENDERBUFFERSTORAGEPROC RenderbufferStorage;
+extern PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC RenderbufferStorageMultisample;
+extern PFNGLFRAMEBUFFERRENDERBUFFERPROC FramebufferRenderbuffer;
+
+extern PFNGLACTIVETEXTUREPROC ActiveTexture;
+
 }  // namespace gl
 
 [[nodiscard]] bool load_gl_functions() noexcept;
+[[nodiscard]] bool gl_bloom_fbo_supported() noexcept;
+[[nodiscard]] bool gl_msaa_blit_supported() noexcept;
 
 }  // namespace edgecase::app
