@@ -1109,6 +1109,12 @@ std::vector<MeshVertex> build_unit_wedge_mesh() {
     return v;
 }
 
+void compute_dormant_lava_crust_box(float lava_y_min, float& out_center_y, float& out_height) noexcept {
+    // Sits flush with the trench collision floor (top face at lava_y_min + 0.01f) so fighters never sink into it.
+    out_height = 0.18f;
+    out_center_y = lava_y_min - 0.08f;
+}
+
 StageVisualTheme stage_visual_theme_for(sim::StageId id) noexcept {
     StageVisualTheme t{};
     switch (id) {
@@ -2794,11 +2800,16 @@ void TelemetryRenderer::render(
                 }
                 case sim::HazardKind::LavaZone: {
                     if (!hz_on) {
-                        // Cooled dark basalt crust when hazards are OFF
+                        // Cooled dark basalt crust sitting flush with the trench collision floor (hy0)
+                        float crust_cy = 0.0f;
+                        float crust_h = 0.0f;
+                        compute_dormant_lava_crust_box(hy0, crust_cy, crust_h);
                         opaque_solids_.push_back(SolidDraw{
                             &unit_box_,
-                            make_trs(Vec3f{hcx, hcy - 0.15f, 0.0f}, Vec3f{hw, hh * 0.80f, 2.90f}),
+                            make_trs(Vec3f{hcx, crust_cy, 0.0f}, Vec3f{hw, crust_h, 2.96f}),
                             theme.under_base, theme.deck_base, 1.0f, 0.30f, 0.02f});
+                        push_line(opaque_lines_, Vec3f{hx0, hy0 + 0.02f, 1.50f}, Vec3f{hx1, hy0 + 0.02f, 1.50f},
+                                  theme.deck_rim[0] * 0.35f, theme.deck_rim[1] * 0.35f, theme.deck_rim[2] * 0.35f, 0.50f);
                         break;
                     }
                     const float surf_y = hy1 - 0.08f + 0.06f * std::sin(anim_time_sec * 4.2f);

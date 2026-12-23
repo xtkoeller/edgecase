@@ -1108,9 +1108,13 @@ bool draw_match_hud_and_lab_ui(
                     ui.studio_stage_slot = active_st;
 #endif
                 }
-                if (ImGui::Checkbox("Stage Hazards##DrwHz", &ui.local_hazards_enabled)) {
+                bool live_hz = (st.stage.hazards_enabled != 0u);
+                if (ImGui::Checkbox("Stage Hazards##DrwHz", &live_hz)) {
                     exit_move_preview(session, ui);
-                    session.set_hazards_enabled(ui.local_hazards_enabled);
+                    ui.local_hazards_enabled = live_hz;
+                    session.set_hazards_enabled(live_hz);
+                } else {
+                    ui.local_hazards_enabled = live_hz;
                 }
                 if (!sim::stage_has_hazards(session.rules().stage(session.active_stage()))) {
                     ImGui::SameLine(0.0f, 8.0f);

@@ -307,6 +307,14 @@ void apply_hitlag_sdi(
                     f.pos.x = left_wall;
                 } else if (exp_r) {
                     f.pos.x = right_wall;
+                } else {
+                    const Fixed32 d_top = top_at_x - f.pos.y;
+                    const Fixed32 d_bot = (f.pos.y + def.ecb_height) - blk.bottom_y;
+                    if (d_bot < d_top) {
+                        f.pos.y = blk.bottom_y - def.ecb_height;
+                    } else {
+                        f.pos.y = top_at_x;
+                    }
                 }
             }
         }
@@ -1593,7 +1601,9 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     abs(f.pos.y - sample_solid_top_y(blk, f.pos.x)) <= tol) {
                     out_min = blk.x_min;
                     out_max = blk.x_max;
-                    // Expand continuously across adjacent connected solid seams at matching top Y
+                    Fixed32 out_min_y = blk.top_y_left;
+                    Fixed32 out_max_y = blk.top_y_right;
+                    // Expand continuously across adjacent connected solid seams tracking running edge Y
                     const Fixed32 seam_tol = Fixed32::from_ratio(8, 100);
                     bool grew = true;
                     while (grew) {
@@ -1601,13 +1611,15 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                         for (uint8_t j = 0u; j < sc; ++j) {
                             const SolidBlockDef nb = effective_solid(stage, j);
                             if (nb.x_min < out_min && abs(nb.x_max - out_min) <= seam_tol &&
-                                abs(nb.top_y_right - sample_solid_top_y(blk, out_min)) <= Fixed32::from_ratio(60, 100)) {
+                                abs(nb.top_y_right - out_min_y) <= Fixed32::from_ratio(60, 100)) {
                                 out_min = nb.x_min;
+                                out_min_y = nb.top_y_left;
                                 grew = true;
                             }
                             if (nb.x_max > out_max && abs(nb.x_min - out_max) <= seam_tol &&
-                                abs(nb.top_y_left - sample_solid_top_y(blk, out_max)) <= Fixed32::from_ratio(60, 100)) {
+                                abs(nb.top_y_left - out_max_y) <= Fixed32::from_ratio(60, 100)) {
                                 out_max = nb.x_max;
+                                out_max_y = nb.top_y_right;
                                 grew = true;
                             }
                         }

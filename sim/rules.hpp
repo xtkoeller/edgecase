@@ -249,7 +249,11 @@ constexpr void sanitize_stage_def(StageDef& s) noexcept {
     s.blast_y_min = clamp(s.blast_y_min, F::from_int(-120), min(s.bottom_y, env_bot_min) - F::from_int(4));
     s.blast_y_max = clamp(s.blast_y_max, max(s.floor_y, env_top_max) + F::from_int(10), F::from_int(120));
 
-    s.respawn_pos.x = clamp(s.respawn_pos.x, env_x_min + F::one(), env_x_max - F::one());
+    const F r_min_x = env_x_min + F::one();
+    const F r_max_x = env_x_max - F::one();
+    s.respawn_pos.x = (r_min_x <= r_max_x)
+                          ? clamp(s.respawn_pos.x, r_min_x, r_max_x)
+                          : ((env_x_min + env_x_max) / F::from_int(2));
     s.respawn_pos.y = clamp(s.respawn_pos.y, max(s.floor_y, env_top_max) + F::from_int(2), s.blast_y_max - F::from_int(2));
 }
 

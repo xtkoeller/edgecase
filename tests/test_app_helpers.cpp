@@ -4631,6 +4631,22 @@ EDGECASE_TEST(test_unit_wedge_mesh_and_multi_solid_stage_json_roundtrip_plus_leg
     }
 }
 
+EDGECASE_TEST(test_pass_5_3_review_fix_dormant_lava_crust_below_floor) {
+    const SimRules rules = SimRules::defaults();
+    const StageDef& caldera = rules.stage(StageId::CalderaForge);
+    const float trench_floor_y = static_cast<float>(caldera.solids[1].top_y_left.raw) / static_cast<float>(kOneRaw);
+    const float lava_hy0 = static_cast<float>(caldera.hazards[0].y_min.raw) / static_cast<float>(kOneRaw);
+
+    float crust_cy = 0.0f;
+    float crust_h = 0.0f;
+    compute_dormant_lava_crust_box(lava_hy0, crust_cy, crust_h);
+    EXPECT_TRUE(crust_h > 0.05f && crust_h <= 0.30f);
+    // Top face of dormant cooled basalt crust must stay flush with trench_floor_y (never bury fighters!)
+    const float crust_top = crust_cy + 0.5f * crust_h;
+    EXPECT_TRUE(crust_top <= trench_floor_y + 0.02f);
+    EXPECT_TRUE(crust_top >= trench_floor_y - 0.05f);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

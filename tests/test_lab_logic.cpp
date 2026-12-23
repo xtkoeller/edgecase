@@ -760,6 +760,36 @@ EDGECASE_TEST(test_session_controller_hazards_toggle_and_multi_island_dummy_rese
     }
 }
 
+EDGECASE_TEST(test_pass_5_3_review_fix_hazards_toggle_truncates_scrubbed_history) {
+    SessionController ctrl{};
+    ctrl.set_stage(StageId::NeonOverpass);
+    ctrl.set_hazards_enabled(true);
+    ctrl.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x999u);
+
+    DummyConfig dummy_cfg{};
+    for (int f = 0; f < 12; ++f) {
+        ctrl.advance_live_tick(FrameInputs{}, dummy_cfg);
+    }
+    EXPECT_EQ(ctrl.history_count(), static_cast<std::size_t>(13u));
+
+    // Rewind 6 frames into history
+    for (int b = 0; b < 6; ++b) {
+        EXPECT_TRUE(ctrl.step_back_one_frame());
+    }
+    EXPECT_EQ(ctrl.history_cursor(), static_cast<std::size_t>(6u));
+    EXPECT_EQ(ctrl.history_count(), static_cast<std::size_t>(13u));
+
+    // Toggling hazards OFF while scrubbed MUST truncate future history so branch stays consistent
+    ctrl.set_hazards_enabled(false);
+    EXPECT_EQ(ctrl.history_count(), static_cast<std::size_t>(7u));
+    EXPECT_EQ(ctrl.history_cursor(), static_cast<std::size_t>(6u));
+    EXPECT_EQ(ctrl.state().stage.hazards_enabled, static_cast<uint8_t>(0u));
+
+    // Stepping forward preserves hazards_enabled == 0u
+    ctrl.advance_live_tick(FrameInputs{}, dummy_cfg);
+    EXPECT_EQ(ctrl.state().stage.hazards_enabled, static_cast<uint8_t>(0u));
+}
+
 int main() {
     return edgecase::test::run_all();
 }

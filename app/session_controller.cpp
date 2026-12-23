@@ -91,6 +91,7 @@ void SessionController::set_hazards_enabled(bool enabled) {
     if (mode_ == SessionMode::OnlineMatch) {
         return;
     }
+    truncate_history_if_scrubbed();
     hazards_enabled_ = enabled;
     current_state_.stage.hazards_enabled = enabled ? 1u : 0u;
     if (history_count_ > 0u) {

@@ -2394,6 +2394,115 @@ EDGECASE_TEST(test_stage_hazards_telegraph_damage_waterfall_invuln_and_toggle_of
     }
 }
 
+EDGECASE_TEST(test_pass_5_3_review_fixes_sdi_pushbox_sanitizer_and_blockable_hazard) {
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Important #3: apply_hitlag_sdi ejects fighter embedded in a doubly-shielded interior solid block
+    {
+        const SimRules rules = default_rules();
+        GameState st = init_game_state(301u, 2u, roster, 3u, StageId::Spire, rules, true);
+        const CharacterDef& cdef = rules.character(CharacterId::Base);
+        // Spire solids[2] spans [-5, 5], top = -0.8, bottom = -1.6; both left & right seams shielded by solids[1]/[3]
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(-12, 10)};
+        st.fighters[0].vel = Vec2::zero();
+        st.fighters[0].knockback_vel = Vec2{Fixed32::from_ratio(30, 100), Fixed32::zero()};
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::Hitlag;
+        st.fighters[0].hitlag_frames = 4u;
+        st.fighters[0].prev_input = PlayerInput{};
+
+        FrameInputs sdi_in{};
+        sdi_in.players[0].stick_x = 127;  // Horizontal SDI inside shielded interior
+        step_frame(st, sdi_in, rules);
+
+        const Fixed32 fy = st.fighters[0].pos.y;
+        const bool ejected_out = (fy >= Fixed32::from_ratio(-8, 10)) ||
+                                 ((fy + cdef.ecb_height) <= Fixed32::from_ratio(-16, 10));
+        EXPECT_TRUE(ejected_out);
+    }
+
+    // 2. Important #4: support_x_bounds pushbox expansion chains edge Y across 3+ sloped solids
+    {
+        SimRules rules = default_rules();
+        StageDef& stg = rules.stages[static_cast<std::size_t>(StageId::Custom1)];
+        stg = rules.stage(StageId::Arena);
+        stg.solid_count = 3u;
+        stg.solids[0] = SolidBlockDef{Fixed32::zero(), Fixed32::from_int(2), Fixed32::zero(), Fixed32::from_ratio(35, 100), Fixed32::from_int(-4), 0u};
+        stg.solids[1] = SolidBlockDef{Fixed32::from_int(2), Fixed32::from_ratio(225, 100), Fixed32::from_ratio(35, 100), Fixed32::from_int(1), Fixed32::from_int(-4), 0u};
+        stg.solids[2] = SolidBlockDef{Fixed32::from_ratio(225, 100), Fixed32::from_int(5), Fixed32::from_int(1), Fixed32::from_ratio(120, 100), Fixed32::from_int(-4), 0u};
+        stg.floor_x_min = Fixed32::zero();
+        stg.floor_x_max = Fixed32::from_int(5);
+
+        // 6P stacked slightly left of P0 on solids[0] -> push_dx[0] = +0.35u (target x = 2.34 > 2.25 seam!)
+        GameState st = init_game_state(302u, 6u, roster, 3u, StageId::Custom1, rules, false);
+        const Fixed32 x0 = Fixed32::from_ratio(199, 100);
+        const Fixed32 x_crowd = Fixed32::from_ratio(192, 100);
+        st.fighters[0].pos = Vec2{x0, sample_solid_top_y(stg.solids[0], x0)};
+        st.fighters[0].grounded = 1u;
+        st.fighters[0].action_state = ActionState::Idle;
+        for (std::size_t p = 1u; p < 6u; ++p) {
+            st.fighters[p].pos = Vec2{x_crowd, sample_solid_top_y(stg.solids[0], x_crowd)};
+            st.fighters[p].grounded = 1u;
+            st.fighters[p].action_state = ActionState::Idle;
+        }
+
+        FrameInputs neutral{};
+        step_frame(st, neutral, rules);
+        // Before fix, out_max stopped at 2.25 (|1.00 - 0.35| = 0.65 > 0.60); after fix, expands cleanly to 5.0!
+        EXPECT_TRUE(st.fighters[0].pos.x > Fixed32::from_ratio(228, 100));
+    }
+
+    // 3. Important #5: sanitize_stage_def clamps respawn_pos.x inside narrow (< 2.0u) single-solid stage
+    {
+        StageDef narrow = default_rules().stage(StageId::Arena);
+        narrow.solid_count = 1u;
+        narrow.solids[0] = SolidBlockDef{
+            Fixed32::from_int(5), Fixed32::from_ratio(55, 10),
+            Fixed32::zero(), Fixed32::zero(),
+            Fixed32::from_int(-2), 0u};
+        narrow.respawn_pos = Vec2{Fixed32::from_int(20), Fixed32::from_int(8)};
+        sanitize_stage_def(narrow);
+        EXPECT_TRUE(narrow.respawn_pos.x >= narrow.solids[0].x_min);
+        EXPECT_TRUE(narrow.respawn_pos.x <= narrow.solids[0].x_max);
+    }
+
+    // 4. Blockable custom hazard (unblockable == 0u) drains shield in Case B without granting Case C escape invuln
+    {
+        SimRules rules = default_rules();
+        StageDef& stg = rules.stages[static_cast<std::size_t>(StageId::Custom2)];
+        stg = rules.stage(StageId::Arena);
+        stg.hazard_count = 1u;
+        stg.hazards[0] = StageHazardDef{
+            HazardKind::LavaZone,
+            static_cast<int8_t>(1),
+            0u, 0u,  // unblockable = 0u (blockable!)
+            Fixed32::from_int(-3), Fixed32::from_int(3),
+            Fixed32::from_int(-1), Fixed32::from_int(3),
+            0u, 0u, 1u, 0u,
+            Fixed32::from_int(8), Fixed32::from_int(40), Fixed32::from_ratio(80, 100),
+            degrees_to_bam(65), 0u,
+            Fixed32::zero(), Fixed32::zero(),
+        };
+        sanitize_stage_def(stg);
+
+        GameState st = init_game_state(304u, 2u, roster, 3u, StageId::Custom2, rules, true);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].grounded = 1u;
+        st.fighters[0].action_state = ActionState::Shield;
+        const Fixed32 shield_before = st.fighters[0].shield_hp;
+
+        FrameInputs hold_shield{};
+        hold_shield.players[0].buttons = InputButton::Shield;
+        step_frame(st, hold_shield, rules);
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::zero());
+        EXPECT_TRUE(st.fighters[0].shield_hp < shield_before - Fixed32::from_int(5));
+        EXPECT_EQ(st.fighters[0].invuln_frames, static_cast<uint16_t>(0u));
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

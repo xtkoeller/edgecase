@@ -99,6 +99,9 @@ struct MeshVertex {
 [[nodiscard]] std::vector<MeshVertex> build_hex_shield_mesh();
 [[nodiscard]] std::vector<MeshVertex> build_unit_wedge_mesh();
 
+// Computes vertical center and height for the dormant cooled basalt crust rendered when LavaZone hazards are OFF.
+void compute_dormant_lava_crust_box(float lava_y_min, float& out_center_y, float& out_height) noexcept;
+
 enum class StageBackdropStyle : uint8_t {
     ForgeStruts = 0,
     FloatingIsle = 1,
