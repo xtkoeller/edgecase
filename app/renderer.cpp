@@ -3891,7 +3891,6 @@ void TelemetryRenderer::render(
                 const Vec3f hand_r_pos = add(add(hand_r_bt.pos, jitter), arm_off_r);
                 const float face_x = (f.facing < 0) ? -1.0f : 1.0f;
                 const float face_yaw = (f.facing < 0) ? kPi : 0.0f;
-                const Mat4 hand_world = make_bone_mat(hand_r_bt, add(jitter, arm_off_r), Vec3f{}, Vec3f{1.0f, 1.0f, 1.0f});
 
                 if (hit.kind == sim::ItemKind::DataCrate) {
                     const Vec3f chest_p = add(chest_bt.pos, jitter);
@@ -3903,24 +3902,48 @@ void TelemetryRenderer::render(
                     const float vol_p = is_vol ? (0.95f + 0.35f * std::sin(anim_t * 14.0f)) : 1.0f;
                     push_item_kit(ik, crate_m, body_alpha, vol_p);
                 } else if (hit.kind == sim::ItemKind::PrismBlade) {
-                    const Mat4 local_blade = make_euler_trs(
-                        Vec3f{0.04f, 0.02f, 0.0f},
-                        Vec3f{0.0f, 0.0f, -0.45f},
-                        Vec3f{1.04f, 1.04f, 1.04f});
-                    const Mat4 blade_m = Mat4::mul(hand_world, local_blade);
+                    // Project PrismBlade cleanly OUTWARD from the fist along forearm direction (ElbowR -> HandR)
+                    // tilted slightly upward/forward so swings slash ahead of the fighter instead of back across the shoulder!
+                    const Vec3f elbow_r_pos = add(add(pose.bones[static_cast<std::size_t>(sim::BoneId::ElbowR)].pos, jitter), arm_off_r);
+                    Vec3f arm_dir = sub(hand_r_pos, elbow_r_pos);
+                    if (len_v(arm_dir) < 1e-4f) {
+                        arm_dir = Vec3f{face_x, 0.35f, 0.0f};
+                    } else {
+                        arm_dir = norm_v(arm_dir);
+                    }
                     const bool swinging = (f.action_state == sim::ActionState::Attack) &&
                                           sim::is_prism_blade_boosted_move(static_cast<sim::MoveId>(f.active_move_id));
-                    push_item_kit(ik, blade_m, body_alpha, swinging ? 1.30f : 1.05f);
+                    // Blend forearm extension with a crisp forward/up blade-ready angle
+                    const Vec3f blade_up = norm_v(add(arm_dir, Vec3f{face_x * (swinging ? 0.55f : 0.45f), swinging ? 0.25f : 0.55f, 0.0f}));
+                    // Build right-handed blade frame with +Y along blade_up and +X (cutting edge) pointing outward/forward
+                    Vec3f blade_z{0.0f, 0.0f, face_x};
+                    Vec3f blade_x = norm_v(cross_v(blade_up, blade_z));
+                    blade_z = norm_v(cross_v(blade_x, blade_up));
+                    Mat4 blade_m = Mat4::identity();
+                    constexpr float kBladeScale = 1.04f;
+                    blade_m.m[0] = blade_x.x * kBladeScale;
+                    blade_m.m[1] = blade_x.y * kBladeScale;
+                    blade_m.m[2] = blade_x.z * kBladeScale;
+                    blade_m.m[4] = blade_up.x * kBladeScale;
+                    blade_m.m[5] = blade_up.y * kBladeScale;
+                    blade_m.m[6] = blade_up.z * kBladeScale;
+                    blade_m.m[8] = blade_z.x * kBladeScale;
+                    blade_m.m[9] = blade_z.y * kBladeScale;
+                    blade_m.m[10] = blade_z.z * kBladeScale;
+                    blade_m.m[12] = hand_r_pos.x + blade_up.x * 0.06f;
+                    blade_m.m[13] = hand_r_pos.y + blade_up.y * 0.06f;
+                    blade_m.m[14] = hand_r_pos.z + blade_up.z * 0.06f;
+
+                    push_item_kit(ik, blade_m, body_alpha, swinging ? 1.25f : 1.05f);
                     if (swinging) {
-                        // Crisp neon-cyan energy blade flare along swing tip
                         const Vec3f tip_w{
-                            blade_m.m[12] + blade_m.m[4] * 1.15f,
-                            blade_m.m[13] + blade_m.m[5] * 1.15f,
-                            blade_m.m[14] + blade_m.m[6] * 1.15f,
+                            blade_m.m[12] + blade_up.x * 1.20f,
+                            blade_m.m[13] + blade_up.y * 1.20f,
+                            blade_m.m[14] + blade_up.z * 1.20f,
                         };
                         push_line(additive_lines_, hand_r_pos, tip_w, 0.25f, 0.96f, 1.0f, 0.95f);
                         push_circle_xy(additive_lines_, tip_w.x, tip_w.y, tip_w.z + 0.04f,
-                                       0.24f, 12, 0.20f, 0.95f, 1.0f, 0.85f);
+                                       0.22f, 12, 0.20f, 0.95f, 1.0f, 0.85f);
                     }
                 } else if (hit.kind == sim::ItemKind::ArcBlaster) {
                     // Keep ArcBlaster aimed cleanly along fighter facing from HandR
@@ -3984,16 +4007,9 @@ void TelemetryRenderer::render(
                          Vec3f{r2.m[0], r2.m[1], r2.m[2]},
                          Vec3f{r2.m[4], r2.m[5], r2.m[6]},
                          oc_r * 0.82f, 6, 1.0f, 0.96f, 0.58f, 0.82f * oc_pulse);
-            additive_solids_.push_back(SolidDraw{
-                &unit_octa_,
-                make_euler_trs(oc_c, Vec3f{anim_t * 1.8f, anim_t * 3.4f, 0.0f},
-                               Vec3f{0.42f * mod, 0.62f * mod, 0.42f * mod}),
-                {1.0f, 0.84f, 0.14f},
-                {1.0f, 0.98f, 0.72f},
-                0.24f * oc_pulse,
-                0.95f,
-                1.0f,
-            });
+            // Crisp ground speed ring beneath overclocked fighter (keeps torso silhouette 100% readable!)
+            push_circle_xz(additive_lines_, pose.root_pos.x, pose.root_pos.y + 0.06f, 0.0f,
+                           0.78f * mod, 6, 1.0f, 0.86f, 0.16f, 0.78f * oc_pulse);
         }
 
         // Signature Special 3D Visuals: ChargePunch aura, Reflector hex shell, InhaleCopy vortex rings
@@ -4930,14 +4946,12 @@ void TelemetryRenderer::render(
                                 1.0f,
                                 ra);
                         }
-                        // Inner event-horizon glow sphere
-                        additive_solids_.push_back(SolidDraw{
-                            &unit_octa_,
-                            make_euler_trs(vc, Vec3f{-anim_t * 2.4f, anim_t * 3.2f, 0.0f}, Vec3f{0.58f, 0.58f, 0.58f}),
-                            {0.68f, 0.22f, 1.0f},
-                            {0.85f, 0.92f, 1.0f},
-                            0.36f, 0.96f, 1.15f,
-                        });
+                        // Inner event-horizon gyro wireframe rings (keeps pitch-dark faceted obsidian core crisp!)
+                        const Mat4 sg_r = make_euler_trs(Vec3f{}, Vec3f{0.65f, anim_t * 3.6f, -0.42f}, Vec3f{1.0f, 1.0f, 1.0f});
+                        push_ring_3d(additive_lines_, vc,
+                                     Vec3f{sg_r.m[0], sg_r.m[1], sg_r.m[2]},
+                                     Vec3f{sg_r.m[4], sg_r.m[5], sg_r.m[6]},
+                                     0.66f, 6, 0.42f, 0.92f, 1.0f, 0.92f);
                     } else if (it.phase == sim::ItemPhase::Thrown) {
                         rot_rad = Vec3f{spin_rad * 0.4f, anim_t * 2.8f, spin_rad};
                     } else {

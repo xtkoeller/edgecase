@@ -481,8 +481,8 @@ ItemMeshKitData build_void_bomb_kit() {
 // 6. MEND CORE — Hexagonal obsidian pronged cradle + asymmetrical trio of tall emerald crystal spires + halo ticks
 ItemMeshKitData build_mend_core_kit() {
     ItemMeshKitData kit{};
-    kit.accent_rgb = {0.24f, 0.36f, 0.34f};
-    kit.emissive_rgb = {0.10f, 1.0f, 0.54f};  // Emerald Green #18FF8A
+    kit.accent_rgb = {0.20f, 0.34f, 0.28f};
+    kit.emissive_rgb = {0.05f, 0.96f, 0.32f};  // Rich Emerald Green #0DF552
 
     SculptedSubMesh obs{};
     obs.role = ArmorMaterialRole::Obsidian;
@@ -495,7 +495,7 @@ ItemMeshKitData build_mend_core_kit() {
     SculptedSubMesh emi{};
     emi.role = ArmorMaterialRole::Emissive;
     emi.spec_strength = 1.0f;
-    emi.emissive = 1.0f;
+    emi.emissive = 0.92f;
 
     // Hexagonal obsidian cradle base + 6 raised clasping prongs
     add_prism(obs.vertices, {0.0f, 0.0f, 0.0f}, 6, 0.0f, 0.30f, 0.30f, 0.11f, 0.34f, 0.34f);
@@ -506,21 +506,25 @@ ItemMeshKitData build_mend_core_kit() {
                 {0.045f, 0.090f, 0.052f}, {0.0f, -ang, 0.20f});
     }
 
-    // Asymmetrical trio of tall beveled 6-sided emerald crystal spires (exact Sheet B silhouette!)
+    // Asymmetrical trio of tall beveled 6-sided emerald crystal spires fanned cleanly (exact Sheet B silhouette!)
     // Center tallest spire (y = 0.10 .. 0.88)
-    add_prism(emi.vertices, {0.0f, 0.10f, 0.0f}, 6, 0.0f, 0.105f, 0.105f, 0.56f, 0.125f, 0.125f);
-    add_prism(emi.vertices, {0.0f, 0.10f, 0.0f}, 6, 0.56f, 0.125f, 0.125f, 0.78f, 0.0f, 0.0f);
-    // Medium left tilted spire
-    const V3 l_rot{0.08f, 0.30f, 0.34f};
-    add_prism(emi.vertices, {-0.10f, 0.12f, 0.04f}, 6, 0.0f, 0.080f, 0.080f, 0.38f, 0.095f, 0.095f, 0.0f, l_rot);
-    add_prism(emi.vertices, {-0.10f, 0.12f, 0.04f}, 6, 0.38f, 0.095f, 0.095f, 0.54f, 0.0f, 0.0f, 0.0f, l_rot);
-    // Shorter right tilted spire
-    const V3 r_rot{-0.10f, -0.25f, -0.38f};
-    add_prism(emi.vertices, {0.11f, 0.12f, -0.04f}, 6, 0.0f, 0.072f, 0.072f, 0.30f, 0.086f, 0.086f, 0.0f, r_rot);
-    add_prism(emi.vertices, {0.11f, 0.12f, -0.04f}, 6, 0.30f, 0.086f, 0.086f, 0.44f, 0.0f, 0.0f, 0.0f, r_rot);
+    add_prism(emi.vertices, {0.0f, 0.10f, 0.0f}, 6, 0.0f, 0.095f, 0.095f, 0.56f, 0.115f, 0.115f);
+    add_prism(emi.vertices, {0.0f, 0.10f, 0.0f}, 6, 0.56f, 0.115f, 0.115f, 0.78f, 0.0f, 0.0f);
+    // Medium left tilted spire fanned out along -X/+Z
+    const V3 l_rot{0.14f, 0.25f, 0.52f};
+    add_prism(emi.vertices, {-0.13f, 0.12f, 0.04f}, 6, 0.0f, 0.072f, 0.072f, 0.38f, 0.088f, 0.088f, 0.0f, l_rot);
+    add_prism(emi.vertices, {-0.13f, 0.12f, 0.04f}, 6, 0.38f, 0.088f, 0.088f, 0.55f, 0.0f, 0.0f, 0.0f, l_rot);
+    // Shorter right tilted spire fanned out along +X/-Z
+    const V3 r_rot{-0.16f, -0.20f, -0.56f};
+    add_prism(emi.vertices, {0.14f, 0.12f, -0.04f}, 6, 0.0f, 0.066f, 0.066f, 0.30f, 0.080f, 0.080f, 0.0f, r_rot);
+    add_prism(emi.vertices, {0.14f, 0.12f, -0.04f}, 6, 0.30f, 0.080f, 0.080f, 0.45f, 0.0f, 0.0f, 0.0f, r_rot);
 
-    // Thin orbiting emerald geometric halo tick accents
-    add_faceted_ring(emi.vertices, {0.0f, 0.48f, 0.0f}, 6, 0.33f, 0.355f, 0.010f, {0.26f, 0.40f, -0.18f});
+    // 3 tiny floating emerald prism halo ticks orbiting cleanly outside the crystal spires
+    for (int k = 0; k < 3; ++k) {
+        const float a = 0.5f + (2.0f * kPi * static_cast<float>(k)) / 3.0f;
+        const float h = 0.56f + 0.10f * static_cast<float>(k % 2);
+        add_diamond(emi.vertices, {std::cos(a) * 0.33f, h, std::sin(a) * 0.33f}, 4, 0.026f, 0.026f, -0.055f, 0.0f, 0.055f);
+    }
 
     kit.parts.push_back(std::move(obs));
     kit.parts.push_back(std::move(acc));
