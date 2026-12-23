@@ -5972,6 +5972,86 @@ EDGECASE_TEST(test_pass_6_4_sheet_a_stage_arch_kits_and_corridor_clearance) {
     }
 }
 
+EDGECASE_TEST(test_pass_6_4_sheet_b_stage_arch_kits_and_corridor_clearance) {
+    const std::array<StageBackdropStyle, 4> sheet_b = {
+        StageBackdropStyle::StarshipFleet,
+        StageBackdropStyle::NeonHighway,
+        StageBackdropStyle::CalderaVolcano,
+        StageBackdropStyle::CascadeCanyon,
+    };
+    const StageDef ship_def = get_stage_def(StageId::StarshipCruiser);
+    const StageDef caldera_def = get_stage_def(StageId::CalderaForge);
+    const StageDef cascade_def = get_stage_def(StageId::CascadeGorge);
+
+    auto sample_top = [](const SolidBlockDef& blk, float x) {
+        const Fixed32 fx = Fixed32::from_ratio(static_cast<int>(std::lround(x * 100.0f)), 100);
+        return static_cast<float>(sample_solid_top_y(blk, fx).raw) / 65536.0f;
+    };
+
+    for (StageBackdropStyle style : sheet_b) {
+        const StageArchKitData kit = build_stage_arch_kit(style);
+        EXPECT_TRUE(!kit.parts.empty());
+
+        std::array<bool, 7> seen_roles{};
+        for (const StageSubMesh& sm : kit.parts) {
+            EXPECT_TRUE(sm.vertices.size() >= 3u);
+            EXPECT_EQ(sm.vertices.size() % 3u, static_cast<std::size_t>(0u));
+            seen_roles[static_cast<std::size_t>(sm.role)] = true;
+            for (const MeshVertex& v : sm.vertices) {
+                EXPECT_TRUE(std::isfinite(v.px) && std::isfinite(v.py) && std::isfinite(v.pz));
+                const float nlen = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+                EXPECT_TRUE(std::fabs(nlen - 1.0f) < 0.02f);
+
+                if (style == StageBackdropStyle::StarshipFleet) {
+                    // Bow prow must never protrude past real right bow ledge x = 17.5
+                    EXPECT_TRUE(v.px <= 17.55f);
+                    // Bridge tower & upper superstructure stay recessed behind combat corridor
+                    if (std::fabs(v.pz) < 1.10f) {
+                        if (v.py > 6.22f) {
+                            EXPECT_TRUE(false);
+                        }
+                        if (v.px >= -3.5f && v.px <= 1.2f) {
+                            EXPECT_TRUE(v.py <= sample_top(ship_def.solids[1], v.px) + 0.02f);
+                        }
+                        if (v.px > 1.2f && v.px <= 7.4f) {
+                            EXPECT_TRUE(v.py <= sample_top(ship_def.solids[2], v.px) + 0.02f);
+                        }
+                    }
+                } else if (style == StageBackdropStyle::NeonHighway) {
+                    if (std::fabs(v.pz) < 1.10f) {
+                        EXPECT_TRUE(v.py <= 0.02f);
+                    }
+                } else if (style == StageBackdropStyle::CalderaVolcano) {
+                    if (std::fabs(v.pz) < 1.10f) {
+                        if (std::fabs(v.px) <= 3.0f) {
+                            EXPECT_TRUE(v.py <= -3.50f);
+                        } else if (v.px < -3.2f && v.px >= -17.0f) {
+                            EXPECT_TRUE(v.py <= sample_top(caldera_def.solids[0], v.px) + 0.02f);
+                        } else if (v.px > 3.2f && v.px <= 17.0f) {
+                            EXPECT_TRUE(v.py <= sample_top(caldera_def.solids[2], v.px) + 0.02f);
+                        }
+                    }
+                } else if (style == StageBackdropStyle::CascadeCanyon) {
+                    if (std::fabs(v.pz) < 1.10f) {
+                        if (std::fabs(v.px) <= 3.4f) {
+                            EXPECT_TRUE(v.py <= -2.05f);
+                        } else if (v.px < -3.5f && v.px >= -17.0f) {
+                            EXPECT_TRUE(v.py <= sample_top(cascade_def.solids[0], v.px) + 0.02f);
+                        } else if (v.px > 3.5f && v.px <= 17.0f) {
+                            EXPECT_TRUE(v.py <= sample_top(cascade_def.solids[1], v.px) + 0.02f);
+                        }
+                    }
+                }
+            }
+        }
+        int distinct_roles = 0;
+        for (bool b : seen_roles) {
+            if (b) ++distinct_roles;
+        }
+        EXPECT_TRUE(distinct_roles >= 3);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

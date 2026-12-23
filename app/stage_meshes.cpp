@@ -584,6 +584,298 @@ StageArchKitData build_citadel_pillars_kit() {
     return kit;
 }
 
+StageArchKitData build_starship_fleet_kit() {
+    // Starship Cruiser (Orbital Interceptor):
+    // solids[0] aft [-16.5,-3.5] top -1.2->0.1 bot -4.8; solids[1] fin [-3.5,1.2] top 0.1->1.5 bot -4.8
+    // solids[2] bow [1.2,17.5] top -0.2->-1.8 bot -4.6; solids[3] bridge [-14,-4.5] top 5.4->6.2 bot 4.2
+    // solids[4] fwd wing [7.5,14.5] top 4.2->3.4 bot 2.8
+    StageArchKitData kit{};
+    auto armor = make_role_part(StageMaterialRole::DeckArmor, 0.78f, 0.02f, 0.54f, 0.0f);
+    auto under = make_role_part(StageMaterialRole::UnderStruct, 0.72f, 0.0f, 0.56f, 0.0f);
+    auto trim = make_role_part(StageMaterialRole::RimTrim, 0.90f, 0.68f, 0.22f, 0.66f);
+    auto micro = make_role_part(StageMaterialRole::MicroAccent, 0.92f, 0.78f, 0.18f, 0.78f);
+
+    // 1. Chamfered warship hull armor plating on front face (z in [1.46, 1.92], strictly below top_y)
+    // Aft hull bevel plate
+    add_extruded_xy(
+        armor.vertices,
+        {{-16.1f, -4.65f}, {-3.6f, -4.65f}, {-3.6f, -0.02f}, {-16.1f, -1.32f}},
+        1.46f, 1.82f);
+    // Midship dorsal fin armor wedge
+    add_extruded_xy(
+        armor.vertices,
+        {{-3.4f, -4.65f}, {1.15f, -4.65f}, {1.15f, 1.38f}, {-3.4f, 0.0f}},
+        1.46f, 1.94f);
+    // Long pointed bow hull front plate sweeping to exact bow ledge x = 17.45 (<= 17.50!)
+    add_extruded_xy(
+        armor.vertices,
+        {{1.25f, -4.45f}, {11.8f, -4.35f}, {17.42f, -1.88f}, {1.25f, -0.32f}},
+        1.46f, 1.88f);
+    // Upper aft bridge deck & forward wing spoiler front armor skirts
+    add_extruded_xy(
+        armor.vertices,
+        {{-13.8f, 4.25f}, {-4.6f, 4.25f}, {-4.6f, 6.08f}, {-13.8f, 5.28f}},
+        1.46f, 1.78f);
+    add_extruded_xy(
+        armor.vertices,
+        {{7.6f, 2.85f}, {14.4f, 2.85f}, {14.4f, 3.28f}, {7.6f, 4.08f}},
+        1.46f, 1.76f);
+
+    // 2. Electric sky-blue hull trim seams & sparing orange navigation strobes
+    add_strut(trim.vertices, {-15.8f, -1.65f, 1.86f}, {-3.6f, -0.45f, 1.86f}, 0.16f, 0.10f);
+    add_strut(trim.vertices, {-3.3f, -0.35f, 1.98f}, {1.05f, 1.02f, 1.98f}, 0.18f, 0.10f);
+    add_strut(trim.vertices, {1.4f, -0.68f, 1.92f}, {16.8f, -2.02f, 1.92f}, 0.16f, 0.10f);
+    add_strut(trim.vertices, {-13.6f, 4.85f, 1.82f}, {-4.8f, 5.60f, 1.82f}, 0.14f, 0.08f);
+    add_strut(trim.vertices, {7.8f, 3.72f, 1.80f}, {14.2f, 3.05f, 1.80f}, 0.13f, 0.08f);
+
+    for (const V3& sp : {V3{-12.6f, -3.1f, 1.88f}, V3{-1.2f, -2.4f, 1.98f}, V3{6.4f, -2.6f, 1.92f}, V3{13.8f, -2.6f, 1.90f}}) {
+        add_box(micro.vertices, sp, {0.42f, 0.14f, 0.08f});
+    }
+
+    // 3. Heavy titanium ventral warship keel, stern bulkheads, razor bow belly & swept lower stabilizer wing
+    add_extruded_xy(
+        under.vertices,
+        {{-14.8f, -4.75f}, {11.6f, -4.55f}, {17.44f, -1.88f}, {8.8f, -6.55f}, {-9.8f, -7.05f}, {-15.6f, -6.10f}},
+        -1.35f, 1.35f);
+    // Ventral centerline armored keel spine
+    add_extruded_xy(
+        under.vertices,
+        {{-9.5f, -6.85f}, {8.5f, -6.45f}, {4.5f, -7.85f}, {-6.5f, -7.95f}},
+        -0.78f, 0.78f);
+    // Aft heavy engine bulkhead housing connecting stern hull to thruster mount
+    add_box(under.vertices, {-15.8f, -2.85f, 0.0f}, {0.95f, 1.65f, 1.42f});
+    // Swept forward ventral winglet blade (cleanly below bow hull belly)
+    add_extruded_xy(
+        under.vertices,
+        {{5.2f, -4.60f}, {11.2f, -4.50f}, {7.8f, -6.95f}, {3.6f, -6.95f}},
+        1.15f, 2.25f);
+    add_strut(trim.vertices, {11.0f, -4.55f, 2.28f}, {7.7f, -6.90f, 2.28f}, 0.14f, 0.08f);
+
+    // 4. Recessed Dorsal Command Bridge Tower & Swept Comm Fin strictly behind combat lane (z in [-3.0, -1.55]!)
+    add_extruded_xy(
+        under.vertices,
+        {{-13.5f, -0.2f}, {-2.6f, 0.2f}, {-4.2f, 5.6f}, {-13.8f, 5.2f}},
+        -2.75f, -1.58f);
+    // Bridge command viewport crown & glowing cyan window slit
+    add_extruded_xy(
+        armor.vertices,
+        {{-12.8f, 5.4f}, {-4.4f, 5.8f}, {-5.4f, 7.2f}, {-12.0f, 7.0f}},
+        -2.68f, -1.62f);
+    add_box(trim.vertices, {-8.6f, 6.45f, -1.58f}, {3.1f, 0.22f, 0.08f});
+    // Swept angular warship dorsal stabilizer mast rising cleanly behind z = -2.1
+    add_extruded_xy(
+        armor.vertices,
+        {{-10.8f, 6.8f}, {-8.2f, 6.9f}, {-9.8f, 10.6f}, {-11.8f, 10.3f}},
+        -2.38f, -1.84f);
+    add_box(micro.vertices, {-11.0f, 10.1f, -1.80f}, {0.32f, 0.14f, 0.08f});
+
+    push_if_nonempty(kit, std::move(armor));
+    push_if_nonempty(kit, std::move(under));
+    push_if_nonempty(kit, std::move(trim));
+    push_if_nonempty(kit, std::move(micro));
+    return kit;
+}
+
+StageArchKitData build_neon_highway_kit() {
+    // Neon Overpass:
+    // solids[0] [-16.5,-10] top -1.4->0 bot -5.2; solids[1] [-10,10] top 0 bot -5.2; solids[2] [10,16.5] top 0->-1.4 bot -5.2
+    StageArchKitData kit{};
+    auto armor = make_role_part(StageMaterialRole::DeckArmor, 0.72f, 0.02f, 0.52f, 0.0f);
+    auto under = make_role_part(StageMaterialRole::UnderStruct, 0.60f, 0.0f, 0.54f, 0.0f);
+    auto trim = make_role_part(StageMaterialRole::RimTrim, 0.90f, 0.72f, 0.22f, 0.70f);
+    auto micro = make_role_part(StageMaterialRole::MicroAccent, 0.90f, 0.76f, 0.20f, 0.72f);
+
+    // 1. Sloped highway deck front armor fascia & glowing hot neon-pink guardrail bars (z in [1.46, 1.88], y <= -0.05)
+    add_box(armor.vertices, {0.0f, -2.65f, 1.66f}, {9.8f, 2.48f, 0.20f});
+    add_box(trim.vertices, {0.0f, -0.34f, 1.88f}, {9.9f, 0.12f, 0.08f});
+    add_box(trim.vertices, {0.0f, -4.85f, 1.88f}, {9.9f, 0.11f, 0.08f});
+
+    for (float side : {-1.0f, 1.0f}) {
+        // Outer sloped ramp armor aprons
+        add_extruded_xy(
+            armor.vertices,
+            {{side * 10.0f, -5.12f}, {side * 16.3f, -5.12f}, {side * 16.3f, -1.52f}, {side * 10.0f, -0.12f}},
+            1.46f, 1.84f);
+        // Sloped neon-pink ramp edge rails
+        add_strut(trim.vertices, {side * 10.0f, -0.34f, 1.88f}, {side * 16.2f, -1.72f, 1.88f}, 0.20f, 0.12f);
+        add_box(trim.vertices, {side * 13.1f, -4.85f, 1.88f}, {3.0f, 0.11f, 0.08f});
+
+        // Highway knee bumper pilasters + acid-lime signal brackets at ramp joints
+        add_box(armor.vertices, {side * 10.0f, -2.75f, 1.78f}, {0.55f, 2.38f, 0.22f});
+        add_box(micro.vertices, {side * 10.0f, -1.65f, 2.02f}, {0.36f, 0.22f, 0.08f});
+        add_box(micro.vertices, {side * 5.0f, -2.60f, 1.88f}, {0.95f, 0.12f, 0.08f});
+    }
+
+    // 2. Heavy deep-teal steel overpass box-girder beam & diagonal K-truss bracing (y in [-7.6, -5.15])
+    add_box(under.vertices, {0.0f, -5.75f, 0.0f}, {15.8f, 0.60f, 1.32f});
+    for (float sz : {-1.05f, 1.05f}) {
+        add_strut(under.vertices, {-14.5f, -7.45f, sz}, {14.5f, -7.45f, sz}, 0.36f, 0.36f);
+        for (float side : {-1.0f, 1.0f}) {
+            add_strut(under.vertices, {side * 15.6f, -5.45f, sz}, {side * 14.2f, -7.45f, sz}, 0.38f, 0.36f);
+            add_strut(under.vertices, {side * 10.5f, -7.45f, sz}, {side * 7.8f, -5.45f, sz}, 0.32f, 0.30f);
+            add_strut(under.vertices, {side * 7.8f, -5.45f, sz}, {side * 5.2f, -7.45f, sz}, 0.32f, 0.30f);
+            add_strut(under.vertices, {side * 5.2f, -7.45f, sz}, {side * 2.6f, -5.45f, sz}, 0.32f, 0.30f);
+            add_strut(under.vertices, {side * 2.6f, -5.45f, sz}, {0.0f, -7.45f, sz}, 0.32f, 0.30f);
+        }
+    }
+
+    // 3. Three monumental chamfered overpass support piers with flared capitals descending to y = -16.5
+    for (float px : {-10.5f, 0.0f, 10.5f}) {
+        add_taper_box(under.vertices, {px, -6.3f, -0.10f}, -1.5f, 1.30f, 1.15f, 0.0f, 2.05f, 1.35f);
+        add_taper_box(under.vertices, {px, -7.8f, -0.10f}, -8.8f, 1.05f, 1.00f, 0.0f, 1.28f, 1.15f);
+        // Diagonal pier haunch struts bracing into main girder
+        for (float s : {-1.0f, 1.0f}) {
+            add_strut(under.vertices, {px + s * 1.15f, -8.8f, 0.0f}, {px + s * 3.1f, -6.1f, 0.0f}, 0.42f, 0.85f);
+        }
+        // Subtle neon clearance stripe on pier front
+        add_box(trim.vertices, {px, -8.3f, 1.08f}, {0.95f, 0.14f, 0.08f});
+        add_box(micro.vertices, {px, -9.2f, 1.06f}, {0.36f, 0.12f, 0.08f});
+    }
+
+    push_if_nonempty(kit, std::move(armor));
+    push_if_nonempty(kit, std::move(under));
+    push_if_nonempty(kit, std::move(trim));
+    push_if_nonempty(kit, std::move(micro));
+    return kit;
+}
+
+StageArchKitData build_caldera_volcano_kit() {
+    // Caldera Forge:
+    // solids[0] [-17,-3.2] top 1.4->-0.4 bot -6.5; solids[1] [-3.2,3.2] top -3.6 bot -6.5; solids[2] [3.2,17] top -0.4->1.4 bot -6.5
+    StageArchKitData kit{};
+    auto armor = make_role_part(StageMaterialRole::DeckArmor, 0.48f, 0.02f, 0.62f, 0.0f);
+    auto under = make_role_part(StageMaterialRole::UnderStruct, 0.44f, 0.0f, 0.62f, 0.0f);
+    auto trim = make_role_part(StageMaterialRole::RimTrim, 0.82f, 0.64f, 0.26f, 0.62f);
+    auto micro = make_role_part(StageMaterialRole::MicroAccent, 0.88f, 0.78f, 0.22f, 0.76f);
+
+    auto island_top = [](float abs_x) noexcept {
+        const float u = std::clamp((abs_x - 3.2f) / 13.8f, 0.0f, 1.0f);
+        return -0.4f + 1.8f * u;
+    };
+
+    // 1. Jagged fractured volcanic basalt rock facades wrapping front & outer faces of twin islands (|x| >= 3.3, y < top - 0.06)
+    const std::array<float, 4> cx_abs = {5.1f, 8.6f, 12.2f, 15.2f};
+    const std::array<float, 4> cr_w = {1.75f, 2.05f, 2.10f, 1.65f};
+    for (float side : {-1.0f, 1.0f}) {
+        for (std::size_t i = 0u; i < cx_abs.size(); ++i) {
+            const float x = side * cx_abs[i];
+            const float top_y = island_top(cx_abs[i] - cr_w[i] * 0.6f) - 0.14f;
+            const float bot_y = -6.55f - static_cast<float>(i % 2) * 0.65f;
+            const float cy = 0.5f * (top_y + bot_y);
+            const float half_h = 0.5f * (top_y - bot_y);
+            add_prism(
+                armor.vertices, {x, cy, 1.64f}, 5,
+                -half_h, cr_w[i] * 0.86f, 0.56f,
+                half_h, cr_w[i] * 1.02f, 0.44f,
+                0.28f * static_cast<float>(i) * side);
+        }
+        // Glowing volcanic magma fissure cracks slashing across the dark basalt cliff face (z in [1.96, 2.16])
+        add_strut(trim.vertices, {side * 4.2f, -1.25f, 2.06f}, {side * 7.8f, -4.45f, 2.06f}, 0.20f, 0.14f);
+        add_strut(trim.vertices, {side * 9.8f, -0.55f, 2.06f}, {side * 13.4f, -3.95f, 2.06f}, 0.18f, 0.14f);
+        // Sulfur-gold glowing volcanic vents tucked into cliff pockets
+        add_box(micro.vertices, {side * 6.4f, -3.15f, 2.12f}, {0.42f, 0.16f, 0.08f}, {0.0f, 0.0f, side * 0.42f});
+        add_box(micro.vertices, {side * 11.8f, -2.35f, 2.12f}, {0.38f, 0.15f, 0.08f}, {0.0f, 0.0f, side * -0.35f});
+
+        // Dramatic jagged obsidian basalt root spires descending beneath each island (y in [-15.0, -6.4])
+        add_prism(under.vertices, {side * 6.2f, -6.45f, 0.05f}, 6, -6.8f, 0.10f, 0.10f, 0.05f, 3.2f, 1.85f, 0.22f * side);
+        add_prism(under.vertices, {side * 10.6f, -6.45f, -0.10f}, 6, -8.2f, 0.08f, 0.08f, 0.05f, 4.1f, 2.10f, 0.50f * side);
+        add_prism(under.vertices, {side * 14.6f, -6.45f, 0.10f}, 5, -5.2f, 0.08f, 0.08f, 0.05f, 2.5f, 1.65f, 0.15f * side);
+
+        // Recessed rear volcanic crag spires rising behind z <= -1.65 (strictly out of fighter corridor!)
+        add_prism(under.vertices, {side * 14.8f, 1.0f, -2.35f}, 5, -2.5f, 2.2f, 0.65f, 2.6f, 0.12f, 0.12f, 0.35f * side);
+        add_prism(under.vertices, {side * 11.4f, 0.4f, -2.45f}, 5, -2.2f, 1.8f, 0.58f, 1.9f, 0.10f, 0.10f, 0.15f * side);
+    }
+
+    // Volcanic under-trench obsidian rock arch keel below y = -6.5
+    add_taper_box(under.vertices, {0.0f, -6.45f, 0.0f}, -3.6f, 3.8f, 1.45f, 0.0f, 5.2f, 1.55f);
+    add_box(trim.vertices, {0.0f, -7.25f, 1.58f}, {2.4f, 0.16f, 0.10f});
+
+    push_if_nonempty(kit, std::move(armor));
+    push_if_nonempty(kit, std::move(under));
+    push_if_nonempty(kit, std::move(trim));
+    push_if_nonempty(kit, std::move(micro));
+    return kit;
+}
+
+StageArchKitData build_cascade_gorge_kit() {
+    // Cascade Gorge:
+    // solids[0] [-17,-3.5] top 2.2->-0.2 bot -6.5; solids[1] [3.5,17] top -0.8->1.2 bot -6.5
+    // solids[2] [-2.2,2.2] top -2.2->-2.0 bot -6.5; inner ledges at (-3.5,-0.2) and (3.5,-0.8)
+    StageArchKitData kit{};
+    auto armor = make_role_part(StageMaterialRole::DeckArmor, 0.46f, 0.01f, 0.60f, 0.0f);
+    auto under = make_role_part(StageMaterialRole::UnderStruct, 0.46f, 0.0f, 0.60f, 0.0f);
+    auto trim = make_role_part(StageMaterialRole::RimTrim, 0.84f, 0.58f, 0.24f, 0.54f);
+    auto micro = make_role_part(StageMaterialRole::MicroAccent, 0.88f, 0.80f, 0.20f, 0.78f);
+
+    auto left_top = [](float x) noexcept {
+        const float u = std::clamp((x + 17.0f) / 13.5f, 0.0f, 1.0f);
+        return 2.2f - 2.4f * u;
+    };
+    auto right_top = [](float x) noexcept {
+        const float u = std::clamp((x - 3.5f) / 13.5f, 0.0f, 1.0f);
+        return -0.8f + 2.0f * u;
+    };
+
+    // 1. Terraced mossy-olive Brutalist canyon cliff facades on left & right walls (keeping |x| <= 3.65 inner ledges clear!)
+    const std::array<float, 4> lx_centers = {-5.4f, -8.8f, -12.3f, -15.3f};
+    const std::array<float, 4> rx_centers = {5.4f, 8.8f, 12.3f, 15.3f};
+    const std::array<float, 4> r_widths = {1.55f, 1.95f, 2.05f, 1.55f};
+    for (std::size_t i = 0u; i < lx_centers.size(); ++i) {
+        // Left stepped cliff buttresses
+        const float lx = lx_centers[i];
+        const float l_top = left_top(lx + r_widths[i] * 0.6f) - 0.14f;
+        const float l_bot = -6.55f - static_cast<float>((i + 1u) % 2u) * 0.55f;
+        add_prism(
+            armor.vertices, {lx, 0.5f * (l_top + l_bot), 1.62f}, 6,
+            -0.5f * (l_top - l_bot), r_widths[i] * 0.90f, 0.54f,
+            0.5f * (l_top - l_bot), r_widths[i] * 1.02f, 0.42f,
+            0.22f * static_cast<float>(i));
+
+        // Right stepped cliff buttresses
+        const float rx = rx_centers[i];
+        const float r_top = right_top(rx - r_widths[i] * 0.6f) - 0.14f;
+        const float r_bot = -6.55f - static_cast<float>(i % 2u) * 0.55f;
+        add_prism(
+            armor.vertices, {rx, 0.5f * (r_top + r_bot), 1.62f}, 6,
+            -0.5f * (r_top - r_bot), r_widths[i] * 0.90f, 0.54f,
+            0.5f * (r_top - r_bot), r_widths[i] * 1.02f, 0.42f,
+            -0.22f * static_cast<float>(i));
+    }
+
+    // Glowing aqua canyon strata veins hugging the cliff fronts
+    add_strut(trim.vertices, {-15.8f, 1.35f, 2.02f}, {-4.4f, -0.75f, 2.02f}, 0.16f, 0.10f);
+    add_strut(trim.vertices, {4.4f, -1.35f, 2.02f}, {15.8f, 0.45f, 2.02f}, 0.16f, 0.10f);
+
+    // 2. Sculpted faceted mossy boulder wrapping front & lower flanks of central gorge rock (solids[2]: x=[-2.2,2.2], top -2.2..-2.0)
+    add_prism(armor.vertices, {0.0f, -4.45f, 1.56f}, 6, -2.15f, 2.25f, 0.62f, 2.10f, 1.90f, 0.46f, 0.25f);
+    add_prism(under.vertices, {0.0f, -6.50f, 0.0f}, 6, -5.2f, 0.35f, 0.35f, 0.05f, 2.45f, 1.55f, 0.40f);
+    add_box(trim.vertices, {0.0f, -3.25f, 2.04f}, {1.25f, 0.12f, 0.08f});
+
+    // 3. Wet slate-indigo angular canyon cliff roots descending into gorge mist (y in [-15.2, -6.4])
+    for (float side : {-1.0f, 1.0f}) {
+        add_prism(under.vertices, {side * 6.4f, -6.45f, 0.05f}, 6, -6.8f, 0.25f, 0.25f, 0.05f, 3.1f, 1.80f, 0.20f * side);
+        add_prism(under.vertices, {side * 10.8f, -6.45f, -0.10f}, 6, -8.5f, 0.20f, 0.20f, 0.05f, 4.0f, 2.05f, 0.48f * side);
+        add_prism(under.vertices, {side * 14.8f, -6.45f, 0.10f}, 5, -5.5f, 0.20f, 0.20f, 0.05f, 2.5f, 1.60f, 0.15f * side);
+
+        // Recessed rear terraced canyon rock walls & glowing warm-amber lantern sconces (strictly behind z <= -1.65!)
+        add_prism(under.vertices, {side * 14.5f, 2.2f, -2.45f}, 6, -4.2f, 2.6f, 0.72f, 4.0f, 0.65f, 0.45f, 0.30f * side);
+        add_prism(under.vertices, {side * 7.8f, 0.6f, -2.50f}, 6, -3.8f, 2.4f, 0.68f, 3.2f, 0.70f, 0.42f, 0.15f * side);
+        // Warm amber hanging canyon lantern prisms on rear rock ledges
+        add_prism(micro.vertices, {side * 7.4f, 4.4f, -2.05f}, 4, -0.45f, 0.34f, 0.34f, 0.45f, 0.24f, 0.24f, kPi * 0.25f);
+        add_prism(micro.vertices, {side * 14.2f, 6.8f, -2.05f}, 4, -0.42f, 0.32f, 0.32f, 0.42f, 0.22f, 0.22f, kPi * 0.25f);
+    }
+
+    // Recessed rear waterfall upper spillway ledge at z <= -1.75
+    add_box(under.vertices, {0.0f, 10.5f, -2.40f}, {4.2f, 0.55f, 0.62f});
+    add_box(trim.vertices, {0.0f, 10.6f, -1.76f}, {3.6f, 0.14f, 0.08f});
+
+    push_if_nonempty(kit, std::move(armor));
+    push_if_nonempty(kit, std::move(under));
+    push_if_nonempty(kit, std::move(trim));
+    push_if_nonempty(kit, std::move(micro));
+    return kit;
+}
+
 StageArchKitData build_stage_arch_kit(StageBackdropStyle style) {
     switch (style) {
         case StageBackdropStyle::ForgeStruts:
@@ -594,6 +886,14 @@ StageArchKitData build_stage_arch_kit(StageBackdropStyle style) {
             return build_synth_fins_kit();
         case StageBackdropStyle::CitadelPillars:
             return build_citadel_pillars_kit();
+        case StageBackdropStyle::StarshipFleet:
+            return build_starship_fleet_kit();
+        case StageBackdropStyle::NeonHighway:
+            return build_neon_highway_kit();
+        case StageBackdropStyle::CalderaVolcano:
+            return build_caldera_volcano_kit();
+        case StageBackdropStyle::CascadeCanyon:
+            return build_cascade_gorge_kit();
         default:
             return StageArchKitData{};
     }
