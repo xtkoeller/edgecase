@@ -8,6 +8,7 @@
 #include "app/vfx.hpp"
 #include "sim/anim.hpp"
 #include "sim/character.hpp"
+#include "sim/items.hpp"
 #include "sim/moves.hpp"
 #include "sim/skeleton.hpp"
 #include "sim/stage.hpp"
@@ -4774,11 +4775,10 @@ void TelemetryRenderer::render(
         const Vec3f sim_ip{to_f(it.pos.x), to_f(it.pos.y), 0.0f};
         if (it.phase == sim::ItemPhase::Exploding) {
             if (overlays.show_hitboxes) {
-                float br = 2.20f;
-                if (it.kind == sim::ItemKind::VoidBomb) br = 3.60f;
-                else if (it.kind == sim::ItemKind::PulseMine) br = 2.40f;
-                else if (it.kind == sim::ItemKind::SingularityCore) br = 3.20f;
-                push_circle_xy(overlay_lines_, sim_ip.x, sim_ip.y + 0.35f, 0.38f, br, 24, 1.0f, 0.35f, 0.14f, 0.98f);
+                const float br = to_f(sim::item_blast_radius(it));
+                if (br > 0.0f) {
+                    push_circle_xy(overlay_lines_, sim_ip.x, sim_ip.y, 0.38f, br, 24, 1.0f, 0.35f, 0.14f, 0.98f);
+                }
             }
             continue;
         }
@@ -4873,14 +4873,14 @@ void TelemetryRenderer::render(
                         draw_p.y += 0.20f;
                         rot_rad = Vec3f{spin_rad * 0.5f, 0.0f, spin_rad};
                     } else if (it.phase == sim::ItemPhase::Armed) {
-                        const bool live = (it.timer == 0u);
+                        const bool live = sim::pulse_mine_is_live(it);
                         const float freq = live ? 16.0f : 7.0f;
                         const float p01 = 0.5f + 0.5f * std::sin(anim_t * freq + phase_off);
                         emi_pulse = live ? (0.85f + 0.55f * p01) : (0.65f + 0.35f * p01);
                         // Proximity sensor ground halo
                         const float ring_a = live ? (0.36f + 0.38f * p01) : 0.26f;
                         push_circle_xz(additive_lines_, ip.x, ip.y + 0.04f, 0.0f,
-                                       1.15f, 24, 1.0f, live ? 0.16f : 0.58f, 0.20f, ring_a);
+                                       to_f(sim::kPulseMineTriggerRadius), 24, 1.0f, live ? 0.16f : 0.58f, 0.20f, ring_a);
                         push_circle_xz(additive_lines_, ip.x, ip.y + 0.05f, 0.0f,
                                        0.38f + 0.16f * p01, 16, 1.0f, 0.28f, 0.30f, 0.85f);
                     } else {
@@ -4933,10 +4933,11 @@ void TelemetryRenderer::render(
                         rot_rad = Vec3f{anim_t * 1.2f, anim_t * 4.2f, anim_t * 0.9f};
                         emi_pulse = 1.30f;
                         const Vec3f vc{ip.x, ip.y + 0.46f, 0.0f};
-                        // 3 nested inward-contracting gravitational pull rings (r: 4.5 -> 0.55)
+                        // 3 nested inward-contracting gravitational pull rings (r: kSingularityPullRadius -> 0.55)
+                        const float pull_r_f = to_f(sim::kSingularityPullRadius);
                         for (int ring = 0; ring < 3; ++ring) {
                             const float cycle = std::fmod(anim_t * 1.45f + static_cast<float>(ring) / 3.0f, 1.0f);
-                            const float rr = 4.50f * (1.0f - cycle) + 0.55f * cycle;
+                            const float rr = pull_r_f * (1.0f - cycle) + 0.55f * cycle;
                             const float ra = std::sin(cycle * kPi) * 0.82f;
                             const bool inner_cyan = (ring == 1);
                             push_circle_xy(
@@ -4970,12 +4971,16 @@ void TelemetryRenderer::render(
 
         if (overlays.show_hitboxes) {
             if (it.phase == sim::ItemPhase::Thrown) {
-                const float r = (it.kind == sim::ItemKind::DataCrate) ? 0.70f : 0.55f;
-                push_circle_xy(overlay_lines_, sim_ip.x, sim_ip.y + 0.35f, 0.38f, r, 18, 1.0f, 0.32f, 0.22f, 0.95f);
+                const float r = to_f(sim::item_thrown_hit_radius(it.kind));
+                if (r > 0.0f) {
+                    push_circle_xy(overlay_lines_, sim_ip.x, sim_ip.y, 0.38f, r, 18, 1.0f, 0.32f, 0.22f, 0.95f);
+                }
             } else if (it.phase == sim::ItemPhase::Armed && it.kind == sim::ItemKind::PulseMine) {
-                push_circle_xy(overlay_lines_, sim_ip.x, sim_ip.y + 0.25f, 0.38f, 1.15f, 20, 1.0f, 0.20f, 0.30f, 0.95f);
+                push_circle_xy(overlay_lines_, sim_ip.x, sim_ip.y, 0.38f,
+                               to_f(sim::kPulseMineTriggerRadius), 20, 1.0f, 0.20f, 0.30f, 0.95f);
             } else if (it.phase == sim::ItemPhase::Armed && it.kind == sim::ItemKind::SingularityCore) {
-                push_circle_xy(overlay_lines_, sim_ip.x, sim_ip.y + 0.45f, 0.38f, 4.50f, 28, 0.72f, 0.28f, 1.0f, 0.85f);
+                push_circle_xy(overlay_lines_, sim_ip.x, sim_ip.y, 0.38f,
+                               to_f(sim::kSingularityPullRadius), 28, 0.72f, 0.28f, 1.0f, 0.85f);
             }
         }
     }

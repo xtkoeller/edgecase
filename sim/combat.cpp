@@ -770,10 +770,10 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         if (it.phase != ItemPhase::Thrown) {
             continue;
         }
-        Fixed32 hit_r = Fixed32::from_ratio(42, 100);
-        if (it.kind == ItemKind::DataCrate) hit_r = Fixed32::from_ratio(58, 100);
-        else if (it.kind == ItemKind::PrismBlade || it.kind == ItemKind::VoidBomb) hit_r = Fixed32::from_ratio(45, 100);
-        else if (it.kind == ItemKind::ArcBlaster || it.kind == ItemKind::PulseMine) hit_r = Fixed32::from_ratio(38, 100);
+        const Fixed32 hit_r = item_thrown_hit_radius(it.kind);
+        if (hit_r <= Fixed32::zero()) {
+            continue;
+        }
 
         int best_d = -1;
         uint64_t best_d2 = UINT64_MAX;
@@ -797,6 +797,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             continue;
         }
         const std::size_t d = static_cast<std::size_t>(best_d);
+        const int8_t throw_owner = it.owner;
         const int8_t hit_face = (it.vel.x.raw != 0)
                                     ? ((it.vel.x.raw > 0) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1))
                                     : it.facing;
@@ -861,7 +862,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             it.vel = Vec2{Fixed32::from_int(-hit_face) * Fixed32::from_ratio(14, 100), Fixed32::from_ratio(20, 100)};
         }
 
-        pending[d] = PendingHit{true, it.owner, hit_face, 0, 0u, ihb};
+        pending[d] = PendingHit{true, throw_owner, hit_face, 0, 0u, ihb};
     }
 
     // 5d. Symmetric ItemPhase::Exploding blast pass (interacts with Shield, CounterRiposte & Armor)
@@ -870,31 +871,27 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         if (it.phase != ItemPhase::Exploding) {
             continue;
         }
-        if (it.kind == ItemKind::DataCrate && (it.flags & kItemFlagVolatileCrate) == 0u) {
-            continue;  // Normal crate shatter has no damage blast
+        const Fixed32 blast_r = item_blast_radius(it);
+        if (blast_r <= Fixed32::zero()) {
+            continue;  // Normal crate shatter or non-explosive item has no damage blast
         }
-        Fixed32 blast_r = Fixed32::zero();
         HitboxDef bhb{};
         if (it.kind == ItemKind::DataCrate) {
-            blast_r = Fixed32::from_ratio(240, 100);
             bhb.damage = Fixed32::from_int(18);
             bhb.kb_base = Fixed32::from_int(42);
             bhb.kb_scaling = Fixed32::from_ratio(102, 100);
             bhb.launch_angle = degrees_to_bam(72);
         } else if (it.kind == ItemKind::PulseMine) {
-            blast_r = Fixed32::from_ratio(260, 100);
             bhb.damage = Fixed32::from_int(22);
             bhb.kb_base = Fixed32::from_int(44);
             bhb.kb_scaling = Fixed32::from_ratio(108, 100);
             bhb.launch_angle = degrees_to_bam(76);
         } else if (it.kind == ItemKind::VoidBomb) {
-            blast_r = Fixed32::from_ratio(320, 100);
             bhb.damage = Fixed32::from_int(26);
             bhb.kb_base = Fixed32::from_int(52);
             bhb.kb_scaling = Fixed32::from_ratio(114, 100);
             bhb.launch_angle = degrees_to_bam(68);
         } else if (it.kind == ItemKind::SingularityCore) {
-            blast_r = Fixed32::from_ratio(290, 100);
             bhb.damage = Fixed32::from_int(16);
             bhb.kb_base = Fixed32::from_int(42);
             bhb.kb_scaling = Fixed32::from_ratio(102, 100);

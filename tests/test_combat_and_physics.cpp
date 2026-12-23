@@ -4812,6 +4812,102 @@ EDGECASE_TEST(test_pass63_singularity_core_forced_drops_and_6p_rollback_determin
     }
 }
 
+EDGECASE_TEST(test_pass63_review_fixes_thrown_owner_blade_land_cancel_and_air_speed) {
+    const SimRules& rules = default_rules();
+    const StageDef& fg = rules.stage(StageId::FinalGrid);
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Important #1: Thrown PrismBlade & empty ArcBlaster preserve thrower owner -> NO free escape_invuln!
+    for (ItemKind tk : {ItemKind::PrismBlade, ItemKind::ArcBlaster}) {
+        GameState st = init_game_state(6391u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(100, 100), Fixed32::zero()};
+        const int8_t slot = spawn_item(st, tk, Vec2{Fixed32::from_ratio(75, 100), Fixed32::from_ratio(80, 100)}, fg);
+        ItemState& it = st.items[static_cast<std::size_t>(slot)];
+        it.phase = ItemPhase::Thrown;
+        it.owner = 0;
+        it.facing = 1;
+        it.vel = Vec2{Fixed32::from_ratio(45, 100), Fixed32::zero()};
+        it.aux = (tk == ItemKind::ArcBlaster) ? 0u : 5u;
+
+        bool hit_landed = false;
+        for (int f = 0; f < 6; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.fighters[1].damage > Fixed32::zero()) {
+                hit_landed = true;
+                EXPECT_EQ(st.fighters[1].invuln_frames, static_cast<uint16_t>(0u));
+                break;
+            }
+        }
+        EXPECT_TRUE(hit_landed);
+    }
+
+    // 2. Important #2: Landing-canceling the 12th (final) PrismBlade aerial swing shatters the spent blade!
+    {
+        GameState st = init_game_state(6392u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(30, 100)};
+        st.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-18, 100)};
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::Fall;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(6), Fixed32::zero()};
+        const int8_t bs = spawn_item(st, ItemKind::PrismBlade, Vec2::zero(), fg);
+        st.items[static_cast<std::size_t>(bs)].phase = ItemPhase::Held;
+        st.items[static_cast<std::size_t>(bs)].owner = 0;
+        st.items[static_cast<std::size_t>(bs)].aux = 1u;  // Final swing!
+        st.fighters[0].held_item = bs;
+        st.fighters[0].item_flags = kFighterItemFlagHoldingBlade;
+
+        FrameInputs nair{};
+        nair.players[0].buttons = InputButton::Attack;
+        step_frame(st, nair, rules);  // Starts NeutralAir -> decrements aux 1 -> 0
+        EXPECT_EQ(st.items[static_cast<std::size_t>(bs)].aux, static_cast<uint16_t>(0u));
+
+        // Land within 2-4 frames while NeutralAir is still active -> enters Landing -> spent blade MUST shatter!
+        for (int f = 0; f < 6; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[0].grounded, static_cast<uint8_t>(1u));
+        EXPECT_EQ(st.fighters[0].held_item, static_cast<int8_t>(-1));
+        EXPECT_EQ(static_cast<uint8_t>(st.fighters[0].item_flags & kFighterItemFlagHoldingBlade), static_cast<uint8_t>(0u));
+        EXPECT_EQ(st.items[static_cast<std::size_t>(bs)].phase, ItemPhase::Inactive);
+    }
+
+    // 3. Important #4: OverclockShard (+25%) and DataCrate (0.78x) scale airborne horizontal speed across frames
+    {
+        auto measure_air_vx = [&](bool overclock, bool carry_crate) {
+            GameState s = init_game_state(6393u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+            s.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(4)};
+            s.fighters[0].grounded = 0u;
+            s.fighters[0].action_state = ActionState::Fall;
+            s.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+            if (overclock) {
+                s.fighters[0].overclock_frames = 300u;
+            }
+            if (carry_crate) {
+                const int8_t cs = spawn_item(s, ItemKind::DataCrate, Vec2::zero(), fg);
+                s.items[static_cast<std::size_t>(cs)].phase = ItemPhase::Held;
+                s.items[static_cast<std::size_t>(cs)].owner = 0;
+                s.fighters[0].held_item = cs;
+            }
+            FrameInputs right{};
+            right.players[0].stick_x = 127;
+            for (int f = 0; f < 14; ++f) {
+                step_frame(s, right, rules);
+            }
+            return s.fighters[0].vel.x;
+        };
+
+        const Fixed32 base_vx = measure_air_vx(false, false);
+        const Fixed32 oc_vx = measure_air_vx(true, false);
+        const Fixed32 crate_vx = measure_air_vx(false, true);
+        EXPECT_TRUE(oc_vx > base_vx * Fixed32::from_ratio(115, 100));
+        EXPECT_TRUE(crate_vx < base_vx * Fixed32::from_ratio(85, 100));
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

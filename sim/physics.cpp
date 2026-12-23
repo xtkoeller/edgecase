@@ -1172,13 +1172,15 @@ void apply_air_drift_and_gravity(
     const CharacterDef& def,
     const PhysicsTuning& phys,
     Fixed32 sx,
-    bool allow_drift) noexcept {
+    bool allow_drift,
+    Fixed32 spd_mult = Fixed32::one()) noexcept {
     if (allow_drift && abs(sx) >= phys.stick_deadzone) {
-        const Fixed32 target = sx * def.air_speed;
+        const Fixed32 target = sx * def.air_speed * spd_mult;
+        const Fixed32 eff_accel = def.air_accel * spd_mult;
         if (f.vel.x < target) {
-            f.vel.x = min(f.vel.x + def.air_accel, target);
+            f.vel.x = min(f.vel.x + eff_accel, target);
         } else if (f.vel.x > target) {
-            f.vel.x = max(f.vel.x - def.air_accel, target);
+            f.vel.x = max(f.vel.x - eff_accel, target);
         }
     } else {
         if (f.vel.x > def.air_friction) {
@@ -1290,6 +1292,11 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             f.item_flags & static_cast<uint8_t>(~kFighterItemPulseMask));
         if (f.overclock_frames > 0u) {
             --f.overclock_frames;
+        }
+        // Shatter any spent (0-charge) PrismBlade whenever fighter exits Attack/LedgeAttack
+        // (covers landing-canceled final aerials and low-KB hit interruptions!)
+        if (f.action_state != ActionState::Attack && f.action_state != ActionState::LedgeAttack) {
+            shatter_spent_prism_blade(state, f);
         }
         const Fixed32 spd_mult = fighter_move_speed_mult(state, f);
         const Fixed32 jmp_mult = fighter_jump_mult(state, f);
@@ -1497,19 +1504,19 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 } else if (f.helpless == 0u && special_pressed) {
                     const MoveId sp = select_special(f, sx, sy, phys);
                     start_special_move(f, sp, rules);
-                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                     if ((f.special_flags & kSpecialFlagReflector) != 0u &&
                         f.vel.y < Fixed32::from_ratio(-5, 100)) {
                         f.vel.y = Fixed32::from_ratio(-5, 100);
                     }
                 } else if (f.helpless == 0u && (grab_pressed || attack_pressed) &&
                            try_fighter_item_interact(state, i, in, rules)) {
-                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                 } else if (f.helpless == 0u && attack_pressed) {
                     const MoveId air = select_air_attack(f, sx, sy);
                     start_move(f, ActionState::Attack, air);
                     consume_prism_blade_swing(state, f, air);
-                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                 } else if (f.helpless == 0u && (jump_pressed || tap_jump) && f.jumps_remaining > 0u) {
                     --f.jumps_remaining;
                     f.vel.y = def.double_jump_vel * jmp_mult;
@@ -1524,7 +1531,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                         f.fast_falling = 1u;
                         f.vel.y = -def.fast_fall_speed;
                     }
-                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                     if (f.action_state == ActionState::Jump && f.vel.y < Fixed32::zero()) {
                         set_state(f, ActionState::Fall);
                     }
@@ -1823,7 +1830,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
 
             case ActionState::LedgeDrop: {
                 f.grounded = 0u;
-                apply_air_drift_and_gravity(f, def, phys, sx, true);
+                apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                 set_state(f, ActionState::Fall);
                 break;
             }
@@ -1833,7 +1840,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 if (f.grounded != 0u) {
                     apply_ground_friction(f, def);
                 } else {
-                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                 }
                 if (f.special_charge < 100u) {
                     ++f.special_charge;
@@ -1921,7 +1928,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                             if (f.grounded != 0u) {
                                 apply_ground_friction(f, def);
                             } else {
-                                apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                             }
                             if (f.state_frame >= 36u) {
                                 if (f.grounded == 0u) {
@@ -1943,7 +1950,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                 if (f.grounded != 0u) {
                                     apply_ground_friction(f, def);
                                 } else {
-                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                                     if (f.state_frame <= 12u && f.vel.y < Fixed32::from_ratio(-6, 100)) {
                                         f.vel.y = Fixed32::from_ratio(-6, 100);
                                     }
@@ -1959,7 +1966,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                 } else if (f.state_frame <= 10u) {
                                     f.vel = Vec2::zero();
                                 } else {
-                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                                 }
                                 if (f.state_frame >= 20u) {
                                     set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
@@ -1980,7 +1987,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                 if (f.grounded != 0u) {
                                     apply_ground_friction(f, def);
                                 } else {
-                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                                 }
                                 if (f.state_frame >= 38u) {
                                     if (f.grounded == 0u) {
@@ -1999,7 +2006,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                     if (f.grounded != 0u) {
                                         apply_ground_friction(f, def);
                                     } else {
-                                        apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                        apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                                     }
                                 }
                                 if (f.state_frame >= 18u) {
@@ -2031,20 +2038,20 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                         }
                                     }
                                 } else {
-                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                                 }
                                 if (f.state_frame >= 34u) {
                                     set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
                                 }
                             } else if (f.special_phase == 1u) {
                                 if (f.state_frame < 5u) {
-                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                                 } else if (f.state_frame <= 24u) {
                                     f.fast_falling = 0u;
                                     f.vel.x = Fixed32::from_int(f.facing) * Fixed32::from_ratio(30, 100);
                                     f.vel.y = Fixed32::from_ratio(-68, 100);
                                 } else {
-                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                                 }
                                 if (f.state_frame >= 34u) {
                                     set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
@@ -2053,7 +2060,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                 if (f.grounded != 0u) {
                                     apply_ground_friction(f, def);
                                 } else {
-                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                                 }
                                 if (f.state_frame >= 12u) {
                                     set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
@@ -2137,7 +2144,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                 } else if (f.grounded != 0u) {
                                     apply_ground_friction(f, def);
                                 } else {
-                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                                 }
                             } else if (f.special_phase == 1u) {
                                 f.fast_falling = 0u;
@@ -2159,7 +2166,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                 if (f.grounded != 0u) {
                                     apply_ground_friction(f, def);
                                 } else {
-                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                                 }
                                 if (f.state_frame >= 14u) {
                                     f.helpless = 0u;
@@ -2224,7 +2231,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                 } else if (f.grounded != 0u) {
                                     apply_ground_friction(f, def);
                                 } else {
-                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                                 }
                                 if (f.state_frame >= 14u) {
                                     set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
@@ -2282,7 +2289,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                     f.vel.y = -def.max_fall_speed;
                                 }
                             } else {
-                                apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                             }
                             if (f.state_frame >= 44u) {
                                 if (f.grounded == 0u) {
@@ -2302,7 +2309,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                 if (f.grounded != 0u) {
                                     apply_ground_friction(f, def);
                                 } else {
-                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                                 }
                                 if (f.state_frame == 22u &&
                                     in.has_button(InputButton::Special) &&
@@ -2320,7 +2327,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                 if (f.grounded != 0u) {
                                     apply_ground_friction(f, def);
                                 } else {
-                                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                                 }
                                 if (f.state_frame >= 34u) {
                                     set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
@@ -2351,7 +2358,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                             if (f.grounded != 0u) {
                                 apply_ground_friction(f, def);
                             } else {
-                                apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                             }
                             if (f.state_frame >= 40u) {
                                 if (f.grounded == 0u) {
@@ -2392,7 +2399,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                             } else if (f.grounded != 0u) {
                                 apply_ground_friction(f, def);
                             } else {
-                                apply_air_drift_and_gravity(f, def, phys, sx, true);
+                                apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                             }
                             if (f.state_frame >= 42u) {
                                 set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
@@ -2442,7 +2449,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                         if (f.grounded != 0u) {
                             apply_ground_friction(f, def);
                         } else {
-                            apply_air_drift_and_gravity(f, def, phys, sx, true);
+                            apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                             if (f.state_frame >= 1u && f.state_frame <= 12u &&
                                 f.vel.y < Fixed32::from_ratio(-5, 100)) {
                                 f.vel.y = Fixed32::from_ratio(-5, 100);
@@ -2461,7 +2468,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                         if (f.grounded != 0u) {
                             apply_ground_friction(f, def);
                         } else {
-                            apply_air_drift_and_gravity(f, def, phys, sx, true);
+                            apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                         }
                         if (f.state_frame >= 6u) {
                             set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
@@ -2494,7 +2501,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 if (f.grounded != 0u) {
                     apply_ground_friction(f, def);
                 } else {
-                    apply_air_drift_and_gravity(f, def, phys, sx, true);
+                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                     if (m.special_behavior == SpecialBehavior::Reflector &&
                         f.state_frame >= 1u && f.state_frame <= 6u &&
                         f.vel.y < Fixed32::from_ratio(-5, 100)) {

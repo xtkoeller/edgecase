@@ -23,6 +23,7 @@
 #include "sim/anim.hpp"
 #include "sim/anim_bank.hpp"
 #include "sim/fixed.hpp"
+#include "sim/items.hpp"
 #include "sim/rules.hpp"
 #include "sim/sim.hpp"
 #include "sim/stage.hpp"
@@ -5717,6 +5718,63 @@ EDGECASE_TEST(test_pass63_item_vfx_audio_camera_shake_and_rumble) {
         EXPECT_EQ(exp_online.pulses[0].duration_ms, 0u);
         EXPECT_TRUE(exp_online.pulses[1].low_freq >= 30000u);
     }
+}
+
+EDGECASE_TEST(test_pass63_review_fixes_item_hitbox_radii_and_pulse_mine_live_flag) {
+    // Important #3: pulse_mine_is_live checks kItemFlagArmedLive (never timer == 0u!)
+    {
+        ItemState arming{};
+        arming.kind = ItemKind::PulseMine;
+        arming.phase = ItemPhase::Armed;
+        arming.timer = 1190u;
+        arming.flags = 0u;
+        EXPECT_TRUE(!pulse_mine_is_live(arming));
+
+        ItemState live = arming;
+        live.timer = 1100u;
+        live.flags = kItemFlagArmedLive;
+        EXPECT_TRUE(pulse_mine_is_live(live));
+
+        ItemState expired = arming;
+        expired.timer = 0u;
+        expired.flags = 0u;
+        EXPECT_TRUE(!pulse_mine_is_live(expired));
+    }
+
+    // Important #5: Shared single-source-of-truth radii match sim combat/pull geometry exactly
+    EXPECT_EQ(item_thrown_hit_radius(ItemKind::DataCrate), Fixed32::from_ratio(58, 100));
+    EXPECT_EQ(item_thrown_hit_radius(ItemKind::PrismBlade), Fixed32::from_ratio(45, 100));
+    EXPECT_EQ(item_thrown_hit_radius(ItemKind::VoidBomb), Fixed32::from_ratio(45, 100));
+    EXPECT_EQ(item_thrown_hit_radius(ItemKind::ArcBlaster), Fixed32::from_ratio(38, 100));
+    EXPECT_EQ(item_thrown_hit_radius(ItemKind::PulseMine), Fixed32::from_ratio(38, 100));
+    EXPECT_EQ(item_thrown_hit_radius(ItemKind::SingularityCore), Fixed32::from_ratio(42, 100));
+
+    ItemState normal_crate{};
+    normal_crate.kind = ItemKind::DataCrate;
+    normal_crate.phase = ItemPhase::Exploding;
+    EXPECT_EQ(item_blast_radius(normal_crate), Fixed32::zero());
+
+    ItemState vol_crate = normal_crate;
+    vol_crate.flags = kItemFlagVolatileCrate;
+    EXPECT_EQ(item_blast_radius(vol_crate), Fixed32::from_ratio(240, 100));
+
+    ItemState mine{};
+    mine.kind = ItemKind::PulseMine;
+    mine.phase = ItemPhase::Exploding;
+    EXPECT_EQ(item_blast_radius(mine), Fixed32::from_ratio(260, 100));
+
+    ItemState bomb{};
+    bomb.kind = ItemKind::VoidBomb;
+    bomb.phase = ItemPhase::Exploding;
+    EXPECT_EQ(item_blast_radius(bomb), Fixed32::from_ratio(320, 100));
+
+    ItemState sing{};
+    sing.kind = ItemKind::SingularityCore;
+    sing.phase = ItemPhase::Exploding;
+    EXPECT_EQ(item_blast_radius(sing), Fixed32::from_ratio(290, 100));
+
+    EXPECT_EQ(kSingularityPullRadius, Fixed32::from_ratio(460, 100));
+    EXPECT_EQ(kPulseMineTriggerRadius, Fixed32::from_ratio(115, 100));
 }
 
 int main() {

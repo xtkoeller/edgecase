@@ -832,8 +832,8 @@ void step_items_pre_combat(GameState& state, const SimRules& rules) noexcept {
                     if (it.timer <= 1170u) {
                         it.flags = static_cast<uint8_t>(it.flags | kItemFlagArmedLive);
                     }
-                    if ((it.flags & kItemFlagArmedLive) != 0u) {
-                        const uint64_t prox_r2 = radius_sq_shifted(Fixed32::from_ratio(115, 100));
+                    if (pulse_mine_is_live(it)) {
+                        const uint64_t prox_r2 = radius_sq_shifted(kPulseMineTriggerRadius);
                         bool triggered = false;
                         for (std::size_t p = 0u; p < kMaxPlayers; ++p) {
                             const FighterState& tf = state.fighters[p];
@@ -861,7 +861,7 @@ void step_items_pre_combat(GameState& state, const SimRules& rules) noexcept {
                     }
                 } else if (it.kind == ItemKind::SingularityCore) {
                     it.spin_angle = static_cast<Angle16>(it.spin_angle + 1600u);
-                    const Fixed32 pull_r = Fixed32::from_ratio(460, 100);
+                    const Fixed32 pull_r = kSingularityPullRadius;
                     const uint64_t pull_r2 = radius_sq_shifted(pull_r);
                     const Fixed32 pull_step = Fixed32::from_ratio(65, 1000);
                     for (std::size_t p = 0u; p < kMaxPlayers; ++p) {

@@ -242,7 +242,8 @@ int main(int argc, char** argv) {
                 gs.items[k].kind = kinds[k];
                 gs.items[k].phase = (kinds[k] == ItemKind::PulseMine) ? ItemPhase::Armed : ItemPhase::Grounded;
                 gs.items[k].pos = Vec2{Fixed32::from_ratio(xs[k], 100), Fixed32::zero()};
-                gs.items[k].timer = (kinds[k] == ItemKind::PulseMine) ? 0u : 600u;
+                gs.items[k].timer = (kinds[k] == ItemKind::PulseMine) ? 1100u : 600u;
+                gs.items[k].flags = (kinds[k] == ItemKind::PulseMine) ? kItemFlagArmedLive : 0u;
             }
             CameraConfig ccfg{};
             ccfg.orbit_mode = true;

@@ -38,6 +38,40 @@ namespace edgecase::sim {
            kind == ItemKind::VoidBomb;
 }
 
+inline constexpr Fixed32 kPulseMineTriggerRadius = Fixed32::from_ratio(115, 100);
+inline constexpr Fixed32 kSingularityPullRadius = Fixed32::from_ratio(460, 100);
+
+[[nodiscard]] constexpr Fixed32 item_thrown_hit_radius(ItemKind kind) noexcept {
+    switch (kind) {
+        case ItemKind::DataCrate: return Fixed32::from_ratio(58, 100);
+        case ItemKind::PrismBlade:
+        case ItemKind::VoidBomb: return Fixed32::from_ratio(45, 100);
+        case ItemKind::ArcBlaster:
+        case ItemKind::PulseMine: return Fixed32::from_ratio(38, 100);
+        case ItemKind::SingularityCore: return Fixed32::from_ratio(42, 100);
+        default: return Fixed32::zero();
+    }
+}
+
+[[nodiscard]] constexpr Fixed32 item_blast_radius(const ItemState& it) noexcept {
+    switch (it.kind) {
+        case ItemKind::DataCrate:
+            return ((it.flags & kItemFlagVolatileCrate) != 0u)
+                       ? Fixed32::from_ratio(240, 100)
+                       : Fixed32::zero();
+        case ItemKind::PulseMine: return Fixed32::from_ratio(260, 100);
+        case ItemKind::VoidBomb: return Fixed32::from_ratio(320, 100);
+        case ItemKind::SingularityCore: return Fixed32::from_ratio(290, 100);
+        default: return Fixed32::zero();
+    }
+}
+
+[[nodiscard]] constexpr bool pulse_mine_is_live(const ItemState& it) noexcept {
+    return it.kind == ItemKind::PulseMine &&
+           it.phase == ItemPhase::Armed &&
+           (it.flags & kItemFlagArmedLive) != 0u;
+}
+
 // Spawns an item in Falling state into the first empty slot (returns 0..5, or -1 if pool full).
 int8_t spawn_item(
     GameState& state,
