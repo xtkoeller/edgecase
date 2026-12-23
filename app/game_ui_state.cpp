@@ -532,4 +532,29 @@ OffscreenIndicator compute_offscreen_indicator(
     return out;
 }
 
+std::string fighter_special_summary(const sim::CharacterDef& ch) {
+    const sim::MoveDef& nb = ch.moves[static_cast<std::size_t>(sim::MoveId::NeutralSpecial)];
+    const sim::MoveDef& db = ch.moves[static_cast<std::size_t>(sim::MoveId::DownSpecial)];
+    switch (nb.special_behavior) {
+        case sim::SpecialBehavior::ChargePunch:
+            return "NeutralB: Megaton Windup Punch";
+        case sim::SpecialBehavior::SeismicWave:
+            return "NeutralB: Terrain Seismic Wave";
+        case sim::SpecialBehavior::InhaleCopy:
+            return "NeutralB: Vortex Inhale & Copy";
+        case sim::SpecialBehavior::Reflector:
+            return "NeutralB: Projectile Reflector";
+        case sim::SpecialBehavior::Standard:
+        default:
+            break;
+    }
+    if (db.special_behavior == sim::SpecialBehavior::Reflector) {
+        return "NeutralB: Rapid Projectile | DownB: Reflector";
+    }
+    if (nb.spawns_projectile != 0u) {
+        return "NeutralB: Energy Projectile";
+    }
+    return "NeutralB: Heavy Melee Burst";
+}
+
 }  // namespace edgecase::app

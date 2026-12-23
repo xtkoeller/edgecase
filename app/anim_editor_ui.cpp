@@ -222,10 +222,11 @@ void commit_working_clip(SessionController& session, LabUiState& ui) {
 
 void clone_fighter_to_custom_slot(SessionController& session, LabUiState& ui, int dst_slot) {
     const int src_slot = std::clamp(ui.studio_char_slot, 0, static_cast<int>(sim::kCharacterCount) - 1);
-    if (dst_slot < 5 || dst_slot >= static_cast<int>(sim::kCharacterCount)) {
+    if (!is_valid_custom_character_copy_target(dst_slot)) {
         return;
     }
-    sim::SimRules edited = session.rules();
+    auto edited_storage = std::make_unique<sim::SimRules>(session.rules());
+    sim::SimRules& edited = *edited_storage;
     edited.characters[static_cast<std::size_t>(dst_slot)] =
         edited.characters[static_cast<std::size_t>(src_slot)];
     sim::sanitize_character_def(edited.characters[static_cast<std::size_t>(dst_slot)]);
@@ -234,12 +235,13 @@ void clone_fighter_to_custom_slot(SessionController& session, LabUiState& ui, in
         static_cast<sim::CharacterId>(src_slot),
         static_cast<sim::CharacterId>(dst_slot));
 
+    const int custom_num = dst_slot - static_cast<int>(sim::CharacterId::Custom1) + 1;
     const std::string src_name = ui.content_meta.character_names[static_cast<std::size_t>(src_slot)];
     ui.content_meta.character_names[static_cast<std::size_t>(dst_slot)] = src_name + " Copy";
     ui.studio_char_slot = dst_slot;
     ensure_working_clip_loaded(session, ui, true);
     sync_preview_and_highlights(session, ui);
-    ui.studio_status_msg = "Cloned " + src_name + " (+ anims) -> Custom " + std::to_string(dst_slot - 4);
+    ui.studio_status_msg = "Cloned " + src_name + " (+ anims) -> Custom " + std::to_string(custom_num);
 }
 
 void perform_undo(SessionController& session, LabUiState& ui) {
@@ -793,19 +795,20 @@ void draw_anim_editor_inspector_tab(SessionController& session, LabUiState& ui) 
 
     ensure_working_clip_loaded(session, ui);
 
-    // ---- Card 2: 1-Click Clone to Custom Slots ----
+    // ---- Card 2: 1-Click Clone to Custom Slots (Custom 1..6 = slots 6..11) ----
     if (ui::begin_card("##AnimCloneCard", "CLONE FIGHTER (+ ALL ANIMS)", &ui.fonts)) {
         const float bw = std::max(64.0f, (ImGui::GetContentRegionAvail().x - 12.0f) / 3.0f);
-        if (ImGui::Button("-> Custom 1##AC1", ImVec2(bw, 0.0f))) {
-            clone_fighter_to_custom_slot(session, ui, 5);
-        }
-        ImGui::SameLine(0.0f, 6.0f);
-        if (ImGui::Button("-> Custom 2##AC2", ImVec2(bw, 0.0f))) {
-            clone_fighter_to_custom_slot(session, ui, 6);
-        }
-        ImGui::SameLine(0.0f, 6.0f);
-        if (ImGui::Button("-> Custom 3##AC3", ImVec2(bw, 0.0f))) {
-            clone_fighter_to_custom_slot(session, ui, 7);
+        const int first_custom = static_cast<int>(sim::CharacterId::Custom1);
+        for (int dst = first_custom; dst < static_cast<int>(sim::kCharacterCount); ++dst) {
+            const int local_idx = dst - first_custom;
+            if (local_idx % 3 != 0) {
+                ImGui::SameLine(0.0f, 6.0f);
+            }
+            char lbl[28]{};
+            std::snprintf(lbl, sizeof(lbl), "-> Custom %d##AC%d", local_idx + 1, dst);
+            if (ImGui::Button(lbl, ImVec2(bw, 0.0f))) {
+                clone_fighter_to_custom_slot(session, ui, dst);
+            }
         }
     }
     ui::end_card();

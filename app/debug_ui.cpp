@@ -75,6 +75,7 @@ namespace {
         case sim::ActionState::Grabbed: return "Grabbed";
         case sim::ActionState::AirDodge: return "AirDodge";
         case sim::ActionState::SpotDodge: return "SpotDodge";
+        case sim::ActionState::SpecialCharge: return "SpecialCharge";
     }
     return "Unknown";
 }
@@ -882,6 +883,22 @@ bool draw_match_hud_and_lab_ui(
                     dl->AddText(df, pop_px, ImVec2(rx, ry), ImGui::ColorConvertFloat4ToU32(dcol), dmg_buf);
                 }
 
+                // Copied-ability pill badge tucked neatly below player name when holding a copied NeutralB
+                if (f.copied_character >= 0 &&
+                    static_cast<std::size_t>(f.copied_character) < sim::kCharacterCount) {
+                    const std::string& copy_name =
+                        ui.content_meta.character_names[static_cast<std::size_t>(f.copied_character)];
+                    char copy_lbl[32]{};
+                    std::snprintf(copy_lbl, sizeof(copy_lbl), "COPY: %.8s", copy_name.c_str());
+                    ImGui::SetCursorPosY(27.0f);
+                    ui::badge_pill(
+                        copy_lbl,
+                        ui::UiColor{0.08f, 0.24f, 0.30f, 0.94f},
+                        ui::UiColor{0.42f, 0.96f, 1.0f, 1.0f},
+                        &ui.fonts,
+                        true);
+                }
+
                 // Bottom-left: Vector circle stock pips OR Training Lab state readout
                 ImGui::SetCursorPosY(hud.card_h - 30.0f);
                 if (f.active == 0u) {
@@ -914,6 +931,35 @@ bool draw_match_hud_and_lab_ui(
                         char sbuf[16]{};
                         std::snprintf(sbuf, sizeof(sbuf), "x%d", s_cnt);
                         dl->AddText(ImVec2(center.x + pip_r + 5.0f, p0.y + 1.0f), ui::to_col32(ui::kTextPrimary), sbuf);
+                    }
+                }
+
+                // Sleek rounded ChargePunch windup gauge stacked cleanly above Shield gauge
+                const sim::SpecialBehavior own_nb =
+                    session.rules().move(f.character_id, sim::MoveId::NeutralSpecial).special_behavior;
+                const bool copied_charge =
+                    (f.copied_character >= 0 &&
+                     static_cast<std::size_t>(f.copied_character) < sim::kCharacterCount &&
+                     session.rules().move(
+                         static_cast<sim::CharacterId>(f.copied_character),
+                         sim::MoveId::NeutralSpecial).special_behavior == sim::SpecialBehavior::ChargePunch);
+                if (f.special_charge > 0u || own_nb == sim::SpecialBehavior::ChargePunch || copied_charge) {
+                    const float chg_ratio = std::clamp(static_cast<float>(f.special_charge) / 100.0f, 0.0f, 1.0f);
+                    const float cx0 = win_pos.x + 8.0f;
+                    const float cx1 = win_pos.x + hud.card_w - 8.0f;
+                    const float cy0 = win_pos.y + hud.card_h - 15.0f;
+                    const float cy1 = win_pos.y + hud.card_h - 11.0f;
+                    dl->AddRectFilled(ImVec2(cx0, cy0), ImVec2(cx1, cy1), ui::to_col32(ui::kBgVoid), 2.0f);
+                    if (chg_ratio > 0.0f) {
+                        const bool ready = (f.special_charge >= 100u);
+                        const float pulse = ready ? (0.78f + 0.22f * std::sin(static_cast<float>(now_ms) * 0.015f)) : 1.0f;
+                        const ui::UiColor chg_col = ready
+                            ? ui::UiColor{1.0f, 0.92f * pulse, 0.30f * pulse, 1.0f}
+                            : ui::kAccentAmber;
+                        dl->AddRectFilled(
+                            ImVec2(cx0, cy0),
+                            ImVec2(cx0 + (cx1 - cx0) * chg_ratio, cy1),
+                            ui::to_col32(chg_col), 2.0f);
                     }
                 }
 
@@ -1263,7 +1309,8 @@ bool draw_match_hud_and_lab_ui(
             if (ImGui::BeginTabBar("##ContentStudioTabs")) {
                 // ======== STAGE TAB ========
                 if (ImGui::BeginTabItem("Stage")) {
-                    sim::SimRules edited = session.rules();
+                    auto edited_storage = std::make_unique<sim::SimRules>(session.rules());
+                    sim::SimRules& edited = *edited_storage;
                     bool changed = false;
 
                     if (ui::begin_card("##StageTargetCard", "STAGE TARGET & FILES", &ui.fonts)) {
@@ -1297,7 +1344,7 @@ bool draw_match_hud_and_lab_ui(
                         }
                         ImGui::SameLine();
                         if (ui::danger_button("Reset", ImVec2(0.0f, 0.0f), true)) {
-                            cur_st = sim::SimRules::defaults().stages[cur_sidx];
+                            cur_st = sim::default_rules().stages[cur_sidx];
                             ui.content_meta.stage_names[cur_sidx] = ContentMetadata::defaults().stage_names[cur_sidx];
                             changed = true;
                             ui.studio_status_msg = "Reset stage slot to defaults.";
@@ -1476,7 +1523,8 @@ bool draw_match_hud_and_lab_ui(
 
                 // ======== FIGHTER TAB ========
                 if (ImGui::BeginTabItem("Fighter")) {
-                    sim::SimRules edited = session.rules();
+                    auto edited_storage = std::make_unique<sim::SimRules>(session.rules());
+                    sim::SimRules& edited = *edited_storage;
                     bool changed = false;
 
                     if (ui::begin_card("##FighterMetaCard", "FIGHTER TARGET & FILES", &ui.fonts)) {
@@ -1492,7 +1540,7 @@ bool draw_match_hud_and_lab_ui(
                             ui.content_meta.character_names[cidx] = cname_buf;
                         }
 
-                        const char* style_names[] = {"Balanced", "Rushdown", "Spacie", "Floaty", "Heavy"};
+                        const char* style_names[] = {"Balanced", "Rushdown", "Spacie", "Floaty", "Heavy", "Siege"};
                         int st_int = static_cast<int>(ch.anim_style);
                         ImGui::SetNextItemWidth(160.0f);
                         if (ImGui::Combo("Anim Style", &st_int, style_names, IM_ARRAYSIZE(style_names))) {
@@ -1513,7 +1561,7 @@ bool draw_match_hud_and_lab_ui(
                         }
                         ImGui::SameLine();
                         if (ui::danger_button("Reset##Ch", ImVec2(0.0f, 0.0f), true)) {
-                            ch = sim::SimRules::defaults().characters[cidx];
+                            ch = sim::default_rules().characters[cidx];
                             ui.content_meta.character_names[cidx] = ContentMetadata::defaults().character_names[cidx];
                             auto bank = std::make_unique<sim::AnimBank>(session.anim_bank());
                             bank->characters[cidx] = sim::CharacterAnimOverrides{};
@@ -1523,11 +1571,15 @@ bool draw_match_hud_and_lab_ui(
                         }
 
                         ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "Copy to Custom:");
-                        for (int dst = 5; dst <= 7; ++dst) {
-                            ImGui::SameLine(0.0f, 4.0f);
+                        const int first_custom = static_cast<int>(sim::CharacterId::Custom1);
+                        for (int dst = first_custom; dst < static_cast<int>(sim::kCharacterCount); ++dst) {
+                            const int local_idx = dst - first_custom;
+                            if (local_idx % 3 != 0) {
+                                ImGui::SameLine(0.0f, 4.0f);
+                            }
                             char btn_lbl[20]{};
-                            std::snprintf(btn_lbl, sizeof(btn_lbl), "C%d##CopyC%d", dst - 4, dst);
-                            if (ImGui::SmallButton(btn_lbl)) {
+                            std::snprintf(btn_lbl, sizeof(btn_lbl), "C%d##CopyC%d", local_idx + 1, dst);
+                            if (ImGui::SmallButton(btn_lbl) && is_valid_custom_character_copy_target(dst)) {
                                 edited.characters[static_cast<std::size_t>(dst)] = ch;
                                 sim::sanitize_character_def(edited.characters[static_cast<std::size_t>(dst)]);
                                 session.set_rules(edited);
@@ -1537,7 +1589,7 @@ bool draw_match_hud_and_lab_ui(
                                 ui.content_meta.character_names[static_cast<std::size_t>(dst)] =
                                     ui.content_meta.character_names[cidx] + " Copy";
                                 ui.studio_char_slot = dst;
-                                ui.studio_status_msg = "Copied fighter (+ anims) -> Custom " + std::to_string(dst - 4);
+                                ui.studio_status_msg = "Copied fighter (+ anims) -> Custom " + std::to_string(local_idx + 1);
                             }
                         }
 
@@ -1704,7 +1756,8 @@ bool draw_match_hud_and_lab_ui(
                 // ======== MOVES TAB ========
                 if (ImGui::BeginTabItem("Moves")) {
                     moves_tab_open = true;
-                    sim::SimRules edited = session.rules();
+                    auto edited_storage = std::make_unique<sim::SimRules>(session.rules());
+                    sim::SimRules& edited = *edited_storage;
                     bool changed = false;
 
                     if (ui::begin_card("##MoveTargetCard", "MOVE & ISOLATED PREVIEW", &ui.fonts)) {
@@ -1835,6 +1888,14 @@ bool draw_match_hud_and_lab_ui(
                         ImGui::SetNextItemWidth(175.0f);
                         if (ImGui::Combo("Velocity Boost", &bmode, boost_labels, IM_ARRAYSIZE(boost_labels))) {
                             mv.boost_mode = static_cast<sim::MoveBoostMode>(bmode);
+                            changed = true;
+                        }
+                        const char* spec_labels[] = {
+                            "Standard", "ChargePunch", "SeismicWave", "InhaleCopy", "Reflector"};
+                        int spb = static_cast<int>(mv.special_behavior);
+                        ImGui::SetNextItemWidth(175.0f);
+                        if (ImGui::Combo("Special Behavior", &spb, spec_labels, IM_ARRAYSIZE(spec_labels))) {
+                            mv.special_behavior = static_cast<sim::SpecialBehavior>(spb);
                             changed = true;
                         }
                         if (mv.boost_mode != sim::MoveBoostMode::None) {
@@ -2086,7 +2147,8 @@ bool draw_match_hud_and_lab_ui(
 #if EDGECASE_ENABLE_STUDIO
         // ---- Section 5: Live Physics Tuning (SimRules) ----
         if (ImGui::CollapsingHeader("Live Physics Tuning")) {
-            sim::SimRules edited = session.rules();
+            auto edited_storage = std::make_unique<sim::SimRules>(session.rules());
+            sim::SimRules& edited = *edited_storage;
             bool changed = false;
             const std::size_t p1_cid = static_cast<std::size_t>(session.active_roster()[0]);
 
@@ -2182,7 +2244,7 @@ bool draw_match_hud_and_lab_ui(
 
                 ImGui::Spacing();
                 if (ui::danger_button("Reset All Rules to Defaults")) {
-                    edited = sim::SimRules::defaults();
+                    edited = sim::default_rules();
                     ui.content_meta = ContentMetadata::defaults();
                     auto empty_bank = std::make_unique<sim::AnimBank>();
                     session.set_anim_bank(*empty_bank);
@@ -2225,11 +2287,21 @@ bool draw_match_hud_and_lab_ui(
                     } else if (f.action_state == sim::ActionState::Attack ||
                                f.action_state == sim::ActionState::LedgeAttack ||
                                f.action_state == sim::ActionState::Grab ||
-                               f.action_state == sim::ActionState::Landing) {
+                               f.action_state == sim::ActionState::Landing ||
+                               f.action_state == sim::ActionState::SpecialCharge) {
                         ImGui::Text("Move:    %s", move_id_name(f.active_move_id));
                     } else {
                         ImGui::Text("Move:    None");
                     }
+                    const char* copy_lbl =
+                        (f.copied_character >= 0 &&
+                         static_cast<std::size_t>(f.copied_character) < sim::kCharacterCount)
+                            ? ui.content_meta.character_names[static_cast<std::size_t>(f.copied_character)].c_str()
+                            : "None";
+                    ImGui::Text("Special: chg=%u%% rel=%u%% copy=%s",
+                                static_cast<unsigned>(f.special_charge),
+                                static_cast<unsigned>(f.release_charge),
+                                copy_lbl);
                     ImGui::Text("Pos:     (%.3f, %.3f) %s",
                                 static_cast<double>(fx_to_f(f.pos.x)),
                                 static_cast<double>(fx_to_f(f.pos.y)),

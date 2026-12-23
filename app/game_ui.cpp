@@ -395,7 +395,7 @@ void draw_local_setup_screen(
             const float avail_w = ImGui::GetContentRegionAvail().x;
             const float gap = 10.0f;
             const float card_w = std::floor((avail_w - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols));
-            const float card_h = (pcount <= 2) ? std::min(190.0f, grid_h - 8.0f) : 146.0f;
+            const float card_h = (pcount <= 2) ? std::min(198.0f, grid_h - 8.0f) : 162.0f;
             auto& slots = input.slots();
 
             for (int p = 0; p < pcount; ++p) {
@@ -450,6 +450,13 @@ void draw_local_setup_screen(
                             }
                         }
                         ImGui::EndCombo();
+                    }
+                    {
+                        const std::string sp_hint = fighter_special_summary(
+                            session.rules().character(static_cast<sim::CharacterId>(
+                                std::clamp(char_idx, 0, static_cast<int>(sim::kCharacterCount) - 1))));
+                        ui::ScopedFont mf(ui.fonts.mono);
+                        ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "%s", sp_hint.c_str());
                     }
 
                     // Input source selector + Tap Jump

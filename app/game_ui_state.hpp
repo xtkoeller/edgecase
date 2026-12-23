@@ -197,4 +197,11 @@ struct OffscreenIndicator {
     float bottom_safe_margin = 140.0f,
     float right_safe_margin = 38.0f) noexcept;
 
+[[nodiscard]] constexpr bool is_valid_custom_character_copy_target(int slot) noexcept {
+    return slot >= static_cast<int>(sim::CharacterId::Custom1) &&
+           slot < static_cast<int>(sim::kCharacterCount);
+}
+
+[[nodiscard]] std::string fighter_special_summary(const sim::CharacterDef& ch);
+
 }  // namespace edgecase::app

@@ -4764,6 +4764,41 @@ EDGECASE_TEST(test_pass54_content_io_siege_special_behavior_and_renderer_vfx_aud
     }
 }
 
+EDGECASE_TEST(test_pass54_custom_slot_copy_guard_and_special_summary) {
+    // 1. Review Focus #5: Custom-slot copy range targets Custom1..Custom6 (6..11) and NEVER overwrites Quake (5)
+    EXPECT_EQ(static_cast<int>(CharacterId::Quake), 5);
+    EXPECT_EQ(static_cast<int>(CharacterId::Custom1), 6);
+    for (int sl = -2; sl < static_cast<int>(CharacterId::Custom1); ++sl) {
+        EXPECT_TRUE(!is_valid_custom_character_copy_target(sl));
+    }
+    for (int sl = static_cast<int>(CharacterId::Custom1); sl < static_cast<int>(kCharacterCount); ++sl) {
+        EXPECT_TRUE(is_valid_custom_character_copy_target(sl));
+    }
+    EXPECT_TRUE(!is_valid_custom_character_copy_target(static_cast<int>(kCharacterCount)));
+
+    // 2. Data-driven fighter_special_summary reflects all signature specials & custom swaps
+    const SimRules& rules = default_rules();
+    const std::string sum_titan = fighter_special_summary(rules.character(CharacterId::Titan));
+    const std::string sum_quake = fighter_special_summary(rules.character(CharacterId::Quake));
+    const std::string sum_zephyr = fighter_special_summary(rules.character(CharacterId::Zephyr));
+    const std::string sum_blitz = fighter_special_summary(rules.character(CharacterId::Blitz));
+    const std::string sum_striker = fighter_special_summary(rules.character(CharacterId::Striker));
+    const std::string sum_base = fighter_special_summary(rules.character(CharacterId::Base));
+
+    EXPECT_TRUE(sum_titan.find("Windup") != std::string::npos);
+    EXPECT_TRUE(sum_quake.find("Seismic") != std::string::npos);
+    EXPECT_TRUE(sum_zephyr.find("Inhale") != std::string::npos);
+    EXPECT_TRUE(sum_blitz.find("Reflector") != std::string::npos);
+    EXPECT_TRUE(sum_striker.find("Melee") != std::string::npos);
+    EXPECT_TRUE(sum_base.find("Projectile") != std::string::npos);
+
+    // Custom fighter swapping NeutralSpecial to SeismicWave updates summary dynamically
+    CharacterDef custom = rules.character(CharacterId::Base);
+    custom.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior =
+        SpecialBehavior::SeismicWave;
+    EXPECT_TRUE(fighter_special_summary(custom).find("Seismic") != std::string::npos);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

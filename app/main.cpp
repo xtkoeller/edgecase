@@ -223,11 +223,11 @@ int main(int argc, char** argv) {
     VfxSystem vfx{};
 
     if (smoke_test_frames == 0) {
-        SimRules startup_rules = session.rules();
+        auto startup_rules = std::make_unique<SimRules>(session.rules());
         auto startup_bank = std::make_unique<AnimBank>();
-        autoload_custom_content("data", startup_rules, ui.content_meta, startup_bank.get());
+        autoload_custom_content("data", *startup_rules, ui.content_meta, startup_bank.get());
         session.set_anim_bank(*startup_bank);
-        session.set_rules(startup_rules);
+        session.set_rules(*startup_rules);
         session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
 
         // Interactive boot lands cleanly on the live-arena Cyber-Arcade Title Screen
