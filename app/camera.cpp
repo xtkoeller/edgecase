@@ -174,6 +174,98 @@ CameraShakeImpulse compute_combat_camera_shake(
     return best;
 }
 
+LethalZoomImpulse compute_lethal_hit_impulse(
+    const sim::GameState& prev,
+    const sim::GameState& curr,
+    const sim::SimRules& rules) noexcept {
+    if (curr.stage.stage_id != prev.stage.stage_id || curr.frame == 0u || curr.frame < prev.frame) {
+        return {};
+    }
+
+    const sim::StageDef& stage = rules.stage(static_cast<sim::StageId>(curr.stage.stage_id));
+    const float bx0 = fixed_to_float(stage.blast_x_min);
+    const float bx1 = fixed_to_float(stage.blast_x_max);
+    const float by0 = fixed_to_float(stage.blast_y_min);
+    const float by1 = fixed_to_float(stage.blast_y_max);
+
+    LethalZoomImpulse best{};
+    float best_kb = 0.0f;
+
+    for (std::size_t i = 0u; i < sim::kMaxPlayers; ++i) {
+        const sim::FighterState& pf = prev.fighters[i];
+        const sim::FighterState& cf = curr.fighters[i];
+        if (pf.active == 0u || cf.active == 0u || cf.action_state == sim::ActionState::Inactive) {
+            continue;
+        }
+
+        // Exact fresh-hit victim gate matching sim/combat.cpp:620-639:
+        // excludes melee attackers in hitlag, shield blocks, armor pokes (hitstun_frames == 0),
+        // and subsequent flight frames where damage/hitstun did not freshly spike.
+        const bool is_hit_state =
+            (cf.action_state == sim::ActionState::Hitlag || cf.action_state == sim::ActionState::Hitstun);
+        const bool fresh_hit =
+            is_hit_state &&
+            (cf.hitstun_frames > 0u) &&
+            (cf.damage > pf.damage ||
+             (cf.hitstun_frames > pf.hitstun_frames && cf.hitlag_frames > pf.hitlag_frames));
+        if (!fresh_hit) {
+            continue;
+        }
+
+        const float kbx = fixed_to_float(cf.knockback_vel.x);
+        const float kby = fixed_to_float(cf.knockback_vel.y);
+        const float kb_speed = std::hypot(kbx, kby);
+        const float px = fixed_to_float(cf.pos.x);
+        const float py = fixed_to_float(cf.pos.y);
+
+        const float proj_x = px + kbx * 24.0f;
+        const float proj_y = py + kby * 24.0f;
+        const bool crosses_blast =
+            (proj_x <= bx0 || proj_x >= bx1 || proj_y <= by0 || proj_y >= by1);
+
+        float strength = 0.0f;
+        if (cf.stocks <= 1u && kb_speed >= 0.80f && crosses_blast) {
+            strength = 1.0f;
+        } else if (kb_speed >= 1.10f) {
+            strength = std::clamp((kb_speed - 0.90f) / 0.60f, 0.65f, 1.0f);
+        }
+
+        if (strength > 0.0f &&
+            (!best.triggered || strength > best.strength ||
+             (std::fabs(strength - best.strength) < 1e-5f && kb_speed > best_kb))) {
+            best.triggered = true;
+            best.focus_point = Vec3f{px, py + 0.95f, 0.0f};
+            best.strength = strength;
+            best.victim_slot = static_cast<uint8_t>(i);
+            best_kb = kb_speed;
+        }
+    }
+    return best;
+}
+
+void ArenaCamera::trigger_lethal_zoom(Vec3f focus_point, float strength) noexcept {
+    if (cfg_.orbit_mode || cfg_.manual_lock) {
+        return;
+    }
+    if (!std::isfinite(strength) || strength <= 0.0f ||
+        !std::isfinite(focus_point.x) || !std::isfinite(focus_point.y) || !std::isfinite(focus_point.z)) {
+        return;
+    }
+    zoom_duration_ = 0.30f;
+    zoom_timer_ = zoom_duration_;
+    zoom_focus_ = focus_point;
+    zoom_strength_ = std::clamp(strength, 0.5f, 1.0f);
+}
+
+void ArenaCamera::clear_lethal_zoom() noexcept {
+    zoom_timer_ = 0.0f;
+    zoom_strength_ = 0.0f;
+    if (initialized_ && !cfg_.orbit_mode && !cfg_.manual_lock) {
+        eye_ = track_eye_;
+        target_ = track_target_;
+    }
+}
+
 void ArenaCamera::add_shake(float trauma, float dir_x, float dir_y) noexcept {
     if (!std::isfinite(trauma) || trauma <= 0.0f) {
         return;
@@ -230,6 +322,9 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
             target_.y + dist * std::sin(pitch),
             target_.z + dist * cp * std::cos(yaw),
         };
+        track_eye_ = eye_;
+        track_target_ = target_;
+        zoom_timer_ = 0.0f;
         initialized_ = true;
         tick_shake(true);
         return;
@@ -239,6 +334,9 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
         const float z = std::clamp(cfg_.manual_z, 8.0f, 60.0f);
         eye_ = Vec3f{cfg_.manual_x, cfg_.manual_y, z};
         target_ = Vec3f{cfg_.manual_x, cfg_.manual_y + cfg_.pitch_offset_y, 0.0f};
+        track_eye_ = eye_;
+        track_target_ = target_;
+        zoom_timer_ = 0.0f;
         initialized_ = true;
         tick_shake(true);
         return;
@@ -288,20 +386,51 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
     }
 
     if (!initialized_ || clamped_dt <= 0.0f) {
-        eye_ = desired_eye;
-        target_ = desired_target;
+        track_eye_ = desired_eye;
+        track_target_ = desired_target;
+        eye_ = track_eye_;
+        target_ = track_target_;
         initialized_ = true;
         tick_shake(false);
         return;
     }
 
     const float alpha = 1.0f - std::exp(-7.5f * clamped_dt);
-    eye_.x += (desired_eye.x - eye_.x) * alpha;
-    eye_.y += (desired_eye.y - eye_.y) * alpha;
-    eye_.z += (desired_eye.z - eye_.z) * alpha;
-    target_.x += (desired_target.x - target_.x) * alpha;
-    target_.y += (desired_target.y - target_.y) * alpha;
-    target_.z = 0.0f;
+    track_eye_.x += (desired_eye.x - track_eye_.x) * alpha;
+    track_eye_.y += (desired_eye.y - track_eye_.y) * alpha;
+    track_eye_.z += (desired_eye.z - track_eye_.z) * alpha;
+    track_target_.x += (desired_target.x - track_target_.x) * alpha;
+    track_target_.y += (desired_target.y - track_target_.y) * alpha;
+    track_target_.z = 0.0f;
+
+    eye_ = track_eye_;
+    target_ = track_target_;
+
+    if (zoom_timer_ > 0.0f) {
+        zoom_timer_ = std::max(0.0f, zoom_timer_ - clamped_dt);
+        if (zoom_timer_ > 1e-5f) {
+            constexpr float kEaseInSec = 0.05f;
+            const float elapsed = zoom_duration_ - zoom_timer_;
+            float env = 0.0f;
+            if (elapsed < kEaseInSec) {
+                const float u = std::clamp(elapsed / kEaseInSec, 0.0f, 1.0f);
+                env = u * (2.0f - u);
+            } else {
+                const float rem = std::max(0.01f, zoom_duration_ - kEaseInSec);
+                const float u = std::clamp(zoom_timer_ / rem, 0.0f, 1.0f);
+                env = u * u;
+            }
+            const float w = env * zoom_strength_;
+            const float pull = 0.28f * w;
+            target_.x += (zoom_focus_.x - target_.x) * pull;
+            target_.y += (zoom_focus_.y - target_.y) * pull;
+            eye_.x += (zoom_focus_.x - eye_.x) * pull;
+            eye_.y += ((zoom_focus_.y + 0.6f) - eye_.y) * (0.22f * w);
+            eye_.z = std::max(9.0f, eye_.z * (1.0f - 0.18f * w));
+        } else {
+            zoom_timer_ = 0.0f;
+        }
+    }
     tick_shake(false);
 }
 

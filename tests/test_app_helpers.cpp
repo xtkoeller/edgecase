@@ -5109,6 +5109,173 @@ EDGECASE_TEST(test_pass61_bloom_fbo_dims_and_stage_lighting_valid) {
     }
 }
 
+EDGECASE_TEST(test_pass61_lethal_hit_zoom_impulse_and_camera_recovery) {
+    const SimRules& rules = default_rules();
+    const StageDef& stage = rules.stage(StageId::Arena);
+
+    auto make_base_state = [&]() {
+        GameState st{};
+        st.frame = 100u;
+        st.stage.stage_id = static_cast<uint8_t>(StageId::Arena);
+        st.fighters[0].active = 1u;
+        st.fighters[0].stocks = 3u;
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        st.fighters[0].action_state = ActionState::Attack;
+        st.fighters[1].active = 1u;
+        st.fighters[1].stocks = 3u;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(2), Fixed32::zero()};
+        st.fighters[1].action_state = ActionState::Idle;
+        return st;
+    };
+
+    // 1. Light jab -> NOT lethal zoom
+    {
+        GameState prev = make_base_state();
+        GameState curr = prev;
+        curr.frame = 101u;
+        curr.fighters[1].action_state = ActionState::Hitlag;
+        curr.fighters[1].hitlag_frames = 4u;
+        curr.fighters[1].hitstun_frames = 12u;
+        curr.fighters[1].damage = Fixed32::from_int(4);
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(25, 100), Fixed32::from_ratio(20, 100)};
+        const LethalZoomImpulse imp = compute_lethal_hit_impulse(prev, curr, rules);
+        EXPECT_TRUE(!imp.triggered);
+    }
+
+    // 2. Attacker entering melee hitlag (hitstun_frames == 0, damage unchanged) -> NOT lethal zoom
+    {
+        GameState prev = make_base_state();
+        GameState curr = prev;
+        curr.frame = 101u;
+        curr.fighters[0].action_state = ActionState::Hitlag;
+        curr.fighters[0].hitlag_frames = 8u;
+        curr.fighters[0].hitstun_frames = 0u;
+        curr.fighters[0].knockback_vel = Vec2{Fixed32::from_ratio(140, 100), Fixed32::from_ratio(30, 100)};
+        const LethalZoomImpulse imp = compute_lethal_hit_impulse(prev, curr, rules);
+        EXPECT_TRUE(!imp.triggered);
+    }
+
+    // 3. Heavy armor hit (damage increases, hitlag increases, hitstun_frames == 0) -> NOT lethal zoom
+    {
+        GameState prev = make_base_state();
+        GameState curr = prev;
+        curr.frame = 101u;
+        curr.fighters[1].action_state = ActionState::Attack;
+        curr.fighters[1].hitlag_frames = 6u;
+        curr.fighters[1].hitstun_frames = 0u;
+        curr.fighters[1].damage = Fixed32::from_int(14);
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(130, 100), Fixed32::from_ratio(20, 100)};
+        const LethalZoomImpulse imp = compute_lethal_hit_impulse(prev, curr, rules);
+        EXPECT_TRUE(!imp.triggered);
+    }
+
+    // 4. Fresh heavy launch (Hitlag + hitstun > 0 + damage up + kb >= 1.10) -> triggers ONCE!
+    GameState heavy_curr = make_base_state();
+    {
+        GameState prev = make_base_state();
+        heavy_curr = prev;
+        heavy_curr.frame = 101u;
+        heavy_curr.fighters[1].action_state = ActionState::Hitlag;
+        heavy_curr.fighters[1].hitlag_frames = 10u;
+        heavy_curr.fighters[1].hitstun_frames = 42u;
+        heavy_curr.fighters[1].damage = Fixed32::from_int(22);
+        heavy_curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(115, 100), Fixed32::from_ratio(40, 100)};
+        const LethalZoomImpulse imp = compute_lethal_hit_impulse(prev, heavy_curr, rules);
+        EXPECT_TRUE(imp.triggered);
+        EXPECT_TRUE(imp.strength >= 0.65f && imp.strength <= 1.0f);
+        EXPECT_EQ(static_cast<int>(imp.victim_slot), 1);
+
+        // 5. Subsequent flight frame -> must NOT re-trigger!
+        GameState fly = heavy_curr;
+        fly.frame = 102u;
+        fly.fighters[1].action_state = ActionState::Hitstun;
+        fly.fighters[1].hitlag_frames = 0u;
+        fly.fighters[1].hitstun_frames = 41u;
+        const LethalZoomImpulse imp_fly = compute_lethal_hit_impulse(heavy_curr, fly, rules);
+        EXPECT_TRUE(!imp_fly.triggered);
+    }
+
+    // 6. Final-stock lethal blast trajectory (stocks == 1, kb >= 0.80 crossing blast zone within 24f)
+    {
+        GameState prev = make_base_state();
+        prev.fighters[1].stocks = 1u;
+        prev.fighters[1].pos = Vec2{Fixed32::from_int(12), Fixed32::from_int(2)};
+        GameState curr = prev;
+        curr.frame = 101u;
+        curr.fighters[1].action_state = ActionState::Hitlag;
+        curr.fighters[1].hitlag_frames = 9u;
+        curr.fighters[1].hitstun_frames = 36u;
+        curr.fighters[1].damage = Fixed32::from_int(12);
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(90, 100), Fixed32::from_ratio(15, 100)};
+        const LethalZoomImpulse imp = compute_lethal_hit_impulse(prev, curr, rules);
+        EXPECT_TRUE(imp.triggered);
+        EXPECT_TRUE(std::fabs(imp.strength - 1.0f) < 1e-3f);
+    }
+
+    // 7. ArenaCamera zoom envelope pulls eye.z closer, recovers smoothly, and respects orbit/manual locks
+    {
+        GameState st = make_base_state();
+        ArenaCamera cam{};
+        cam.update(st, stage, 0.0f);
+        for (int k = 0; k < 40; ++k) {
+            cam.update(st, stage, 1.0f / 60.0f);
+        }
+        const float base_z = cam.eye().z;
+        EXPECT_TRUE(!cam.is_lethal_zoom_active());
+
+        cam.trigger_lethal_zoom(Vec3f{2.0f, 1.0f, 0.0f}, 1.0f);
+        EXPECT_TRUE(cam.is_lethal_zoom_active());
+        cam.update(st, stage, 0.05f);
+        const float zoomed_z = cam.eye().z;
+        EXPECT_TRUE(zoomed_z < base_z - 1.0f);
+
+        for (int k = 0; k < 30; ++k) {
+            cam.update(st, stage, 0.02f);
+        }
+        EXPECT_TRUE(!cam.is_lethal_zoom_active());
+        EXPECT_TRUE(std::fabs(cam.eye().z - base_z) < 0.35f);
+
+        // Orbit mode & manual lock ignore zoom
+        CameraConfig orb{};
+        orb.orbit_mode = true;
+        orb.orbit_distance = 6.0f;
+        cam.set_config(orb);
+        cam.update(st, stage, 0.016f);
+        const Vec3f orb_eye = cam.eye();
+        cam.trigger_lethal_zoom(Vec3f{2.0f, 1.0f, 0.0f}, 1.0f);
+        cam.update(st, stage, 0.05f);
+        EXPECT_TRUE(std::fabs(cam.eye().z - orb_eye.z) < 1e-4f);
+        cam.clear_lethal_zoom();
+        EXPECT_TRUE(!cam.is_lethal_zoom_active());
+    }
+
+    // 8. VfxSystem emits high-intensity lethal burst ring + streak particles on lethal trigger
+    {
+        VfxSystem vfx_light{};
+        GameState prev = make_base_state();
+        GameState light_curr = prev;
+        light_curr.frame = 101u;
+        light_curr.fighters[1].action_state = ActionState::Hitlag;
+        light_curr.fighters[1].hitlag_frames = 4u;
+        light_curr.fighters[1].hitstun_frames = 12u;
+        light_curr.fighters[1].damage = Fixed32::from_int(5);
+        light_curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(25, 100), Fixed32::from_ratio(20, 100)};
+        vfx_light.on_state_step(prev, light_curr, rules, {0u, 1u, 2u, 3u, 4u, 5u});
+
+        VfxSystem vfx_lethal{};
+        vfx_lethal.on_state_step(prev, heavy_curr, rules, {0u, 1u, 2u, 3u, 4u, 5u});
+
+        std::size_t light_particles = 0u, lethal_particles = 0u;
+        std::size_t light_rings = 0u, lethal_rings = 0u;
+        for (const auto& p : vfx_light.particles()) { if (p.active) ++light_particles; }
+        for (const auto& p : vfx_lethal.particles()) { if (p.active) ++lethal_particles; }
+        for (const auto& r : vfx_light.rings()) { if (r.active) ++light_rings; }
+        for (const auto& r : vfx_lethal.rings()) { if (r.active) ++lethal_rings; }
+        EXPECT_TRUE(lethal_particles >= light_particles + 8u);
+        EXPECT_TRUE(lethal_rings > light_rings);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

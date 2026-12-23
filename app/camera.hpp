@@ -54,6 +54,18 @@ struct CameraShakeImpulse {
     const sim::GameState& curr,
     const sim::SimRules& rules) noexcept;
 
+struct LethalZoomImpulse {
+    bool triggered{false};
+    Vec3f focus_point{};
+    float strength{0.0f};
+    uint8_t victim_slot{0u};
+};
+
+[[nodiscard]] LethalZoomImpulse compute_lethal_hit_impulse(
+    const sim::GameState& prev,
+    const sim::GameState& curr,
+    const sim::SimRules& rules) noexcept;
+
 class ArenaCamera {
 public:
     void set_config(const CameraConfig& cfg) noexcept { cfg_ = cfg; }
@@ -65,6 +77,10 @@ public:
     void add_shake(float trauma, float dir_x = 0.0f, float dir_y = 0.0f) noexcept;
     void clear_shake() noexcept;
     [[nodiscard]] Vec3f shake_offset() const noexcept { return shake_offset_; }
+
+    void trigger_lethal_zoom(Vec3f focus_point, float strength) noexcept;
+    void clear_lethal_zoom() noexcept;
+    [[nodiscard]] bool is_lethal_zoom_active() const noexcept { return zoom_timer_ > 1e-5f; }
 
     [[nodiscard]] Mat4 view_matrix() const noexcept;
     [[nodiscard]] Mat4 proj_matrix(int viewport_w, int viewport_h) const noexcept;
@@ -85,6 +101,8 @@ public:
 
 private:
     CameraConfig cfg_{};
+    Vec3f track_eye_{0.0f, 4.5f, 24.0f};
+    Vec3f track_target_{0.0f, 3.0f, 0.0f};
     Vec3f eye_{0.0f, 4.5f, 24.0f};
     Vec3f target_{0.0f, 3.0f, 0.0f};
     bool initialized_{false};
@@ -93,6 +111,10 @@ private:
     float shake_dir_x_{0.0f};
     float shake_dir_y_{0.0f};
     Vec3f shake_offset_{0.0f, 0.0f, 0.0f};
+    float zoom_timer_{0.0f};
+    float zoom_duration_{0.30f};
+    Vec3f zoom_focus_{0.0f, 0.0f, 0.0f};
+    float zoom_strength_{0.0f};
 };
 
 }  // namespace edgecase::app

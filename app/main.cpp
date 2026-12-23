@@ -469,6 +469,11 @@ int main(int argc, char** argv) {
                             if (shk.trauma > 0.0f) {
                                 camera.add_shake(shk.trauma, shk.dir_x, shk.dir_y);
                             }
+                            const LethalZoomImpulse lzi = compute_lethal_hit_impulse(
+                                prev_render_state, session.state(), session.rules());
+                            if (lzi.triggered) {
+                                camera.trigger_lethal_zoom(lzi.focus_point, lzi.strength);
+                            }
                         }
                         const RumbleFrameEvents rmb = compute_rumble_pulses(
                             prev_render_state, session.state(), session.rules(),
@@ -504,6 +509,11 @@ int main(int argc, char** argv) {
                                 prev_render_state, session.state(), session.rules());
                             if (shk.trauma > 0.0f) {
                                 camera.add_shake(shk.trauma, shk.dir_x, shk.dir_y);
+                            }
+                            const LethalZoomImpulse lzi = compute_lethal_hit_impulse(
+                                prev_render_state, session.state(), session.rules());
+                            if (lzi.triggered) {
+                                camera.trigger_lethal_zoom(lzi.focus_point, lzi.strength);
                             }
                         }
                         const RumbleFrameEvents rmb = compute_rumble_pulses(
@@ -552,6 +562,7 @@ int main(int argc, char** argv) {
                 in_preview_pre, prev_in_preview, req_step_back, stage_changed_pre, mode_changed_pre, frame_rewound_pre)) {
             vfx.clear();
             camera.clear_shake();
+            camera.clear_lethal_zoom();
             input.stop_all_rumble();
             ui.hud_impact.reset();
         }
@@ -621,6 +632,7 @@ int main(int argc, char** argv) {
             (void)session.step_back_one_frame();
             vfx.clear();
             camera.clear_shake();
+            camera.clear_lethal_zoom();
             input.stop_all_rumble();
             ui.hud_impact.reset();
             ui.callout_splash.clear();
@@ -679,6 +691,7 @@ int main(int argc, char** argv) {
             in_preview;
         if (rumble_blocked || !ui.vfx_enabled) {
             camera.clear_shake();
+            camera.clear_lethal_zoom();
         }
         if (rumble_blocked) {
             if (!prev_rumble_blocked) {

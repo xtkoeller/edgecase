@@ -210,6 +210,36 @@ void VfxSystem::on_state_step(
     const float by0 = to_f(stage.blast_y_min);
     const float by1 = to_f(stage.blast_y_max);
 
+    // 0. Lethal-hit crimson-gold bloomed flash burst (expanding shockwave + radial speed-streak rays)
+    const LethalZoomImpulse lethal = compute_lethal_hit_impulse(prev, curr, rules);
+    if (lethal.triggered) {
+        spawn_ring(VfxRing{
+            lethal.focus_point, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.20f, 0.24f},
+            0.25f, 3.25f, 0.0f, 0.34f, true, true});
+        spawn_ring(VfxRing{
+            lethal.focus_point, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.94f, 0.68f},
+            0.12f, 1.95f, 0.0f, 0.22f, true, true});
+        for (int k = 0; k < 10; ++k) {
+            const float ang = (static_cast<float>(k) / 10.0f) * kTwoPi + next_signed() * 0.18f;
+            const float spd = 13.5f + next_unit() * 7.5f;
+            const std::array<float, 3> col =
+                (k % 3 == 0) ? std::array<float, 3>{1.0f, 0.98f, 0.90f}
+                             : ((k % 3 == 1) ? std::array<float, 3>{1.0f, 0.22f, 0.26f}
+                                             : std::array<float, 3>{1.0f, 0.78f, 0.20f});
+            spawn_particle(VfxParticle{
+                lethal.focus_point,
+                Vec3f{std::cos(ang) * spd, std::sin(ang) * spd, next_signed() * 2.2f},
+                col,
+                0.15f + next_unit() * 0.06f,
+                0.0f,
+                0.28f + next_unit() * 0.08f,
+                0.0f,
+                true,
+                true,
+                true});
+        }
+    }
+
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         const sim::FighterState& pf = prev.fighters[i];
         const sim::FighterState& cf = curr.fighters[i];
