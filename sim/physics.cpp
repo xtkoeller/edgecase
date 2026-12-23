@@ -784,6 +784,9 @@ void on_land_surface(
                 if (f.special_phase == 1u) {
                     if (f.state_frame <= 5u) {
                         f.special_phase = 0u;
+                        if (f.state_frame == 5u) {
+                            f.vel.x = Fixed32::from_int(f.facing) * Fixed32::from_ratio(60, 100);
+                        }
                     } else if (f.state_frame <= 24u) {
                         f.special_phase = 2u;
                         f.state_frame = 0u;
@@ -2041,7 +2044,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                             } else {
                                 if (f.state_frame == 1u) {
                                     spawn_special_wave(
-                                        state, i, eff_cid, MoveId::UpSpecial, f.facing,
+                                        state, i, eff_cid, move_id, f.facing,
                                         Fixed32::from_ratio(85, 100), Fixed32::from_ratio(48, 100),
                                         38u, kProjFlagCrescentWave);
                                 }
@@ -2262,11 +2265,11 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                     f.special_flags | kSpecialFlagSpecialBurst);
                                 if (f.grounded != 0u) {
                                     spawn_special_wave(
-                                        state, i, eff_cid, MoveId::DownSpecial, 1,
+                                        state, i, eff_cid, move_id, 1,
                                         Fixed32::from_ratio(115, 100), Fixed32::from_ratio(34, 100),
                                         22u, kProjFlagSeismicWave);
                                     spawn_special_wave(
-                                        state, i, eff_cid, MoveId::DownSpecial, -1,
+                                        state, i, eff_cid, move_id, -1,
                                         Fixed32::from_ratio(115, 100), Fixed32::from_ratio(34, 100),
                                         22u, kProjFlagSeismicWave);
                                 }

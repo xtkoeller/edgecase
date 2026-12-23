@@ -1367,52 +1367,38 @@ void draw_anim_editor_bottom_timeline(
         const ImVec2 hb_max(x1 + 4.0f, hb_y1);
         dl->AddRectFilled(hb_min, hb_max, ui::to_col32(ui::rgba_hex(0x14171Du)), 4.0f);
         dl->PushClipRect(hb_min, hb_max, true);
+        uint8_t timeline_phase_count = 1u;
         if (!ae.clip_is_state) {
             const auto cid = static_cast<sim::CharacterId>(
                 std::clamp(ui.studio_char_slot, 0, static_cast<int>(sim::kCharacterCount) - 1));
             const auto mid = static_cast<sim::MoveId>(
                 std::clamp(ui.studio_move_idx, 1, static_cast<int>(sim::kMoveCount) - 1));
             const sim::MoveDef& mv = session.rules().move(cid, mid);
+            timeline_phase_count = sim::special_behavior_phase_count(mv.special_behavior);
+            ae.preview_special_phase =
+                std::clamp(ae.preview_special_phase, 0, static_cast<int>(timeline_phase_count) - 1);
+            const uint16_t max_fr = std::max<uint16_t>(1u, mv.total_frames);
             if (sim::is_state_machine_special_behavior(mv.special_behavior)) {
-                sim::FighterState preview{};
-                preview.character_id = cid;
-                preview.copied_character = -1;
-                preview.action_state = sim::ActionState::Attack;
-                preview.active_move_id = static_cast<uint16_t>(mid);
-                const uint16_t max_fr = std::max<uint16_t>(1u, mv.total_frames);
-                std::array<sim::HitboxDef, sim::kMaxHitboxesPerMove> resolved{};
+                const uint8_t ph_mode = static_cast<uint8_t>(ae.preview_special_phase);
                 for (uint16_t fr = 0u; fr <= max_fr; ++fr) {
-                    preview.state_frame = fr;
-                    preview.special_phase = 0u;
-                    if (mv.special_behavior == sim::SpecialBehavior::AimableDashRise && fr >= 19u) {
-                        preview.special_phase = 1u;
-                    } else if (mv.special_behavior == sim::SpecialBehavior::ArcPlungeWave && fr >= 16u) {
-                        preview.special_phase = 1u;
-                    } else if (mv.special_behavior == sim::SpecialBehavior::MonolithDrop && fr >= 9u) {
-                        preview.special_phase = 1u;
-                    }
-                    const uint8_t cnt = sim::resolve_active_move_hitboxes(
-                        preview, mid, session.rules(), resolved);
-                    if (cnt == 0u) {
+                    const uint8_t mask = sim::resolve_timeline_hitbox_mask(
+                        session.rules(), cid, mid, fr, ph_mode);
+                    if (mask == 0u) {
                         continue;
-                    }
-                    bool has_grab = false;
-                    bool has_melee = false;
-                    for (uint8_t h = 0u; h < cnt && h < sim::kMaxHitboxesPerMove; ++h) {
-                        if (resolved[h].is_grab != 0u) {
-                            has_grab = true;
-                        } else {
-                            has_melee = true;
-                        }
                     }
                     const float hx0 = frame_to_x(static_cast<int>(fr));
                     const float hx1 = std::max(hx0 + 3.0f, frame_to_x(static_cast<int>(fr + 1u)));
-                    if (has_melee) {
+                    if ((mask & 0x04u) != 0u) {
+                        dl->AddRectFilled(
+                            ImVec2(hx0, hb_y0 + 3.0f), ImVec2(hx1, hb_y1 - 3.0f),
+                            ui::to_col32(ui::kAccentAmber.with_alpha(0.70f)), 1.5f);
+                    }
+                    if ((mask & 0x01u) != 0u) {
                         dl->AddRectFilled(
                             ImVec2(hx0, hb_y0 + 3.0f), ImVec2(hx1, hb_y1 - 3.0f),
                             ui::to_col32(ui::kStatusDanger.with_alpha(0.80f)), 1.5f);
                     }
-                    if (has_grab) {
+                    if ((mask & 0x02u) != 0u) {
                         dl->AddRectFilled(
                             ImVec2(hx0, hb_y0 + 3.0f), ImVec2(hx1, hb_y1 - 3.0f),
                             IM_COL32(198, 72, 245, 200), 1.5f);
@@ -1429,7 +1415,15 @@ void draw_anim_editor_bottom_timeline(
                     dl->AddRectFilled(ImVec2(hx0, hb_y0 + 3.0f), ImVec2(hx1, hb_y1 - 3.0f), col, 2.0f);
                 }
             }
-            dl->AddText(ImVec2(x0, hb_y0 + 4.0f), ui::to_col32(ui::kTextSecondary), "Hitbox Active Frames");
+            char hb_lbl[48]{};
+            if (timeline_phase_count > 1u) {
+                std::snprintf(
+                    hb_lbl, sizeof(hb_lbl), "Hitbox Active Frames (Phase %d/%u)",
+                    ae.preview_special_phase, static_cast<unsigned>(timeline_phase_count - 1u));
+            } else {
+                std::snprintf(hb_lbl, sizeof(hb_lbl), "Hitbox Active Frames");
+            }
+            dl->AddText(ImVec2(x0, hb_y0 + 4.0f), ui::to_col32(ui::kTextSecondary), hb_lbl);
         } else {
             dl->AddText(ImVec2(x0, hb_y0 + 4.0f), ui::to_col32(ui::kTextMuted), "Core State Animation");
         }
@@ -1444,6 +1438,26 @@ void draw_anim_editor_bottom_timeline(
             ImVec2(phx, ruler_y0 + 10.0f),
             ui::to_col32(ui::kAccentOrange));
 
+        if (timeline_phase_count > 1u) {
+            ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "Hitbox Phase:");
+            for (int ph = 0; ph < static_cast<int>(timeline_phase_count); ++ph) {
+                ImGui::SameLine(0.0f, 4.0f);
+                char pbtn[24]{};
+                std::snprintf(pbtn, sizeof(pbtn), "P%d##HBPhase", ph);
+                const bool active_ph = (ae.preview_special_phase == ph);
+                if (active_ph) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(ui::kAccentAmber));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ui::kBgVoid));
+                }
+                if (ImGui::SmallButton(pbtn)) {
+                    ae.preview_special_phase = ph;
+                }
+                if (active_ph) {
+                    ImGui::PopStyleColor(2);
+                }
+            }
+            ImGui::SameLine(0.0f, 12.0f);
+        }
         ImGui::TextColored(
             ui::to_imvec4(ui::kTextMuted),
             "Drag diamonds to retime  |  Click span for Bezier  |  Space Play  |  Ctrl+Z/Y Undo/Redo  |  Del Remove");

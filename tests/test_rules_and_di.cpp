@@ -1641,6 +1641,52 @@ EDGECASE_TEST(test_pass62_special_animations_phases_and_custom_inheritance) {
     }
 }
 
+EDGECASE_TEST(test_pass62_review_fixes_timeline_phases_and_remapped_waves) {
+    auto rules = std::make_unique<SimRules>(default_rules());
+
+    // 1. Important #1: Custom1 (Blitz clone) with CitadelAnchor remapped to UpSpecial resolves 8% shockwave
+    CharacterDef& c1 = rules->characters[static_cast<std::size_t>(CharacterId::Custom1)];
+    c1 = rules->character(CharacterId::Blitz);
+    apply_special_behavior_preset(c1.moves[static_cast<std::size_t>(MoveId::UpSpecial)], SpecialBehavior::CitadelAnchor);
+
+    ProjectileState remapped_wave{};
+    remapped_wave.active = 1u;
+    remapped_wave.owner = 0;
+    remapped_wave.facing = 1;
+    remapped_wave.move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+    remapped_wave.flags = make_proj_flags(CharacterId::Custom1, kProjFlagSeismicWave);
+    HitboxDef whb{};
+    EXPECT_TRUE(resolve_projectile_hitbox(remapped_wave, *rules, whb));
+    EXPECT_EQ(whb.damage, Fixed32::from_int(8));
+    EXPECT_EQ(whb.radius, Fixed32::from_ratio(42, 100));
+
+    // 2. Important #3: special_behavior_phase_count & resolve_timeline_hitbox_mask cover all phases accurately
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::CounterRiposte), 2u);
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::SplitDiveKick), 3u);
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::MonolithDrop), 3u);
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::DrumSlam), 2u);
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::MultiHitRise), 1u);
+
+    // CounterRiposte: Phase 0 shows stance window (bit 2) on f4..21; Phase 1 shows melee riposte (bit 0) on f3..8
+    EXPECT_EQ(resolve_timeline_hitbox_mask(*rules, CharacterId::Base, MoveId::DownSpecial, 6u, 0u), 0x04u);
+    EXPECT_EQ(resolve_timeline_hitbox_mask(*rules, CharacterId::Base, MoveId::DownSpecial, 4u, 1u), 0x01u);
+
+    // MonolithDrop: Phase 0 combined timeline activates Phase 1 crush at exact fr==8 (after f7 hover!)
+    EXPECT_EQ(resolve_timeline_hitbox_mask(*rules, CharacterId::Zephyr, MoveId::DownSpecial, 7u, 0u), 0x00u);
+    EXPECT_EQ(resolve_timeline_hitbox_mask(*rules, CharacterId::Zephyr, MoveId::DownSpecial, 8u, 0u), 0x01u);
+    // MonolithDrop Phase 2 land slam f1..4
+    EXPECT_EQ(resolve_timeline_hitbox_mask(*rules, CharacterId::Zephyr, MoveId::DownSpecial, 2u, 2u), 0x01u);
+
+    // SplitDiveKick: P0 ground surge f6..16, P1 air meteor f6..24, P2 skid f1..5
+    EXPECT_EQ(resolve_timeline_hitbox_mask(*rules, CharacterId::Striker, MoveId::DownSpecial, 10u, 0u), 0x01u);
+    EXPECT_EQ(resolve_timeline_hitbox_mask(*rules, CharacterId::Striker, MoveId::DownSpecial, 20u, 1u), 0x01u);
+    EXPECT_EQ(resolve_timeline_hitbox_mask(*rules, CharacterId::Striker, MoveId::DownSpecial, 2u, 2u), 0x01u);
+
+    // DrumSlam: P0 ground beats f8..10, P1 air hammer f9..15
+    EXPECT_EQ(resolve_timeline_hitbox_mask(*rules, CharacterId::Titan, MoveId::DownSpecial, 9u, 0u), 0x01u);
+    EXPECT_EQ(resolve_timeline_hitbox_mask(*rules, CharacterId::Titan, MoveId::DownSpecial, 12u, 1u), 0x01u);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

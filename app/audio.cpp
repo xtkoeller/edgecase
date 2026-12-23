@@ -913,8 +913,16 @@ void FeelAudio::on_state_step(
 
     for (std::size_t p = 0; p < sim::kMaxProjectiles; ++p) {
         if (curr.projectiles[p].active != 0u && prev.projectiles[p].active == 0u) {
-            const float ppan = compute_stage_pan(to_f(curr.projectiles[p].pos.x), stage);
-            if (sim::proj_is_seismic(curr.projectiles[p])) {
+            const sim::ProjectileState& proj = curr.projectiles[p];
+            // CitadelAnchor already emits a dedicated CitadelShock cue on its burst tick;
+            // suppress stacked SeismicSlam cues from its twin shockwaves on the same tick.
+            if (sim::proj_is_seismic(proj) &&
+                rules.move(sim::proj_source_char(proj), static_cast<sim::MoveId>(proj.move_id))
+                        .special_behavior == sim::SpecialBehavior::CitadelAnchor) {
+                continue;
+            }
+            const float ppan = compute_stage_pan(to_f(proj.pos.x), stage);
+            if (sim::proj_is_seismic(proj)) {
                 trigger_cue(SoundCue::SeismicSlam, 1.0f, ppan);
             } else {
                 trigger_cue(SoundCue::Projectile, 1.0f, ppan);

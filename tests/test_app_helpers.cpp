@@ -5489,6 +5489,37 @@ EDGECASE_TEST(test_pass62_content_io_special_behaviors_and_css_summaries) {
     EXPECT_TRUE(s_custom.find("Counter") != std::string::npos);
 }
 
+EDGECASE_TEST(test_pass62_review_fix_citadel_anchor_single_audio_cue) {
+    // Re-graded Minor #3: Grounded CitadelAnchor f14 emitting kSpecialFlagSpecialBurst + 2 shockwaves
+    // must trigger 1 dedicated CitadelShock cue, NOT 3 stacked bass cues (CitadelShock + 2x SeismicSlam)!
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Quake, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    GameState prev = init_game_state(6280u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+    prev.fighters[0].action_state = ActionState::Attack;
+    prev.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::DownSpecial);
+    prev.fighters[0].state_frame = 13u;
+
+    GameState curr = prev;
+    curr.frame = prev.frame + 1u;
+    curr.fighters[0].state_frame = 14u;
+    curr.fighters[0].special_flags = kSpecialFlagSpecialBurst;
+    for (int p = 0; p < 2; ++p) {
+        curr.projectiles[p].active = 1u;
+        curr.projectiles[p].owner = 0;
+        curr.projectiles[p].facing = (p == 0) ? 1 : -1;
+        curr.projectiles[p].move_id = static_cast<uint16_t>(MoveId::DownSpecial);
+        curr.projectiles[p].flags = make_proj_flags(CharacterId::Quake, kProjFlagSeismicWave);
+        curr.projectiles[p].pos = Vec2{Fixed32::from_ratio(p == 0 ? 115 : -115, 100), Fixed32::zero()};
+    }
+
+    FeelAudio audio{};
+    audio.on_state_step(prev, curr, rules);
+    EXPECT_EQ(audio.last_triggered_count(), 1u);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

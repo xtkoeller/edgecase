@@ -372,7 +372,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             cmd_dist2[i] = best_d2;
         }
 
-        // Detect mutual grabs and exact-distance multi-contender ties symmetrically.
+        // Pass 2a: Detect all mutual grabs symmetrically from the unmodified cmd_target snapshot.
         for (std::size_t a = 0; a < kMaxPlayers; ++a) {
             if (cmd_target[a] < 0) {
                 continue;
@@ -382,16 +382,42 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 cmd_clash[a] = true;
                 cmd_clash[ta] = true;
             }
-            for (std::size_t b = a + 1u; b < kMaxPlayers; ++b) {
-                if (cmd_target[b] != cmd_target[a]) {
+        }
+        for (std::size_t a = 0; a < kMaxPlayers; ++a) {
+            if (cmd_clash[a] ||
+                (cmd_target[a] >= 0 && cmd_clash[static_cast<std::size_t>(cmd_target[a])])) {
+                cmd_target[a] = -1;
+            }
+        }
+
+        // Pass 2b: Resolve same-target multi-contender distance priority/ties per defender (slot-order invariant).
+        for (std::size_t t = 0; t < kMaxPlayers; ++t) {
+            uint64_t best_d2 = UINT64_MAX;
+            int best_count = 0;
+            for (std::size_t a = 0; a < kMaxPlayers; ++a) {
+                if (cmd_target[a] != static_cast<int8_t>(t)) {
                     continue;
                 }
-                if (cmd_dist2[a] == cmd_dist2[b]) {
-                    cmd_clash[a] = true;
-                    cmd_clash[b] = true;
-                } else if (cmd_dist2[a] < cmd_dist2[b]) {
-                    cmd_target[b] = -1;
-                } else {
+                if (cmd_dist2[a] < best_d2) {
+                    best_d2 = cmd_dist2[a];
+                    best_count = 1;
+                } else if (cmd_dist2[a] == best_d2) {
+                    ++best_count;
+                }
+            }
+            if (best_count == 0) {
+                continue;
+            }
+            for (std::size_t a = 0; a < kMaxPlayers; ++a) {
+                if (cmd_target[a] != static_cast<int8_t>(t)) {
+                    continue;
+                }
+                if (best_count > 1) {
+                    if (cmd_dist2[a] == best_d2) {
+                        cmd_clash[a] = true;
+                    }
+                    cmd_target[a] = -1;
+                } else if (cmd_dist2[a] != best_d2) {
                     cmd_target[a] = -1;
                 }
             }
@@ -549,16 +575,19 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 continue;
             }
             // Anti-double-hit guard: unreflected move-spawned shockwaves (CitadelAnchor/ArcPlungeWave)
-            // skip targets already struck/shielded by the spawning move.
+            // skip targets already struck/shielded by the spawning move on ANY slot (including Custom/remapped).
             if (!proj_is_reflected(proj) &&
-                (proj.move_id == static_cast<uint16_t>(MoveId::DownSpecial) ||
-                 proj.move_id == static_cast<uint16_t>(MoveId::UpSpecial)) &&
                 proj.owner >= 0 && static_cast<std::size_t>(proj.owner) < kMaxPlayers) {
                 const FighterState& ow = state.fighters[static_cast<std::size_t>(proj.owner)];
                 if (ow.action_state == ActionState::Attack &&
                     ow.active_move_id == proj.move_id &&
                     (ow.hit_targets_mask & static_cast<uint8_t>(1u << d)) != 0u) {
-                    continue;
+                    const MoveId ow_mid = static_cast<MoveId>(ow.active_move_id);
+                    const SpecialBehavior ow_sb =
+                        rules.move(effective_move_character(ow, ow_mid, rules), ow_mid).special_behavior;
+                    if (ow_sb == SpecialBehavior::CitadelAnchor || ow_sb == SpecialBehavior::ArcPlungeWave) {
+                        continue;
+                    }
                 }
             }
             const CharacterDef& def_char = rules.character(state.fighters[d].character_id);

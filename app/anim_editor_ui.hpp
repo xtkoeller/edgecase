@@ -20,6 +20,7 @@ struct AnimEditorState {
     int selected_bone{static_cast<int>(sim::BoneId::ShoulderR)};
     int selected_kf{0};
     uint16_t playhead_frame{0};
+    int preview_special_phase{0};
 
     bool playing{false};
     bool loop_playback{true};

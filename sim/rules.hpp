@@ -154,8 +154,10 @@ static_assert(sizeof(SimRules) <= 64u * 1024u);
             Fixed32::from_ratio(42, 100), 1, 60,
             Fixed32::from_int(9), Fixed32::from_int(24), Fixed32::from_ratio(68, 100),
             degrees_to_bam(48), 0, 0, 0};
-    } else if (proj_is_seismic(proj) && proj.move_id == static_cast<uint16_t>(MoveId::DownSpecial)) {
-        // CitadelAnchor dual short-range shockwaves resolve identically on Quake and Custom slots.
+    } else if (proj_is_seismic(proj) &&
+               rules.move(proj_source_char(proj), static_cast<MoveId>(proj.move_id)).special_behavior ==
+                   SpecialBehavior::CitadelAnchor) {
+        // CitadelAnchor dual short-range shockwaves resolve identically on Quake and any Custom/remapped slot.
         out_hb = HitboxDef{
             BoneId::Root, Vec3::zero(),
             Fixed32::from_ratio(42, 100), 1, 30,
@@ -579,6 +581,92 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
                 : raw_hb;
     }
     return count;
+}
+
+[[nodiscard]] constexpr uint8_t special_behavior_phase_count(SpecialBehavior sb) noexcept {
+    switch (sb) {
+        case SpecialBehavior::CounterRiposte:
+        case SpecialBehavior::CommandGrabRise:
+        case SpecialBehavior::AimableDashRise:
+        case SpecialBehavior::DrumSlam:
+            return 2u;
+        case SpecialBehavior::SplitDiveKick:
+        case SpecialBehavior::ArcPlungeWave:
+        case SpecialBehavior::MonolithDrop:
+            return 3u;
+        default:
+            return 1u;
+    }
+}
+
+// Returns active hitbox category bitmask for Animation Editor timeline display:
+//   bit 0 (0x01): melee hitbox active
+//   bit 1 (0x02): grab hitbox active
+//   bit 2 (0x04): counter stance active (CounterRiposte Phase 0 f4..21)
+[[nodiscard]] constexpr uint8_t resolve_timeline_hitbox_mask(
+    const SimRules& rules,
+    CharacterId cid,
+    MoveId mid,
+    uint16_t timeline_frame,
+    uint8_t phase_mode) noexcept {
+    if (mid == MoveId::None) {
+        return 0u;
+    }
+    const MoveDef& mv = rules.move(cid, mid);
+    const SpecialBehavior sb = mv.special_behavior;
+    if (!is_state_machine_special_behavior(sb)) {
+        uint8_t mask = 0u;
+        const uint8_t cnt = (mv.hitbox_count > static_cast<uint8_t>(kMaxHitboxesPerMove))
+                                ? static_cast<uint8_t>(kMaxHitboxesPerMove)
+                                : mv.hitbox_count;
+        for (uint8_t h = 0u; h < cnt; ++h) {
+            const HitboxDef& hb = mv.hitboxes[h];
+            if (timeline_frame >= hb.start_frame && timeline_frame <= hb.end_frame) {
+                mask = static_cast<uint8_t>(mask | ((hb.is_grab != 0u) ? 0x02u : 0x01u));
+            }
+        }
+        return mask;
+    }
+
+    uint8_t mask = 0u;
+    FighterState preview{};
+    preview.character_id = cid;
+    preview.copied_character = -1;
+    preview.action_state = ActionState::Attack;
+    preview.active_move_id = static_cast<uint16_t>(mid);
+    preview.special_aux = 16u;
+
+    if (phase_mode == 0u) {
+        if (sb == SpecialBehavior::CounterRiposte) {
+            if (timeline_frame >= 4u && timeline_frame <= 21u) {
+                mask = static_cast<uint8_t>(mask | 0x04u);
+            }
+            preview.special_phase = 0u;
+            preview.state_frame = timeline_frame;
+        } else if (sb == SpecialBehavior::AimableDashRise && timeline_frame >= 19u) {
+            preview.special_phase = 1u;
+            preview.state_frame = timeline_frame;
+        } else if (sb == SpecialBehavior::ArcPlungeWave && timeline_frame >= 16u) {
+            preview.special_phase = 1u;
+            preview.state_frame = timeline_frame;
+        } else if (sb == SpecialBehavior::MonolithDrop && timeline_frame >= 8u) {
+            preview.special_phase = 1u;
+            preview.state_frame = static_cast<uint16_t>(timeline_frame - 7u);
+        } else {
+            preview.special_phase = 0u;
+            preview.state_frame = timeline_frame;
+        }
+    } else {
+        preview.special_phase = phase_mode;
+        preview.state_frame = timeline_frame;
+    }
+
+    std::array<HitboxDef, kMaxHitboxesPerMove> resolved{};
+    const uint8_t cnt = resolve_active_move_hitboxes(preview, mid, rules, resolved);
+    for (uint8_t h = 0u; h < cnt && h < kMaxHitboxesPerMove; ++h) {
+        mask = static_cast<uint8_t>(mask | ((resolved[h].is_grab != 0u) ? 0x02u : 0x01u));
+    }
+    return mask;
 }
 
 constexpr void sanitize_stage_def(StageDef& s) noexcept {
