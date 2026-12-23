@@ -4,6 +4,7 @@
 #include "app/fighter_meshes.hpp"
 #include "app/game_ui_state.hpp"
 #include "app/gl_loader.hpp"
+#include "app/item_meshes.hpp"
 #include "app/vfx.hpp"
 #include "sim/anim.hpp"
 #include "sim/character.hpp"
@@ -2212,6 +2213,15 @@ bool TelemetryRenderer::init() {
         copied_gear_std_[s] = upload_submeshes(build_copied_headgear_meshes(style, false));
     }
 
+    // Upload all 8 sculpted Brutalist Prism item mesh kits (Pass 6.3)
+    for (std::size_t k = 1u; k < sim::kItemKindCount; ++k) {
+        const ItemMeshKitData cpu = build_item_mesh_kit(static_cast<sim::ItemKind>(k));
+        GpuItemKit& gpu = item_kits_[k];
+        gpu.parts = upload_submeshes(cpu.parts);
+        gpu.accent_rgb = cpu.accent_rgb;
+        gpu.emissive_rgb = cpu.emissive_rgb;
+    }
+
     // 5. Dynamic line batch VAO/VBO
     gl::GenVertexArrays(1, &line_vao_);
     gl::GenBuffers(1, &line_vbo_);
@@ -2479,6 +2489,9 @@ void TelemetryRenderer::shutdown() {
     }
     for (auto& g : copied_gear_std_) {
         free_submeshes(g);
+    }
+    for (GpuItemKit& ik : item_kits_) {
+        free_submeshes(ik.parts);
     }
 
     if (empty_vao_ != 0u) {
@@ -3538,6 +3551,69 @@ void TelemetryRenderer::render(
         }
     }
 
+    // Shared helper to push a multi-material Brutalist Prism item mesh kit (held or world)
+    auto push_item_kit = [&](const GpuItemKit& ik,
+                             const Mat4& model,
+                             float alpha = 1.0f,
+                             float emi_pulse = 1.0f,
+                             const std::array<float, 3>* override_emi = nullptr) {
+        auto& dst = (alpha < 0.99f) ? alpha_solids_ : opaque_solids_;
+        const std::array<float, 3> emi_col =
+            (override_emi != nullptr) ? *override_emi : ik.emissive_rgb;
+        const std::array<float, 3> obs_base{0.095f, 0.108f, 0.132f};
+        const std::array<float, 3> obs_rim{
+            std::min(1.0f, emi_col[0] * 0.62f + 0.16f),
+            std::min(1.0f, emi_col[1] * 0.62f + 0.16f),
+            std::min(1.0f, emi_col[2] * 0.62f + 0.16f),
+        };
+        const std::array<float, 3> acc_rim{
+            std::min(1.0f, emi_col[0] * 0.78f + 0.20f),
+            std::min(1.0f, emi_col[1] * 0.78f + 0.20f),
+            std::min(1.0f, emi_col[2] * 0.78f + 0.20f),
+        };
+        const std::array<float, 3> emi_rim{
+            std::min(1.0f, emi_col[0] * 0.50f + 0.50f),
+            std::min(1.0f, emi_col[1] * 0.50f + 0.50f),
+            std::min(1.0f, emi_col[2] * 0.50f + 0.50f),
+        };
+        for (const GpuSculptedSubMesh& sm : ik.parts) {
+            if (sm.mesh.vao == 0u || sm.mesh.vertex_count <= 0) {
+                continue;
+            }
+            const ArmorMaterialRole role = static_cast<ArmorMaterialRole>(sm.role);
+            std::array<float, 3> col = obs_base;
+            std::array<float, 3> rim = obs_rim;
+            float em = 0.0f;
+            float fc = 0.55f;
+            float bb = 0.0f;
+            if (role == ArmorMaterialRole::Accent) {
+                col = ik.accent_rgb;
+                rim = acc_rim;
+                em = sm.emissive * 0.45f * emi_pulse;
+                fc = 0.42f;
+                bb = 0.30f * emi_pulse;
+            } else if (role == ArmorMaterialRole::Emissive) {
+                col = emi_col;
+                rim = emi_rim;
+                em = std::clamp(sm.emissive * emi_pulse, 0.55f, 1.35f);
+                fc = 0.16f;
+                bb = 1.25f * emi_pulse;
+            }
+            dst.push_back(SolidDraw{
+                &sm.mesh,
+                model,
+                col,
+                rim,
+                alpha,
+                sm.spec_strength,
+                em,
+                0.0f,
+                fc,
+                bb,
+            });
+        }
+    };
+
     // 4. Active 19-bone Archetype-Distinct Procedural 3D Fighters
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         const sim::FighterState& f = state.fighters[i];
@@ -3803,6 +3879,69 @@ void TelemetryRenderer::render(
             push_sculpted(kit.hand, make_bone_mat(hbt, add(jitter, h_off), Vec3f{}, mod_scale));
         }
 
+        // Held Arena Item attached cleanly to HandR (or hoisted in front of Chest for DataCrate)
+        if (f.held_item >= 0 && f.held_item < static_cast<int8_t>(sim::kMaxItems)) {
+            const sim::ItemState& hit = state.items[static_cast<std::size_t>(f.held_item)];
+            const std::size_t kind_idx = static_cast<std::size_t>(hit.kind);
+            if (hit.kind != sim::ItemKind::None &&
+                hit.phase == sim::ItemPhase::Held &&
+                kind_idx < item_kits_.size()) {
+                const GpuItemKit& ik = item_kits_[kind_idx];
+                const auto& hand_r_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::HandR)];
+                const Vec3f hand_r_pos = add(add(hand_r_bt.pos, jitter), arm_off_r);
+                const float face_x = (f.facing < 0) ? -1.0f : 1.0f;
+                const float face_yaw = (f.facing < 0) ? kPi : 0.0f;
+                const Mat4 hand_world = make_bone_mat(hand_r_bt, add(jitter, arm_off_r), Vec3f{}, Vec3f{1.0f, 1.0f, 1.0f});
+
+                if (hit.kind == sim::ItemKind::DataCrate) {
+                    const Vec3f chest_p = add(chest_bt.pos, jitter);
+                    const Mat4 crate_m = make_euler_trs(
+                        Vec3f{chest_p.x + face_x * (0.58f * mod), chest_p.y - 0.16f * mod, chest_p.z},
+                        Vec3f{0.0f, face_yaw + 0.16f * face_x, 0.0f},
+                        Vec3f{0.92f, 0.92f, 0.92f});
+                    const bool is_vol = (hit.flags & sim::kItemFlagVolatileCrate) != 0u;
+                    const float vol_p = is_vol ? (0.95f + 0.35f * std::sin(anim_t * 14.0f)) : 1.0f;
+                    push_item_kit(ik, crate_m, body_alpha, vol_p);
+                } else if (hit.kind == sim::ItemKind::PrismBlade) {
+                    const Mat4 local_blade = make_euler_trs(
+                        Vec3f{0.04f, 0.02f, 0.0f},
+                        Vec3f{0.0f, 0.0f, -0.45f},
+                        Vec3f{1.04f, 1.04f, 1.04f});
+                    const Mat4 blade_m = Mat4::mul(hand_world, local_blade);
+                    const bool swinging = (f.action_state == sim::ActionState::Attack) &&
+                                          sim::is_prism_blade_boosted_move(static_cast<sim::MoveId>(f.active_move_id));
+                    push_item_kit(ik, blade_m, body_alpha, swinging ? 1.30f : 1.05f);
+                    if (swinging) {
+                        // Crisp neon-cyan energy blade flare along swing tip
+                        const Vec3f tip_w{
+                            blade_m.m[12] + blade_m.m[4] * 1.15f,
+                            blade_m.m[13] + blade_m.m[5] * 1.15f,
+                            blade_m.m[14] + blade_m.m[6] * 1.15f,
+                        };
+                        push_line(additive_lines_, hand_r_pos, tip_w, 0.25f, 0.96f, 1.0f, 0.95f);
+                        push_circle_xy(additive_lines_, tip_w.x, tip_w.y, tip_w.z + 0.04f,
+                                       0.24f, 12, 0.20f, 0.95f, 1.0f, 0.85f);
+                    }
+                } else if (hit.kind == sim::ItemKind::ArcBlaster) {
+                    // Keep ArcBlaster aimed cleanly along fighter facing from HandR
+                    const Mat4 gun_m = make_euler_trs(
+                        Vec3f{hand_r_pos.x + face_x * 0.08f, hand_r_pos.y + 0.04f, hand_r_pos.z},
+                        Vec3f{0.0f, face_yaw, 0.0f},
+                        Vec3f{0.96f, 0.96f, 0.96f});
+                    const float shot_pulse = (hit.timer > 0u && hit.timer <= 9u) ? 1.35f : 1.0f;
+                    push_item_kit(ik, gun_m, body_alpha, shot_pulse);
+                } else {
+                    // Held throwable prop (PulseMine, VoidBomb, SingularityCore) cradled at HandR
+                    const float prop_spin = (hit.kind == sim::ItemKind::SingularityCore) ? (anim_t * 2.2f) : (anim_t * 0.9f);
+                    const Mat4 prop_m = make_euler_trs(
+                        Vec3f{hand_r_pos.x + face_x * 0.14f, hand_r_pos.y - 0.16f, hand_r_pos.z},
+                        Vec3f{0.0f, prop_spin, 0.0f},
+                        Vec3f{0.72f, 0.72f, 0.72f});
+                    push_item_kit(ik, prop_m, body_alpha, 1.05f);
+                }
+            }
+        }
+
         // Legs, Sculpted Knee Shields & Flared Shin Greaves
         const Vec3f pelv_fwd = bone_fwd(pelvis_bt);
         const auto& kn_l_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::KneeL)];
@@ -3826,6 +3965,35 @@ void TelemetryRenderer::render(
         for (sim::BoneId foot_id : {sim::BoneId::FootL, sim::BoneId::FootR}) {
             const auto& fbt = pose.bones[static_cast<std::size_t>(foot_id)];
             push_sculpted(kit.foot, make_bone_mat(fbt, jitter, Vec3f{}, mod_scale));
+        }
+
+        // Overclock Shard Golden Aura (pulsing electric-gold wireframe rings + speed shimmer)
+        if (f.overclock_frames > 0u) {
+            const Vec3f oc_c = add(bone_pos(sim::BoneId::Chest), jitter);
+            const bool expiring = (f.overclock_frames <= 90u);
+            const float blink_freq = expiring ? 28.0f : 10.0f;
+            const float oc_pulse = 0.72f + 0.28f * std::sin(anim_t * blink_freq + static_cast<float>(i));
+            const float oc_r = 0.88f * mod + 0.06f * oc_pulse;
+            const Mat4 r1 = make_euler_trs(Vec3f{}, Vec3f{0.42f, anim_t * 3.1f, 0.28f}, Vec3f{1.0f, 1.0f, 1.0f});
+            const Mat4 r2 = make_euler_trs(Vec3f{}, Vec3f{-0.48f, -anim_t * 2.6f, -0.35f}, Vec3f{1.0f, 1.0f, 1.0f});
+            push_ring_3d(additive_lines_, oc_c,
+                         Vec3f{r1.m[0], r1.m[1], r1.m[2]},
+                         Vec3f{r1.m[4], r1.m[5], r1.m[6]},
+                         oc_r, 6, 1.0f, 0.86f, 0.16f, 0.92f * oc_pulse);
+            push_ring_3d(additive_lines_, oc_c,
+                         Vec3f{r2.m[0], r2.m[1], r2.m[2]},
+                         Vec3f{r2.m[4], r2.m[5], r2.m[6]},
+                         oc_r * 0.82f, 6, 1.0f, 0.96f, 0.58f, 0.82f * oc_pulse);
+            additive_solids_.push_back(SolidDraw{
+                &unit_octa_,
+                make_euler_trs(oc_c, Vec3f{anim_t * 1.8f, anim_t * 3.4f, 0.0f},
+                               Vec3f{0.42f * mod, 0.62f * mod, 0.42f * mod}),
+                {1.0f, 0.84f, 0.14f},
+                {1.0f, 0.98f, 0.72f},
+                0.24f * oc_pulse,
+                0.95f,
+                1.0f,
+            });
         }
 
         // Signature Special 3D Visuals: ChargePunch aura, Reflector hex shell, InhaleCopy vortex rings
@@ -4303,6 +4471,7 @@ void TelemetryRenderer::render(
         }
         const sim::CharacterId src_cid = sim::proj_source_char(proj);
         const sim::AnimStyle src_style = rules.character(src_cid).anim_style;
+        const bool is_arc_bolt = sim::proj_is_arc_bolt(proj);
         const bool is_seismic = sim::proj_is_seismic(proj);
         const bool is_crescent = sim::proj_is_crescent(proj);
         const bool is_star = sim::proj_is_spit_star(proj);
@@ -4329,7 +4498,28 @@ void TelemetryRenderer::render(
         const Vec3f perp{-dir.y, dir.x, 0.0f};
         const float spin = static_cast<float>(render_tick) * 0.22f;
 
-        if (is_crescent) {
+        if (is_arc_bolt) {
+            // ArcBlaster plasma rail-bolt: hot white core lance inside blazing neon-magenta energy shell + wake ring
+            const Vec3f tail = sub(pp, scale_v(dir, 0.48f));
+            const Vec3f nose = add(pp, scale_v(dir, 0.44f));
+            opaque_solids_.push_back(SolidDraw{
+                &unit_box_,
+                make_euler_trs(pp, Vec3f{0.0f, 0.0f, flight_angle}, Vec3f{0.94f, 0.058f, 0.058f}),
+                {1.0f, 0.88f, 0.96f},
+                {1.0f, 1.0f, 1.0f},
+                1.0f, 1.0f, 1.15f, 0.0f, 0.10f, 1.35f,
+            });
+            additive_solids_.push_back(SolidDraw{
+                &chamfer_box_,
+                make_euler_trs(pp, Vec3f{spin * 1.4f, 0.0f, flight_angle}, Vec3f{0.82f, 0.145f, 0.145f}),
+                {1.0f, 0.18f, 0.65f},
+                {1.0f, 0.72f, 0.94f},
+                0.76f, 0.96f, 1.10f, 0.0f, 0.15f, 1.30f,
+            });
+            push_ring_3d(additive_lines_, tail, perp, Vec3f{0.0f, 0.0f, 1.0f},
+                         0.24f, 12, 1.0f, 0.22f, 0.72f, 0.94f);
+            push_line(additive_lines_, sub(tail, scale_v(dir, 0.36f)), nose, 1.0f, 0.72f, 0.94f, 0.96f);
+        } else if (is_crescent) {
             // Zephyr ArcPlungeWave CrescentWave: razor-swept glowing magenta crescent blade skimming terrain
             const float fdir = (proj.facing < 0) ? -1.0f : 1.0f;
             opaque_solids_.push_back(SolidDraw{
@@ -4551,6 +4741,227 @@ void TelemetryRenderer::render(
                     0.32f,
                 });
                 push_circle_xy(overlay_lines_, sim_pp.x, sim_pp.y, 0.35f, r, 18, 0.98f, 0.25f, 0.25f, 0.98f);
+            }
+        }
+    }
+
+    // 5b. Active World Arena Items (Sculpted Brutalist Prism Meshes + Armed Rings + Drop Shadows)
+    for (std::size_t s = 0u; s < sim::kMaxItems; ++s) {
+        const sim::ItemState& it = state.items[s];
+        const std::size_t kind_idx = static_cast<std::size_t>(it.kind);
+        if (it.kind == sim::ItemKind::None ||
+            it.phase == sim::ItemPhase::Inactive ||
+            it.phase == sim::ItemPhase::Held ||
+            kind_idx >= item_kits_.size()) {
+            continue;
+        }
+        const Vec3f sim_ip{to_f(it.pos.x), to_f(it.pos.y), 0.0f};
+        if (it.phase == sim::ItemPhase::Exploding) {
+            if (overlays.show_hitboxes) {
+                float br = 2.20f;
+                if (it.kind == sim::ItemKind::VoidBomb) br = 3.60f;
+                else if (it.kind == sim::ItemKind::PulseMine) br = 2.40f;
+                else if (it.kind == sim::ItemKind::SingularityCore) br = 3.20f;
+                push_circle_xy(overlay_lines_, sim_ip.x, sim_ip.y + 0.35f, 0.38f, br, 24, 1.0f, 0.35f, 0.14f, 0.98f);
+            }
+            continue;
+        }
+
+        const sim::ItemState& prev_it = prev_state.items[s];
+        Vec3f ip = sim_ip;
+        if (prev_it.kind == it.kind &&
+            prev_it.phase != sim::ItemPhase::Inactive &&
+            prev_it.phase != sim::ItemPhase::Held) {
+            const Vec3f prev_p{to_f(prev_it.pos.x), to_f(prev_it.pos.y), 0.0f};
+            const Vec3f d = sub(sim_ip, prev_p);
+            if (dot_v(d, d) < 9.0f) {
+                ip = lerp_v(prev_p, sim_ip, interp_alpha);
+            }
+        }
+
+        // Classic rapid despawn blink during final 2.5s on grounded items
+        const bool despawn_blink_hide =
+            (it.phase == sim::ItemPhase::Grounded) &&
+            (it.timer > 0u && it.timer <= 150u) &&
+            (((render_tick / 4u) & 1u) != 0u);
+
+        const GpuItemKit& ik = item_kits_[kind_idx];
+        const float spin_rad = static_cast<float>(it.spin_angle) * (kTwoPi / 65536.0f);
+        const float phase_off = static_cast<float>(s) * 1.13f;
+
+        // Grounded / Falling terrain drop shadow
+        if (it.phase == sim::ItemPhase::Falling || it.phase == sim::ItemPhase::Grounded) {
+            const float sh_r = (it.kind == sim::ItemKind::DataCrate) ? 0.46f : 0.32f;
+            const FighterDropShadow ds = compute_fighter_drop_shadow(stage, ip.x, ip.y + 0.05f, sh_r, sh_r * 0.85f);
+            if (ds.valid) {
+                alpha_solids_.push_back(SolidDraw{
+                    &unit_prism_,
+                    make_euler_trs(
+                        Vec3f{ds.world_x, ds.world_y + 0.015f, 0.0f},
+                        Vec3f{0.0f, 0.0f, ds.slope_angle_rad},
+                        Vec3f{ds.radius_x * 2.0f, 0.018f, ds.radius_z * 2.0f}),
+                    {0.008f, 0.010f, 0.015f},
+                    {0.008f, 0.010f, 0.015f},
+                    ds.alpha * 0.88f,
+                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                });
+            }
+        }
+
+        if (!despawn_blink_hide) {
+            Vec3f draw_p = ip;
+            Vec3f rot_rad{0.0f, 0.0f, 0.0f};
+            Vec3f scl{1.0f, 1.0f, 1.0f};
+            float emi_pulse = 1.0f;
+            std::array<float, 3> custom_emi = ik.emissive_rgb;
+            const std::array<float, 3>* emi_ptr = nullptr;
+
+            switch (it.kind) {
+                case sim::ItemKind::DataCrate: {
+                    if (it.phase == sim::ItemPhase::Thrown) {
+                        draw_p.y += 0.35f;
+                        rot_rad = Vec3f{0.18f, 0.32f, spin_rad};
+                    } else {
+                        rot_rad = Vec3f{0.0f, 0.24f, 0.0f};
+                    }
+                    if ((it.flags & sim::kItemFlagVolatileCrate) != 0u) {
+                        const float vp = 0.5f + 0.5f * std::sin(anim_t * 10.0f + phase_off);
+                        emi_pulse = 0.95f + 0.35f * vp;
+                        custom_emi = {1.0f, 0.42f + 0.26f * (1.0f - vp), 0.10f};
+                        emi_ptr = &custom_emi;
+                    }
+                    break;
+                }
+                case sim::ItemKind::PrismBlade: {
+                    if (it.phase == sim::ItemPhase::Thrown) {
+                        draw_p.y += 0.25f;
+                        rot_rad = Vec3f{0.0f, 0.0f, spin_rad};
+                    } else {
+                        draw_p.y += 0.34f + 0.06f * std::sin(anim_t * 2.6f + phase_off);
+                        rot_rad = Vec3f{0.0f, anim_t * 1.4f + phase_off, -0.58f};
+                    }
+                    break;
+                }
+                case sim::ItemKind::ArcBlaster: {
+                    if (it.phase == sim::ItemPhase::Thrown) {
+                        draw_p.y += 0.25f;
+                        rot_rad = Vec3f{0.0f, 0.0f, spin_rad};
+                    } else {
+                        draw_p.y += 0.34f + 0.06f * std::sin(anim_t * 2.8f + phase_off);
+                        rot_rad = Vec3f{0.0f, anim_t * 1.3f + phase_off, 0.16f};
+                    }
+                    break;
+                }
+                case sim::ItemKind::PulseMine: {
+                    if (it.phase == sim::ItemPhase::Thrown) {
+                        draw_p.y += 0.20f;
+                        rot_rad = Vec3f{spin_rad * 0.5f, 0.0f, spin_rad};
+                    } else if (it.phase == sim::ItemPhase::Armed) {
+                        const bool live = (it.timer == 0u);
+                        const float freq = live ? 16.0f : 7.0f;
+                        const float p01 = 0.5f + 0.5f * std::sin(anim_t * freq + phase_off);
+                        emi_pulse = live ? (0.85f + 0.55f * p01) : (0.65f + 0.35f * p01);
+                        // Proximity sensor ground halo
+                        const float ring_a = live ? (0.36f + 0.38f * p01) : 0.26f;
+                        push_circle_xz(additive_lines_, ip.x, ip.y + 0.04f, 0.0f,
+                                       1.15f, 24, 1.0f, live ? 0.16f : 0.58f, 0.20f, ring_a);
+                        push_circle_xz(additive_lines_, ip.x, ip.y + 0.05f, 0.0f,
+                                       0.38f + 0.16f * p01, 16, 1.0f, 0.28f, 0.30f, 0.85f);
+                    } else {
+                        rot_rad = Vec3f{0.0f, anim_t * 0.9f + phase_off, 0.0f};
+                    }
+                    break;
+                }
+                case sim::ItemKind::VoidBomb: {
+                    if (it.phase == sim::ItemPhase::Thrown) {
+                        rot_rad = Vec3f{spin_rad * 0.4f, anim_t * 2.0f, spin_rad};
+                    } else {
+                        rot_rad = Vec3f{0.0f, anim_t * 1.1f + phase_off, 0.0f};
+                    }
+                    if (it.phase == sim::ItemPhase::Armed) {
+                        const float fuse_u = 1.0f - std::clamp(static_cast<float>(it.timer) / 240.0f, 0.0f, 1.0f);
+                        const float freq = 8.0f + 26.0f * fuse_u;
+                        const float p01 = 0.5f + 0.5f * std::sin(anim_t * freq);
+                        emi_pulse = 0.95f + 0.50f * fuse_u + 0.35f * p01;
+                        custom_emi = {
+                            1.0f,
+                            std::min(1.0f, 0.44f + 0.48f * fuse_u * p01),
+                            std::min(1.0f, 0.08f + 0.55f * fuse_u * p01),
+                        };
+                        emi_ptr = &custom_emi;
+                        const float scale_b = 1.0f + 0.08f * fuse_u * p01;
+                        scl = Vec3f{scale_b, scale_b, scale_b};
+                        push_circle_xy(additive_lines_, ip.x, ip.y + 0.40f, 0.10f,
+                                       0.55f + 0.25f * p01, 18, 1.0f, 0.52f, 0.14f, 0.65f + 0.30f * fuse_u);
+                    }
+                    break;
+                }
+                case sim::ItemKind::MendCore: {
+                    draw_p.y += 0.08f + 0.07f * std::sin(anim_t * 3.0f + phase_off);
+                    rot_rad = Vec3f{0.0f, anim_t * 1.5f + phase_off, 0.0f};
+                    emi_pulse = 0.95f + 0.20f * std::sin(anim_t * 4.5f + phase_off);
+                    push_circle_xz(additive_lines_, ip.x, ip.y + 0.04f, 0.0f,
+                                   0.42f, 16, 0.14f, 1.0f, 0.56f, 0.48f);
+                    break;
+                }
+                case sim::ItemKind::OverclockShard: {
+                    draw_p.y += 0.12f + 0.08f * std::sin(anim_t * 3.8f + phase_off);
+                    rot_rad = Vec3f{0.0f, anim_t * 2.4f + phase_off, 0.0f};
+                    emi_pulse = 1.0f + 0.25f * std::sin(anim_t * 7.5f + phase_off);
+                    push_circle_xz(additive_lines_, ip.x, ip.y + 0.04f, 0.0f,
+                                   0.42f, 12, 1.0f, 0.85f, 0.14f, 0.55f);
+                    break;
+                }
+                case sim::ItemKind::SingularityCore: {
+                    if (it.phase == sim::ItemPhase::Armed) {
+                        rot_rad = Vec3f{anim_t * 1.2f, anim_t * 4.2f, anim_t * 0.9f};
+                        emi_pulse = 1.30f;
+                        const Vec3f vc{ip.x, ip.y + 0.46f, 0.0f};
+                        // 3 nested inward-contracting gravitational pull rings (r: 4.5 -> 0.55)
+                        for (int ring = 0; ring < 3; ++ring) {
+                            const float cycle = std::fmod(anim_t * 1.45f + static_cast<float>(ring) / 3.0f, 1.0f);
+                            const float rr = 4.50f * (1.0f - cycle) + 0.55f * cycle;
+                            const float ra = std::sin(cycle * kPi) * 0.82f;
+                            const bool inner_cyan = (ring == 1);
+                            push_circle_xy(
+                                additive_lines_, vc.x, vc.y, 0.12f, rr, 28,
+                                inner_cyan ? 0.36f : 0.72f,
+                                inner_cyan ? 0.86f : 0.24f,
+                                1.0f,
+                                ra);
+                        }
+                        // Inner event-horizon glow sphere
+                        additive_solids_.push_back(SolidDraw{
+                            &unit_octa_,
+                            make_euler_trs(vc, Vec3f{-anim_t * 2.4f, anim_t * 3.2f, 0.0f}, Vec3f{0.58f, 0.58f, 0.58f}),
+                            {0.68f, 0.22f, 1.0f},
+                            {0.85f, 0.92f, 1.0f},
+                            0.36f, 0.96f, 1.15f,
+                        });
+                    } else if (it.phase == sim::ItemPhase::Thrown) {
+                        rot_rad = Vec3f{spin_rad * 0.4f, anim_t * 2.8f, spin_rad};
+                    } else {
+                        draw_p.y += 0.10f + 0.07f * std::sin(anim_t * 2.8f + phase_off);
+                        rot_rad = Vec3f{0.0f, anim_t * 1.7f + phase_off, 0.0f};
+                    }
+                    break;
+                }
+                case sim::ItemKind::None:
+                default:
+                    break;
+            }
+
+            push_item_kit(ik, make_euler_trs(draw_p, rot_rad, scl), 1.0f, emi_pulse, emi_ptr);
+        }
+
+        if (overlays.show_hitboxes) {
+            if (it.phase == sim::ItemPhase::Thrown) {
+                const float r = (it.kind == sim::ItemKind::DataCrate) ? 0.70f : 0.55f;
+                push_circle_xy(overlay_lines_, sim_ip.x, sim_ip.y + 0.35f, 0.38f, r, 18, 1.0f, 0.32f, 0.22f, 0.95f);
+            } else if (it.phase == sim::ItemPhase::Armed && it.kind == sim::ItemKind::PulseMine) {
+                push_circle_xy(overlay_lines_, sim_ip.x, sim_ip.y + 0.25f, 0.38f, 1.15f, 20, 1.0f, 0.20f, 0.30f, 0.95f);
+            } else if (it.phase == sim::ItemPhase::Armed && it.kind == sim::ItemKind::SingularityCore) {
+                push_circle_xy(overlay_lines_, sim_ip.x, sim_ip.y + 0.45f, 0.38f, 4.50f, 28, 0.72f, 0.28f, 1.0f, 0.85f);
             }
         }
     }

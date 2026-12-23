@@ -328,6 +328,12 @@ private:
         std::vector<GpuSculptedSubMesh> foot{};
     };
 
+    struct GpuItemKit {
+        std::vector<GpuSculptedSubMesh> parts{};
+        std::array<float, 3> accent_rgb{0.34f, 0.38f, 0.44f};
+        std::array<float, 3> emissive_rgb{1.0f, 1.0f, 1.0f};
+    };
+
     struct LineVertex {
         float x{0.0f};
         float y{0.0f};
@@ -456,6 +462,7 @@ private:
     std::array<GpuArchetypeKit, 6> fighter_kits_{};
     std::array<std::vector<GpuSculptedSubMesh>, 6> copied_gear_round_{};
     std::array<std::vector<GpuSculptedSubMesh>, 6> copied_gear_std_{};
+    std::array<GpuItemKit, sim::kItemKindCount> item_kits_{};
 
     uint32_t line_vao_{0};
     uint32_t line_vbo_{0};

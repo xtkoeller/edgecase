@@ -10,6 +10,7 @@
 #include "app/fighter_meshes.hpp"
 #include "app/game_ui_state.hpp"
 #include "app/input_driver.hpp"
+#include "app/item_meshes.hpp"
 #include "app/renderer.hpp"
 #include "app/rumble.hpp"
 #include "app/online_config.hpp"
@@ -5518,6 +5519,52 @@ EDGECASE_TEST(test_pass62_review_fix_citadel_anchor_single_audio_cue) {
     FeelAudio audio{};
     audio.on_state_step(prev, curr, rules);
     EXPECT_EQ(audio.last_triggered_count(), 1u);
+}
+
+EDGECASE_TEST(test_pass63_brutalist_prism_item_meshes_valid_normals_and_bounds) {
+    // ItemKind::None returns empty kit
+    EXPECT_TRUE(build_item_mesh_kit(ItemKind::None).parts.empty());
+
+    // All 8 Brutalist Prism items must have Obsidian + Emissive submeshes, finite unit normals,
+    // non-degenerate triangle areas, and sensible bounded extents (<= 1.6 radius around origin).
+    for (uint8_t k = 1u; k < static_cast<uint8_t>(kItemKindCount); ++k) {
+        const ItemMeshKitData kit = build_item_mesh_kit(static_cast<ItemKind>(k));
+        EXPECT_TRUE(!kit.parts.empty());
+        bool has_obsidian = false;
+        bool has_emissive = false;
+        float max_r = 0.0f;
+        std::size_t total_tris = 0u;
+        for (const SculptedSubMesh& sm : kit.parts) {
+            EXPECT_TRUE(!sm.vertices.empty());
+            EXPECT_EQ(sm.vertices.size() % 3u, static_cast<std::size_t>(0u));
+            if (sm.role == ArmorMaterialRole::Obsidian) has_obsidian = true;
+            if (sm.role == ArmorMaterialRole::Emissive) has_emissive = true;
+            for (std::size_t i = 0u; i < sm.vertices.size(); i += 3u) {
+                ++total_tris;
+                const MeshVertex& a = sm.vertices[i];
+                const MeshVertex& b = sm.vertices[i + 1u];
+                const MeshVertex& c = sm.vertices[i + 2u];
+                for (const MeshVertex* v : {&a, &b, &c}) {
+                    EXPECT_TRUE(std::isfinite(v->px) && std::isfinite(v->py) && std::isfinite(v->pz));
+                    EXPECT_TRUE(std::isfinite(v->nx) && std::isfinite(v->ny) && std::isfinite(v->nz));
+                    const float nlen = std::sqrt(v->nx * v->nx + v->ny * v->ny + v->nz * v->nz);
+                    EXPECT_TRUE(std::fabs(nlen - 1.0f) < 0.02f);
+                    const float r = std::sqrt(v->px * v->px + v->py * v->py + v->pz * v->pz);
+                    if (r > max_r) max_r = r;
+                }
+                const float ex1 = b.px - a.px, ey1 = b.py - a.py, ez1 = b.pz - a.pz;
+                const float ex2 = c.px - a.px, ey2 = c.py - a.py, ez2 = c.pz - a.pz;
+                const float cx = ey1 * ez2 - ez1 * ey2;
+                const float cy = ez1 * ex2 - ex1 * ez2;
+                const float cz = ex1 * ey2 - ey1 * ex2;
+                EXPECT_TRUE((cx * cx + cy * cy + cz * cz) > 1e-10f);
+            }
+        }
+        EXPECT_TRUE(has_obsidian);
+        EXPECT_TRUE(has_emissive);
+        EXPECT_TRUE(total_tris >= 24u);
+        EXPECT_TRUE(max_r >= 0.25f && max_r <= 1.60f);
+    }
 }
 
 int main() {
