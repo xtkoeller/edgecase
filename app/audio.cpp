@@ -613,6 +613,110 @@ void FeelAudio::trigger_cue(SoundCue cue, float intensity, float pan) {
             v.attack_samples = 48u;
             v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.22f);
             break;
+
+        case SoundCue::CounterTrigger:
+            v.wave_a = SfxWave::Square;
+            v.wave_b = SfxWave::Sine;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 1480.0f;
+            v.end_freq = 2240.0f;
+            v.osc_b_ratio = 1.50f;
+            v.osc_b_mix = 0.55f;
+            v.filter_start_hz = 2800.0f;
+            v.filter_end_hz = 6400.0f;
+            v.filter_q = 2.8f;
+            v.gain = 0.54f;
+            v.noise_mix = 0.14f;
+            v.stereo_spread = 0.44f;
+            v.decay_power = 1.9f;
+            v.attack_samples = 24u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.16f);
+            break;
+
+        case SoundCue::GrappleBlast:
+            v.wave_a = SfxWave::Saw;
+            v.wave_b = SfxWave::Square;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 260.0f;
+            v.end_freq = 54.0f;
+            v.osc_b_ratio = 0.75f;
+            v.osc_b_mix = 0.42f;
+            v.sub_start_freq = 145.0f;
+            v.sub_end_freq = 38.0f;
+            v.sub_mix = 0.72f;
+            v.filter_start_hz = 3200.0f;
+            v.filter_end_hz = 380.0f;
+            v.filter_q = 1.5f;
+            v.gain = 0.62f;
+            v.noise_mix = 0.48f;
+            v.stereo_spread = 0.30f;
+            v.decay_power = 1.7f;
+            v.attack_samples = 32u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.21f);
+            break;
+
+        case SoundCue::ThrusterIgnite:
+            v.wave_a = SfxWave::Saw;
+            v.wave_b = SfxWave::Triangle;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 340.0f;
+            v.end_freq = 920.0f;
+            v.osc_b_ratio = 1.50f;
+            v.osc_b_mix = 0.38f;
+            v.filter_start_hz = 1200.0f;
+            v.filter_end_hz = 4600.0f;
+            v.filter_q = 1.7f;
+            v.gain = 0.50f;
+            v.noise_mix = 0.44f;
+            v.stereo_spread = 0.38f;
+            v.decay_power = 1.4f;
+            v.attack_samples = 40u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.19f);
+            break;
+
+        case SoundCue::MonolithSlam:
+            v.wave_a = SfxWave::Triangle;
+            v.wave_b = SfxWave::Square;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 190.0f;
+            v.end_freq = 48.0f;
+            v.osc_b_ratio = 1.414f;
+            v.osc_b_mix = 0.36f;
+            v.sub_start_freq = 135.0f;
+            v.sub_end_freq = 40.0f;
+            v.sub_mix = 0.66f;
+            v.filter_start_hz = 2400.0f;
+            v.filter_end_hz = 320.0f;
+            v.filter_q = 1.9f;
+            v.gain = 0.60f;
+            v.noise_mix = 0.34f;
+            v.stereo_spread = 0.26f;
+            v.decay_power = 1.9f;
+            v.attack_samples = 36u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.20f);
+            break;
+
+        case SoundCue::CitadelShock:
+            v.wave_a = SfxWave::Saw;
+            v.wave_b = SfxWave::Square;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 140.0f;
+            v.end_freq = 34.0f;
+            v.osc_b_ratio = 0.50f;
+            v.osc_b_mix = 0.50f;
+            v.sub_start_freq = 110.0f;
+            v.sub_end_freq = 30.0f;
+            v.sub_mix = 0.78f;
+            v.filter_start_hz = 2600.0f;
+            v.filter_end_hz = 240.0f;
+            v.filter_q = 1.8f;
+            v.gain = 0.64f;
+            v.noise_mix = 0.46f;
+            v.stereo_spread = 0.32f;
+            v.decay_power = 1.6f;
+            v.attack_samples = 40u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.24f);
+            break;
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
@@ -634,9 +738,12 @@ void FeelAudio::trigger_cue(SoundCue cue, float intensity, float pan) {
     voices_[slot] = v;
 }
 
-void FeelAudio::on_state_step(const sim::GameState& prev, const sim::GameState& curr) {
+void FeelAudio::on_state_step(
+    const sim::GameState& prev,
+    const sim::GameState& curr,
+    const sim::SimRules& rules) {
     last_triggered_count_ = 0u;
-    const sim::StageDef& stage = sim::get_stage_def(static_cast<sim::StageId>(curr.stage.stage_id));
+    const sim::StageDef& stage = rules.stage(static_cast<sim::StageId>(curr.stage.stage_id));
 
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         const sim::FighterState& p = prev.fighters[i];
@@ -764,6 +871,42 @@ void FeelAudio::on_state_step(const sim::GameState& prev, const sim::GameState& 
         }
         if ((c.special_flags & sim::kSpecialFlagArmorHit) != 0u) {
             trigger_cue(SoundCue::Hit, 0.85f, pan);
+            ++last_triggered_count_;
+        }
+        if ((c.special_flags & sim::kSpecialFlagSpecialBurst) != 0u) {
+            const sim::MoveId sp_mid = static_cast<sim::MoveId>(c.active_move_id);
+            const sim::SpecialBehavior sp_b =
+                (c.action_state == sim::ActionState::Attack)
+                    ? rules.move(sim::effective_move_character(c, sp_mid, rules), sp_mid).special_behavior
+                    : sim::SpecialBehavior::Standard;
+            SoundCue burst_cue = SoundCue::Hit;
+            switch (sp_b) {
+                case sim::SpecialBehavior::CounterRiposte:
+                    burst_cue = SoundCue::CounterTrigger;
+                    break;
+                case sim::SpecialBehavior::CommandGrabRise:
+                    burst_cue = SoundCue::GrappleBlast;
+                    break;
+                case sim::SpecialBehavior::AimableDashRise:
+                case sim::SpecialBehavior::ArmoredRise:
+                    burst_cue = SoundCue::ThrusterIgnite;
+                    break;
+                case sim::SpecialBehavior::MonolithDrop:
+                case sim::SpecialBehavior::DrumSlam:
+                    burst_cue = SoundCue::MonolithSlam;
+                    break;
+                case sim::SpecialBehavior::CitadelAnchor:
+                    burst_cue = SoundCue::CitadelShock;
+                    break;
+                case sim::SpecialBehavior::SplitDiveKick:
+                case sim::SpecialBehavior::ArcPlungeWave:
+                    burst_cue = SoundCue::SeismicSlam;
+                    break;
+                default:
+                    burst_cue = SoundCue::GrappleBlast;
+                    break;
+            }
+            trigger_cue(burst_cue, 1.0f, pan);
             ++last_triggered_count_;
         }
     }

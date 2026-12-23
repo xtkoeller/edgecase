@@ -64,6 +64,10 @@ RumbleFrameEvents compute_rumble_pulses(
             max_melee_confirm_strength = std::max(max_melee_confirm_strength, 0.72f);
         }
 
+        if ((cf.special_flags & sim::kSpecialFlagSpecialBurst) != 0u) {
+            merge_pulse(out.pulses[i], RumblePulse{22000u, 28000u, 85u});
+        }
+
         if (pf.active != 0u && cf.damage > pf.damage) {
             const float dmg_delta = fixed_to_float(cf.damage - pf.damage);
             const float kbx = fixed_to_float(cf.knockback_vel.x);

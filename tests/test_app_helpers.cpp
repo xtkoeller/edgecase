@@ -5319,6 +5319,109 @@ EDGECASE_TEST(test_pass61_review_fixes_bloom_retry_latch_and_infinite_stock_zoom
     EXPECT_TRUE(std::fabs(last_stock.strength - 1.0f) < 1e-3f);
 }
 
+EDGECASE_TEST(test_pass62_vfx_audio_and_rumble_for_special_bursts) {
+    auto rules = std::make_unique<SimRules>(default_rules());
+    const std::array<uint8_t, kMaxPlayers> cols = {0u, 1u, 2u, 3u, 4u, 5u};
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
+        CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake,
+    };
+
+    // 1. VfxSystem emits distinct rings & sparks on kSpecialFlagSpecialBurst across all 6 fighters
+    {
+        GameState prev = init_game_state(6260u, 6u, roster, 3u, StageId::Arena, *rules, false);
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        const MoveId burst_moves[6] = {
+            MoveId::DownSpecial, MoveId::UpSpecial, MoveId::UpSpecial,
+            MoveId::DownSpecial, MoveId::DownSpecial, MoveId::DownSpecial,
+        };
+        const uint8_t burst_phases[6] = {1u, 1u, 1u, 2u, 0u, 0u};
+        for (std::size_t i = 0u; i < 6u; ++i) {
+            curr.fighters[i].action_state = ActionState::Attack;
+            curr.fighters[i].active_move_id = static_cast<uint16_t>(burst_moves[i]);
+            curr.fighters[i].special_phase = burst_phases[i];
+            curr.fighters[i].state_frame = (i == 2u) ? 20u : 1u;
+            curr.fighters[i].special_flags = kSpecialFlagSpecialBurst;
+        }
+        // Plus active CrescentWave projectile flight trail
+        curr.projectiles[0].active = 1u;
+        curr.projectiles[0].owner = 3;
+        curr.projectiles[0].facing = 1;
+        curr.projectiles[0].move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+        curr.projectiles[0].flags = make_proj_flags(CharacterId::Zephyr, kProjFlagCrescentWave);
+        curr.projectiles[0].pos = Vec2{Fixed32::from_int(2), Fixed32::from_ratio(35, 100)};
+        curr.projectiles[0].vel = Vec2{Fixed32::from_ratio(48, 100), Fixed32::zero()};
+
+        VfxSystem vfx{};
+        vfx.on_state_step(prev, curr, *rules, cols);
+        EXPECT_TRUE(vfx.active_ring_count() >= 6u);
+        EXPECT_TRUE(vfx.active_particle_count() >= 24u);
+    }
+
+    // 2. All 5 new procedural SoundCues synthesize finite bounded stereo audio, and on_state_step uses SimRules
+    {
+        FeelAudio cue_audio{};
+        for (SoundCue cue : {
+                 SoundCue::CounterTrigger,
+                 SoundCue::GrappleBlast,
+                 SoundCue::ThrusterIgnite,
+                 SoundCue::MonolithSlam,
+                 SoundCue::CitadelShock,
+             }) {
+            cue_audio.trigger_cue(cue, 1.0f, 0.0f);
+        }
+        std::array<float, 512> stereo{};
+        cue_audio.mix_stereo_frames(stereo.data(), stereo.size() / 2u);
+        float peak = 0.0f;
+        for (float s : stereo) {
+            EXPECT_TRUE(std::isfinite(s) && std::fabs(s) <= 1.0f);
+            peak = std::max(peak, std::fabs(s));
+        }
+        EXPECT_TRUE(peak > 0.02f);
+
+        // Custom1 assigned CounterRiposte triggers audio via FeelAudio::on_state_step(prev, curr, rules)
+        rules->characters[static_cast<std::size_t>(CharacterId::Custom1)] = rules->character(CharacterId::Blitz);
+        rules->characters[static_cast<std::size_t>(CharacterId::Custom1)]
+            .moves[static_cast<std::size_t>(MoveId::DownSpecial)]
+            .special_behavior = SpecialBehavior::CounterRiposte;
+        const std::array<CharacterId, kMaxPlayers> c_roster = {
+            CharacterId::Custom1, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState p2 = init_game_state(6261u, 2u, c_roster, 3u, StageId::Arena, *rules, false);
+        GameState c2 = p2;
+        c2.frame = p2.frame + 1u;
+        c2.fighters[0].action_state = ActionState::Attack;
+        c2.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::DownSpecial);
+        c2.fighters[0].special_phase = 1u;
+        c2.fighters[0].special_flags = kSpecialFlagSpecialBurst;
+        FeelAudio step_audio{};
+        step_audio.on_state_step(p2, c2, *rules);
+        EXPECT_TRUE(step_audio.last_triggered_count() >= 1u);
+    }
+
+    // 3. compute_rumble_pulses fires crisp rumble on kSpecialFlagSpecialBurst & respects OnlineMatch slot filter
+    {
+        GameState p3 = init_game_state(6262u, 2u, roster, 3u, StageId::Arena, *rules, false);
+        GameState c3 = p3;
+        c3.frame = p3.frame + 1u;
+        c3.fighters[1].action_state = ActionState::Attack;
+        c3.fighters[1].active_move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+        c3.fighters[1].special_phase = 1u;
+        c3.fighters[1].special_flags = kSpecialFlagSpecialBurst;
+
+        const RumbleFrameEvents local_ev =
+            compute_rumble_pulses(p3, c3, *rules, SessionMode::LocalVersus, 0u, true);
+        EXPECT_TRUE(local_ev.pulses[1].duration_ms > 0u);
+        EXPECT_EQ(local_ev.pulses[0].duration_ms, 0u);
+
+        const RumbleFrameEvents online_ev =
+            compute_rumble_pulses(p3, c3, *rules, SessionMode::OnlineMatch, 0u, true);
+        EXPECT_EQ(online_ev.pulses[1].duration_ms, 0u);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

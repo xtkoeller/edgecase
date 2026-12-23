@@ -565,7 +565,7 @@ int main(int argc, char** argv) {
             }
             prev_render_state = session.state();
             session.advance_live_tick(live_inputs, ui.dummy_cfg, 1u);
-            audio.on_state_step(prev_render_state, session.state());
+            audio.on_state_step(prev_render_state, session.state(), session.rules());
             vfx.on_state_step(prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
             vfx.tick(static_cast<float>(kFixedDt));
         } else if (session.mode() == SessionMode::OnlineMatch) {
@@ -585,7 +585,7 @@ int main(int argc, char** argv) {
                 const auto step_res = session.advance_online_tick(live_inputs.players[0]);
                 ui.online.waiting_for_peers = (step_res == edgecase::net::StepStatus::WaitingForPeers);
                 if (step_res == edgecase::net::StepStatus::Advanced) {
-                    audio.on_state_step(prev_render_state, session.state());
+                    audio.on_state_step(prev_render_state, session.state(), session.rules());
                     vfx.on_state_step(
                         prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
                     if (ui.frontend.screen == FrontEndScreen::InMatch && !session.is_move_preview_active()) {
@@ -627,7 +627,7 @@ int main(int argc, char** argv) {
                     prev_render_state = session.state();
                     session.advance_live_tick(live_inputs, active_dummy_cfg, 1u);
                     if (!attract_backdrop) {
-                        audio.on_state_step(prev_render_state, session.state());
+                        audio.on_state_step(prev_render_state, session.state(), session.rules());
                         vfx.on_state_step(
                             prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
                         if (ui.vfx_enabled) {
@@ -767,7 +767,7 @@ int main(int argc, char** argv) {
             session.set_paused(true);
             const GameState prev_step = session.state();
             if (session.step_one_frame(live_inputs, ui.dummy_cfg, 1u)) {
-                audio.on_state_step(prev_step, session.state());
+                audio.on_state_step(prev_step, session.state(), session.rules());
                 vfx.on_state_step(prev_step, session.state(), session.rules(), ui.highlights.player_color_slots);
                 vfx.tick(static_cast<float>(kFixedDt));
             }

@@ -509,29 +509,28 @@ void VfxSystem::on_state_step(
             }
         }
 
-        // 5. Active-hitbox-only melee limb trails (uses effective_move_character for copied specials)
+        // 5. Active-hitbox-only melee limb trails (uses unified resolve_active_move_hitboxes)
         const bool attacking =
             (cf.action_state == sim::ActionState::Attack) ||
             (cf.action_state == sim::ActionState::LedgeAttack);
         if (attacking) {
             const sim::MoveId mid = static_cast<sim::MoveId>(cf.active_move_id);
-            const sim::CharacterId eff_cid = sim::effective_move_character(cf, mid, rules);
-            const sim::MoveDef& move = rules.move(eff_cid, mid);
-            for (uint8_t h = 0u; h < move.hitbox_count && h < sim::kMaxHitboxesPerMove; ++h) {
-                const sim::HitboxDef& hb = move.hitboxes[h];
+            std::array<sim::HitboxDef, sim::kMaxHitboxesPerMove> active_hbs{};
+            const uint8_t active_hb_count =
+                sim::resolve_active_move_hitboxes(cf, mid, rules, active_hbs);
+            for (uint8_t h = 0u; h < active_hb_count; ++h) {
+                const sim::HitboxDef& hb = active_hbs[h];
                 if (hb.is_grab != 0u) {
                     continue;
                 }
-                if (cf.state_frame >= hb.start_frame && cf.state_frame <= hb.end_frame) {
-                    const uint16_t phase_off = static_cast<uint16_t>(i * sim::kIdleSlotPhaseStep);
-                    const sim::SkeletonWorldPose pose = sim::sample_fighter_pose(cf, rules, phase_off);
-                    const Vec3f tip = to_v3(sim::bone_world_point(pose, hb.bone, hb.local_offset));
-                    if (pf.action_state != cf.action_state) {
-                        clear_trail(i);
-                    }
-                    push_trail_point(i, tip, acc, cf.active_move_id, cf.facing);
-                    break;
+                const uint16_t phase_off = static_cast<uint16_t>(i * sim::kIdleSlotPhaseStep);
+                const sim::SkeletonWorldPose pose = sim::sample_fighter_pose(cf, rules, phase_off);
+                const Vec3f tip = to_v3(sim::bone_world_point(pose, hb.bone, hb.local_offset));
+                if (pf.action_state != cf.action_state) {
+                    clear_trail(i);
                 }
+                push_trail_point(i, tip, acc, cf.active_move_id, cf.facing);
+                break;
             }
         }
 
@@ -596,6 +595,115 @@ void VfxSystem::on_state_step(
                     {1.0f, 0.96f, 0.72f}, 0.10f, 0.0f, 0.24f, 0.0f, true, true, true});
             }
         }
+        const Vec3f c_feet{to_f(cf.pos.x), to_f(cf.pos.y) + 0.05f, 0.0f};
+        if ((cf.special_flags & sim::kSpecialFlagSpecialBurst) != 0u) {
+            const sim::MoveId sp_mid = static_cast<sim::MoveId>(cf.active_move_id);
+            const sim::SpecialBehavior sp_b =
+                (cf.action_state == sim::ActionState::Attack)
+                    ? rules.move(sim::effective_move_character(cf, sp_mid, rules), sp_mid).special_behavior
+                    : sim::SpecialBehavior::Standard;
+            std::array<float, 3> b_col = acc;
+            float r_end = 1.85f;
+            int spark_n = 8;
+            Vec3f b_center = c_chest;
+            Vec3f b_norm{0.0f, 0.0f, 1.0f};
+            switch (sp_b) {
+                case sim::SpecialBehavior::CounterRiposte:
+                    b_col = {1.0f, 0.90f, 0.42f};
+                    r_end = 2.15f;
+                    spark_n = 10;
+                    break;
+                case sim::SpecialBehavior::CommandGrabRise:
+                    b_col = {1.0f, 0.24f, 0.36f};
+                    r_end = 2.25f;
+                    spark_n = 10;
+                    break;
+                case sim::SpecialBehavior::AimableDashRise:
+                    b_col = {0.26f, 0.96f, 1.0f};
+                    r_end = 1.95f;
+                    spark_n = 9;
+                    break;
+                case sim::SpecialBehavior::SplitDiveKick:
+                case sim::SpecialBehavior::ArcPlungeWave:
+                case sim::SpecialBehavior::MonolithDrop:
+                case sim::SpecialBehavior::DrumSlam:
+                    b_center = c_feet;
+                    b_norm = {0.0f, 1.0f, 0.0f};
+                    r_end = (sp_b == sim::SpecialBehavior::MonolithDrop) ? 2.35f : 1.90f;
+                    b_col = (sp_b == sim::SpecialBehavior::DrumSlam)
+                                ? std::array<float, 3>{1.0f, 0.78f, 0.22f}
+                                : ((sp_b == sim::SpecialBehavior::SplitDiveKick)
+                                       ? std::array<float, 3>{1.0f, 0.34f, 0.42f}
+                                       : std::array<float, 3>{0.98f, 0.36f, 0.88f});
+                    spark_n = 8;
+                    break;
+                case sim::SpecialBehavior::ArmoredRise:
+                    b_center = c_feet;
+                    b_norm = {0.0f, 1.0f, 0.0f};
+                    b_col = {0.74f, 0.44f, 1.0f};
+                    r_end = 1.95f;
+                    spark_n = 8;
+                    break;
+                case sim::SpecialBehavior::CitadelAnchor:
+                    b_center = c_feet;
+                    b_norm = {0.0f, 1.0f, 0.0f};
+                    b_col = {0.78f, 0.38f, 1.0f};
+                    r_end = 2.55f;
+                    spark_n = 10;
+                    spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {0.92f, 0.68f, 1.0f}, 0.28f, 2.25f, 0.0f, 0.26f, true, true});
+                    break;
+                default:
+                    b_col = {1.0f, 0.92f, 0.56f};
+                    r_end = 1.60f;
+                    spark_n = 6;
+                    break;
+            }
+            spawn_ring(VfxRing{b_center, b_norm, b_col, 0.24f, r_end, 0.0f, 0.24f, true, true});
+            for (int k = 0; k < spark_n; ++k) {
+                const float a = (static_cast<float>(k) / static_cast<float>(spark_n)) * kTwoPi;
+                const float spd = 5.4f + next_unit() * 2.4f;
+                spawn_particle(VfxParticle{
+                    b_center,
+                    Vec3f{std::cos(a) * spd, std::sin(a) * spd * 0.7f + 1.8f, next_signed() * 1.6f},
+                    (k % 2 == 0) ? b_col : std::array<float, 3>{1.0f, 0.96f, 0.84f},
+                    0.095f, 0.0f, 0.22f, -3.5f, true, true, true});
+            }
+        }
+
+        // Continuous Pass 6.2 special movement trails
+        if (cf.action_state == sim::ActionState::Attack && (curr.frame % 2u == 0u)) {
+            const sim::MoveId sp_mid = static_cast<sim::MoveId>(cf.active_move_id);
+            const sim::SpecialBehavior sp_b =
+                rules.move(sim::effective_move_character(cf, sp_mid, rules), sp_mid).special_behavior;
+            if (sp_b == sim::SpecialBehavior::MultiHitRise && cf.state_frame >= 4u && cf.state_frame <= 18u) {
+                const float a = static_cast<float>(cf.state_frame) * 0.95f;
+                spawn_particle(VfxParticle{
+                    Vec3f{c_chest.x + std::cos(a) * 0.45f, c_chest.y + 0.20f, std::sin(a) * 0.35f},
+                    Vec3f{-std::sin(a) * 2.2f, -1.5f, 0.0f},
+                    {1.0f, 0.64f, 0.18f}, 0.085f, 0.0f, 0.16f, 0.0f, true, true, true});
+            } else if (sp_b == sim::SpecialBehavior::SplitDiveKick && cf.special_phase <= 1u &&
+                       cf.state_frame >= 5u && cf.state_frame <= 22u) {
+                spawn_particle(VfxParticle{
+                    c_feet,
+                    Vec3f{-static_cast<float>(cf.facing) * 3.8f, 1.4f + next_signed() * 0.8f, next_signed() * 0.4f},
+                    {1.0f, 0.26f, 0.40f}, 0.09f, 0.0f, 0.15f, 0.0f, true, true, true});
+            } else if (sp_b == sim::SpecialBehavior::AimableDashRise && cf.special_phase == 1u &&
+                       cf.state_frame <= 34u) {
+                const float rad = (static_cast<float>(cf.special_angle) / 65536.0f) * kTwoPi;
+                spawn_particle(VfxParticle{
+                    c_chest,
+                    Vec3f{-std::cos(rad) * 5.2f + next_signed() * 0.9f,
+                          -std::sin(rad) * 5.2f + next_signed() * 0.9f, next_signed() * 0.5f},
+                    {0.28f, 0.96f, 1.0f}, 0.095f, 0.0f, 0.16f, 0.0f, true, true, true});
+            } else if (sp_b == sim::SpecialBehavior::HelicopterSpin && cf.state_frame >= 5u && cf.state_frame <= 28u) {
+                const float a = static_cast<float>(cf.state_frame) * 1.1f;
+                spawn_particle(VfxParticle{
+                    Vec3f{c_chest.x + std::cos(a) * 0.95f, c_chest.y, std::sin(a) * 0.65f},
+                    Vec3f{-std::sin(a) * 3.2f, 0.8f, std::cos(a) * 2.0f},
+                    {1.0f, 0.82f, 0.24f}, 0.09f, 0.0f, 0.15f, 0.0f, true, true, true});
+            }
+        }
+
         if (cf.action_state == sim::ActionState::Attack &&
             cf.active_move_id == static_cast<uint16_t>(sim::MoveId::NeutralSpecial) &&
             (cf.special_flags & sim::kSpecialFlagUsingCopy) == 0u &&
@@ -639,6 +747,12 @@ void VfxSystem::on_state_step(
 
         if (pp.active == 0u) {
             spawn_ring(VfxRing{pos, Vec3f{0.0f, 0.0f, 1.0f}, p_bright, 0.14f, 0.65f, 0.0f, 0.15f, true, true});
+        }
+        if (sim::proj_is_crescent(cp) && (curr.frame % 2u == 0u)) {
+            spawn_particle(VfxParticle{
+                Vec3f{pos.x - dir_x * 0.18f, pos.y + next_signed() * 0.18f, next_signed() * 0.12f},
+                Vec3f{-dir_x * 2.4f, 1.6f + next_unit() * 1.4f, next_signed() * 0.6f},
+                {1.0f, 0.42f, 0.92f}, 0.085f, 0.0f, 0.16f, -3.5f, true, true, true});
         }
         if (sim::proj_is_seismic(cp) && (curr.frame % 2u == 0u)) {
             // Ground-skimming stone/ember kickup beneath SeismicWave

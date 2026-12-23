@@ -3869,6 +3869,87 @@ void TelemetryRenderer::render(
             push_circle_xy(additive_lines_, ref_c.x, ref_c.y, 0.14f, ref_r * 0.72f, 6, 1.0f, 0.92f, 0.46f, 0.92f);
         }
 
+        if ((f.special_flags & sim::kSpecialFlagCounterStance) != 0u) {
+            const Vec3f cnt_c = add(bone_pos(sim::BoneId::Chest), jitter);
+            const float cnt_r = 0.96f + 0.04f * std::sin(anim_t * 22.0f);
+            alpha_solids_.push_back(SolidDraw{
+                &unit_octa_,
+                make_euler_trs(cnt_c, Vec3f{anim_t * 1.1f, -anim_t * 2.2f, 0.0f}, Vec3f{cnt_r, cnt_r * 1.12f, cnt_r}),
+                {1.0f, 0.56f, 0.14f},
+                {1.0f, 0.92f, 0.45f},
+                0.34f,
+                0.95f,
+                0.88f,
+            });
+            push_circle_xy(additive_lines_, cnt_c.x, cnt_c.y, 0.14f, cnt_r * 1.08f, 6, 1.0f, 0.68f, 0.22f, 0.96f);
+            push_circle_xy(additive_lines_, cnt_c.x, cnt_c.y, 0.16f, cnt_r * 0.76f, 6, 1.0f, 0.96f, 0.62f, 0.92f);
+        }
+
+        if (f.action_state == sim::ActionState::Attack) {
+            const sim::MoveId sp_mid = static_cast<sim::MoveId>(f.active_move_id);
+            const sim::SpecialBehavior sp_b =
+                rules.move(sim::effective_move_character(f, sp_mid, rules), sp_mid).special_behavior;
+            if (sp_b == sim::SpecialBehavior::CounterRiposte && f.special_phase == 1u && f.state_frame <= 10u) {
+                const Vec3f rip_c = add(bone_pos(sim::BoneId::Chest), jitter);
+                const float rip_r = 0.55f + static_cast<float>(f.state_frame) * 0.11f;
+                push_circle_xy(additive_lines_, rip_c.x, rip_c.y, 0.18f, rip_r, 18, 1.0f, 0.95f, 0.64f, 0.96f);
+                push_circle_xy(additive_lines_, rip_c.x, rip_c.y, 0.15f, rip_r * 0.72f, 12, 1.0f, 0.58f, 0.16f, 0.88f);
+            } else if (sp_b == sim::SpecialBehavior::MonolithDrop && f.special_phase <= 2u) {
+                const Vec3f mon_c = add(bone_pos(sim::BoneId::Pelvis), jitter);
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_octa_,
+                    make_euler_trs(mon_c, Vec3f{0.0f, 0.35f, 0.0f}, Vec3f{0.78f, 0.96f, 0.78f}),
+                    {0.12f, 0.09f, 0.16f},
+                    {0.96f, 0.28f, 0.86f},
+                    1.0f,
+                    0.92f,
+                    0.78f,
+                });
+                alpha_solids_.push_back(SolidDraw{
+                    &faceted_armor_,
+                    make_euler_trs(mon_c, Vec3f{0.0f, -0.45f, 0.0f}, Vec3f{0.92f, 1.04f, 0.92f}),
+                    {0.88f, 0.24f, 0.78f},
+                    {1.0f, 0.86f, 0.98f},
+                    0.34f,
+                    0.95f,
+                    0.92f,
+                });
+                push_circle_xy(additive_lines_, mon_c.x, mon_c.y, 0.18f, 0.96f, 6, 0.98f, 0.36f, 0.88f, 0.94f);
+            } else if (sp_b == sim::SpecialBehavior::AimableDashRise) {
+                const Vec3f thr_c = add(bone_pos(sim::BoneId::Chest), jitter);
+                if (f.special_phase == 0u) {
+                    const float t = std::clamp(static_cast<float>(f.state_frame) / 18.0f, 0.0f, 1.0f);
+                    const float cr = 1.15f - 0.62f * t;
+                    additive_solids_.push_back(SolidDraw{
+                        &unit_sphere_,
+                        make_trs(thr_c, Vec3f{0.28f + 0.14f * t, 0.28f + 0.14f * t, 0.28f + 0.14f * t}),
+                        {0.22f, 0.92f, 1.0f},
+                        {1.0f, 1.0f, 1.0f},
+                        0.45f + 0.35f * t,
+                        1.0f,
+                        1.0f,
+                    });
+                    push_circle_xy(additive_lines_, thr_c.x, thr_c.y, 0.16f, cr, 16, 0.32f, 0.96f, 1.0f, 0.94f);
+                    push_circle_xy(additive_lines_, thr_c.x, thr_c.y, 0.18f, cr * 0.65f, 12, 1.0f, 0.98f, 0.72f, 0.86f);
+                } else if (f.state_frame <= 34u) {
+                    const float ang_rad = (static_cast<float>(f.special_angle) / 65536.0f) * kTwoPi;
+                    const Vec3f dvec{std::cos(ang_rad), std::sin(ang_rad), 0.0f};
+                    const Vec3f tail = sub(thr_c, scale_v(dvec, 0.55f));
+                    const Vec3f tip = add(thr_c, scale_v(dvec, 1.05f));
+                    additive_solids_.push_back(SolidDraw{
+                        &unit_taper_,
+                        make_segment_mat(tail, tip, 0.42f, 0.42f),
+                        {0.24f, 0.94f, 1.0f},
+                        {1.0f, 1.0f, 1.0f},
+                        0.58f,
+                        1.0f,
+                        1.0f,
+                    });
+                    push_line(additive_lines_, sub(tail, scale_v(dvec, 0.45f)), tip, 0.65f, 0.98f, 1.0f, 0.96f);
+                }
+            }
+        }
+
         if (f.action_state == sim::ActionState::Attack &&
             f.active_move_id == static_cast<uint16_t>(sim::MoveId::NeutralSpecial) &&
             (f.special_flags & sim::kSpecialFlagUsingCopy) == 0u &&
@@ -4129,17 +4210,11 @@ void TelemetryRenderer::render(
                 f.action_state == sim::ActionState::Grab;
             if (attacking) {
                 const sim::MoveId mid = static_cast<sim::MoveId>(f.active_move_id);
-                const sim::CharacterId eff_cid = sim::effective_move_character(f, mid, rules);
-                const sim::MoveDef& m = rules.move(eff_cid, mid);
-                for (uint8_t h = 0u; h < m.hitbox_count && h < sim::kMaxHitboxesPerMove; ++h) {
-                    const sim::HitboxDef& raw_hb = m.hitboxes[h];
-                    if (f.state_frame < raw_hb.start_frame || f.state_frame > raw_hb.end_frame) {
-                        continue;
-                    }
-                    const sim::HitboxDef hb =
-                        (m.special_behavior == sim::SpecialBehavior::ChargePunch && f.release_charge > 0u)
-                            ? sim::scale_charge_punch_hitbox(raw_hb, f.release_charge)
-                            : raw_hb;
+                std::array<sim::HitboxDef, sim::kMaxHitboxesPerMove> active_hbs{};
+                const uint8_t active_hb_count =
+                    sim::resolve_active_move_hitboxes(f, mid, rules, active_hbs);
+                for (uint8_t h = 0u; h < active_hb_count; ++h) {
+                    const sim::HitboxDef& hb = active_hbs[h];
                     const Vec3f hp = to_v3(sim::bone_world_point(sim_pose, hb.bone, hb.local_offset));
                     const float r = to_f(hb.radius);
                     const bool is_sel = (static_cast<int>(h) == highlights.selected_hitbox);
@@ -4229,6 +4304,7 @@ void TelemetryRenderer::render(
         const sim::CharacterId src_cid = sim::proj_source_char(proj);
         const sim::AnimStyle src_style = rules.character(src_cid).anim_style;
         const bool is_seismic = sim::proj_is_seismic(proj);
+        const bool is_crescent = sim::proj_is_crescent(proj);
         const bool is_star = sim::proj_is_spit_star(proj);
         const bool is_reflected = sim::proj_is_reflected(proj);
         const ProjectileVisualStyle pstyle = is_star
@@ -4253,7 +4329,31 @@ void TelemetryRenderer::render(
         const Vec3f perp{-dir.y, dir.x, 0.0f};
         const float spin = static_cast<float>(render_tick) * 0.22f;
 
-        if (is_seismic) {
+        if (is_crescent) {
+            // Zephyr ArcPlungeWave CrescentWave: razor-swept glowing magenta crescent blade skimming terrain
+            const float fdir = (proj.facing < 0) ? -1.0f : 1.0f;
+            opaque_solids_.push_back(SolidDraw{
+                &unit_taper_,
+                make_euler_trs(
+                    Vec3f{pp.x, pp.y + 0.14f, 0.0f},
+                    Vec3f{0.0f, 0.0f, -fdir * 0.48f},
+                    Vec3f{0.34f, 0.88f, 0.22f}),
+                {0.96f, 0.26f, 0.82f},
+                {1.0f, 0.90f, 0.98f},
+                1.0f, 0.96f, 0.95f,
+            });
+            additive_solids_.push_back(SolidDraw{
+                &chamfer_box_,
+                make_euler_trs(
+                    Vec3f{pp.x - fdir * 0.14f, pp.y + 0.04f, 0.0f},
+                    Vec3f{0.0f, 0.0f, -fdir * 0.30f},
+                    Vec3f{0.58f, 0.28f, 0.18f}),
+                {1.0f, 0.56f, 0.94f},
+                {1.0f, 1.0f, 1.0f},
+                0.76f, 1.0f, 1.0f,
+            });
+            push_circle_xy(additive_lines_, pp.x, pp.y + 0.08f, 0.06f, 0.48f, 14, 1.0f, 0.42f, 0.92f, 0.92f);
+        } else if (is_seismic) {
             // Quake SeismicWave: jagged low-slung terrain-hugging energy/stone shockwave crest
             const float fdir = (proj.facing < 0) ? -1.0f : 1.0f;
             opaque_solids_.push_back(SolidDraw{

@@ -47,6 +47,11 @@ enum class SoundCue : uint8_t {
     Reflect = 13,
     CopyAcquire = 14,
     SeismicSlam = 15,
+    CounterTrigger = 16,
+    GrappleBlast = 17,
+    ThrusterIgnite = 18,
+    MonolithSlam = 19,
+    CitadelShock = 20,
 };
 
 class FeelAudio {
@@ -73,7 +78,10 @@ public:
     void set_volume(float volume) noexcept;
     [[nodiscard]] float volume() const noexcept;
 
-    void on_state_step(const sim::GameState& prev, const sim::GameState& curr);
+    void on_state_step(
+        const sim::GameState& prev,
+        const sim::GameState& curr,
+        const sim::SimRules& rules = sim::default_rules());
     void trigger_cue(SoundCue cue, float intensity = 1.0f, float pan = 0.0f);
 
     // Procedural robot announcer & adaptive music controls
