@@ -456,7 +456,9 @@ void draw_local_setup_screen(
                             session.rules().character(static_cast<sim::CharacterId>(
                                 std::clamp(char_idx, 0, static_cast<int>(sim::kCharacterCount) - 1))));
                         ui::ScopedFont mf(ui.fonts.mono);
+                        ImGui::PushTextWrapPos(0.0f);
                         ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "%s", sp_hint.c_str());
+                        ImGui::PopTextWrapPos();
                     }
 
                     // Input source selector + Tap Jump

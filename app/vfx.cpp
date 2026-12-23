@@ -529,7 +529,8 @@ void VfxSystem::on_state_step(
         }
         if (cf.action_state == sim::ActionState::Attack &&
             cf.release_charge >= 80u &&
-            cf.hitlag_frames > pf.hitlag_frames) {
+            cf.hitlag_frames > pf.hitlag_frames &&
+            (cf.special_flags & sim::kSpecialFlagArmorHit) == 0u) {
             spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.62f, 0.14f}, 0.30f, 2.30f, 0.0f, 0.28f, true, true});
             spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.98f, 0.86f}, 0.16f, 1.50f, 0.0f, 0.22f, true, true});
         }

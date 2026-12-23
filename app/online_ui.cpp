@@ -967,7 +967,7 @@ uint64_t effective_online_rules_checksum(
     const SessionController& session,
     const OnlineUiState& online) noexcept {
     if (online.config.use_default_online_rules) {
-        return sim::checksum_rules(sim::SimRules::defaults());
+        return sim::checksum_rules(sim::default_rules());
     }
     return sim::checksum_rules(session.rules());
 }
@@ -1044,7 +1044,7 @@ void sync_online_client_and_session(
     // 1. Handle MatchStart transition -> verify rules checksum & launch live online rollback match
     net::MatchStartMsg ms{};
     if (ui.online.client.consume_match_start_event(ms)) {
-        const uint64_t def_chk = sim::checksum_rules(sim::SimRules::defaults());
+        const uint64_t def_chk = sim::checksum_rules(sim::default_rules());
         const uint64_t cur_chk = sim::checksum_rules(session.rules());
         bool use_default_for_match = ui.online.config.use_default_online_rules;
         if (ms.rules_checksum == def_chk) {
@@ -1165,7 +1165,7 @@ void draw_online_overlay_and_results(
 
     auto& oc = ui.online.client;
     const net::OnlineClientState cstate = oc.state();
-    const uint64_t def_rules_chk = sim::checksum_rules(sim::SimRules::defaults());
+    const uint64_t def_rules_chk = sim::checksum_rules(sim::default_rules());
     const uint64_t active_rchk = effective_online_rules_checksum(session, ui.online);
 
     // ---- VIEW 0: FOCUSED AUTH GATE (Disconnected / Connecting) ----

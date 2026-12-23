@@ -53,7 +53,7 @@ bool OnlineServer::start(const OnlineServerConfig& cfg) {
     if (!store_.init(cfg_.data_dir)) {
         return false;
     }
-    default_rules_checksum_ = sim::checksum_rules(sim::SimRules::defaults());
+    default_rules_checksum_ = sim::checksum_rules(sim::default_rules());
     return socket_.bind(cfg_.port, cfg_.bind_host);
 }
 

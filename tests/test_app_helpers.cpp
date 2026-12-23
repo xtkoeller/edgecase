@@ -4799,6 +4799,57 @@ EDGECASE_TEST(test_pass54_custom_slot_copy_guard_and_special_summary) {
     EXPECT_TRUE(fighter_special_summary(custom).find("Seismic") != std::string::npos);
 }
 
+EDGECASE_TEST(test_pass54_review_fixes_hud_copy_badge_armor_vfx_and_summary_width) {
+    // 1. Important #1: HUD COPY badge floats cleanly above the card top (never collides with damage % at card_y+26 or bleeds past card_w)
+    for (bool compact : {false, true}) {
+        const float card_x = 120.0f;
+        const float card_y = 600.0f;
+        const float card_w = compact ? 110.0f : 174.0f;
+        const HudCopyBadgeRect r = compute_hud_copy_badge_rect(card_x, card_y, card_w, compact);
+        EXPECT_TRUE(r.y1 <= card_y - 2.0f);       // Strictly above card top -> zero overlap with damage %
+        EXPECT_TRUE(r.x0 >= card_x);
+        EXPECT_TRUE(r.x1 <= card_x + card_w);     // Never bleeds into adjacent 6P card
+        EXPECT_TRUE((r.y1 - r.y0) >= 14.0f);
+    }
+
+    // 2. Important #3: Titan absorbing a poke on armor (kSpecialFlagArmorHit + hitlag jump + release_charge==100)
+    //    must emit ONLY the armor-clang ring (1 ring), NOT the false attacker-landed dual blast rings (3 rings!)
+    {
+        const SimRules& rules = default_rules();
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Titan, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        const std::array<uint8_t, kMaxPlayers> cols = {0u, 1u, 2u, 3u, 4u, 5u};
+        GameState prev = init_game_state(5491u, 2u, roster, 3u, StageId::Arena, rules, false);
+        prev.fighters[0].action_state = ActionState::Attack;
+        prev.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        prev.fighters[0].release_charge = 100u;
+        prev.fighters[0].special_flags = kSpecialFlagArmor;
+        prev.fighters[0].hitlag_frames = 0u;
+
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        curr.fighters[0].damage = Fixed32::from_int(2);  // 50% of 4% Jab
+        curr.fighters[0].hitlag_frames = 3u;
+        curr.fighters[0].special_flags = static_cast<uint8_t>(kSpecialFlagArmor | kSpecialFlagArmorHit);
+
+        VfxSystem vfx{};
+        vfx.on_state_step(prev, curr, rules, cols);
+        // Hit impact (damage > prev.damage) spawns 1 light ring + ArmorHit spawns 1 clang ring = 2 rings max.
+        // Without fix, false high-charge attacker burst added 2 extra rings (total 4 rings!).
+        EXPECT_EQ(vfx.active_ring_count(), static_cast<std::size_t>(2u));
+    }
+
+    // 3. Important #4: All built-in fighter_special_summary strings stay concise (<= 36 chars) for 3-col 6P cards
+    const SimRules& rules = default_rules();
+    for (CharacterId cid : {CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
+                            CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake}) {
+        const std::string s = fighter_special_summary(rules.character(cid));
+        EXPECT_TRUE(!s.empty() && s.size() <= 36u);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

@@ -883,20 +883,32 @@ bool draw_match_hud_and_lab_ui(
                     dl->AddText(df, pop_px, ImVec2(rx, ry), ImGui::ColorConvertFloat4ToU32(dcol), dmg_buf);
                 }
 
-                // Copied-ability pill badge tucked neatly below player name when holding a copied NeutralB
+                // Copied-ability pill badge floated cleanly above the HUD card top-left (never collides with damage % or overflows 6P compact cards)
                 if (f.copied_character >= 0 &&
                     static_cast<std::size_t>(f.copied_character) < sim::kCharacterCount) {
                     const std::string& copy_name =
                         ui.content_meta.character_names[static_cast<std::size_t>(f.copied_character)];
                     char copy_lbl[32]{};
-                    std::snprintf(copy_lbl, sizeof(copy_lbl), "COPY: %.8s", copy_name.c_str());
-                    ImGui::SetCursorPosY(27.0f);
-                    ui::badge_pill(
-                        copy_lbl,
-                        ui::UiColor{0.08f, 0.24f, 0.30f, 0.94f},
-                        ui::UiColor{0.42f, 0.96f, 1.0f, 1.0f},
-                        &ui.fonts,
-                        true);
+                    if (hud.compact) {
+                        std::snprintf(copy_lbl, sizeof(copy_lbl), "CPY:%.5s", copy_name.c_str());
+                    } else {
+                        std::snprintf(copy_lbl, sizeof(copy_lbl), "COPY: %.8s", copy_name.c_str());
+                    }
+                    const HudCopyBadgeRect br =
+                        compute_hud_copy_badge_rect(win_pos.x, win_pos.y, hud.card_w, hud.compact);
+                    ImDrawList* bg_dl = ImGui::GetBackgroundDrawList();
+                    const ImVec2 b0(br.x0, br.y0);
+                    const ImVec2 b1(br.x1, br.y1);
+                    bg_dl->AddRectFilled(b0, b1, ui::to_col32(ui::UiColor{0.05f, 0.16f, 0.22f, 0.94f}), 4.0f);
+                    bg_dl->AddRect(b0, b1, ui::to_col32(ui::UiColor{0.36f, 0.92f, 1.0f, 0.90f}), 4.0f, 0, 1.2f);
+                    ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
+                    const float fpx = (hud.compact ? 11.5f : 12.5f) * io.FontGlobalScale;
+                    const ImVec2 tsz = mf->CalcTextSizeA(fpx, FLT_MAX, 0.0f, copy_lbl, nullptr);
+                    const float tx = br.x0 + std::max(4.0f, ((br.x1 - br.x0) - tsz.x) * 0.5f);
+                    const float ty = br.y0 + std::max(1.0f, ((br.y1 - br.y0) - tsz.y) * 0.5f);
+                    bg_dl->PushClipRect(b0, b1, true);
+                    bg_dl->AddText(mf, fpx, ImVec2(tx, ty), ui::to_col32(ui::UiColor{0.52f, 0.98f, 1.0f, 1.0f}), copy_lbl);
+                    bg_dl->PopClipRect();
                 }
 
                 // Bottom-left: Vector circle stock pips OR Training Lab state readout

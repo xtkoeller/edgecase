@@ -352,6 +352,53 @@ void apply_linear_knockback_decay(FighterState& f, Fixed32 decay_per_frame) noex
 
 bool snap_grounded_to_stage(FighterState& f, const StageDef& stage) noexcept;
 
+void clamp_fighter_out_of_solids(
+    FighterState& f,
+    const Vec2& prev_pos,
+    const CharacterDef& def,
+    const StageDef& stage) noexcept {
+    const uint8_t sc = effective_solid_count(stage);
+    for (int pass = 0; pass < 2; ++pass) {
+        for (uint8_t s = 0u; s < sc; ++s) {
+            const SolidBlockDef blk = effective_solid(stage, s);
+            const Fixed32 left_wall = blk.x_min - def.ecb_half_width;
+            const Fixed32 right_wall = blk.x_max + def.ecb_half_width;
+            if (f.pos.x <= left_wall || f.pos.x >= right_wall) {
+                continue;
+            }
+            const Fixed32 top_at_x = sample_solid_top_y(blk, f.pos.x);
+            if (f.pos.y >= top_at_x || (f.pos.y + def.ecb_height) <= blk.bottom_y) {
+                continue;
+            }
+            const Fixed32 prev_top = sample_solid_top_y(blk, prev_pos.x);
+            if (prev_pos.y >= prev_top - Fixed32::from_ratio(5, 100) &&
+                f.pos.x >= blk.x_min && f.pos.x <= blk.x_max) {
+                f.pos.y = top_at_x;
+            } else if (prev_pos.y + def.ecb_height <= blk.bottom_y) {
+                f.pos.y = blk.bottom_y - def.ecb_height;
+            } else {
+                const bool exp_l = is_solid_wall_exposed(stage, s, false, f.pos.y, f.pos.y + def.ecb_height);
+                const bool exp_r = is_solid_wall_exposed(stage, s, true, f.pos.y, f.pos.y + def.ecb_height);
+                const Fixed32 dist_left = f.pos.x - left_wall;
+                const Fixed32 dist_right = right_wall - f.pos.x;
+                if (exp_l && (!exp_r || prev_pos.x <= left_wall || (prev_pos.x < right_wall && dist_left <= dist_right))) {
+                    f.pos.x = left_wall;
+                } else if (exp_r) {
+                    f.pos.x = right_wall;
+                } else {
+                    const Fixed32 d_top = top_at_x - f.pos.y;
+                    const Fixed32 d_bot = (f.pos.y + def.ecb_height) - blk.bottom_y;
+                    if (d_bot < d_top) {
+                        f.pos.y = blk.bottom_y - def.ecb_height;
+                    } else {
+                        f.pos.y = top_at_x;
+                    }
+                }
+            }
+        }
+    }
+}
+
 void apply_hitlag_sdi(
     FighterState& f,
     const CharacterDef& def,
@@ -414,45 +461,7 @@ void apply_hitlag_sdi(
     }
 
     // Clamp against all solid stage interiors (sloped tops, ceilings, exposed side walls)
-    for (int pass = 0; pass < 2; ++pass) {
-        for (uint8_t s = 0u; s < sc; ++s) {
-            const SolidBlockDef blk = effective_solid(stage, s);
-            const Fixed32 left_wall = blk.x_min - def.ecb_half_width;
-            const Fixed32 right_wall = blk.x_max + def.ecb_half_width;
-            if (f.pos.x <= left_wall || f.pos.x >= right_wall) {
-                continue;
-            }
-            const Fixed32 top_at_x = sample_solid_top_y(blk, f.pos.x);
-            if (f.pos.y >= top_at_x || (f.pos.y + def.ecb_height) <= blk.bottom_y) {
-                continue;
-            }
-            const Fixed32 prev_top = sample_solid_top_y(blk, prev_pos.x);
-            if (prev_pos.y >= prev_top - Fixed32::from_ratio(5, 100) &&
-                f.pos.x >= blk.x_min && f.pos.x <= blk.x_max) {
-                f.pos.y = top_at_x;
-            } else if (prev_pos.y + def.ecb_height <= blk.bottom_y) {
-                f.pos.y = blk.bottom_y - def.ecb_height;
-            } else {
-                const bool exp_l = is_solid_wall_exposed(stage, s, false, f.pos.y, f.pos.y + def.ecb_height);
-                const bool exp_r = is_solid_wall_exposed(stage, s, true, f.pos.y, f.pos.y + def.ecb_height);
-                const Fixed32 dist_left = f.pos.x - left_wall;
-                const Fixed32 dist_right = right_wall - f.pos.x;
-                if (exp_l && (!exp_r || prev_pos.x <= left_wall || (prev_pos.x < right_wall && dist_left <= dist_right))) {
-                    f.pos.x = left_wall;
-                } else if (exp_r) {
-                    f.pos.x = right_wall;
-                } else {
-                    const Fixed32 d_top = top_at_x - f.pos.y;
-                    const Fixed32 d_bot = (f.pos.y + def.ecb_height) - blk.bottom_y;
-                    if (d_bot < d_top) {
-                        f.pos.y = blk.bottom_y - def.ecb_height;
-                    } else {
-                        f.pos.y = top_at_x;
-                    }
-                }
-            }
-        }
-    }
+    clamp_fighter_out_of_solids(f, prev_pos, def, stage);
 
     if (f.grounded != 0u && !snap_grounded_to_stage(f, stage)) {
         f.grounded = 0u;
@@ -2059,6 +2068,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 }
             } else {
                 tgt.pos.y += pull_dy[d];
+                clamp_fighter_out_of_solids(tgt, before_pull, rules.character(tgt.character_id), stage);
             }
         }
     }

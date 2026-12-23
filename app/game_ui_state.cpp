@@ -532,6 +532,18 @@ OffscreenIndicator compute_offscreen_indicator(
     return out;
 }
 
+HudCopyBadgeRect compute_hud_copy_badge_rect(
+    float card_x,
+    float card_y,
+    float card_w,
+    bool compact) noexcept {
+    const float pill_h = compact ? 16.0f : 18.0f;
+    const float desired_w = compact ? 92.0f : 126.0f;
+    const float w = std::min(desired_w, std::max(40.0f, card_w));
+    const float y1 = std::max(pill_h + 2.0f, card_y - 4.0f);
+    return HudCopyBadgeRect{card_x, y1 - pill_h, card_x + w, y1};
+}
+
 std::string fighter_special_summary(const sim::CharacterDef& ch) {
     const sim::MoveDef& nb = ch.moves[static_cast<std::size_t>(sim::MoveId::NeutralSpecial)];
     const sim::MoveDef& db = ch.moves[static_cast<std::size_t>(sim::MoveId::DownSpecial)];
@@ -549,7 +561,7 @@ std::string fighter_special_summary(const sim::CharacterDef& ch) {
             break;
     }
     if (db.special_behavior == sim::SpecialBehavior::Reflector) {
-        return "NeutralB: Rapid Projectile | DownB: Reflector";
+        return "NeutralB: Laser | DownB: Reflector";
     }
     if (nb.spawns_projectile != 0u) {
         return "NeutralB: Energy Projectile";

@@ -202,6 +202,19 @@ struct OffscreenIndicator {
            slot < static_cast<int>(sim::kCharacterCount);
 }
 
+struct HudCopyBadgeRect {
+    float x0{0.0f};
+    float y0{0.0f};
+    float x1{0.0f};
+    float y1{0.0f};
+};
+
+[[nodiscard]] HudCopyBadgeRect compute_hud_copy_badge_rect(
+    float card_x,
+    float card_y,
+    float card_w,
+    bool compact) noexcept;
+
 [[nodiscard]] std::string fighter_special_summary(const sim::CharacterDef& ch);
 
 }  // namespace edgecase::app

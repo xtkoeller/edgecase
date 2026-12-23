@@ -3229,6 +3229,49 @@ EDGECASE_TEST(test_pass54_reflector_deflect_ping_pong_jump_cancel_and_hitlag_fla
     }
 }
 
+EDGECASE_TEST(test_pass54_review_fix_airborne_inhale_pull_clamps_against_solid_walls) {
+    // Important #2: Airborne opponent pulled by InhaleCopy across a tall solid wall must stay outside the solid
+    auto custom_rules = std::make_unique<SimRules>(default_rules());
+    StageDef& stg = custom_rules->stages[static_cast<std::size_t>(StageId::Custom1)];
+    stg = custom_rules->stage(StageId::FinalGrid);
+    stg.solid_count = 2u;
+    stg.solids[0] = SolidBlockDef{
+        Fixed32::from_int(-10), Fixed32::from_int(10),
+        Fixed32::zero(), Fixed32::zero(), Fixed32::from_int(-4), 0u};
+    // Raised solid pillar at x in [0.5, 1.5], y in [0.0, 4.0] between Zephyr and airborne Base
+    stg.solids[1] = SolidBlockDef{
+        Fixed32::from_ratio(5, 10), Fixed32::from_ratio(15, 10),
+        Fixed32::from_int(4), Fixed32::from_int(4), Fixed32::zero(), 0u};
+    sanitize_stage_def(stg);
+
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Zephyr, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    GameState st = init_game_state(5490u, 2u, roster, 3u, StageId::Custom1, *custom_rules, false);
+    const CharacterDef& base_def = custom_rules->character(CharacterId::Base);
+    st.fighters[0].pos = Vec2{Fixed32::from_ratio(-2, 10), Fixed32::zero()};
+    st.fighters[0].facing = 1;
+    // Airborne Base just to the right of the solid pillar right wall (1.5 + ecb_half_width = 1.90)
+    const Fixed32 right_wall = stg.solids[1].x_max + base_def.ecb_half_width;
+    st.fighters[1].pos = Vec2{right_wall + Fixed32::from_ratio(5, 100), Fixed32::from_ratio(12, 10)};
+    st.fighters[1].vel = Vec2::zero();
+    st.fighters[1].grounded = 0u;
+    st.fighters[1].action_state = ActionState::Fall;
+
+    FrameInputs sp{};
+    sp.players[0].buttons = InputButton::Special;
+    step_frame(st, sp, *custom_rules);
+    for (int f = 0; f < 10; ++f) {
+        step_frame(st, FrameInputs{}, *custom_rules);
+        // Must NEVER penetrate left of right_wall while vertically overlapping the solid pillar [0..4]
+        if (st.fighters[1].pos.y < stg.solids[1].top_y_right &&
+            (st.fighters[1].pos.y + base_def.ecb_height) > stg.solids[1].bottom_y) {
+            EXPECT_TRUE(st.fighters[1].pos.x >= right_wall);
+        }
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }
