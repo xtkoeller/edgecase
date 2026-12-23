@@ -116,8 +116,20 @@ enum class StageBackdropStyle : uint8_t {
     CascadeCanyon = 8,
 };
 
+enum class StageGridStyle : uint8_t {
+    None = 0,
+    TechSquare = 1,
+    HexSynth = 2,
+    Blueprint = 3,
+};
+
 struct StageVisualTheme {
     std::array<float, 3> clear_color{0.027f, 0.043f, 0.067f};
+    std::array<float, 3> sky_zenith{0.020f, 0.032f, 0.054f};
+    std::array<float, 3> sky_horizon{0.052f, 0.080f, 0.118f};
+    std::array<float, 3> sky_abyss{0.016f, 0.026f, 0.044f};
+    std::array<float, 3> sky_glow{0.10f, 0.22f, 0.34f};
+    float sky_glow_strength{0.12f};
     std::array<float, 3> grid_color{0.11f, 0.16f, 0.22f};
     std::array<float, 3> deck_base{0.070f, 0.100f, 0.140f};
     std::array<float, 3> under_base{0.052f, 0.062f, 0.078f};   // Secondary architectural understructure hue
@@ -132,9 +144,11 @@ struct StageVisualTheme {
     std::array<float, 3> key_light_color{1.00f, 0.98f, 0.96f};
     std::array<float, 3> bounce_color{0.16f, 0.22f, 0.30f};
     StageBackdropStyle backdrop_style{StageBackdropStyle::BlueprintGrid};
+    StageGridStyle bg_grid_style{StageGridStyle::Blueprint};
 };
 
 [[nodiscard]] StageVisualTheme stage_visual_theme_for(sim::StageId id) noexcept;
+[[nodiscard]] bool stage_matches_canonical_layout(sim::StageId id, const sim::StageDef& stage) noexcept;
 
 struct FighterDropShadow {
     bool valid{false};
@@ -186,6 +200,9 @@ enum class BackdropShape : uint8_t {
     Taper = 2,
     Octa = 3,
     Ring = 4,
+    Monolith = 5,
+    Spire = 6,
+    Cruiser = 7,
 };
 
 struct BackdropElement {
@@ -200,6 +217,7 @@ struct BackdropElement {
     float alpha{1.0f};
     float emissive{0.10f};
     float fog_weight{0.72f};
+    uint8_t ring_segments{40u};
 };
 
 [[nodiscard]] std::vector<BackdropElement> compute_stage_backdrop_elements(

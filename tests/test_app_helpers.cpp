@@ -5777,6 +5777,69 @@ EDGECASE_TEST(test_pass63_review_fixes_item_hitbox_radii_and_pulse_mine_live_fla
     EXPECT_EQ(kPulseMineTriggerRadius, Fixed32::from_ratio(115, 100));
 }
 
+EDGECASE_TEST(test_pass_6_4_stage_sky_themes_grid_styles_backdrops_and_canonical_layout) {
+    auto rgb_lum = [](const std::array<float, 3>& c) {
+        return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+    };
+
+    // 1. Sky gradient luminance caps & stage-aware bg_grid_style across all 12 slots
+    for (std::size_t s = 0u; s < kStageCount; ++s) {
+        const auto sid = static_cast<StageId>(s);
+        const StageVisualTheme t = stage_visual_theme_for(sid);
+        EXPECT_TRUE(rgb_lum(t.sky_zenith) <= 0.075f);
+        EXPECT_TRUE(rgb_lum(t.sky_abyss) <= 0.075f);
+        EXPECT_TRUE(rgb_lum(t.sky_horizon) <= 0.115f);
+        EXPECT_TRUE(t.sky_glow_strength >= 0.0f && t.sky_glow_strength <= 0.22f);
+        EXPECT_TRUE(rgb_lum(t.sky_horizon) >= rgb_lum(t.sky_zenith));
+    }
+    EXPECT_EQ(stage_visual_theme_for(StageId::Arena).bg_grid_style, StageGridStyle::TechSquare);
+    EXPECT_EQ(stage_visual_theme_for(StageId::FinalGrid).bg_grid_style, StageGridStyle::HexSynth);
+    EXPECT_EQ(stage_visual_theme_for(StageId::Custom1).bg_grid_style, StageGridStyle::Blueprint);
+    EXPECT_EQ(stage_visual_theme_for(StageId::Dreamscape).bg_grid_style, StageGridStyle::None);
+    EXPECT_EQ(stage_visual_theme_for(StageId::Spire).bg_grid_style, StageGridStyle::None);
+    EXPECT_EQ(stage_visual_theme_for(StageId::StarshipCruiser).bg_grid_style, StageGridStyle::None);
+    EXPECT_EQ(stage_visual_theme_for(StageId::NeonOverpass).bg_grid_style, StageGridStyle::None);
+    EXPECT_EQ(stage_visual_theme_for(StageId::CalderaForge).bg_grid_style, StageGridStyle::None);
+    EXPECT_EQ(stage_visual_theme_for(StageId::CascadeGorge).bg_grid_style, StageGridStyle::None);
+
+    // 2. FinalGrid emits hexagonal (6-segment) rings; sculpted BackdropShapes appear on signature stages
+    bool has_hex_ring = false;
+    for (const BackdropElement& el : compute_stage_backdrop_elements(StageId::FinalGrid, 1.0f)) {
+        if (el.shape == BackdropShape::Ring && el.ring_segments == 6u) {
+            has_hex_ring = true;
+        }
+    }
+    EXPECT_TRUE(has_hex_ring);
+
+    auto has_shape = [](StageId sid, BackdropShape want) {
+        for (const BackdropElement& el : compute_stage_backdrop_elements(sid, 1.0f)) {
+            if (el.shape == want) {
+                return true;
+            }
+        }
+        return false;
+    };
+    EXPECT_TRUE(has_shape(StageId::Arena, BackdropShape::Monolith));
+    EXPECT_TRUE(has_shape(StageId::NeonOverpass, BackdropShape::Monolith));
+    EXPECT_TRUE(has_shape(StageId::Dreamscape, BackdropShape::Spire));
+    EXPECT_TRUE(has_shape(StageId::CalderaForge, BackdropShape::Spire));
+    EXPECT_TRUE(has_shape(StageId::CascadeGorge, BackdropShape::Spire));
+    EXPECT_TRUE(has_shape(StageId::StarshipCruiser, BackdropShape::Cruiser));
+
+    // 3. Canonical layout matcher accepts unmodified built-ins and rejects Custom / edited stages
+    for (std::size_t s = 0u; s < 8u; ++s) {
+        const auto sid = static_cast<StageId>(s);
+        EXPECT_TRUE(stage_matches_canonical_layout(sid, get_stage_def(sid)));
+    }
+    EXPECT_TRUE(!stage_matches_canonical_layout(StageId::Custom1, get_stage_def(StageId::Custom1)));
+    StageDef edited = get_stage_def(StageId::Arena);
+    edited.floor_x_max = edited.floor_x_max + Fixed32::from_int(2);
+    EXPECT_TRUE(!stage_matches_canonical_layout(StageId::Arena, edited));
+    StageDef edited_multi = get_stage_def(StageId::StarshipCruiser);
+    edited_multi.solids[1].top_y_right = edited_multi.solids[1].top_y_right + Fixed32::from_int(1);
+    EXPECT_TRUE(!stage_matches_canonical_layout(StageId::StarshipCruiser, edited_multi));
+}
+
 int main() {
     return edgecase::test::run_all();
 }
