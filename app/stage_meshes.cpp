@@ -315,9 +315,10 @@ StageArchKitData build_forge_struts_kit() {
         // Horizontal upper fascia amber conduit rail
         add_box(trim.vertices, {side * 8.4f, -0.42f, 1.80f}, {4.4f, 0.10f, 0.08f});
 
-        // Recessed cyan tech conduit panel + flank micro-nodes
-        add_box(micro.vertices, {side * 7.8f, -2.55f, 1.80f}, {2.1f, 0.18f, 0.08f});
-        add_box(micro.vertices, {side * 11.4f, -2.55f, 1.82f}, {0.36f, 0.22f, 0.10f});
+        // Sleek recessed cyan tech conduit inlay framed by dark beveled pocket + flank micro-nodes
+        add_box(under.vertices, {side * 7.8f, -2.55f, 1.77f}, {2.45f, 0.30f, 0.07f});
+        add_box(micro.vertices, {side * 7.8f, -2.55f, 1.85f}, {1.95f, 0.085f, 0.05f});
+        add_box(micro.vertices, {side * 11.4f, -2.55f, 1.84f}, {0.32f, 0.12f, 0.06f});
     }
 
     // 2. Heavy steel-blue faceted underside truss keel & diagonal V-lattice girders (y in [-10.4, -6.0])
@@ -560,13 +561,20 @@ StageArchKitData build_citadel_pillars_kit() {
     add_gothic_arch(-5.0f, 5.0f, -4.4f, -1.92f);
     add_gothic_arch(5.2f, 12.2f, -4.8f, -1.95f);
 
-    // Twin stone brazier bowls on pedestals + faceted glowing crimson-ember flames (z = -1.95)
+    // Twin stone brazier bowls on pedestals + rich volcanic crimson-orange flames (z = -1.95)
+    auto flame_outer = make_hazard_part(
+        StageMaterialRole::HazardEmissive,
+        {0.96f, 0.18f, 0.04f}, {1.0f, 0.56f, 0.12f}, 0.88f, 0.80f, 0.22f, 0.72f);
+    auto flame_inner = make_hazard_part(
+        StageMaterialRole::HazardAccent,
+        {1.0f, 0.58f, 0.10f}, {1.0f, 0.90f, 0.42f}, 0.92f, 0.88f, 0.18f, 0.65f);
     for (float bx : {-8.7f, 8.7f}) {
         const float by = lower_top_at(bx);
         add_prism(under.vertices, {bx, by, -1.95f}, 6, 0.0f, 0.72f, 0.42f, 0.95f, 0.92f, 0.46f);
-        add_prism(micro.vertices, {bx, by + 0.92f, -1.95f}, 5, 0.0f, 0.55f, 0.32f, 1.35f, 0.04f, 0.04f);
-        add_prism(micro.vertices, {bx - 0.24f, by + 0.88f, -1.92f}, 4, 0.0f, 0.28f, 0.22f, 0.92f, 0.02f, 0.02f, 0.3f);
-        add_prism(micro.vertices, {bx + 0.24f, by + 0.88f, -1.92f}, 4, 0.0f, 0.28f, 0.22f, 0.92f, 0.02f, 0.02f, -0.3f);
+        add_prism(flame_outer.vertices, {bx, by + 0.92f, -1.95f}, 5, 0.0f, 0.52f, 0.30f, 1.38f, 0.04f, 0.04f);
+        add_prism(flame_outer.vertices, {bx - 0.24f, by + 0.88f, -1.92f}, 4, 0.0f, 0.26f, 0.20f, 0.94f, 0.02f, 0.02f, 0.3f);
+        add_prism(flame_outer.vertices, {bx + 0.24f, by + 0.88f, -1.92f}, 4, 0.0f, 0.26f, 0.20f, 0.94f, 0.02f, 0.02f, -0.3f);
+        add_prism(flame_inner.vertices, {bx, by + 0.94f, -1.90f}, 4, 0.0f, 0.24f, 0.16f, 0.78f, 0.02f, 0.02f, 0.15f);
     }
 
     // 4. Monumental weathered gunmetal-slate fortress foundation & columns below y = -10.5
@@ -581,6 +589,8 @@ StageArchKitData build_citadel_pillars_kit() {
     push_if_nonempty(kit, std::move(under));
     push_if_nonempty(kit, std::move(trim));
     push_if_nonempty(kit, std::move(micro));
+    push_if_nonempty(kit, std::move(flame_outer));
+    push_if_nonempty(kit, std::move(flame_inner));
     return kit;
 }
 
@@ -700,10 +710,11 @@ StageArchKitData build_neon_highway_kit() {
         add_strut(trim.vertices, {side * 10.0f, -0.34f, 1.88f}, {side * 16.2f, -1.72f, 1.88f}, 0.20f, 0.12f);
         add_box(trim.vertices, {side * 13.1f, -4.85f, 1.88f}, {3.0f, 0.11f, 0.08f});
 
-        // Highway knee bumper pilasters + acid-lime signal brackets at ramp joints
+        // Highway knee bumper pilasters + acid-lime joint signal chevrons & sleek neon fascia ribbing
         add_box(armor.vertices, {side * 10.0f, -2.75f, 1.78f}, {0.55f, 2.38f, 0.22f});
-        add_box(micro.vertices, {side * 10.0f, -1.65f, 2.02f}, {0.36f, 0.22f, 0.08f});
-        add_box(micro.vertices, {side * 5.0f, -2.60f, 1.88f}, {0.95f, 0.12f, 0.08f});
+        add_box(micro.vertices, {side * 10.0f, -1.65f, 2.02f}, {0.34f, 0.16f, 0.06f});
+        add_box(under.vertices, {side * 5.0f, -2.60f, 1.84f}, {2.60f, 0.42f, 0.06f});
+        add_box(trim.vertices, {side * 5.0f, -2.60f, 1.91f}, {2.20f, 0.07f, 0.04f});
     }
 
     // 2. Heavy deep-teal steel overpass box-girder beam & diagonal K-truss bracing (y in [-7.6, -5.15])
@@ -769,12 +780,17 @@ StageArchKitData build_caldera_volcano_kit() {
                 half_h, cr_w[i] * 1.02f, 0.44f,
                 0.28f * static_cast<float>(i) * side);
         }
-        // Glowing volcanic magma fissure cracks slashing across the dark basalt cliff face (z in [1.96, 2.16])
-        add_strut(trim.vertices, {side * 4.2f, -1.25f, 2.06f}, {side * 7.8f, -4.45f, 2.06f}, 0.20f, 0.14f);
-        add_strut(trim.vertices, {side * 9.8f, -0.55f, 2.06f}, {side * 13.4f, -3.95f, 2.06f}, 0.18f, 0.14f);
-        // Sulfur-gold glowing volcanic vents tucked into cliff pockets
-        add_box(micro.vertices, {side * 6.4f, -3.15f, 2.12f}, {0.42f, 0.16f, 0.08f}, {0.0f, 0.0f, side * 0.42f});
-        add_box(micro.vertices, {side * 11.8f, -2.35f, 2.12f}, {0.38f, 0.15f, 0.08f}, {0.0f, 0.0f, side * -0.35f});
+        // Jagged multi-segment recessed volcanic lava fissures zigzagging organically through dark basalt seams
+        add_strut(trim.vertices, {side * 4.4f, -1.20f, 2.02f}, {side * 5.6f, -2.65f, 2.04f}, 0.11f, 0.08f);
+        add_strut(trim.vertices, {side * 5.6f, -2.65f, 2.04f}, {side * 5.1f, -3.95f, 2.02f}, 0.10f, 0.08f);
+        add_strut(trim.vertices, {side * 5.1f, -3.95f, 2.02f}, {side * 6.8f, -5.30f, 2.00f}, 0.09f, 0.08f);
+
+        add_strut(trim.vertices, {side * 10.2f, -0.75f, 2.02f}, {side * 11.4f, -2.25f, 2.04f}, 0.10f, 0.08f);
+        add_strut(trim.vertices, {side * 11.4f, -2.25f, 2.04f}, {side * 10.8f, -3.65f, 2.02f}, 0.09f, 0.08f);
+        add_strut(trim.vertices, {side * 10.8f, -3.65f, 2.02f}, {side * 12.6f, -4.95f, 2.00f}, 0.08f, 0.08f);
+        // Subtle glowing sulfur-gold ember nodes tucked inside fissure bends
+        add_prism(micro.vertices, {side * 5.6f, -2.65f, 2.04f}, 4, -0.14f, 0.16f, 0.08f, 0.14f, 0.16f, 0.08f, kPi * 0.25f);
+        add_prism(micro.vertices, {side * 11.4f, -2.25f, 2.04f}, 4, -0.12f, 0.14f, 0.08f, 0.12f, 0.14f, 0.08f, kPi * 0.25f);
 
         // Dramatic jagged obsidian basalt root spires descending beneath each island (y in [-15.0, -6.4])
         add_prism(under.vertices, {side * 6.2f, -6.45f, 0.05f}, 6, -6.8f, 0.10f, 0.10f, 0.05f, 3.2f, 1.85f, 0.22f * side);
@@ -842,9 +858,17 @@ StageArchKitData build_cascade_gorge_kit() {
             -0.22f * static_cast<float>(i));
     }
 
-    // Glowing aqua canyon strata veins hugging the cliff fronts
-    add_strut(trim.vertices, {-15.8f, 1.35f, 2.02f}, {-4.4f, -0.75f, 2.02f}, 0.16f, 0.10f);
-    add_strut(trim.vertices, {4.4f, -1.35f, 2.02f}, {15.8f, 0.45f, 2.02f}, 0.16f, 0.10f);
+    // Terraced mossy rock overhang strata & subtle recessed aqua canyon mineral seams along cliff fronts
+    for (std::size_t i = 0u; i < lx_centers.size(); ++i) {
+        const float lx = lx_centers[i];
+        const float l_top = left_top(lx) - 0.55f;
+        add_taper_box(under.vertices, {lx, l_top - 1.8f, 1.98f}, -0.35f, r_widths[i] * 0.82f, 0.24f, 0.35f, r_widths[i] * 0.94f, 0.30f);
+        const float rx = rx_centers[i];
+        const float r_top = right_top(rx) - 0.55f;
+        add_taper_box(under.vertices, {rx, r_top - 1.8f, 1.98f}, -0.35f, r_widths[i] * 0.82f, 0.24f, 0.35f, r_widths[i] * 0.94f, 0.30f);
+    }
+    add_box(trim.vertices, {-8.8f, -2.05f, 2.18f}, {1.15f, 0.08f, 0.06f});
+    add_box(trim.vertices, {8.8f, -2.45f, 2.18f}, {1.15f, 0.08f, 0.06f});
 
     // 2. Sculpted faceted mossy boulder wrapping front & lower flanks of central gorge rock (solids[2]: x=[-2.2,2.2], top -2.2..-2.0)
     add_prism(armor.vertices, {0.0f, -4.45f, 1.56f}, 6, -2.15f, 2.25f, 0.62f, 2.10f, 1.90f, 0.46f, 0.25f);
@@ -864,10 +888,6 @@ StageArchKitData build_cascade_gorge_kit() {
         add_prism(micro.vertices, {side * 7.4f, 4.4f, -2.05f}, 4, -0.45f, 0.34f, 0.34f, 0.45f, 0.24f, 0.24f, kPi * 0.25f);
         add_prism(micro.vertices, {side * 14.2f, 6.8f, -2.05f}, 4, -0.42f, 0.32f, 0.32f, 0.42f, 0.22f, 0.22f, kPi * 0.25f);
     }
-
-    // Recessed rear waterfall upper spillway ledge at z <= -1.75
-    add_box(under.vertices, {0.0f, 10.5f, -2.40f}, {4.2f, 0.55f, 0.62f});
-    add_box(trim.vertices, {0.0f, 10.6f, -1.76f}, {3.6f, 0.14f, 0.08f});
 
     push_if_nonempty(kit, std::move(armor));
     push_if_nonempty(kit, std::move(under));
@@ -1055,11 +1075,14 @@ StageArchKitData build_hazard_mesh_kit(StageHazardVisualKind kind) {
                 add_box(canopy.vertices, {-0.04f, -0.05f, sz}, {0.36f, 0.045f, 0.03f});
             }
 
-            // Blazing amber nose headlight bar & side strobe tips
-            add_box(glow.vertices, {0.46f, -0.05f, 0.0f}, {0.05f, 0.12f, 0.34f});
+            // Integrated flush chamfered amber nose headlight grille (no protruding block!)
+            add_extruded_xy(
+                glow.vertices,
+                {{0.35f, -0.14f}, {0.485f, -0.04f}, {0.37f, 0.08f}, {0.31f, -0.02f}},
+                -0.30f, 0.30f);
             // Twin rear magenta-violet plasma thruster exhaust cones
             for (float sz : {-0.20f, 0.20f}) {
-                add_prism(wake.vertices, {-0.50f, -0.02f, sz}, 6, 0.0f, 0.15f, 0.15f, 0.26f, 0.01f, 0.01f, 0.0f, {0.0f, 0.0f, 0.5f * kPi});
+                add_prism(wake.vertices, {-0.48f, -0.02f, sz}, 6, 0.0f, 0.13f, 0.13f, 0.24f, 0.01f, 0.01f, 0.0f, {0.0f, 0.0f, 0.5f * kPi});
             }
 
             push_if_nonempty(kit, std::move(hull));
@@ -1119,31 +1142,31 @@ StageArchKitData build_hazard_mesh_kit(StageHazardVisualKind kind) {
             break;
         }
         case StageHazardVisualKind::MagmaGeyserPlume: {
-            // Vertical erupting volcanic magma pillar (y in [-0.5, +0.5])
+            // Vertical erupting volcanic magma pillar (y in [-0.5, +0.5]) — rich crimson-orange fire without yellow blowout
             auto fins = make_hazard_part(
                 StageMaterialRole::HazardPrimary,
-                {0.96f, 0.28f, 0.06f}, {1.0f, 0.86f, 0.26f}, 0.80f, 0.76f, 0.42f, 0.82f);
+                {0.86f, 0.18f, 0.03f}, {1.0f, 0.58f, 0.14f}, 0.72f, 0.64f, 0.48f, 0.56f);
             auto core = make_hazard_part(
                 StageMaterialRole::HazardEmissive,
-                {1.0f, 0.80f, 0.20f}, {1.0f, 0.98f, 0.76f}, 0.92f, 0.96f, 0.18f, 1.12f);
+                {1.0f, 0.52f, 0.08f}, {1.0f, 0.86f, 0.36f}, 0.86f, 0.78f, 0.22f, 0.68f);
             auto shroud = make_hazard_part(
                 StageMaterialRole::HazardAccent,
-                {1.0f, 0.46f, 0.08f}, {1.0f, 0.88f, 0.34f}, 0.86f, 0.88f, 0.20f, 0.95f, 0.42f, true);
+                {0.96f, 0.28f, 0.04f}, {1.0f, 0.66f, 0.18f}, 0.80f, 0.65f, 0.22f, 0.55f, 0.30f, true);
 
-            // Molten golden central spire
-            add_prism(core.vertices, {0.0f, 0.0f, 0.0f}, 7, -0.50f, 0.26f, 0.26f, 0.50f, 0.10f, 0.10f);
-            // Jagged erupting volcanic fin blades splaying upward around the shaft
+            // Molten orange-gold central spire
+            add_prism(core.vertices, {0.0f, 0.0f, 0.0f}, 7, -0.50f, 0.22f, 0.22f, 0.50f, 0.08f, 0.08f);
+            // Jagged erupting crimson-magma fin blades splaying upward around the shaft
             for (int i = 0; i < 4; ++i) {
                 const float ang = (0.5f * kPi) * static_cast<float>(i) + 0.35f;
-                const float cx = std::cos(ang) * 0.20f;
-                const float cz = std::sin(ang) * 0.20f;
+                const float cx = std::cos(ang) * 0.22f;
+                const float cz = std::sin(ang) * 0.22f;
                 add_prism(fins.vertices, {cx, -0.06f, cz}, 5, -0.44f, 0.20f, 0.20f, 0.44f, 0.03f, 0.03f, ang,
-                          {std::sin(ang) * 0.14f, 0.0f, -std::cos(ang) * 0.14f});
+                          {std::sin(ang) * 0.16f, 0.0f, -std::cos(ang) * 0.16f});
             }
             // Erupting base magma vent crown
-            add_prism(fins.vertices, {0.0f, -0.40f, 0.0f}, 8, -0.10f, 0.48f, 0.48f, 0.14f, 0.30f, 0.30f);
+            add_prism(fins.vertices, {0.0f, -0.40f, 0.0f}, 8, -0.10f, 0.48f, 0.48f, 0.14f, 0.28f, 0.28f);
             // Outer fiery additive plasma shroud
-            add_prism(shroud.vertices, {0.0f, 0.0f, 0.0f}, 8, -0.48f, 0.44f, 0.44f, 0.48f, 0.24f, 0.24f, kPi / 8.0f);
+            add_prism(shroud.vertices, {0.0f, 0.0f, 0.0f}, 8, -0.48f, 0.42f, 0.42f, 0.48f, 0.22f, 0.22f, kPi / 8.0f);
 
             push_if_nonempty(kit, std::move(fins));
             push_if_nonempty(kit, std::move(core));
@@ -1151,53 +1174,53 @@ StageArchKitData build_hazard_mesh_kit(StageHazardVisualKind kind) {
             break;
         }
         case StageHazardVisualKind::LavaCrustChunk: {
-            // Floating fractured volcanic basalt crust slabs + glowing molten lava ridges (y in [-0.5, +0.5])
+            // Floating fractured dark volcanic basalt crust slabs + rich glowing molten magma bed (y in [-0.5, +0.5])
             auto crust = make_hazard_part(
                 StageMaterialRole::HazardPrimary,
-                {0.12f, 0.06f, 0.05f}, {0.98f, 0.34f, 0.08f}, 0.48f, 0.08f, 0.58f, 0.0f);
+                {0.10f, 0.045f, 0.040f}, {0.92f, 0.26f, 0.05f}, 0.44f, 0.03f, 0.62f, 0.0f);
             auto magma = make_hazard_part(
                 StageMaterialRole::HazardEmissive,
-                {0.96f, 0.36f, 0.06f}, {1.0f, 0.86f, 0.24f}, 0.78f, 0.86f, 0.22f, 0.90f);
+                {0.86f, 0.18f, 0.02f}, {1.0f, 0.60f, 0.12f}, 0.72f, 0.62f, 0.26f, 0.52f);
 
-            // Base molten magma bed slab
-            add_box(magma.vertices, {0.0f, -0.06f, 0.0f}, {0.49f, 0.40f, 0.48f});
-            // Glowing central volcanic fissure swells
+            // Base molten crimson-orange magma bed slab
+            add_box(magma.vertices, {0.0f, -0.08f, 0.0f}, {0.49f, 0.38f, 0.48f});
+            // Glowing volcanic fissure swells
             for (float sx : {-0.26f, 0.0f, 0.26f}) {
-                add_taper_box(magma.vertices, {sx, 0.32f, 0.0f}, 0.0f, 0.14f, 0.38f, 0.15f, 0.06f, 0.24f);
+                add_taper_box(magma.vertices, {sx, 0.28f, 0.0f}, 0.0f, 0.14f, 0.38f, 0.16f, 0.06f, 0.24f);
             }
-            // Fractured dark obsidian basalt crust plates floating on top of the magma
-            add_taper_box(crust.vertices, {-0.30f, 0.26f, 0.14f}, 0.0f, 0.16f, 0.24f, 0.18f, 0.12f, 0.18f, {0.0f, 0.22f, 0.04f});
-            add_taper_box(crust.vertices, {0.02f, 0.28f, -0.10f}, 0.0f, 0.17f, 0.26f, 0.18f, 0.13f, 0.19f, {0.0f, -0.18f, -0.03f});
-            add_taper_box(crust.vertices, {0.32f, 0.26f, 0.10f}, 0.0f, 0.15f, 0.22f, 0.18f, 0.11f, 0.16f, {0.0f, 0.30f, -0.04f});
+            // Proud fractured dark obsidian basalt crust islands contrasting against glowing magma
+            add_taper_box(crust.vertices, {-0.30f, 0.26f, 0.14f}, 0.0f, 0.17f, 0.25f, 0.24f, 0.13f, 0.19f, {0.0f, 0.22f, 0.04f});
+            add_taper_box(crust.vertices, {0.02f, 0.28f, -0.10f}, 0.0f, 0.18f, 0.26f, 0.22f, 0.14f, 0.20f, {0.0f, -0.18f, -0.03f});
+            add_taper_box(crust.vertices, {0.32f, 0.26f, 0.10f}, 0.0f, 0.16f, 0.23f, 0.24f, 0.12f, 0.17f, {0.0f, 0.30f, -0.04f});
 
             push_if_nonempty(kit, std::move(crust));
             push_if_nonempty(kit, std::move(magma));
             break;
         }
         case StageHazardVisualKind::WaterfallCurtain: {
-            // Layered faceted translucent aqua hydro-waterfall curtain + foaming mist crest at base (y in [-0.5, +0.5])
+            // Layered translucent aqua hydro-waterfall curtain (restrained alpha so fighters stay crisp!) + foaming mist crest
             auto curtain = make_hazard_part(
                 StageMaterialRole::HazardAccent,
-                {0.14f, 0.78f, 0.88f}, {0.78f, 0.98f, 1.0f}, 0.72f, 0.34f, 0.34f, 0.30f, 0.34f, false);
+                {0.12f, 0.72f, 0.84f}, {0.74f, 0.96f, 1.0f}, 0.68f, 0.26f, 0.32f, 0.20f, 0.22f, false);
+            // Soft translucent foaming mist cloud at the chasm base (scaled across 40u waterfall height)
             auto foam = make_hazard_part(
                 StageMaterialRole::HazardEmissive,
-                {0.62f, 0.96f, 0.98f}, {0.96f, 1.0f, 1.0f}, 0.84f, 0.62f, 0.22f, 0.56f, 0.54f, false);
+                {0.44f, 0.90f, 0.96f}, {0.88f, 0.99f, 1.0f}, 0.78f, 0.38f, 0.20f, 0.28f, 0.26f, false);
 
-            // 5 sculpted vertical faceted water ribbons forming a dynamic stepped waterfall veil
+            // 5 sculpted vertical faceted water ribbons forming a layered waterfall veil
             for (int i = 0; i < 5; ++i) {
                 const float u = -0.38f + 0.19f * static_cast<float>(i);
                 const float z_off = (i % 2 == 0) ? 0.06f : -0.10f;
-                const float w = (i == 2) ? 0.11f : 0.085f;
-                add_taper_box(curtain.vertices, {u, 0.0f, z_off}, -0.49f, w * 1.18f, 0.20f, 0.49f, w * 0.90f, 0.14f);
+                const float w = (i == 2) ? 0.105f : 0.082f;
+                add_taper_box(curtain.vertices, {u, 0.0f, z_off}, -0.49f, w * 1.15f, 0.18f, 0.49f, w * 0.88f, 0.12f);
             }
-            // Foaming spillway crest at top & churning faceted mist prisms at base
-            add_box(foam.vertices, {0.0f, 0.46f, 0.08f}, {0.48f, 0.035f, 0.20f});
-            for (int m = 0; m < 5; ++m) {
-                const float mx = -0.36f + 0.18f * static_cast<float>(m);
-                const float mz = (m % 2 == 0) ? 0.16f : -0.08f;
-                const float mh = (m % 2 == 0) ? 0.14f : 0.10f;
-                add_prism(foam.vertices, {mx, -0.42f, mz}, 6, -0.07f, 0.14f, 0.20f, mh, 0.04f, 0.08f, static_cast<float>(m) * 0.5f);
+            // Gentle horizontal mist puffs clustered softly at the chasm base & boulder splash level
+            for (int m = 0; m < 6; ++m) {
+                const float mx = -0.38f + 0.152f * static_cast<float>(m);
+                const float mz = (m % 2 == 0) ? 0.16f : -0.06f;
+                add_taper_box(foam.vertices, {mx, -0.46f, mz}, -0.03f, 0.13f, 0.22f, 0.035f, 0.07f, 0.12f);
             }
+            add_taper_box(foam.vertices, {0.0f, -0.10f, 0.12f}, -0.025f, 0.42f, 0.22f, 0.025f, 0.30f, 0.14f);
 
             push_if_nonempty(kit, std::move(curtain));
             push_if_nonempty(kit, std::move(foam));

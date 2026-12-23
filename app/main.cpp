@@ -48,6 +48,7 @@ int main(int argc, char** argv) {
     int smoke_test_frames = 0;
     std::string capture_roster_path{};
     std::string capture_items_dir{};
+    std::string capture_stages_dir{};
     std::string capture_angle = "threequarter";
     int capture_slot = -1;
     std::string cli_server_override{};
@@ -70,6 +71,8 @@ int main(int argc, char** argv) {
             capture_roster_path = argv[++i];
         } else if (std::strcmp(argv[i], "--capture-items-showcase") == 0 && i + 1 < argc) {
             capture_items_dir = argv[++i];
+        } else if (std::strcmp(argv[i], "--capture-stages-showcase") == 0 && i + 1 < argc) {
+            capture_stages_dir = argv[++i];
         } else if (std::strcmp(argv[i], "--capture-angle") == 0 && i + 1 < argc) {
             capture_angle = argv[++i];
         } else if (std::strcmp(argv[i], "--capture-slot") == 0 && i + 1 < argc) {
@@ -85,7 +88,8 @@ int main(int argc, char** argv) {
         }
     }
 
-    const bool headless_cli = (smoke_test_frames > 0 || !capture_roster_path.empty() || !capture_items_dir.empty());
+    const bool headless_cli =
+        (smoke_test_frames > 0 || !capture_roster_path.empty() || !capture_items_dir.empty() || !capture_stages_dir.empty());
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "[edgecase] SDL_Init failed: %s\n", SDL_GetError());
@@ -347,6 +351,118 @@ int main(int argc, char** argv) {
         const GLenum gl_err = glGetError();
         std::printf("[edgecase] items showcase captured to %s (gl_err=%u)\n",
                     capture_items_dir.c_str(), static_cast<unsigned>(gl_err));
+        renderer.shutdown();
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        SDL_GL_DestroyContext(gl_ctx);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return (gl_err == GL_NO_ERROR) ? 0 : 1;
+    }
+
+    if (!capture_stages_dir.empty()) {
+        const SimRules& cap_rules = default_rules();
+        int vp_w = 1280;
+        int vp_h = 720;
+        SDL_GetWindowSizeInPixels(window, &vp_w, &vp_h);
+        if (vp_w <= 0 || vp_h <= 0) {
+            vp_w = 1280;
+            vp_h = 720;
+        }
+        std::vector<uint8_t> raw_pixels(static_cast<std::size_t>(vp_w) * static_cast<std::size_t>(vp_h) * 4u);
+        RenderOverlays no_ov{};
+        EditorVisualHighlights hi{};
+        hi.player_color_slots = {1u, 5u, 0u, 2u, 4u, 3u};
+
+        struct StageShotSpec {
+            StageId id;
+            const char* filename;
+            uint32_t stage_timer;
+            float cam_x;
+            float cam_y;
+            float cam_z;
+            float pitch_off;
+            CharacterId c0;
+            CharacterId c1;
+            bool fighters_on_plats;
+        };
+        static constexpr std::array<StageShotSpec, 8> kShots = {{
+            {StageId::Arena, "stage_0_arena.bmp", 40u, 0.0f, 1.4f, 38.0f, -2.2f, CharacterId::Base, CharacterId::Striker, false},
+            {StageId::Dreamscape, "stage_1_dreamscape.bmp", 40u, 0.0f, 0.8f, 43.0f, -2.4f, CharacterId::Zephyr, CharacterId::Blitz, false},
+            {StageId::FinalGrid, "stage_2_final_grid.bmp", 40u, 0.0f, 1.4f, 41.0f, -2.0f, CharacterId::Blitz, CharacterId::Base, false},
+            {StageId::Spire, "stage_3_spire.bmp", 40u, 0.0f, -1.0f, 45.5f, -2.0f, CharacterId::Titan, CharacterId::Quake, false},
+            {StageId::StarshipCruiser, "stage_4_starship_cruiser.bmp", 315u, -2.2f, 1.6f, 47.0f, -2.2f, CharacterId::Blitz, CharacterId::Striker, false},
+            {StageId::NeonOverpass, "stage_5_neon_overpass.bmp", 391u, 0.0f, 1.0f, 43.0f, -2.2f, CharacterId::Striker, CharacterId::Base, true},
+            {StageId::CalderaForge, "stage_6_caldera_forge.bmp", 245u, 0.0f, 0.4f, 44.5f, -2.2f, CharacterId::Quake, CharacterId::Titan, false},
+            {StageId::CascadeGorge, "stage_7_cascade_gorge.bmp", 260u, 0.0f, 0.4f, 44.5f, -2.2f, CharacterId::Zephyr, CharacterId::Base, false},
+        }};
+
+        for (const StageShotSpec& sh : kShots) {
+            const StageDef& st = cap_rules.stage(sh.id);
+            GameState gs{};
+            gs.frame = 60u;
+            gs.stage.stage_id = static_cast<uint8_t>(sh.id);
+            gs.stage.hazards_enabled = 1u;
+            gs.stage.stage_timer = sh.stage_timer;
+
+            Vec2 sp0 = sample_stage_spawn_pos(st, 0u, 2u);
+            Vec2 sp1 = sample_stage_spawn_pos(st, 1u, 2u);
+            if (sh.fighters_on_plats && st.platform_count >= 2u) {
+                sp0 = Vec2{(st.platforms[0].x_min + st.platforms[0].x_max) / Fixed32::from_int(2), st.platforms[0].y};
+                sp1 = Vec2{(st.platforms[1].x_min + st.platforms[1].x_max) / Fixed32::from_int(2), st.platforms[1].y};
+            }
+            gs.fighters[0].active = 1u;
+            gs.fighters[0].grounded = 1u;
+            gs.fighters[0].facing = 1;
+            gs.fighters[0].character_id = sh.c0;
+            gs.fighters[0].action_state = ActionState::Idle;
+            gs.fighters[0].pos = sp0;
+
+            gs.fighters[1].active = 1u;
+            gs.fighters[1].grounded = 1u;
+            gs.fighters[1].facing = -1;
+            gs.fighters[1].character_id = sh.c1;
+            gs.fighters[1].action_state = ActionState::Idle;
+            gs.fighters[1].pos = sp1;
+
+            CameraConfig ccfg{};
+            ccfg.manual_lock = true;
+            ccfg.manual_x = sh.cam_x;
+            ccfg.manual_y = sh.cam_y;
+            ccfg.manual_z = sh.cam_z;
+            ccfg.pitch_offset_y = sh.pitch_off;
+            ArenaCamera cam{};
+            cam.set_config(ccfg);
+            cam.update(gs, st, 0.0f);
+
+            for (int rf = 0; rf < 2; ++rf) {
+                renderer.render(gs, cap_rules, cam, vp_w, vp_h, no_ov, 24u, hi, nullptr, 1.25f);
+                SDL_GL_SwapWindow(window);
+            }
+            renderer.render(gs, cap_rules, cam, vp_w, vp_h, no_ov, 24u, hi, nullptr, 1.25f);
+            glFinish();
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glReadBuffer(GL_BACK);
+            glReadPixels(0, 0, vp_w, vp_h, GL_RGBA, GL_UNSIGNED_BYTE, raw_pixels.data());
+            SDL_Surface* surf = SDL_CreateSurface(vp_w, vp_h, SDL_PIXELFORMAT_RGBA32);
+            if (surf != nullptr) {
+                const std::size_t row_bytes = static_cast<std::size_t>(vp_w) * 4u;
+                uint8_t* dst_base = static_cast<uint8_t*>(surf->pixels);
+                for (int y = 0; y < vp_h; ++y) {
+                    const uint8_t* src_row = raw_pixels.data() + static_cast<std::size_t>(vp_h - 1 - y) * row_bytes;
+                    uint8_t* dst_row = dst_base + static_cast<std::size_t>(y) * static_cast<std::size_t>(surf->pitch);
+                    std::memcpy(dst_row, src_row, row_bytes);
+                }
+                const std::string full_path = capture_stages_dir + "/" + sh.filename;
+                (void)SDL_SaveBMP(surf, full_path.c_str());
+                SDL_DestroySurface(surf);
+            }
+        }
+
+        const GLenum gl_err = glGetError();
+        std::printf("[edgecase] stages showcase captured to %s (gl_err=%u)\n",
+                    capture_stages_dir.c_str(), static_cast<unsigned>(gl_err));
         renderer.shutdown();
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplSDL3_Shutdown();

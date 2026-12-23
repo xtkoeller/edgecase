@@ -6052,6 +6052,45 @@ EDGECASE_TEST(test_pass_6_4_sheet_b_stage_arch_kits_and_corridor_clearance) {
     }
 }
 
+EDGECASE_TEST(test_pass_6_4_renderer_mirror_det_and_stage_showcase_timings) {
+    // 1. Positive-determinant 3x3 guard (rot_y = pi mirrors cleanly with det > 0; negative X scale fails)
+    EXPECT_TRUE(mat4_has_positive_det3(Mat4::identity()));
+
+    Mat4 rot_y_pi = Mat4::identity();
+    rot_y_pi.m[0] = -1.0f;
+    rot_y_pi.m[10] = -1.0f;
+    EXPECT_TRUE(mat4_has_positive_det3(rot_y_pi));
+
+    Mat4 neg_x_mirror = Mat4::identity();
+    neg_x_mirror.m[0] = -1.0f;
+    EXPECT_TRUE(!mat4_has_positive_det3(neg_x_mirror));
+
+    // 2. Deterministic showcase hazard timings hit signature Active frames on all 4 hazard stages
+    {
+        const StageDef& ship = get_stage_def(StageId::StarshipCruiser);
+        const HazardRuntimeState hrs = evaluate_stage_hazard(ship.hazards[0], 315u);
+        EXPECT_EQ(hrs.phase, HazardPhase::Active);
+    }
+    {
+        const StageDef& neon = get_stage_def(StageId::NeonOverpass);
+        const HazardRuntimeState hrs = evaluate_stage_hazard(neon.hazards[0], 391u);
+        EXPECT_EQ(hrs.phase, HazardPhase::Active);
+        const float cx = 0.5f * (static_cast<float>(hrs.cur_x_min.raw + hrs.cur_x_max.raw) / 65536.0f);
+        EXPECT_TRUE(std::fabs(cx) < 1.5f);
+    }
+    {
+        const StageDef& caldera = get_stage_def(StageId::CalderaForge);
+        const HazardRuntimeState hrs = evaluate_stage_hazard(caldera.hazards[1], 245u);
+        EXPECT_EQ(hrs.phase, HazardPhase::Active);
+        EXPECT_EQ(hrs.cur_y_max, caldera.hazards[1].y_max);
+    }
+    {
+        const StageDef& cascade = get_stage_def(StageId::CascadeGorge);
+        const HazardRuntimeState hrs = evaluate_stage_hazard(cascade.hazards[0], 260u);
+        EXPECT_EQ(hrs.phase, HazardPhase::Active);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

@@ -149,6 +149,7 @@ struct StageVisualTheme {
 
 [[nodiscard]] StageVisualTheme stage_visual_theme_for(sim::StageId id) noexcept;
 [[nodiscard]] bool stage_matches_canonical_layout(sim::StageId id, const sim::StageDef& stage) noexcept;
+[[nodiscard]] bool mat4_has_positive_det3(const Mat4& m) noexcept;
 
 struct FighterDropShadow {
     bool valid{false};
@@ -352,6 +353,19 @@ private:
         std::array<float, 3> emissive_rgb{1.0f, 1.0f, 1.0f};
     };
 
+    struct GpuStageSubMesh {
+        Mesh mesh{};
+        uint8_t role{0u};
+        std::array<float, 3> custom_base{0.15f, 0.15f, 0.18f};
+        std::array<float, 3> custom_rim{0.80f, 0.85f, 0.95f};
+        float spec_strength{0.68f};
+        float emissive{0.0f};
+        float facet_contrast{0.48f};
+        float bloom_boost{0.0f};
+        float alpha{1.0f};
+        bool additive{false};
+    };
+
     struct LineVertex {
         float x{0.0f};
         float y{0.0f};
@@ -421,6 +435,7 @@ private:
 
     uint32_t solid_prog_{0};
     uint32_t line_prog_{0};
+    uint32_t sky_prog_{0};
     uint32_t blur_prog_{0};
     uint32_t composite_prog_{0};
     int u_solid_vp_{-1};
@@ -432,13 +447,20 @@ private:
     int u_solid_spec_{-1};
     int u_solid_emissive_{-1};
     int u_solid_fog_weight_{-1};
-    int u_solid_fog_color_{-1};
+    int u_solid_sky_zenith_{-1};
+    int u_solid_sky_horizon_{-1};
+    int u_solid_sky_abyss_{-1};
     int u_solid_key_dir_{-1};
     int u_solid_key_col_{-1};
     int u_solid_bounce_col_{-1};
     int u_solid_facet_contrast_{-1};
     int u_solid_bloom_boost_{-1};
     int u_line_vp_{-1};
+    int u_sky_zenith_{-1};
+    int u_sky_horizon_{-1};
+    int u_sky_abyss_{-1};
+    int u_sky_glow_{-1};
+    int u_sky_glow_strength_{-1};
     int u_blur_tex_{-1};
     int u_blur_texel_{-1};
     int u_comp_scene_{-1};
@@ -476,11 +498,19 @@ private:
     Mesh faceted_armor_{};
     Mesh hex_shield_{};
     Mesh unit_wedge_{};
+    Mesh backdrop_monolith_{};
+    Mesh backdrop_spire_{};
+    Mesh backdrop_cruiser_{};
 
     std::array<GpuArchetypeKit, 6> fighter_kits_{};
     std::array<std::vector<GpuSculptedSubMesh>, 6> copied_gear_round_{};
     std::array<std::vector<GpuSculptedSubMesh>, 6> copied_gear_std_{};
     std::array<GpuItemKit, sim::kItemKindCount> item_kits_{};
+    std::array<std::vector<GpuStageSubMesh>, 9> stage_arch_kits_{};
+    std::vector<GpuStageSubMesh> platform_endcap_kit_{};
+    std::vector<GpuStageSubMesh> platform_arch_truss_kit_{};
+    std::vector<GpuStageSubMesh> ledge_cap_kit_{};
+    std::array<std::vector<GpuStageSubMesh>, 6> hazard_kits_{};
 
     uint32_t line_vao_{0};
     uint32_t line_vbo_{0};

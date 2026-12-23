@@ -5,6 +5,7 @@
 #include "app/game_ui_state.hpp"
 #include "app/gl_loader.hpp"
 #include "app/item_meshes.hpp"
+#include "app/stage_meshes.hpp"
 #include "app/vfx.hpp"
 #include "sim/anim.hpp"
 #include "sim/character.hpp"
@@ -767,11 +768,14 @@ uniform mat4 uViewProj;
 uniform mat4 uModel;
 out vec3 vWorldPos;
 out vec3 vNormal;
+out vec4 vClipPos;
 void main() {
     vec4 wp = uModel * vec4(aPos, 1.0);
     vWorldPos = wp.xyz;
     vNormal = normalize(mat3(transpose(inverse(uModel))) * aNormal);
-    gl_Position = uViewProj * wp;
+    vec4 cp = uViewProj * wp;
+    vClipPos = cp;
+    gl_Position = cp;
 }
 )GLSL";
 
@@ -779,6 +783,7 @@ const char* kSolidFS = R"GLSL(
 #version 330 core
 in vec3 vWorldPos;
 in vec3 vNormal;
+in vec4 vClipPos;
 uniform vec3 uCamPos;
 uniform vec3 uBaseColor;
 uniform vec3 uRimColor;
@@ -786,7 +791,9 @@ uniform float uAlpha;
 uniform float uSpecStrength;
 uniform float uEmissive;
 uniform float uFogWeight;
-uniform vec3 uFogColor;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform vec3 uSkyAbyss;
 uniform vec3 uKeyLightDir;
 uniform vec3 uKeyLightColor;
 uniform vec3 uBounceColor;
@@ -794,6 +801,10 @@ uniform float uFacetContrast;
 uniform float uBloomBoost;
 layout(location = 0) out vec4 FragColor;
 layout(location = 1) out vec4 BrightColor;
+vec3 eval_sky_fog(float v) {
+    vec3 low = mix(uSkyAbyss, uSkyHorizon, smoothstep(0.06, 0.36, v));
+    return mix(low, uSkyZenith, smoothstep(0.36, 0.88, v));
+}
 void main() {
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCamPos - vWorldPos);
@@ -817,8 +828,12 @@ void main() {
     // Self-illuminated boost for visors, cyber seam strips, ledge caps, projectiles, and sparks
     vec3 em = mix(uBaseColor, uRimColor, 0.42) * (uEmissive * 1.22);
     vec3 col = lit + em;
-    // Atmospheric depth fog strictly for distant backdrops (uFogWeight == 0 on active combat)
-    col = mix(col, uFogColor, clamp(uFogWeight, 0.0, 0.92));
+    // Atmospheric depth fog strictly for distant backdrops matched to exact vertical sky band (uFogWeight == 0 on active combat)
+    if (uFogWeight > 0.0001) {
+        float sky_v = clamp((vClipPos.y / max(vClipPos.w, 0.0001)) * 0.5 + 0.5, 0.0, 1.0);
+        vec3 fog_col = eval_sky_fog(sky_v);
+        col = mix(col, fog_col, clamp(uFogWeight, 0.0, 0.92));
+    }
     FragColor = vec4(col, uAlpha);
     // Selective MRT HDR bloom extraction (matte obsidian writes 0; visors/trim/sparks glow cleanly)
     float bloom_w = clamp((uEmissive - 0.34) * 1.48, 0.0, 2.5) * uBloomBoost * (1.0 - clamp(uFogWeight, 0.0, 0.95));
@@ -859,6 +874,27 @@ void main() {
     vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
     vUv = p * 0.5 + 0.5;
     gl_Position = vec4(p, 0.0, 1.0);
+}
+)GLSL";
+
+const char* kSkyFS = R"GLSL(
+#version 330 core
+in vec2 vUv;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform vec3 uSkyAbyss;
+uniform vec3 uHorizonGlow;
+uniform float uGlowStrength;
+layout(location = 0) out vec4 FragColor;
+layout(location = 1) out vec4 BrightColor;
+void main() {
+    vec3 low = mix(uSkyAbyss, uSkyHorizon, smoothstep(0.06, 0.36, vUv.y));
+    vec3 sky = mix(low, uSkyZenith, smoothstep(0.36, 0.88, vUv.y));
+    vec2 gd = vec2((vUv.x - 0.5) * 1.15, (vUv.y - 0.38) * 2.15);
+    float glow = exp(-dot(gd, gd) * 2.25) * clamp(uGlowStrength, 0.0, 0.25);
+    sky += uHorizonGlow * glow;
+    FragColor = vec4(sky, 1.0);
+    BrightColor = vec4(0.0, 0.0, 0.0, 0.0);
 }
 )GLSL";
 
@@ -1472,6 +1508,14 @@ bool stage_matches_canonical_layout(sim::StageId id, const sim::StageDef& stage)
     return true;
 }
 
+bool mat4_has_positive_det3(const Mat4& m) noexcept {
+    const float det =
+        m.m[0] * (m.m[5] * m.m[10] - m.m[6] * m.m[9]) -
+        m.m[4] * (m.m[1] * m.m[10] - m.m[2] * m.m[9]) +
+        m.m[8] * (m.m[1] * m.m[6] - m.m[2] * m.m[5]);
+    return det > 1e-6f;
+}
+
 BloomFboDims compute_bloom_fbo_dims(int viewport_w, int viewport_h) noexcept {
     if (viewport_w <= 0 || viewport_h <= 0) {
         return BloomFboDims{};
@@ -1775,11 +1819,12 @@ std::vector<BackdropElement> compute_stage_backdrop_elements(
                     0.0f, 0.15f * static_cast<float>(k), 0.0f,
                     deep_base, theme.deck_rim, 1.0f, 0.10f, outer ? 0.74f : 0.80f, 40u});
 
-                const float climb = std::fmod(std::fabs(t * 1.45f + static_cast<float>(k) * 5.5f), 22.0f) - 9.0f;
+                const float climb = std::fmod(std::fabs(t * 1.15f + static_cast<float>(k) * 3.8f), 13.0f) - 9.0f;
+                const float band_w = outer ? 2.85f : 2.25f;
                 out.push_back(BackdropElement{
                     BackdropShape::ChamferBox,
-                    Vec3f{xs[static_cast<std::size_t>(k)], climb, z + 1.2f},
-                    Vec3f{4.2f, 0.48f, 1.6f},
+                    Vec3f{xs[static_cast<std::size_t>(k)], climb, z + 0.9f},
+                    Vec3f{band_w, 0.42f, 1.4f},
                     0.0f, 0.0f, 0.0f,
                     theme.accent_micro, theme.deck_trim, 1.0f, 0.32f, outer ? 0.70f : 0.76f, 40u});
             }
@@ -2233,7 +2278,8 @@ bool TelemetryRenderer::init() {
 
     solid_prog_ = link_program(kSolidVS, kSolidFS);
     line_prog_ = link_program(kLineVS, kLineFS);
-    if (solid_prog_ == 0u || line_prog_ == 0u) {
+    sky_prog_ = link_program(kFullscreenVS, kSkyFS);
+    if (solid_prog_ == 0u || line_prog_ == 0u || sky_prog_ == 0u) {
         shutdown();
         return false;
     }
@@ -2247,13 +2293,24 @@ bool TelemetryRenderer::init() {
     u_solid_spec_ = gl::GetUniformLocation(solid_prog_, "uSpecStrength");
     u_solid_emissive_ = gl::GetUniformLocation(solid_prog_, "uEmissive");
     u_solid_fog_weight_ = gl::GetUniformLocation(solid_prog_, "uFogWeight");
-    u_solid_fog_color_ = gl::GetUniformLocation(solid_prog_, "uFogColor");
+    u_solid_sky_zenith_ = gl::GetUniformLocation(solid_prog_, "uSkyZenith");
+    u_solid_sky_horizon_ = gl::GetUniformLocation(solid_prog_, "uSkyHorizon");
+    u_solid_sky_abyss_ = gl::GetUniformLocation(solid_prog_, "uSkyAbyss");
     u_solid_key_dir_ = gl::GetUniformLocation(solid_prog_, "uKeyLightDir");
     u_solid_key_col_ = gl::GetUniformLocation(solid_prog_, "uKeyLightColor");
     u_solid_bounce_col_ = gl::GetUniformLocation(solid_prog_, "uBounceColor");
     u_solid_facet_contrast_ = gl::GetUniformLocation(solid_prog_, "uFacetContrast");
     u_solid_bloom_boost_ = gl::GetUniformLocation(solid_prog_, "uBloomBoost");
     u_line_vp_ = gl::GetUniformLocation(line_prog_, "uViewProj");
+
+    u_sky_zenith_ = gl::GetUniformLocation(sky_prog_, "uSkyZenith");
+    u_sky_horizon_ = gl::GetUniformLocation(sky_prog_, "uSkyHorizon");
+    u_sky_abyss_ = gl::GetUniformLocation(sky_prog_, "uSkyAbyss");
+    u_sky_glow_ = gl::GetUniformLocation(sky_prog_, "uHorizonGlow");
+    u_sky_glow_strength_ = gl::GetUniformLocation(sky_prog_, "uGlowStrength");
+
+    // Unconditionally create empty_vao_ so fullscreen sky gradient works in both HDR bloom and direct backbuffer fallback
+    gl::GenVertexArrays(1, &empty_vao_);
 
     if (gl_bloom_fbo_supported()) {
         blur_prog_ = link_program(kFullscreenVS, kBlurFS);
@@ -2264,7 +2321,6 @@ bool TelemetryRenderer::init() {
             u_comp_scene_ = gl::GetUniformLocation(composite_prog_, "uSceneTex");
             u_comp_bloom_ = gl::GetUniformLocation(composite_prog_, "uBloomTex");
             u_comp_strength_ = gl::GetUniformLocation(composite_prog_, "uBloomStrength");
-            gl::GenVertexArrays(1, &empty_vao_);
         }
     }
 
@@ -2300,6 +2356,9 @@ bool TelemetryRenderer::init() {
     faceted_armor_ = upload_mesh(build_faceted_armor_mesh());
     hex_shield_ = upload_mesh(build_hex_shield_mesh());
     unit_wedge_ = upload_mesh(build_unit_wedge_mesh());
+    backdrop_monolith_ = upload_mesh(build_backdrop_monolith_mesh());
+    backdrop_spire_ = upload_mesh(build_backdrop_spire_mesh());
+    backdrop_cruiser_ = upload_mesh(build_backdrop_cruiser_mesh());
 
     // Upload all 6 sculpted Brutalist Prism archetype kits + copied headgear kits
     auto upload_submeshes = [&](const std::vector<SculptedSubMesh>& src) {
@@ -2350,6 +2409,39 @@ bool TelemetryRenderer::init() {
         gpu.parts = upload_submeshes(cpu.parts);
         gpu.accent_rgb = cpu.accent_rgb;
         gpu.emissive_rgb = cpu.emissive_rgb;
+    }
+
+    // Upload all Brutalist Prism stage architecture, playable trim, and sculpted hazard kits (Pass 6.4)
+    auto upload_stage_submeshes = [&](const StageArchKitData& src) {
+        std::vector<GpuStageSubMesh> dst;
+        dst.reserve(src.parts.size());
+        for (const StageSubMesh& sm : src.parts) {
+            if (sm.vertices.empty()) {
+                continue;
+            }
+            dst.push_back(GpuStageSubMesh{
+                upload_mesh(sm.vertices),
+                static_cast<uint8_t>(sm.role),
+                sm.custom_base,
+                sm.custom_rim,
+                sm.spec_strength,
+                sm.emissive,
+                sm.facet_contrast,
+                sm.bloom_boost,
+                sm.alpha,
+                sm.additive,
+            });
+        }
+        return dst;
+    };
+    for (std::size_t st = 0u; st < stage_arch_kits_.size(); ++st) {
+        stage_arch_kits_[st] = upload_stage_submeshes(build_stage_arch_kit(static_cast<StageBackdropStyle>(st)));
+    }
+    platform_endcap_kit_ = upload_stage_submeshes(build_platform_endcap_kit());
+    platform_arch_truss_kit_ = upload_stage_submeshes(build_platform_arch_truss_kit());
+    ledge_cap_kit_ = upload_stage_submeshes(build_ledge_cap_kit());
+    for (std::size_t hk = 0u; hk < hazard_kits_.size(); ++hk) {
+        hazard_kits_[hk] = upload_stage_submeshes(build_hazard_mesh_kit(static_cast<StageHazardVisualKind>(hk)));
     }
 
     // 5. Dynamic line batch VAO/VBO
@@ -2596,6 +2688,25 @@ void TelemetryRenderer::shutdown() {
     free_mesh(faceted_armor_);
     free_mesh(hex_shield_);
     free_mesh(unit_wedge_);
+    free_mesh(backdrop_monolith_);
+    free_mesh(backdrop_spire_);
+    free_mesh(backdrop_cruiser_);
+
+    auto free_stage_submeshes = [&](std::vector<GpuStageSubMesh>& list) {
+        for (GpuStageSubMesh& sm : list) {
+            free_mesh(sm.mesh);
+        }
+        list.clear();
+    };
+    for (auto& sk : stage_arch_kits_) {
+        free_stage_submeshes(sk);
+    }
+    free_stage_submeshes(platform_endcap_kit_);
+    free_stage_submeshes(platform_arch_truss_kit_);
+    free_stage_submeshes(ledge_cap_kit_);
+    for (auto& hk : hazard_kits_) {
+        free_stage_submeshes(hk);
+    }
 
     for (GpuArchetypeKit& kit : fighter_kits_) {
         free_submeshes(kit.head);
@@ -2645,6 +2756,10 @@ void TelemetryRenderer::shutdown() {
     if (line_prog_ != 0u) {
         gl::DeleteProgram(line_prog_);
         line_prog_ = 0u;
+    }
+    if (sky_prog_ != 0u) {
+        gl::DeleteProgram(sky_prog_);
+        sky_prog_ = 0u;
     }
     if (blur_prog_ != 0u) {
         gl::DeleteProgram(blur_prog_);
@@ -2814,8 +2929,14 @@ void TelemetryRenderer::draw_solid_list(
     gl::UseProgram(solid_prog_);
     gl::UniformMatrix4fv(u_solid_vp_, 1, GL_FALSE, vp.m.data());
     gl::Uniform3f(u_solid_cam_, cam_pos.x, cam_pos.y, cam_pos.z);
-    if (u_solid_fog_color_ >= 0) {
-        gl::Uniform3f(u_solid_fog_color_, theme.clear_color[0], theme.clear_color[1], theme.clear_color[2]);
+    if (u_solid_sky_zenith_ >= 0) {
+        gl::Uniform3f(u_solid_sky_zenith_, theme.sky_zenith[0], theme.sky_zenith[1], theme.sky_zenith[2]);
+    }
+    if (u_solid_sky_horizon_ >= 0) {
+        gl::Uniform3f(u_solid_sky_horizon_, theme.sky_horizon[0], theme.sky_horizon[1], theme.sky_horizon[2]);
+    }
+    if (u_solid_sky_abyss_ >= 0) {
+        gl::Uniform3f(u_solid_sky_abyss_, theme.sky_abyss[0], theme.sky_abyss[1], theme.sky_abyss[2]);
     }
     if (u_solid_key_dir_ >= 0) {
         gl::Uniform3f(u_solid_key_dir_, theme.key_light_dir[0], theme.key_light_dir[1], theme.key_light_dir[2]);
@@ -2982,6 +3103,62 @@ void TelemetryRenderer::render(
     const float by0 = to_f(stage.blast_y_min);
     const float by1 = to_f(stage.blast_y_max);
 
+    // Shared helper to push a multi-material Brutalist Prism stage kit (arch set-pieces, platform caps, ledges, hazards)
+    auto push_stage_kit = [&](const std::vector<GpuStageSubMesh>& parts,
+                              const Mat4& model,
+                              const std::array<float, 3>* override_trim = nullptr,
+                              float emi_scale = 1.0f,
+                              float alpha_scale = 1.0f,
+                              float fog_w = 0.0f) {
+        for (const GpuStageSubMesh& sm : parts) {
+            if (sm.mesh.vao == 0u || sm.mesh.vertex_count <= 0) {
+                continue;
+            }
+            const StageMaterialRole role = static_cast<StageMaterialRole>(sm.role);
+            std::array<float, 3> base = sm.custom_base;
+            std::array<float, 3> rim = sm.custom_rim;
+            switch (role) {
+                case StageMaterialRole::DeckArmor:
+                    base = theme.deck_base;
+                    rim = theme.deck_rim;
+                    break;
+                case StageMaterialRole::UnderStruct:
+                    base = theme.under_base;
+                    rim = theme.deck_rim;
+                    break;
+                case StageMaterialRole::RimTrim:
+                    base = (override_trim != nullptr) ? *override_trim : theme.deck_rim;
+                    rim = (override_trim != nullptr) ? std::array<float, 3>{1.0f, 1.0f, 1.0f} : theme.deck_trim;
+                    break;
+                case StageMaterialRole::MicroAccent:
+                    base = theme.accent_micro;
+                    rim = theme.deck_trim;
+                    break;
+                case StageMaterialRole::HazardPrimary:
+                case StageMaterialRole::HazardAccent:
+                case StageMaterialRole::HazardEmissive:
+                default:
+                    break;
+            }
+            const float out_alpha = std::clamp(sm.alpha * alpha_scale, 0.0f, 1.0f);
+            const float out_em = std::clamp(sm.emissive * emi_scale, 0.0f, 1.45f);
+            const float out_bloom = sm.bloom_boost * std::clamp(emi_scale, 0.0f, 1.4f);
+            auto& dst = sm.additive ? additive_solids_ : ((out_alpha < 0.99f) ? alpha_solids_ : opaque_solids_);
+            dst.push_back(SolidDraw{
+                &sm.mesh,
+                model,
+                base,
+                rim,
+                out_alpha,
+                sm.spec_strength,
+                out_em,
+                fog_w,
+                sm.facet_contrast,
+                out_bloom,
+            });
+        }
+    };
+
     // 1. Deep-depth subtle animated backdrop architecture (z in [-26, -14], fog_weight ~ 0.72)
     {
         const std::vector<BackdropElement> bg = compute_stage_backdrop_elements(stage_id, anim_t);
@@ -2990,10 +3167,11 @@ void TelemetryRenderer::render(
                 const Mat4 rm = make_euler_trs(Vec3f{}, Vec3f{el.rot_x, el.rot_y, el.rot_z}, Vec3f{1.0f, 1.0f, 1.0f});
                 const Vec3f u_ax{rm.m[0], rm.m[1], rm.m[2]};
                 const Vec3f v_ax{rm.m[4], rm.m[5], rm.m[6]};
+                const int segs = std::max<int>(3, static_cast<int>(el.ring_segments));
                 const float al = el.alpha * (1.0f - el.fog_weight * 0.45f);
-                push_ring_3d(opaque_lines_, el.pos, u_ax, v_ax, el.scale.x, 40,
+                push_ring_3d(opaque_lines_, el.pos, u_ax, v_ax, el.scale.x, segs,
                              el.rim_color[0], el.rim_color[1], el.rim_color[2], al);
-                push_ring_3d(opaque_lines_, el.pos, u_ax, v_ax, el.scale.x * 0.97f, 40,
+                push_ring_3d(opaque_lines_, el.pos, u_ax, v_ax, el.scale.x * 0.97f, segs,
                              el.rim_color[0], el.rim_color[1], el.rim_color[2], al * 0.55f);
             } else {
                 const Mesh* mesh = &chamfer_box_;
@@ -3003,6 +3181,12 @@ void TelemetryRenderer::render(
                     mesh = &unit_taper_;
                 } else if (el.shape == BackdropShape::Octa) {
                     mesh = &unit_octa_;
+                } else if (el.shape == BackdropShape::Monolith) {
+                    mesh = &backdrop_monolith_;
+                } else if (el.shape == BackdropShape::Spire) {
+                    mesh = &backdrop_spire_;
+                } else if (el.shape == BackdropShape::Cruiser) {
+                    mesh = &backdrop_cruiser_;
                 }
                 opaque_solids_.push_back(SolidDraw{
                     mesh,
@@ -3010,33 +3194,63 @@ void TelemetryRenderer::render(
                     el.base_color,
                     el.rim_color,
                     1.0f,
-                    0.45f,
+                    0.46f,
                     el.emissive,
                     el.fog_weight,
+                    0.50f,
+                    (el.emissive > 0.40f) ? 0.35f : 0.0f,
                 });
             }
         }
     }
 
-    // 1b. Stage-themed background grid pushed back to z = -8.5 with gentle major-line breathing pulse
+    // 1b. Stage-aware background grid at z = -8.5 (tech/blueprint arenas only; scenic arenas breathe cleanly)
     const float grid_pulse = 0.85f + 0.15f * std::sin(anim_t * 1.25f);
-    for (int gx = -42; gx <= 42; gx += 2) {
-        const bool major = (gx % 8 == 0);
-        const float al = major ? (0.24f * grid_pulse) : 0.085f;
-        push_line(
-            opaque_lines_,
-            Vec3f{static_cast<float>(gx), -24.0f, -8.5f},
-            Vec3f{static_cast<float>(gx), 34.0f, -8.5f},
-            theme.grid_color[0], theme.grid_color[1], theme.grid_color[2], al);
-    }
-    for (int gy = -24; gy <= 34; gy += 2) {
-        const bool major = (gy % 8 == 0);
-        const float al = major ? (0.24f * grid_pulse) : 0.085f;
-        push_line(
-            opaque_lines_,
-            Vec3f{-42.0f, static_cast<float>(gy), -8.5f},
-            Vec3f{42.0f, static_cast<float>(gy), -8.5f},
-            theme.grid_color[0], theme.grid_color[1], theme.grid_color[2], al);
+    if (theme.bg_grid_style == StageGridStyle::Blueprint || theme.bg_grid_style == StageGridStyle::TechSquare) {
+        const float major_scale = (theme.bg_grid_style == StageGridStyle::Blueprint) ? 0.24f : 0.13f;
+        const float minor_scale = (theme.bg_grid_style == StageGridStyle::Blueprint) ? 0.085f : 0.042f;
+        for (int gx = -42; gx <= 42; gx += 2) {
+            const bool major = (gx % 8 == 0);
+            const float al = major ? (major_scale * grid_pulse) : minor_scale;
+            push_line(
+                opaque_lines_,
+                Vec3f{static_cast<float>(gx), -24.0f, -8.5f},
+                Vec3f{static_cast<float>(gx), 34.0f, -8.5f},
+                theme.grid_color[0], theme.grid_color[1], theme.grid_color[2], al);
+        }
+        for (int gy = -24; gy <= 34; gy += 2) {
+            const bool major = (gy % 8 == 0);
+            const float al = major ? (major_scale * grid_pulse) : minor_scale;
+            push_line(
+                opaque_lines_,
+                Vec3f{-42.0f, static_cast<float>(gy), -8.5f},
+                Vec3f{42.0f, static_cast<float>(gy), -8.5f},
+                theme.grid_color[0], theme.grid_color[1], theme.grid_color[2], al);
+        }
+    } else if (theme.bg_grid_style == StageGridStyle::HexSynth) {
+        // Horizon-faded synth cyber grid on z = -8.5 + twin luminous horizon bands (zero keel intersection!)
+        for (int gx = -36; gx <= 36; gx += 4) {
+            const bool major = (gx % 12 == 0);
+            const float al = (major ? 0.15f : 0.06f) * grid_pulse;
+            push_line(
+                opaque_lines_,
+                Vec3f{static_cast<float>(gx), -12.0f, -8.5f},
+                Vec3f{static_cast<float>(gx), 18.0f, -8.5f},
+                theme.grid_color[0], theme.grid_color[1], theme.grid_color[2], al);
+        }
+        for (int gy = -12; gy <= 18; gy += 3) {
+            const float dist = std::fabs(static_cast<float>(gy) - 3.0f) / 15.0f;
+            const float fade = std::max(0.0f, 1.0f - dist * dist);
+            push_line(
+                opaque_lines_,
+                Vec3f{-38.0f, static_cast<float>(gy), -8.5f},
+                Vec3f{38.0f, static_cast<float>(gy), -8.5f},
+                theme.grid_color[0], theme.grid_color[1], theme.grid_color[2], 0.16f * fade * grid_pulse);
+        }
+        push_line(opaque_lines_, Vec3f{-38.0f, 1.5f, -6.2f}, Vec3f{38.0f, 1.5f, -6.2f},
+                  theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.42f);
+        push_line(opaque_lines_, Vec3f{-38.0f, 5.5f, -6.2f}, Vec3f{38.0f, 5.5f, -6.2f},
+                  theme.accent_micro[0], theme.accent_micro[1], theme.accent_micro[2], 0.30f);
     }
 
     // Subtle blast-zone corner ticks (always on) + full dashed perimeter when toggled
@@ -3113,8 +3327,10 @@ void TelemetryRenderer::render(
                     blk_cap_col,
                     theme.deck_trim,
                     1.0f,
-                    0.72f,
-                    0.04f,
+                    0.74f,
+                    0.03f,
+                    0.0f,
+                    0.44f,
                     0.0f,
                 });
             }
@@ -3142,6 +3358,8 @@ void TelemetryRenderer::render(
                     0.58f,
                     0.0f,
                     0.0f,
+                    0.46f,
+                    0.0f,
                 });
             }
 
@@ -3155,6 +3373,8 @@ void TelemetryRenderer::render(
                     1.0f,
                     0.58f,
                     0.0f,
+                    0.0f,
+                    0.46f,
                     0.0f,
                 });
             }
@@ -3195,282 +3415,77 @@ void TelemetryRenderer::render(
             }
         }
 
-        // Stage-specific multi-hue architectural silhouettes & sparing decorative micro-accents
-        switch (theme.backdrop_style) {
-            case StageBackdropStyle::ForgeStruts: {
-                // Steel-blue forge chassis + angled structural V-struts + restrained core beam & cyan conduit nodes
-                opaque_solids_.push_back(SolidDraw{
-                    &bevel_slab_,
-                    make_trs(Vec3f{deck_cx, by - 0.85f, 0.0f}, Vec3f{deck_w * 0.68f, 1.7f, 2.3f}),
-                    sub_base,
-                    theme.deck_rim,
-                    1.0f,
-                    0.55f,
-                });
-                const Vec3f keel_c{deck_cx, by - 2.3f, 0.0f};
-                opaque_solids_.push_back(SolidDraw{
-                    &faceted_armor_,
-                    make_segment_mat(keel_c, Vec3f{fx0 + deck_w * 0.12f, by + 0.3f, 0.0f}, 0.85f, 0.95f),
-                    sub_base,
-                    theme.deck_rim,
-                    1.0f,
-                    0.60f,
-                });
-                opaque_solids_.push_back(SolidDraw{
-                    &faceted_armor_,
-                    make_segment_mat(keel_c, Vec3f{fx1 - deck_w * 0.12f, by + 0.3f, 0.0f}, 0.85f, 0.95f),
-                    sub_base,
-                    theme.deck_rim,
-                    1.0f,
-                    0.60f,
-                });
-                opaque_solids_.push_back(SolidDraw{
-                    &chamfer_box_,
-                    make_trs(Vec3f{deck_cx, deck_cy, 1.54f}, Vec3f{deck_w * 0.72f, 0.22f, 0.12f}),
-                    theme.deck_rim,
-                    theme.deck_trim,
-                    1.0f,
-                    0.82f,
-                    0.42f,
-                });
-                for (float side : {-1.0f, 1.0f}) {
-                    opaque_solids_.push_back(SolidDraw{
-                        &chamfer_box_,
-                        make_trs(Vec3f{deck_cx + side * (deck_w * 0.42f), deck_cy, 1.55f}, Vec3f{0.38f, 0.24f, 0.14f}),
-                        theme.accent_micro,
-                        {1.0f, 1.0f, 1.0f},
-                        1.0f,
-                        0.85f,
-                        0.52f,
-                    });
-                }
-                break;
-            }
-            case StageBackdropStyle::FloatingIsle: {
-                // Muted plum-indigo inverted tapered underside + flanking rose-gold rimmed crystals
-                opaque_solids_.push_back(SolidDraw{
-                    &unit_taper_,
-                    make_segment_mat(
-                        Vec3f{deck_cx, by, 0.0f},
-                        Vec3f{deck_cx, by - 7.2f, 0.0f},
-                        deck_w * 0.78f,
-                        2.6f),
-                    sub_base,
-                    theme.deck_rim,
-                    1.0f,
-                    0.58f,
-                });
-                for (float side : {-1.0f, 1.0f}) {
-                    const Vec3f cr_p{deck_cx + side * (deck_w * 0.42f), by - 2.6f, -1.2f};
-                    opaque_solids_.push_back(SolidDraw{
-                        &unit_octa_,
-                        make_trs(cr_p, Vec3f{1.3f, 2.2f, 1.3f}),
-                        theme.plat_base,
-                        theme.accent_micro,
-                        1.0f,
-                        0.82f,
-                        0.26f,
-                    });
-                }
+        // Sculpted Brutalist Prism stage architecture set-pieces (canonical built-ins) OR dynamic trim (Custom / edited!)
+        const std::size_t arch_idx = static_cast<std::size_t>(theme.backdrop_style);
+        const bool use_canonical_arch =
+            stage_matches_canonical_layout(stage_id, stage) &&
+            arch_idx < stage_arch_kits_.size() &&
+            !stage_arch_kits_[arch_idx].empty();
+        if (use_canonical_arch) {
+            push_stage_kit(stage_arch_kits_[arch_idx], Mat4::identity());
+            if (theme.backdrop_style == StageBackdropStyle::FloatingIsle) {
+                // Concentric luminous levitation rings below Skyward Sanctuary's inverted crystal keel
                 push_circle_xz(
-                    opaque_lines_, deck_cx, by - 1.4f, 0.0f, deck_w * 0.56f, 28,
-                    theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.38f);
+                    opaque_lines_, deck_cx, by - 5.4f, 0.0f, deck_w * 0.34f, 32,
+                    theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.42f);
                 push_circle_xz(
-                    opaque_lines_, deck_cx, by - 1.4f, 0.0f, deck_w * 0.36f, 24,
-                    theme.accent_micro[0], theme.accent_micro[1], theme.accent_micro[2], 0.30f);
-                break;
+                    opaque_lines_, deck_cx, by - 7.1f, 0.0f, deck_w * 0.21f, 28,
+                    theme.accent_micro[0], theme.accent_micro[1], theme.accent_micro[2], 0.36f);
             }
-            case StageBackdropStyle::SynthFins: {
-                // Midnight petrol-teal keel + symmetric flank wing fins + subtle violet/ice-cyan horizon lines
-                opaque_solids_.push_back(SolidDraw{
-                    &unit_taper_,
-                    make_segment_mat(
-                        Vec3f{deck_cx, by, 0.0f},
-                        Vec3f{deck_cx, by - 3.8f, 0.0f},
-                        deck_w * 0.52f,
-                        2.0f),
-                    sub_base,
-                    theme.deck_rim,
-                    1.0f,
-                    0.64f,
-                });
-                for (float side : {-1.0f, 1.0f}) {
-                    const Vec3f fin_p{deck_cx + side * (deck_w * 0.53f), fy - 1.3f, 0.0f};
+        } else {
+            // Dynamic Brutalist Prism technical fascia & underside keel fitted cleanly to any Custom / Stage Studio layout
+            for (uint8_t si = 0u; si < sc; ++si) {
+                const sim::SolidBlockDef blk = sim::effective_solid(stage, si);
+                const float bx0_s = to_f(blk.x_min);
+                const float bx1_s = to_f(blk.x_max);
+                const float bw = bx1_s - bx0_s;
+                const float bcx = 0.5f * (bx0_s + bx1_s);
+                const float tl = to_f(blk.top_y_left);
+                const float tr = to_f(blk.top_y_right);
+                const float bot = to_f(blk.bottom_y);
+                const float min_top = std::min(tl, tr);
+                const float bh = min_top - bot;
+                if (bw > 2.0f && bh > 1.2f) {
                     opaque_solids_.push_back(SolidDraw{
                         &bevel_slab_,
-                        make_trs(fin_p, Vec3f{2.8f, 0.36f, 2.4f}),
-                        theme.under_base,
-                        theme.accent_micro,
-                        1.0f,
-                        0.76f,
-                        0.22f,
-                    });
+                        make_trs(Vec3f{bcx, bot - 0.55f, 0.0f}, Vec3f{bw * 0.72f, 1.1f, 2.25f}),
+                        sub_base, theme.deck_rim, 1.0f, 0.56f, 0.0f, 0.0f, 0.48f, 0.0f});
+                    push_rect_xy(
+                        opaque_lines_, bx0_s + 0.45f, bot + 0.40f, bx1_s - 0.45f, min_top - 0.45f, 1.55f,
+                        theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.58f);
+                    const float mk = std::min(1.0f, bw * 0.14f);
+                    push_line(opaque_lines_, Vec3f{bx0_s + 0.35f, tl - 0.35f, 1.57f}, Vec3f{bx0_s + 0.35f + mk, tl - 0.35f, 1.57f},
+                              theme.accent_micro[0], theme.accent_micro[1], theme.accent_micro[2], 0.88f);
+                    push_line(opaque_lines_, Vec3f{bx1_s - 0.35f, tr - 0.35f, 1.57f}, Vec3f{bx1_s - 0.35f - mk, tr - 0.35f, 1.57f},
+                              theme.accent_micro[0], theme.accent_micro[1], theme.accent_micro[2], 0.88f);
                 }
-                push_line(opaque_lines_, Vec3f{-38.0f, 1.5f, -5.8f}, Vec3f{38.0f, 1.5f, -5.8f},
-                          theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.44f);
-                push_line(opaque_lines_, Vec3f{-38.0f, 5.5f, -5.8f}, Vec3f{38.0f, 5.5f, -5.8f},
-                          theme.accent_micro[0], theme.accent_micro[1], theme.accent_micro[2], 0.32f);
-                break;
             }
-            case StageBackdropStyle::CitadelPillars: {
-                // Weathered gunmetal-slate temple foundation below the cavern + monumental columns + crimson braziers
-                opaque_solids_.push_back(SolidDraw{
-                    &bevel_slab_,
-                    make_trs(Vec3f{deck_cx, by - 0.65f, 0.0f}, Vec3f{deck_w * 0.86f, 1.3f, 2.6f}),
-                    sub_base,
-                    theme.deck_rim,
-                    1.0f,
-                    0.48f,
-                });
-                for (float frac : {-0.34f, 0.0f, 0.34f}) {
-                    const float px = deck_cx + deck_w * frac;
-                    opaque_solids_.push_back(SolidDraw{
-                        &faceted_armor_,
-                        make_trs(Vec3f{px, by - 5.2f, -0.4f}, Vec3f{2.4f, 8.8f, 2.4f}),
-                        sub_base,
-                        theme.deck_rim,
-                        1.0f,
-                        0.46f,
-                    });
-                    opaque_solids_.push_back(SolidDraw{
-                        &chamfer_box_,
-                        make_trs(Vec3f{px, by - 1.2f, 1.08f}, Vec3f{0.44f, 0.22f, 0.16f}),
-                        theme.accent_micro,
-                        theme.deck_trim,
-                        1.0f,
-                        0.82f,
-                        0.48f,
-                    });
-                }
-                break;
-            }
-            case StageBackdropStyle::StarshipFleet: {
-                // Underside cruiser ventral keel, aft engine cowling, and orange navigation strobes
-                opaque_solids_.push_back(SolidDraw{
-                    &bevel_slab_,
-                    make_trs(Vec3f{deck_cx, by - 1.1f, 0.0f}, Vec3f{deck_w * 0.70f, 2.0f, 2.4f}),
-                    sub_base,
-                    theme.deck_rim,
-                    1.0f,
-                    0.66f,
-                });
-                opaque_solids_.push_back(SolidDraw{
-                    &chamfer_box_,
-                    make_trs(Vec3f{fx0 + 0.6f, -2.4f, 0.0f}, Vec3f{1.6f, 2.8f, 2.8f}),
-                    sub_base,
-                    theme.deck_trim,
-                    1.0f,
-                    0.78f,
-                    0.12f,
-                });
-                for (float sx : {-11.0f, 0.0f, 11.0f}) {
-                    opaque_solids_.push_back(SolidDraw{
-                        &chamfer_box_,
-                        make_trs(Vec3f{sx, by - 0.5f, 1.32f}, Vec3f{0.48f, 0.22f, 0.16f}),
-                        theme.accent_micro,
-                        {1.0f, 1.0f, 1.0f},
-                        1.0f,
-                        0.85f,
-                        0.55f,
-                    });
-                }
-                break;
-            }
-            case StageBackdropStyle::NeonHighway: {
-                // Steel highway overpass support piers + underside girder beam
-                opaque_solids_.push_back(SolidDraw{
-                    &bevel_slab_,
-                    make_trs(Vec3f{deck_cx, by - 0.55f, 0.0f}, Vec3f{deck_w * 0.88f, 1.1f, 2.2f}),
-                    sub_base,
-                    theme.deck_rim,
-                    1.0f,
-                    0.56f,
-                });
-                for (float px : {-10.5f, 0.0f, 10.5f}) {
-                    opaque_solids_.push_back(SolidDraw{
-                        &chamfer_box_,
-                        make_trs(Vec3f{px, by - 5.2f, -0.3f}, Vec3f{2.1f, 9.2f, 2.1f}),
-                        sub_base,
-                        theme.deck_rim,
-                        1.0f,
-                        0.52f,
-                    });
-                }
-                break;
-            }
-            case StageBackdropStyle::CalderaVolcano: {
-                // Jagged volcanic basalt underside roots flanking the central magma pit
-                for (float side : {-1.0f, 1.0f}) {
-                    opaque_solids_.push_back(SolidDraw{
-                        &unit_taper_,
-                        make_segment_mat(
-                            Vec3f{side * 10.5f, by, 0.0f},
-                            Vec3f{side * 9.5f, by - 6.2f, 0.0f},
-                            8.5f, 2.6f),
-                        sub_base,
-                        theme.deck_rim,
-                        1.0f,
-                        0.45f,
-                    });
-                }
-                break;
-            }
-            case StageBackdropStyle::CascadeCanyon: {
-                // Twin cliff canyon rock roots descending into the mist
-                for (float side : {-1.0f, 1.0f}) {
-                    opaque_solids_.push_back(SolidDraw{
-                        &faceted_armor_,
-                        make_trs(Vec3f{side * 10.5f, by - 4.2f, -0.2f}, Vec3f{9.5f, 8.2f, 2.8f}),
-                        sub_base,
-                        theme.deck_rim,
-                        1.0f,
-                        0.44f,
-                    });
-                }
-                break;
-            }
-            case StageBackdropStyle::BlueprintGrid:
-            default: {
-                // Clean technical blueprint trim brackets + signal-amber corner alignment ticks
-                push_rect_xy(
-                    opaque_lines_, fx0 + 0.4f, by + 0.4f, fx1 - 0.4f, fy - 0.4f, 1.54f,
-                    theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.55f);
-                const float mk = 0.85f;
-                push_line(opaque_lines_, Vec3f{fx0 + 0.35f, fy - 0.35f, 1.56f}, Vec3f{fx0 + 0.35f + mk, fy - 0.35f, 1.56f},
-                          theme.accent_micro[0], theme.accent_micro[1], theme.accent_micro[2], 0.85f);
-                push_line(opaque_lines_, Vec3f{fx1 - 0.35f, fy - 0.35f, 1.56f}, Vec3f{fx1 - 0.35f - mk, fy - 0.35f, 1.56f},
-                          theme.accent_micro[0], theme.accent_micro[1], theme.accent_micro[2], 0.85f);
-                break;
-            }
+            (void)deck_cy;
         }
 
-        // Glowing beveled ledge grab caps (loop strictly over stage.ledge_count — zero phantom ledges!)
+        // Sculpted Brutalist Prism ledge grab-fangs (positive-det rot_y = 0 or pi; zero phantom ledges!)
         const std::size_t ledge_n = std::min<std::size_t>(stage.ledge_count, sim::kMaxLedges);
         for (std::size_t l = 0; l < ledge_n; ++l) {
             const sim::LedgeDef& ledge = stage.ledges[l];
-            const float lx = to_f(ledge.grab_pos.x) + (ledge.facing > 0 ? 0.28f : -0.28f);
-            const float ly = to_f(ledge.grab_pos.y) - 0.14f;
+            const float lx = to_f(ledge.grab_pos.x);
+            const float ly = to_f(ledge.grab_pos.y);
             const int8_t occ = state.stage.ledge_occupant[l];
             std::array<float, 3> cap_col = theme.ledge_default;
-            float cap_emissive = 0.58f;
+            float emi_scale = 1.0f;
             if (occ >= 0 && static_cast<std::size_t>(occ) < sim::kMaxPlayers) {
                 const auto acc = player_accent_color(highlights.player_color_slots[static_cast<std::size_t>(occ)]);
                 cap_col = {acc[0], acc[1], acc[2]};
-                cap_emissive = 0.85f;
+                emi_scale = 1.30f;
             }
-            opaque_solids_.push_back(SolidDraw{
-                &chamfer_box_,
-                make_trs(Vec3f{lx, ly, 0.0f}, Vec3f{0.62f, 0.32f, 3.16f}),
-                cap_col,
-                {1.0f, 1.0f, 1.0f},
-                1.0f,
-                0.88f,
-                cap_emissive,
-            });
+            const Mat4 lm = make_euler_trs(
+                Vec3f{lx, ly, 0.0f},
+                Vec3f{0.0f, (ledge.facing > 0) ? 0.0f : kPi, 0.0f},
+                Vec3f{1.0f, 1.0f, 1.0f});
+            push_stage_kit(ledge_cap_kit_, lm, &cap_col, emi_scale);
         }
     }
 
-    // 2b. 3D Stage Hazards & Warning Telegraphs (active when hazards_enabled != 0u; calm dormant props when OFF)
+    // 2b. Sculpted 3D Stage Hazards & Warning Telegraphs (active when hazards_enabled != 0u; calm dormant props when OFF)
     {
         const uint8_t hc = std::min<uint8_t>(stage.hazard_count, static_cast<uint8_t>(sim::kMaxStageHazards));
         const bool hz_on = (state.stage.hazards_enabled != 0u);
@@ -3494,11 +3509,10 @@ void TelemetryRenderer::render(
                 case sim::HazardKind::PassingVehicle: {
                     const float edge_x = (h.dir_x >= 0) ? to_f(h.x_min) : to_f(h.x_max);
                     if (!hz_on) {
-                        // Dormant dimmed warning pylon
                         opaque_solids_.push_back(SolidDraw{
                             &chamfer_box_,
                             make_trs(Vec3f{edge_x * 0.62f, hy0 + 0.35f, -1.6f}, Vec3f{0.45f, 0.70f, 0.45f}),
-                            theme.under_base, theme.deck_rim, 1.0f, 0.45f, 0.08f});
+                            theme.under_base, theme.deck_rim, 1.0f, 0.45f, 0.08f, 0.0f, 0.46f, 0.0f});
                         break;
                     }
                     if (hrs.phase == sim::HazardPhase::Warning) {
@@ -3514,21 +3528,13 @@ void TelemetryRenderer::render(
                             make_trs(Vec3f{edge_x * 0.62f, hy1 + 0.5f, 0.0f}, Vec3f{0.65f, 0.65f, 0.65f}),
                             {1.0f, 0.25f, 0.35f}, {1.0f, 0.92f, 0.55f}, 1.0f, 0.90f, 0.65f + 0.25f * pulse});
                     } else if (hrs.phase == sim::HazardPhase::Active) {
-                        // Sleek hover-train / speeder chassis + glowing canopy + front headlight + additive energy wake
-                        opaque_solids_.push_back(SolidDraw{
-                            &chamfer_box_,
-                            make_trs(Vec3f{hcx, hcy - hh * 0.12f, 0.0f}, Vec3f{hw, hh * 0.76f, 2.55f}),
-                            {0.18f, 0.08f, 0.24f}, {1.0f, 0.28f, 0.68f}, 1.0f, 0.85f, 0.32f});
-                        opaque_solids_.push_back(SolidDraw{
-                            &bevel_slab_,
-                            make_trs(Vec3f{hcx, hy1 - hh * 0.22f, 0.0f}, Vec3f{hw * 0.72f, hh * 0.36f, 2.05f}),
-                            {0.10f, 0.72f, 0.95f}, {0.88f, 0.98f, 1.0f}, 1.0f, 0.92f, 0.65f});
-                        const float nose_x = (h.dir_x >= 0) ? (hx1 - 0.25f) : (hx0 + 0.25f);
-                        additive_solids_.push_back(SolidDraw{
-                            &unit_box_,
-                            make_trs(Vec3f{nose_x, hcy, 0.0f}, Vec3f{0.55f, hh * 0.45f, 2.3f}),
-                            {1.0f, 0.90f, 0.42f}, {1.0f, 1.0f, 1.0f}, 0.88f, 0.95f, 0.95f});
-                        push_line(additive_lines_, Vec3f{hx0, hy0 + 0.12f, 1.45f}, Vec3f{hx1, hy0 + 0.12f, 1.45f},
+                        // Sculpted angular Hover-Speeder (positive-det rot_y = pi when moving left!)
+                        const Mat4 vm = make_euler_trs(
+                            Vec3f{hcx, hcy, 0.0f},
+                            Vec3f{0.0f, (h.dir_x >= 0) ? 0.0f : kPi, 0.0f},
+                            Vec3f{hw, hh, 2.55f});
+                        push_stage_kit(hazard_kits_[static_cast<std::size_t>(StageHazardVisualKind::HoverSpeeder)], vm);
+                        push_line(additive_lines_, Vec3f{hx0, hy0 + 0.12f, 1.48f}, Vec3f{hx1, hy0 + 0.12f, 1.48f},
                                   1.0f, 0.35f, 0.75f, 0.95f);
                     }
                     break;
@@ -3542,16 +3548,16 @@ void TelemetryRenderer::render(
                         opaque_solids_.push_back(SolidDraw{
                             &unit_box_,
                             make_trs(Vec3f{hcx, crust_cy, 0.0f}, Vec3f{hw, crust_h, 2.96f}),
-                            theme.under_base, theme.deck_base, 1.0f, 0.30f, 0.02f});
+                            theme.under_base, theme.deck_base, 1.0f, 0.30f, 0.02f, 0.0f, 0.52f, 0.0f});
                         push_line(opaque_lines_, Vec3f{hx0, hy0 + 0.02f, 1.50f}, Vec3f{hx1, hy0 + 0.02f, 1.50f},
                                   theme.deck_rim[0] * 0.35f, theme.deck_rim[1] * 0.35f, theme.deck_rim[2] * 0.35f, 0.50f);
                         break;
                     }
-                    const float surf_y = hy1 - 0.08f + 0.06f * std::sin(anim_time_sec * 4.2f);
-                    opaque_solids_.push_back(SolidDraw{
-                        &unit_box_,
-                        make_trs(Vec3f{hcx, hcy, 0.0f}, Vec3f{hw, hh, 2.94f}),
-                        {0.92f, 0.24f, 0.04f}, {1.0f, 0.82f, 0.20f}, 1.0f, 0.65f, 0.72f + 0.18f * pulse});
+                    const float surf_y = hy1 - 0.06f + 0.05f * std::sin(anim_time_sec * 4.2f);
+                    const Mat4 lm = make_trs(Vec3f{hcx, hcy, 0.0f}, Vec3f{hw, hh, 2.94f});
+                    push_stage_kit(
+                        hazard_kits_[static_cast<std::size_t>(StageHazardVisualKind::LavaCrustChunk)],
+                        lm, nullptr, 0.92f + 0.16f * pulse);
                     push_line(additive_lines_, Vec3f{hx0, surf_y, 1.50f}, Vec3f{hx1, surf_y, 1.50f},
                               1.0f, 0.86f, 0.28f, 0.92f);
                     break;
@@ -3564,80 +3570,88 @@ void TelemetryRenderer::render(
                         const float warn_a = 0.28f + 0.45f * pulse;
                         alpha_solids_.push_back(SolidDraw{
                             &unit_box_,
-                            make_trs(Vec3f{hcx, hcy, 0.0f}, Vec3f{hw * 0.45f, hh, 0.9f}),
+                            make_trs(Vec3f{hcx, hcy, 0.0f}, Vec3f{hw * 0.42f, hh, 0.9f}),
                             {1.0f, 0.48f, 0.10f}, {1.0f, 0.90f, 0.35f}, warn_a * 0.55f, 0.7f, 0.75f});
                         push_line(additive_lines_, Vec3f{hcx, hy0, 0.9f}, Vec3f{hcx, hy1, 0.9f},
                                   1.0f, 0.78f, 0.22f, warn_a);
                     } else if (hrs.phase == sim::HazardPhase::Active) {
-                        opaque_solids_.push_back(SolidDraw{
-                            &unit_taper_,
-                            make_segment_mat(Vec3f{hcx, hy0, 0.0f}, Vec3f{hcx, hy1, 0.0f}, hw * 0.36f, hw * 0.36f),
-                            {1.0f, 0.42f, 0.08f}, {1.0f, 0.94f, 0.45f}, 1.0f, 0.80f, 0.88f});
-                        additive_solids_.push_back(SolidDraw{
-                            &unit_box_,
-                            make_trs(Vec3f{hcx, hcy, 0.0f}, Vec3f{hw * 0.85f, hh, 1.75f}),
-                            {1.0f, 0.52f, 0.12f}, {1.0f, 0.88f, 0.35f}, 0.44f, 0.85f, 0.90f});
+                        const Mat4 gm = make_euler_trs(
+                            Vec3f{hcx, hcy, 0.0f},
+                            Vec3f{0.0f, anim_t * 1.4f, 0.0f},
+                            Vec3f{hw * 0.92f, hh, 2.15f});
+                        push_stage_kit(
+                            hazard_kits_[static_cast<std::size_t>(StageHazardVisualKind::MagmaGeyserPlume)],
+                            gm, nullptr, 0.95f + 0.15f * pulse);
                     }
                     break;
                 }
                 case sim::HazardKind::WaterfallCurrent: {
                     if (!hz_on) {
-                        // Faint calm canyon mist when hazards are OFF
                         alpha_solids_.push_back(SolidDraw{
                             &unit_box_,
                             make_trs(Vec3f{hcx, hcy, -1.65f}, Vec3f{hw * 0.70f, hh, 0.25f}),
-                            {0.18f, 0.48f, 0.52f}, {0.42f, 0.78f, 0.82f}, 0.14f, 0.35f, 0.08f});
+                            {0.18f, 0.48f, 0.52f}, {0.42f, 0.78f, 0.82f}, 0.14f, 0.35f, 0.08f, 0.0f, 0.30f, 0.0f});
                         break;
                     }
                     const bool surging = (hrs.phase == sim::HazardPhase::Active);
                     const bool warning = (hrs.phase == sim::HazardPhase::Warning);
-                    const float wf_alpha = surging ? 0.36f : (warning ? (0.24f + 0.08f * pulse) : 0.20f);
-                    const float wf_em = surging ? 0.55f : (warning ? 0.38f : 0.22f);
-                    alpha_solids_.push_back(SolidDraw{
-                        &unit_box_,
-                        make_trs(Vec3f{hcx, hcy, -0.45f}, Vec3f{hw, hh, 1.35f}),
-                        surging ? std::array<float, 3>{0.24f, 0.92f, 0.98f} : std::array<float, 3>{0.14f, 0.74f, 0.84f},
-                        {0.78f, 0.98f, 1.0f}, wf_alpha, 0.65f, wf_em});
+                    const float wf_alpha_scale = surging ? 1.18f : (warning ? (0.85f + 0.20f * pulse) : 0.72f);
+                    const float wf_emi_scale = surging ? 1.25f : (warning ? 0.95f : 0.72f);
+                    const Mat4 wm = make_trs(Vec3f{hcx, hcy, -0.58f}, Vec3f{hw, hh, 1.45f});
+                    push_stage_kit(
+                        hazard_kits_[static_cast<std::size_t>(StageHazardVisualKind::WaterfallCurtain)],
+                        wm, nullptr, wf_emi_scale, wf_alpha_scale);
                     const float fall_speed = surging ? 22.0f : 11.5f;
-                    for (int st = 0; st < 7; ++st) {
-                        const float u = (static_cast<float>(st) + 0.5f) / 7.0f;
+                    for (int st = 0; st < 8; ++st) {
+                        const float u = (static_cast<float>(st) + 0.5f) / 8.0f;
                         const float sx = hx0 + hw * u;
                         const float drop = std::fmod(std::fabs(anim_time_sec * fall_speed + static_cast<float>(st) * 5.7f), hh);
                         const float sy1 = hy1 - drop;
-                        const float sy0 = std::max(hy0, sy1 - (surging ? 4.5f : 2.8f));
-                        push_line(additive_lines_, Vec3f{sx, sy1, 0.40f}, Vec3f{sx, sy0, 0.40f},
+                        const float sy0 = std::max(hy0, sy1 - (surging ? 4.8f : 3.0f));
+                        push_line(additive_lines_, Vec3f{sx, sy1, 0.28f}, Vec3f{sx, sy0, 0.28f},
                                   0.65f, 0.96f, 1.0f, surging ? 0.85f : 0.46f);
                     }
                     break;
                 }
                 case sim::HazardKind::ThrusterBlast: {
                     const float noz_x = (h.dir_x < 0) ? hx1 : hx0;
+                    const float rot_y = (h.dir_x < 0) ? 0.0f : kPi;
+                    // Sculpted octagonal armored thruster nacelle mounted solidly to the stern
+                    const Mat4 nm = make_euler_trs(
+                        Vec3f{noz_x + (h.dir_x < 0 ? 0.72f : -0.72f), hcy, 0.0f},
+                        Vec3f{0.0f, rot_y, 0.0f},
+                        Vec3f{2.35f, hh * 0.96f, 2.70f});
                     if (!hz_on) {
-                        opaque_solids_.push_back(SolidDraw{
-                            &chamfer_box_,
-                            make_trs(Vec3f{noz_x, hcy, 0.0f}, Vec3f{0.55f, hh * 0.72f, 2.2f}),
-                            theme.under_base, theme.deck_rim, 1.0f, 0.50f, 0.10f});
+                        push_stage_kit(
+                            hazard_kits_[static_cast<std::size_t>(StageHazardVisualKind::ThrusterNacelle)],
+                            nm, nullptr, 0.22f);
                         break;
                     }
                     if (hrs.phase == sim::HazardPhase::Warning) {
                         const float wa = 0.42f + 0.50f * pulse;
-                        opaque_solids_.push_back(SolidDraw{
-                            &unit_box_,
-                            make_trs(Vec3f{noz_x, hcy, 0.0f}, Vec3f{0.45f, hh * 0.65f, 2.1f}),
-                            {1.0f, 0.55f, 0.14f}, {1.0f, 0.92f, 0.55f}, 1.0f, 0.90f, 0.72f + 0.25f * pulse});
+                        const std::array<float, 3> warn_col{1.0f, 0.58f, 0.14f};
+                        push_stage_kit(
+                            hazard_kits_[static_cast<std::size_t>(StageHazardVisualKind::ThrusterNacelle)],
+                            nm, &warn_col, 1.10f + 0.25f * pulse);
                         push_rect_xy(additive_lines_, hx0, hy0, hx1, hy1, 0.9f, 1.0f, 0.58f, 0.18f, wa);
                     } else if (hrs.phase == sim::HazardPhase::Active) {
+                        push_stage_kit(
+                            hazard_kits_[static_cast<std::size_t>(StageHazardVisualKind::ThrusterNacelle)],
+                            nm, nullptr, 1.25f);
+                        const Mat4 pm = make_euler_trs(
+                            Vec3f{hcx, hcy, 0.0f},
+                            Vec3f{0.0f, rot_y, 0.0f},
+                            Vec3f{hw, hh * 0.92f, 2.10f});
+                        push_stage_kit(
+                            hazard_kits_[static_cast<std::size_t>(StageHazardVisualKind::ThrusterPlume)],
+                            pm, nullptr, 0.98f + 0.14f * pulse);
                         const float tip_x = (h.dir_x < 0) ? hx0 : hx1;
-                        opaque_solids_.push_back(SolidDraw{
-                            &unit_taper_,
-                            make_segment_mat(Vec3f{noz_x, hcy, 0.0f}, Vec3f{tip_x, hcy, 0.0f}, hh * 0.34f, hh * 0.34f),
-                            {0.42f, 0.86f, 1.0f}, {0.95f, 0.98f, 1.0f}, 1.0f, 0.92f, 0.95f});
-                        additive_solids_.push_back(SolidDraw{
-                            &unit_box_,
-                            make_trs(Vec3f{hcx, hcy, 0.0f}, Vec3f{hw, hh * 0.92f, 1.95f}),
-                            {0.20f, 0.68f, 1.0f}, {0.82f, 0.96f, 1.0f}, 0.48f, 0.90f, 0.92f});
                         push_line(additive_lines_, Vec3f{noz_x, hcy, 1.1f}, Vec3f{tip_x, hcy, 1.1f},
                                   0.85f, 0.98f, 1.0f, 0.95f);
+                    } else {
+                        push_stage_kit(
+                            hazard_kits_[static_cast<std::size_t>(StageHazardVisualKind::ThrusterNacelle)],
+                            nm, nullptr, 0.52f);
                     }
                     break;
                 }
@@ -3648,24 +3662,42 @@ void TelemetryRenderer::render(
         }
     }
 
-    // 3. Pass-through platforms (flat-top beveled energy slabs + crisp luminous perimeter rails)
+    // 3. Pass-through platforms (faceted beveled slabs + sculpted Brutalist end-caps + dynamic chasm arch truss)
     for (uint8_t p = 0u; p < stage.platform_count && p < sim::kMaxPlatforms; ++p) {
         const sim::PlatformDef& plat = stage.platforms[p];
         const float px0 = to_f(plat.x_min);
         const float px1 = to_f(plat.x_max);
+        const float pw = px1 - px0;
         const float py = to_f(plat.y);
         const bool is_sel = (static_cast<int>(p) == highlights.selected_platform);
         const std::array<float, 3> p_base = is_sel ? std::array<float, 3>{0.58f, 0.44f, 0.08f} : theme.plat_base;
         const std::array<float, 3> p_rim = is_sel ? std::array<float, 3>{1.0f, 0.85f, 0.15f} : theme.plat_rim;
         alpha_solids_.push_back(SolidDraw{
             &bevel_slab_,
-            make_trs(Vec3f{0.5f * (px0 + px1), py - 0.09f, 0.0f}, Vec3f{px1 - px0, 0.18f, 2.25f}),
+            make_trs(Vec3f{0.5f * (px0 + px1), py - 0.09f, 0.0f}, Vec3f{pw, 0.18f, 2.25f}),
             p_base,
             p_rim,
-            is_sel ? 0.70f : 0.52f,
+            is_sel ? 0.72f : 0.56f,
             0.76f,
             is_sel ? 0.45f : 0.18f,
+            0.0f,
+            0.38f,
+            0.0f,
         });
+        if (pw >= 1.5f) {
+            const std::array<float, 3> cap_trim = is_sel ? std::array<float, 3>{1.0f, 0.85f, 0.15f} : theme.plat_rim;
+            const Mat4 cap_l = make_euler_trs(Vec3f{px0, py, 0.0f}, Vec3f{0.0f, kPi, 0.0f}, Vec3f{1.0f, 1.0f, 1.0f});
+            const Mat4 cap_r = make_euler_trs(Vec3f{px1, py, 0.0f}, Vec3f{0.0f, 0.0f, 0.0f}, Vec3f{1.0f, 1.0f, 1.0f});
+            push_stage_kit(platform_endcap_kit_, cap_l, &cap_trim, is_sel ? 1.25f : 0.95f);
+            push_stage_kit(platform_endcap_kit_, cap_r, &cap_trim, is_sel ? 1.25f : 0.95f);
+        }
+        // Dynamic shallow arched bridge under-truss hugging platforms[0] on CalderaForge & CascadeGorge
+        if (p == 0u && pw >= 2.0f &&
+            (theme.backdrop_style == StageBackdropStyle::CalderaVolcano ||
+             theme.backdrop_style == StageBackdropStyle::CascadeCanyon)) {
+            const Mat4 am = make_trs(Vec3f{0.5f * (px0 + px1), py - 0.14f, 0.0f}, Vec3f{pw, 0.78f, 1.0f});
+            push_stage_kit(platform_arch_truss_kit_, am);
+        }
         if (is_sel) {
             push_rect_xy(overlay_lines_, px0, py - 0.18f, px1, py + 0.02f, 1.16f, 1.0f, 0.85f, 0.15f, 1.0f);
             push_line(overlay_lines_, Vec3f{px0, py + 0.02f, -1.16f}, Vec3f{px1, py + 0.02f, -1.16f}, 1.0f, 0.85f, 0.15f, 0.9f);
@@ -5339,6 +5371,32 @@ void TelemetryRenderer::render(
 
     const Mat4 vp = camera.view_proj(viewport_w, viewport_h);
     const Vec3f cam_pos = camera.eye();
+
+    // Pass 0: Fullscreen procedural atmospheric sky gradient (works in both HDR bloom and direct backbuffer fallback)
+    if (sky_prog_ != 0u && empty_vao_ != 0u) {
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_BLEND);
+        gl::UseProgram(sky_prog_);
+        gl::BindVertexArray(empty_vao_);
+        if (u_sky_zenith_ >= 0) {
+            gl::Uniform3f(u_sky_zenith_, theme.sky_zenith[0], theme.sky_zenith[1], theme.sky_zenith[2]);
+        }
+        if (u_sky_horizon_ >= 0) {
+            gl::Uniform3f(u_sky_horizon_, theme.sky_horizon[0], theme.sky_horizon[1], theme.sky_horizon[2]);
+        }
+        if (u_sky_abyss_ >= 0) {
+            gl::Uniform3f(u_sky_abyss_, theme.sky_abyss[0], theme.sky_abyss[1], theme.sky_abyss[2]);
+        }
+        if (u_sky_glow_ >= 0) {
+            gl::Uniform3f(u_sky_glow_, theme.sky_glow[0], theme.sky_glow[1], theme.sky_glow[2]);
+        }
+        if (u_sky_glow_strength_ >= 0) {
+            gl::Uniform1f(u_sky_glow_strength_, theme.sky_glow_strength);
+        }
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        gl::BindVertexArray(0);
+    }
 
     // Pass 1: Opaque 3D solids
     glEnable(GL_DEPTH_TEST);
