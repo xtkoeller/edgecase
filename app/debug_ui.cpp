@@ -1,5 +1,6 @@
 #include "app/debug_ui.hpp"
 
+#include "app/crash_log.hpp"
 #include "app/game_ui.hpp"
 #include "app/version.hpp"
 #include "net/udp_socket.hpp"
@@ -425,6 +426,21 @@ void draw_display_and_version_block(
     draw_audio_controls_block(audio, ui);
     draw_online_disp_audio_separator();
     draw_version_update_block(session, ui, "SetUpd");
+    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+    if (ui::ghost_button("REPORT BUG / FEEDBACK##SettingsFeedback", ImVec2(0.0f, 0.0f), true)) {
+        const std::string url = build_github_feedback_url(
+            current_app_version(), current_platform_key(), "Settings");
+        (void)SDL_OpenURL(url.c_str());
+    }
+    if (!ui.user_config_dir.empty()) {
+        ImGui::SameLine(0.0f, 8.0f);
+        if (ui::ghost_button("OPEN LOGS FOLDER##SettingsLogsDir", ImVec2(0.0f, 0.0f), true)) {
+            const std::string folder_url = build_file_folder_url(ui.user_config_dir);
+            if (!folder_url.empty()) {
+                (void)SDL_OpenURL(folder_url.c_str());
+            }
+        }
+    }
 }
 
 void draw_controls_editor_block(InputDriver& input, LabUiState& ui) {
@@ -723,12 +739,18 @@ bool draw_match_hud_and_lab_ui(
 
             // Quick clickable Menu & Lab/Studio pills (hide Pause toggle while Match Results overlay is visible)
             const bool results_visible =
-                session.match_result().match_over && !session.match_result().dismissed;
+                session.match_result().match_over &&
+                (is_online_match || !session.match_result().dismissed);
             if (!results_visible) {
                 ImGui::SameLine(0.0f, 12.0f);
                 if (ui::ghost_button("MENU [ESC]##TopMenuBtn", ImVec2(0.0f, 0.0f), true)) {
                     if (is_online_match) {
-                        ui.show_lab_drawer = !ui.show_lab_drawer;
+                        if (can_toggle_online_match_menu(ui.frontend.screen, session.mode(), results_visible)) {
+                            ui.frontend.online_match_menu_open = !ui.frontend.online_match_menu_open;
+                            if (!ui.frontend.online_match_menu_open) {
+                                ui.frontend.show_controls_cheatsheet = false;
+                            }
+                        }
                     } else if (can_toggle_local_pause_menu(ui.frontend.screen, session.mode(), results_visible)) {
                         if (session.is_move_preview_active()) {
                             exit_move_preview(session, ui);

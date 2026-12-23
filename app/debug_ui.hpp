@@ -37,6 +37,7 @@ struct LabUiState {
     bool display_config_dirty{false};
     bool display_mode_apply_requested{false};
     PresentationViewport ui_viewport{};
+    std::string user_config_dir{};
     AudioSettings audio_settings{AudioSettings::defaults()};
     bool audio_settings_dirty{false};
     MusicBank music_bank{MusicBank::defaults()};

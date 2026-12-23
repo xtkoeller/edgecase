@@ -158,6 +158,32 @@ bool can_toggle_local_pause_menu(
            !match_results_visible;
 }
 
+bool can_toggle_online_match_menu(
+    FrontEndScreen screen,
+    SessionMode mode,
+    bool match_results_visible) noexcept {
+    return (screen == FrontEndScreen::InMatch) &&
+           (mode == SessionMode::OnlineMatch) &&
+           !match_results_visible;
+}
+
+bool should_suppress_local_match_inputs(
+    const FrontEndState& fe,
+    bool online_modal_open,
+    SessionMode mode) noexcept {
+    if (is_frontend_blocking_gameplay(fe, online_modal_open)) {
+        return true;
+    }
+    return (mode == SessionMode::OnlineMatch) && fe.online_match_menu_open;
+}
+
+bool should_auto_close_online_match_menu(
+    SessionMode mode,
+    bool results_visible,
+    bool peer_disconnected) noexcept {
+    return (mode != SessionMode::OnlineMatch) || results_visible || peer_disconnected;
+}
+
 bool should_request_restart_from_updater(
     UpdaterPhase phase,
     SessionMode mode) noexcept {

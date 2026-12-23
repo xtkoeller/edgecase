@@ -1,5 +1,6 @@
 #include "app/game_ui.hpp"
 
+#include "app/crash_log.hpp"
 #include "app/renderer.hpp"
 #include "app/ui_theme.hpp"
 #include "app/updater.hpp"
@@ -776,6 +777,128 @@ void draw_pause_overlay(SessionController& session, LabUiState& ui) {
     ImGui::PopStyleColor(2);
 }
 
+void draw_online_match_overlay(
+    SessionController& session,
+    const InputDriver& input,
+    LabUiState& ui,
+    uint64_t now_ms) {
+    if (!ui.frontend.online_match_menu_open || session.mode() != SessionMode::OnlineMatch) {
+        return;
+    }
+
+    const ImGuiIO& io = ImGui::GetIO();
+    const float disp_w = io.DisplaySize.x;
+    const float disp_h = io.DisplaySize.y;
+
+    ImGui::GetBackgroundDrawList()->AddRectFilled(
+        ImVec2(0.0f, 0.0f), ImVec2(disp_w, disp_h),
+        ui::to_col32(ui::kBgVoid.with_alpha(0.46f)));
+
+    const float win_w = ui.frontend.show_controls_cheatsheet ? 472.0f : 408.0f;
+    ImGui::SetNextWindowPos(ImVec2(disp_w * 0.5f, disp_h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(win_w, 0.0f), ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 18.0f));
+
+    const ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
+
+    if (ImGui::Begin("##EdgecaseOnlineMatchMenu", nullptr, flags)) {
+        const ImVec2 wpos = ImGui::GetWindowPos();
+        const ImVec2 wsz = ImGui::GetWindowSize();
+        ui::draw_chamfer_panel(
+            ImGui::GetWindowDrawList(),
+            wpos, ImVec2(wpos.x + wsz.x, wpos.y + wsz.y),
+            ui::kBgPanel.with_alpha(0.96f),
+            ui::kBorderStrong.with_alpha(0.88f),
+            14.0f, 0.0f, 14.0f, 0.0f,
+            ui::UiColor{0.0f, 0.0f, 0.0f, 0.0f}, 0.0f,
+            ui::kAccentOrange, 3.5f);
+
+        {
+            ui::ScopedFont tf(ui.fonts.title);
+            ImGui::TextColored(ui::to_imvec4(ui::kAccentOrange), "ONLINE MATCH");
+        }
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f);
+        ui::badge_pill("LIVE - SIM RUNNING", ui::rgba_hex(0x2B2214u), ui::kAccentAmber, &ui.fonts, true);
+        {
+            ui::ScopedFont mf(ui.fonts.mono);
+            ImGui::TextColored(
+                ui::to_imvec4(ui::kTextSecondary),
+                "%s  |  PING %ums",
+                stage_name_safe(ui.content_meta, static_cast<int>(session.active_stage())),
+                ui.online.client.ping_ms());
+        }
+        ImGui::Dummy(ImVec2(0.0f, 10.0f));
+
+        if (ui::cyber_button("RESUME##OnlineResume", ImVec2(-1.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+            ui.frontend.online_match_menu_open = false;
+            ui.frontend.show_controls_cheatsheet = false;
+        }
+        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+        if (ui::cyber_button("CONTROLS & AUDIO##OnlineSettings", ImVec2(-1.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+            ui.frontend.online_match_menu_open = false;
+            ui.frontend.show_controls_cheatsheet = false;
+            open_settings(ui.frontend);
+        }
+        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+        const char* cs_lbl = ui.frontend.show_controls_cheatsheet
+                                 ? "HIDE CONTROLS CHEAT-SHEET##OnlineCheat"
+                                 : "CONTROLS CHEAT-SHEET##OnlineCheat";
+        if (ui::cyber_button(cs_lbl, ImVec2(-1.0f, 38.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+            ui.frontend.show_controls_cheatsheet = !ui.frontend.show_controls_cheatsheet;
+        }
+
+        if (ui.frontend.show_controls_cheatsheet) {
+            ImGui::Dummy(ImVec2(0.0f, 6.0f));
+            if (ui::begin_cyber_panel("##OnlineCheatCard", "QUICK CONTROLS (P1)", ImVec2(0.0f, 0.0f), &ui.fonts, 8.0f, ui::kAccentAmber)) {
+                const auto& kb = input.controls().profiles[0].keyboard;
+                const auto& gp = input.controls().profiles[0].gamepad;
+                ui::ScopedFont mf(ui.fonts.mono);
+                ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "ACTION       KEYBOARD      GAMEPAD");
+                ImGui::Separator();
+                ImGui::Text("Move         %s/%s/%s/%s       Left Stick / D-Pad",
+                            key_code_name(kb.move_up), key_code_name(kb.move_left),
+                            key_code_name(kb.move_down), key_code_name(kb.move_right));
+                ImGui::Text("Jump         %-13s %s", key_code_name(kb.jump), gamepad_mask_label(gp.jump_mask).c_str());
+                ImGui::Text("Attack       %-13s %s", key_code_name(kb.attack), gamepad_mask_label(gp.attack_mask).c_str());
+                ImGui::Text("Special      %-13s %s", key_code_name(kb.special), gamepad_mask_label(gp.special_mask).c_str());
+                ImGui::Text("Shield/Dodge %-13s %s", key_code_name(kb.shield), gamepad_mask_label(gp.shield_mask).c_str());
+                ImGui::Text("Grab / Item  %-13s %s", key_code_name(kb.grab), gamepad_mask_label(gp.grab_mask).c_str());
+                ImGui::Text("Taunt        %-13s %s", key_code_name(kb.taunt), gamepad_mask_label(gp.taunt_mask).c_str());
+            }
+            ui::end_cyber_panel();
+        }
+
+        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+        if (ui::cyber_button("REPORT BUG / FEEDBACK##OnlineFeedback", ImVec2(-1.0f, 38.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+            const std::string url = build_github_feedback_url(
+                current_app_version(), current_platform_key(), "Online Match");
+            (void)SDL_OpenURL(url.c_str());
+        }
+
+        ImGui::Dummy(ImVec2(0.0f, 10.0f));
+        if (ui::cyber_button("LEAVE MATCH##OnlineLeave", ImVec2(-1.0f, 40.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
+            ui.frontend.online_match_menu_open = false;
+            ui.frontend.show_controls_cheatsheet = false;
+            ui.show_lab_drawer = false;
+            ui.online.match_end_reported = false;
+            ui.online.client.leave_room(now_ms);
+            session.set_paused(false);
+            session.reset_match(SessionMode::TrainingLab, 2u, 0u);
+            ui.hud_impact.reset();
+            ui.callout_splash.clear();
+            enter_online_screen(ui.frontend, ui.online.modal_open);
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+}
+
 }  // namespace
 
 bool draw_frontend_and_pause_overlays(
@@ -783,7 +906,7 @@ bool draw_frontend_and_pause_overlays(
     InputDriver& input,
     FeelAudio& audio,
     LabUiState& ui,
-    uint64_t /*now_ms*/) {
+    uint64_t now_ms) {
     switch (ui.frontend.screen) {
         case FrontEndScreen::Title:
             draw_title_screen(session, input, ui);
@@ -797,6 +920,7 @@ bool draw_frontend_and_pause_overlays(
             return false;
         case FrontEndScreen::InMatch:
             draw_pause_overlay(session, ui);
+            draw_online_match_overlay(session, input, ui, now_ms);
             return false;
     }
     return false;

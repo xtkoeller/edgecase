@@ -3,6 +3,7 @@
 #include "app/camera.hpp"
 #include "app/content_io.hpp"
 #include "app/controls_config.hpp"
+#include "app/crash_log.hpp"
 #include "app/debug_ui.hpp"
 #include "app/display_config.hpp"
 #include "app/game_ui.hpp"
@@ -182,6 +183,7 @@ int main(int argc, char** argv) {
     if (!headless_cli) {
         cleanup_stale_backup_binary(self_exe_path);
         user_paths = resolve_runtime_user_config_paths();
+        install_crash_handlers(user_paths.crash_log_path);
         (void)migrate_legacy_file_if_missing("edgecase_controls.json", user_paths.controls_json);
         (void)migrate_legacy_file_if_missing("edgecase_online.json", user_paths.online_json);
         (void)migrate_legacy_file_if_missing("edgecase_audio.json", user_paths.audio_json);
@@ -623,6 +625,7 @@ int main(int argc, char** argv) {
     InputDriver input{};
     input.init();
     if (smoke_test_frames == 0) {
+        ui.user_config_dir = user_paths.config_dir;
         DisplayConfig loaded_display = DisplayConfig::defaults();
         (void)load_display_config_file(user_paths.display_json, loaded_display);
         ui.display_config = loaded_display;
@@ -797,9 +800,15 @@ int main(int argc, char** argv) {
                                 }
                             } else if (in_match_screen) {
                                 const bool results_visible =
-                                    session.match_result().match_over && !session.match_result().dismissed;
+                                    session.match_result().match_over &&
+                                    (in_online_match || !session.match_result().dismissed);
                                 if (in_online_match) {
-                                    ui.show_lab_drawer = !ui.show_lab_drawer;
+                                    if (can_toggle_online_match_menu(ui.frontend.screen, session.mode(), results_visible)) {
+                                        ui.frontend.online_match_menu_open = !ui.frontend.online_match_menu_open;
+                                        if (!ui.frontend.online_match_menu_open) {
+                                            ui.frontend.show_controls_cheatsheet = false;
+                                        }
+                                    }
                                 } else if (session.is_move_preview_active()) {
                                     exit_move_preview(session, ui);
                                     prev_render_state = session.state();
@@ -857,14 +866,16 @@ int main(int argc, char** argv) {
             }
         }
 
-        const bool frontend_blocked = is_frontend_blocking_gameplay(ui.frontend, ui.online.modal_open);
-        const bool suppress_kb = ImGui::GetIO().WantCaptureKeyboard || frontend_blocked;
+        const bool suppress_local_inputs =
+            should_suppress_local_match_inputs(ui.frontend, ui.online.modal_open, session.mode());
+        const bool suppress_kb = ImGui::GetIO().WantCaptureKeyboard || suppress_local_inputs;
         FrameInputs live_inputs = input.poll_frame_inputs(suppress_kb);
-        if (frontend_blocked) {
+        if (suppress_local_inputs) {
             live_inputs = FrameInputs{};
         }
         const bool results_visible_start =
-            session.match_result().match_over && !session.match_result().dismissed;
+            session.match_result().match_over &&
+            (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed);
         if (input.consume_gamepad_cancel_pressed()) {
             const GamepadCancelAction cact = evaluate_gamepad_cancel_action(
                 ui.frontend,
@@ -884,6 +895,7 @@ int main(int argc, char** argv) {
                     break;
                 case GamepadCancelAction::CloseOnlineMatchMenu:
                     ui.frontend.online_match_menu_open = false;
+                    ui.frontend.show_controls_cheatsheet = false;
                     break;
                 case GamepadCancelAction::OnlineEscape: {
                     const OnlineEscapeAction act = evaluate_online_escape(ui.online.client.state());
@@ -906,11 +918,17 @@ int main(int argc, char** argv) {
             }
         }
         if (input.consume_start_pressed() &&
-            session.mode() != SessionMode::OnlineMatch &&
             ui.frontend.screen == FrontEndScreen::InMatch &&
             !ui.online.modal_open &&
             !results_visible_start) {
-            if (session.is_move_preview_active()) {
+            if (session.mode() == SessionMode::OnlineMatch) {
+                if (can_toggle_online_match_menu(ui.frontend.screen, session.mode(), results_visible_start)) {
+                    ui.frontend.online_match_menu_open = !ui.frontend.online_match_menu_open;
+                    if (!ui.frontend.online_match_menu_open) {
+                        ui.frontend.show_controls_cheatsheet = false;
+                    }
+                }
+            } else if (session.is_move_preview_active()) {
                 exit_move_preview(session, ui);
                 prev_render_state = session.state();
                 sim_accum = 0.0;
@@ -924,6 +942,38 @@ int main(int argc, char** argv) {
 
         if (smoke_test_frames == 0) {
             sync_online_client_and_session(session, input, ui, edgecase::net::steady_now_ms());
+            const bool results_now =
+                session.match_result().match_over &&
+                (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed);
+            const bool peer_dc = (ui.online.client.state() == edgecase::net::OnlineClientState::Disconnected);
+            if (ui.frontend.online_match_menu_open &&
+                should_auto_close_online_match_menu(session.mode(), results_now, peer_dc)) {
+                ui.frontend.online_match_menu_open = false;
+                ui.frontend.show_controls_cheatsheet = false;
+            }
+
+            const char* scr_name = "InMatch";
+            switch (ui.frontend.screen) {
+                case FrontEndScreen::Title: scr_name = "Title"; break;
+                case FrontEndScreen::LocalSetup: scr_name = "LocalSetup"; break;
+                case FrontEndScreen::Online: scr_name = "Online"; break;
+                case FrontEndScreen::Settings: scr_name = "Settings"; break;
+                case FrontEndScreen::InMatch: scr_name = "InMatch"; break;
+            }
+            const char* mode_name = "TrainingLab";
+            switch (session.mode()) {
+                case SessionMode::TrainingLab: mode_name = "TrainingLab"; break;
+                case SessionMode::LocalVersus: mode_name = "LocalVersus"; break;
+                case SessionMode::OnlineMatch: mode_name = "OnlineMatch"; break;
+            }
+            update_crash_context(CrashContext{
+                current_app_version().data(),
+                current_platform_key().data(),
+                scr_name,
+                mode_name,
+                session.state().stage.stage_id,
+                session.state().frame,
+            });
         }
 
         if (smoke_test_frames > 0) {

@@ -7,6 +7,7 @@
 #include "app/camera.hpp"
 #include "app/content_io.hpp"
 #include "app/controls_config.hpp"
+#include "app/crash_log.hpp"
 #include "app/display_config.hpp"
 #include "app/fighter_meshes.hpp"
 #include "app/game_ui_state.hpp"
@@ -6395,6 +6396,75 @@ EDGECASE_TEST(test_pass65_gamepad_menu_nav_cancel_guard_and_xbox_rumble_tuning) 
         InputDriver drv{};
         EXPECT_TRUE(!drv.trigger_test_rumble());
         EXPECT_TRUE(!drv.consume_gamepad_cancel_pressed());
+    }
+}
+
+EDGECASE_TEST(test_pass65_online_match_overlay_gating_feedback_url_and_crash_log) {
+    // 1. Online Match Overlay gating: only in live OnlineMatch without results visible
+    EXPECT_TRUE(can_toggle_online_match_menu(FrontEndScreen::InMatch, SessionMode::OnlineMatch, false));
+    EXPECT_TRUE(!can_toggle_online_match_menu(FrontEndScreen::InMatch, SessionMode::OnlineMatch, true));
+    EXPECT_TRUE(!can_toggle_online_match_menu(FrontEndScreen::InMatch, SessionMode::LocalVersus, false));
+    EXPECT_TRUE(!can_toggle_online_match_menu(FrontEndScreen::InMatch, SessionMode::TrainingLab, false));
+    EXPECT_TRUE(!can_toggle_online_match_menu(FrontEndScreen::Title, SessionMode::OnlineMatch, false));
+
+    // 2. Non-pausing Online Match Overlay & in-match Settings suppress local match inputs without stalling rollback (Review Focus #3)
+    {
+        FrontEndState fe{};
+        fe.screen = FrontEndScreen::InMatch;
+        fe.online_match_menu_open = true;
+        EXPECT_TRUE(!is_frontend_blocking_gameplay(fe, false));
+        EXPECT_TRUE(should_suppress_local_match_inputs(fe, false, SessionMode::OnlineMatch));
+
+        fe.online_match_menu_open = false;
+        EXPECT_TRUE(!should_suppress_local_match_inputs(fe, false, SessionMode::OnlineMatch));
+
+        // Opening Settings during live OnlineMatch suppresses local match inputs while rollback continues
+        open_settings(fe, 0);
+        EXPECT_TRUE(should_suppress_local_match_inputs(fe, false, SessionMode::OnlineMatch));
+    }
+
+    // 3. Auto-close Online Match Overlay on Match Results, peer disconnect, or leaving OnlineMatch (Review Focus #4)
+    EXPECT_TRUE(!should_auto_close_online_match_menu(SessionMode::OnlineMatch, false, false));
+    EXPECT_TRUE(should_auto_close_online_match_menu(SessionMode::OnlineMatch, true, false));
+    EXPECT_TRUE(should_auto_close_online_match_menu(SessionMode::OnlineMatch, false, true));
+    EXPECT_TRUE(should_auto_close_online_match_menu(SessionMode::LocalVersus, false, false));
+
+    // 4. Crash log formatter & safe write (Review Focus #5)
+    {
+        CrashContext ctx{};
+        ctx.app_version = "0.5.0";
+        ctx.platform = "windows-x64";
+        ctx.screen = "InMatch";
+        ctx.mode = "OnlineMatch";
+        ctx.stage_id = 4u;
+        ctx.sim_frame = 1234u;
+        const std::string rep = format_crash_report("UNHANDLED_EXCEPTION", 0xC0000005u, ctx);
+        EXPECT_TRUE(rep.find("0.5.0") != std::string::npos);
+        EXPECT_TRUE(rep.find("windows-x64") != std::string::npos);
+        EXPECT_TRUE(rep.find("UNHANDLED_EXCEPTION") != std::string::npos);
+        EXPECT_TRUE(rep.find("0xC0000005") != std::string::npos);
+        EXPECT_TRUE(rep.find("OnlineMatch") != std::string::npos);
+        EXPECT_TRUE(rep.find("1234") != std::string::npos);
+
+        const std::string ok_path =
+            (std::filesystem::temp_directory_path() / "edgecase_test_crash_log_65.log").string();
+        std::error_code ec{};
+        std::filesystem::remove(ok_path, ec);
+        EXPECT_TRUE(write_crash_log_file(ok_path, rep));
+        EXPECT_TRUE(std::filesystem::exists(ok_path, ec));
+        std::filesystem::remove(ok_path, ec);
+
+        // Empty / invalid path returns false without throwing
+        EXPECT_TRUE(!write_crash_log_file("", rep));
+    }
+
+    // 5. GitHub feedback URL pre-fills version, platform, and screen with proper URL encoding
+    {
+        const std::string url = build_github_feedback_url("0.5.0", "windows-x64", "Online Match");
+        EXPECT_TRUE(url.rfind("https://github.com/xtkoeller/edgecase/issues/new?", 0u) == 0u);
+        EXPECT_TRUE(url.find("0.5.0") != std::string::npos);
+        EXPECT_TRUE(url.find("windows-x64") != std::string::npos);
+        EXPECT_TRUE(url.find(' ') == std::string::npos);
     }
 }
 
