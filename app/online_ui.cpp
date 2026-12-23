@@ -1072,6 +1072,8 @@ void sync_online_client_and_session(
         mp.roster.fill(sim::CharacterId::Base);
         mp.use_default_rules = use_default_for_match;
         mp.hazards_enabled = (ms.hazards_enabled != 0u);
+        mp.items_mode = static_cast<sim::ItemsMode>(
+            std::min<uint8_t>(ms.items_mode, sim::kItemsModeCount - 1u));
 
         ui.online.presentation = MatchPresentationMeta{};
         ui.online.presentation.use_player_names = true;
@@ -1329,6 +1331,18 @@ void draw_online_overlay_and_results(
                     ui::badge_pill("HAZARDS OFF", ui::kBgInput, ui::kTextMuted, &ui.fonts, true);
                 }
                 ImGui::SameLine(0.0f, 8.0f);
+                {
+                    static constexpr std::array<const char*, 4> kLobItemBadges = {
+                        "ITEMS OFF", "ITEMS: LOW", "ITEMS: MED", "ITEMS: HIGH"
+                    };
+                    const uint8_t im_cl = std::min<uint8_t>(room.items_mode, sim::kItemsModeCount - 1u);
+                    ui::badge_pill(
+                        kLobItemBadges[im_cl],
+                        im_cl != 0u ? ui::rgba_hex(0x162530u) : ui::kBgInput,
+                        im_cl != 0u ? ui::rgba_hex(0x36F0FFu) : ui::kTextMuted,
+                        &ui.fonts, true);
+                }
+                ImGui::SameLine(0.0f, 8.0f);
                 if (room.rules_checksum == active_rchk) {
                     ui::badge_pill("RULES SYNCED", ui::rgba_hex(0x13261Bu), ui::kStatusSuccess, &ui.fonts, true);
                 } else {
@@ -1347,6 +1361,7 @@ void draw_online_overlay_and_results(
                     int dly_i = static_cast<int>(room.input_delay);
                     bool ranked_b = (room.ranked != 0u);
                     bool hazards_b = (room.hazards_enabled != 0u);
+                    int items_i = static_cast<int>(std::min<uint8_t>(room.items_mode, sim::kItemsModeCount - 1u));
                     bool settings_dirty = false;
 
                     ImGui::SetNextItemWidth(165.0f);
@@ -1389,6 +1404,19 @@ void draw_online_overlay_and_results(
                     if (ImGui::Checkbox("Hazards##LobHz", &hazards_b)) {
                         settings_dirty = true;
                     }
+                    ImGui::SameLine(0.0f, 10.0f);
+                    static constexpr const char* kItemModeNames[] = {"Off", "Low", "Med", "High"};
+                    int display_items_i = ranked_b ? 0 : items_i;
+                    ImGui::BeginDisabled(ranked_b);
+                    ImGui::SetNextItemWidth(74.0f);
+                    if (ImGui::Combo("Items##LobItm", &display_items_i, kItemModeNames, IM_ARRAYSIZE(kItemModeNames))) {
+                        items_i = display_items_i;
+                        settings_dirty = true;
+                    }
+                    ImGui::EndDisabled();
+                    if (ranked_b && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                        ImGui::SetTooltip("Items are disabled in Ranked matches");
+                    }
                     if (settings_dirty) {
                         oc.update_room_settings(
                             static_cast<uint8_t>(st_i),
@@ -1397,19 +1425,23 @@ void draw_online_overlay_and_results(
                             static_cast<uint8_t>(dly_i),
                             ranked_b,
                             hazards_b,
+                            static_cast<uint8_t>(ranked_b ? 0 : items_i),
                             now_ms);
                     }
                 } else {
                     ui::ScopedFont mf(ui.fonts.mono);
+                    static constexpr std::array<const char*, 4> kItemLbls = {"OFF", "LOW", "MED", "HIGH"};
+                    const uint8_t im_cl = std::min<uint8_t>(room.items_mode, sim::kItemsModeCount - 1u);
                     ImGui::TextColored(
                         ui::to_imvec4(ui::kTextSecondary),
-                        "Stage: %s  |  Stocks: %u  |  Players: %zu/%u  |  Delay: %uf  |  Hazards: %s",
+                        "Stage: %s  |  Stocks: %u  |  Players: %zu/%u  |  Delay: %uf  |  Hazards: %s  |  Items: %s",
                         stage_label(ui.content_meta, room.stage_id),
                         static_cast<unsigned>(room.stocks),
                         room.members.size(),
                         static_cast<unsigned>(room.max_players),
                         static_cast<unsigned>(room.input_delay),
-                        room.hazards_enabled != 0u ? "ON" : "OFF");
+                        room.hazards_enabled != 0u ? "ON" : "OFF",
+                        kItemLbls[im_cl]);
                 }
             }
             ui::end_cyber_panel();
@@ -1838,6 +1870,18 @@ void draw_online_overlay_and_results(
                                         rs.hazards_enabled != 0u ? ui::rgba_hex(0x2B2214u) : ui::kBgInput,
                                         rs.hazards_enabled != 0u ? ui::kAccentAmber : ui::kTextMuted,
                                         &ui.fonts, true);
+                                    ImGui::SameLine(0.0f, 6.0f);
+                                    {
+                                        static constexpr std::array<const char*, 4> kRmItemPills = {
+                                            "NO ITEMS", "ITEMS:LOW", "ITEMS:MED", "ITEMS:HIGH"
+                                        };
+                                        const uint8_t rim = std::min<uint8_t>(rs.items_mode, sim::kItemsModeCount - 1u);
+                                        ui::badge_pill(
+                                            kRmItemPills[rim],
+                                            rim != 0u ? ui::rgba_hex(0x162530u) : ui::kBgInput,
+                                            rim != 0u ? ui::rgba_hex(0x36F0FFu) : ui::kTextMuted,
+                                            &ui.fonts, true);
+                                    }
                                     dl->PopClipRect();
 
                                     // Visual player slot pips on bottom-right
@@ -1947,6 +1991,22 @@ void draw_online_overlay_and_results(
                         ImGui::SetTooltip("Casual defaults ON, Ranked defaults OFF (always toggleable)");
                     }
 
+                    static constexpr const char* kCrItemNames[] = {"Off", "Low", "Med", "High"};
+                    if (!ui.online.create_items_manual) {
+                        ui.online.create_items_mode = display_ranked ? 0 : static_cast<int>(sim::ItemsMode::Med);
+                    }
+                    int display_cr_items = display_ranked ? 0 : std::clamp(ui.online.create_items_mode, 0, 3);
+                    ImGui::BeginDisabled(display_ranked);
+                    ImGui::SetNextItemWidth(115.0f);
+                    if (ImGui::Combo("Items##CRItm", &display_cr_items, kCrItemNames, IM_ARRAYSIZE(kCrItemNames))) {
+                        ui.online.create_items_mode = display_cr_items;
+                        ui.online.create_items_manual = true;
+                    }
+                    ImGui::EndDisabled();
+                    if (display_ranked && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                        ImGui::SetTooltip("Items are disabled in Ranked matches");
+                    }
+
                     if (ImGui::Checkbox("Use Default Online Rules", &ui.online.config.use_default_online_rules)) {
                         ui.online.config_dirty = true;
                     }
@@ -1972,6 +2032,7 @@ void draw_online_overlay_and_results(
                             static_cast<uint8_t>(ui.online.create_input_delay),
                             can_rank && ui.online.create_ranked,
                             ui.online.create_hazards_enabled,
+                            static_cast<uint8_t>((can_rank && ui.online.create_ranked) ? 0 : std::clamp(ui.online.create_items_mode, 0, 3)),
                             now_ms);
                         net::secure_wipe(cr_pw);
                     }

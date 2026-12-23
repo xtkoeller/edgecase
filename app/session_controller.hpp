@@ -50,6 +50,7 @@ struct OnlineMatchParams {
     };
     bool use_default_rules{true};
     bool hazards_enabled{true};
+    sim::ItemsMode items_mode{sim::ItemsMode::Off};
 };
 
 struct MatchPresentationMeta {
@@ -83,6 +84,11 @@ public:
 
     void set_hazards_enabled(bool enabled);
     [[nodiscard]] bool hazards_enabled() const noexcept { return hazards_enabled_; }
+
+    void set_items_mode(sim::ItemsMode mode);
+    [[nodiscard]] sim::ItemsMode items_mode() const noexcept { return items_mode_; }
+    bool spawn_lab_item(sim::ItemKind kind);
+    void clear_lab_items();
 
     void set_player_character(std::size_t slot, sim::CharacterId ch) noexcept;
     [[nodiscard]] const std::array<sim::CharacterId, sim::kMaxPlayers>& active_roster() const noexcept {
@@ -184,6 +190,7 @@ private:
     sim::SimRules rules_{sim::SimRules::defaults()};
     sim::StageId active_stage_{sim::StageId::Arena};
     bool hazards_enabled_{true};
+    sim::ItemsMode items_mode_{sim::ItemsMode::Off};
     std::array<sim::CharacterId, sim::kMaxPlayers> active_roster_{
         sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,
         sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,

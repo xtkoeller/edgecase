@@ -1123,12 +1123,14 @@ bool draw_match_hud_and_lab_ui(
                 const bool is_lab = (session.mode() == SessionMode::TrainingLab);
                 if (ui::toggle_pill("Training Lab (1P+Dummy)", is_lab, true)) {
                     exit_move_preview(session, ui);
+                    session.set_items_mode(sim::ItemsMode::Off);
                     session.reset_match(SessionMode::TrainingLab, 2u, 0u);
                     input.configure_defaults_for_lab(false);
                 }
                 ImGui::SameLine(0.0f, 6.0f);
                 if (ui::toggle_pill("Local 2-6P", !is_lab, true)) {
                     exit_move_preview(session, ui);
+                    session.set_items_mode(ui.local_items_mode);
                     session.reset_match(
                         SessionMode::LocalVersus,
                         static_cast<uint8_t>(ui.local_player_count),
@@ -2113,6 +2115,64 @@ bool draw_match_hud_and_lab_ui(
                 }
                 if (ImGui::Button("Reset Dummy Position & %")) {
                     session.reset_dummy(1u, sim::Fixed32::from_int(ui.dummy_cfg.reset_damage_percent));
+                }
+            }
+            ui::end_card();
+        }
+
+        // ---- Section 2b: Items Spawner (Training Lab; available in both Studio and Player builds!) ----
+        if (session.mode() == SessionMode::TrainingLab &&
+            ImGui::CollapsingHeader("Items", ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (ui::begin_card("##ItemsLabCard", nullptr, &ui.fonts)) {
+                const char* im_names[] = {"Off", "Low", "Med", "High"};
+                int im_idx = static_cast<int>(std::min<uint8_t>(st.stage.items_mode, sim::kItemsModeCount - 1u));
+                ImGui::SetNextItemWidth(130.0f);
+                if (ImGui::Combo("Auto Spawn##LabItemsMode", &im_idx, im_names, IM_ARRAYSIZE(im_names))) {
+                    session.set_items_mode(static_cast<sim::ItemsMode>(im_idx));
+                }
+                int active_item_cnt = 0;
+                for (const sim::ItemState& it : st.items) {
+                    if (it.kind != sim::ItemKind::None && it.phase != sim::ItemPhase::Inactive) {
+                        ++active_item_cnt;
+                    }
+                }
+                ImGui::SameLine(0.0f, 10.0f);
+                {
+                    ui::ScopedFont mf(ui.fonts.mono);
+                    ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "%d / %zu", active_item_cnt, sim::kMaxItems);
+                }
+
+                ImGui::Spacing();
+                struct SpawnBtnDef {
+                    const char* label;
+                    sim::ItemKind kind;
+                };
+                static constexpr std::array<SpawnBtnDef, 8> kLabSpawnBtns = {{
+                    {"Data Crate", sim::ItemKind::DataCrate},
+                    {"Prism Blade", sim::ItemKind::PrismBlade},
+                    {"Arc Blaster", sim::ItemKind::ArcBlaster},
+                    {"Pulse Mine", sim::ItemKind::PulseMine},
+                    {"Void Bomb", sim::ItemKind::VoidBomb},
+                    {"Mend Core", sim::ItemKind::MendCore},
+                    {"Overclock", sim::ItemKind::OverclockShard},
+                    {"Singularity", sim::ItemKind::SingularityCore},
+                }};
+                const float btn_w = std::floor((ImGui::GetContentRegionAvail().x - 6.0f) * 0.5f);
+                for (std::size_t bi = 0u; bi < kLabSpawnBtns.size(); ++bi) {
+                    if ((bi & 1u) != 0u) {
+                        ImGui::SameLine(0.0f, 6.0f);
+                    }
+                    char id_lbl[48]{};
+                    std::snprintf(id_lbl, sizeof(id_lbl), "%s##LabSpn%zu", kLabSpawnBtns[bi].label, bi);
+                    if (ImGui::Button(id_lbl, ImVec2(btn_w, 0.0f))) {
+                        exit_move_preview(session, ui);
+                        (void)session.spawn_lab_item(kLabSpawnBtns[bi].kind);
+                    }
+                }
+                ImGui::Spacing();
+                if (ui::danger_button("Clear Items##LabClrItems", ImVec2(-1.0f, 0.0f))) {
+                    exit_move_preview(session, ui);
+                    session.clear_lab_items();
                 }
             }
             ui::end_card();

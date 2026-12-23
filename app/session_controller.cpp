@@ -1,5 +1,6 @@
 #include "app/session_controller.hpp"
 
+#include "sim/items.hpp"
 #include "sim/physics.hpp"
 #include "sim/sim.hpp"
 
@@ -56,7 +57,7 @@ void SessionController::reset_match(
     pre_preview_paused_ = false;
 
     current_state_ = sim::init_game_state(
-        match_seed_, player_count_, active_roster_, starting_stocks_, active_stage_, rules_, hazards_enabled_);
+        match_seed_, player_count_, active_roster_, starting_stocks_, active_stage_, rules_, hazards_enabled_, items_mode_);
 
     paused_ = false;
     scrubbed_since_step_ = false;
@@ -97,6 +98,109 @@ void SessionController::set_hazards_enabled(bool enabled) {
     if (history_count_ > 0u) {
         (*history_)[(history_start_ + history_cursor_) % kRewindCapacity].stage.hazards_enabled =
             current_state_.stage.hazards_enabled;
+    }
+    if (rollback_cfg_.enabled) {
+        bank_active_peer_stats();
+        rebuild_rollback_peers();
+    }
+}
+
+void SessionController::set_items_mode(sim::ItemsMode mode) {
+    if (mode_ == SessionMode::OnlineMatch) {
+        return;
+    }
+    const uint8_t raw = static_cast<uint8_t>(mode);
+    const sim::ItemsMode clamped =
+        (raw < sim::kItemsModeCount) ? mode : sim::ItemsMode::Off;
+    truncate_history_if_scrubbed();
+    items_mode_ = clamped;
+    current_state_.stage.items_mode = static_cast<uint8_t>(clamped);
+    if (clamped == sim::ItemsMode::Off) {
+        current_state_.stage.item_spawn_timer = 0u;
+    } else if (current_state_.stage.item_spawn_timer == 0u) {
+        if (clamped == sim::ItemsMode::High) {
+            current_state_.stage.item_spawn_timer = 150u;
+        } else if (clamped == sim::ItemsMode::Med) {
+            current_state_.stage.item_spawn_timer = 240u;
+        } else {
+            current_state_.stage.item_spawn_timer = 420u;
+        }
+    }
+    if (history_count_ > 0u) {
+        (*history_)[(history_start_ + history_cursor_) % kRewindCapacity].stage.items_mode =
+            current_state_.stage.items_mode;
+        (*history_)[(history_start_ + history_cursor_) % kRewindCapacity].stage.item_spawn_timer =
+            current_state_.stage.item_spawn_timer;
+    }
+    if (rollback_cfg_.enabled) {
+        bank_active_peer_stats();
+        rebuild_rollback_peers();
+    }
+}
+
+bool SessionController::spawn_lab_item(sim::ItemKind kind) {
+    if (mode_ == SessionMode::OnlineMatch || kind == sim::ItemKind::None ||
+        static_cast<std::size_t>(kind) >= sim::kItemKindCount) {
+        return false;
+    }
+    truncate_history_if_scrubbed();
+
+    const sim::StageDef& st = rules_.stage(static_cast<sim::StageId>(current_state_.stage.stage_id));
+    std::size_t active_items = 0u;
+    for (const sim::ItemState& it : current_state_.items) {
+        if (it.kind != sim::ItemKind::None && it.phase != sim::ItemPhase::Inactive) {
+            ++active_items;
+        }
+    }
+
+    static constexpr std::array<int, 6> kOffsets100 = {0, -220, 220, -400, 400, -110};
+    const sim::Fixed32 deck_mid = (st.floor_x_min + st.floor_x_max) / sim::Fixed32::from_int(2);
+    const sim::Fixed32 margin = sim::Fixed32::from_ratio(120, 100);
+    const sim::Fixed32 min_x = st.floor_x_min + margin;
+    const sim::Fixed32 max_x = st.floor_x_max - margin;
+    sim::Fixed32 spawn_x = deck_mid;
+    sim::Fixed32 spawn_y = st.floor_y + sim::Fixed32::from_ratio(440, 100);
+
+    for (std::size_t attempt = 0u; attempt < kOffsets100.size(); ++attempt) {
+        const std::size_t idx = (active_items + attempt) % kOffsets100.size();
+        sim::Fixed32 cand_x = deck_mid + sim::Fixed32::from_ratio(kOffsets100[idx], 100);
+        if (min_x <= max_x) {
+            cand_x = sim::clamp(cand_x, min_x, max_x);
+        }
+        if (!sim::is_point_inside_lava(st, cand_x, st.floor_y)) {
+            spawn_x = cand_x;
+            break;
+        }
+    }
+
+    const int8_t slot = sim::spawn_item(current_state_, kind, sim::Vec2{spawn_x, spawn_y}, st, false);
+    if (slot < 0) {
+        return false;
+    }
+    if (history_count_ > 0u) {
+        (*history_)[(history_start_ + history_cursor_) % kRewindCapacity] = current_state_;
+    }
+    if (rollback_cfg_.enabled) {
+        bank_active_peer_stats();
+        rebuild_rollback_peers();
+    }
+    return true;
+}
+
+void SessionController::clear_lab_items() {
+    if (mode_ == SessionMode::OnlineMatch) {
+        return;
+    }
+    truncate_history_if_scrubbed();
+    for (sim::ItemState& it : current_state_.items) {
+        it = sim::ItemState{};
+    }
+    for (sim::FighterState& f : current_state_.fighters) {
+        f.held_item = -1;
+        f.item_flags = static_cast<uint8_t>(f.item_flags & ~sim::kFighterItemFlagHoldingBlade);
+    }
+    if (history_count_ > 0u) {
+        (*history_)[(history_start_ + history_cursor_) % kRewindCapacity] = current_state_;
     }
     if (rollback_cfg_.enabled) {
         bank_active_peer_stats();
@@ -275,7 +379,8 @@ void SessionController::clone_character_anims(sim::CharacterId src, sim::Charact
 void SessionController::rebuild_move_preview_state() noexcept {
     std::array<sim::CharacterId, sim::kMaxPlayers> preview_roster = active_roster_;
     preview_roster[0] = preview_char_;
-    preview_state_ = sim::init_game_state(match_seed_, 2u, preview_roster, 0u, active_stage_, rules_, false);
+    preview_state_ = sim::init_game_state(
+        match_seed_, 2u, preview_roster, 0u, active_stage_, rules_, false, sim::ItemsMode::Off);
 
     const sim::StageDef& st = rules_.stage(active_stage_);
     const sim::Vec2 p1_pos = sim::sample_stage_spawn_pos(st, 0u, 2u);
@@ -355,6 +460,7 @@ void SessionController::reset_dummy(std::size_t dummy_slot, sim::Fixed32 reset_d
 
     sim::release_ledge(current_state_, dummy_slot);
     sim::release_grab_pair(current_state_, dummy_slot, rules_);
+    sim::clear_fighter_held_item_on_ko(current_state_, dummy_slot);
 
     sim::FighterState& f = current_state_.fighters[dummy_slot];
     const sim::CharacterDef& def = rules_.character(f.character_id);
@@ -621,7 +727,8 @@ void SessionController::start_online_match(const OnlineMatchParams& params, net:
     match_seed_ = (params.seed != 0u) ? params.seed : 0xED6ECA5Eu;
 
     current_state_ = sim::init_game_state(
-        match_seed_, player_count_, active_roster_, starting_stocks_, active_stage_, rules_, params.hazards_enabled);
+        match_seed_, player_count_, active_roster_, starting_stocks_, active_stage_, rules_,
+        params.hazards_enabled, params.items_mode);
 
     history_start_ = 0u;
     history_count_ = 0u;
@@ -652,7 +759,8 @@ void SessionController::end_online_match() {
         player_count_ = 2u;
         starting_stocks_ = 0u;
         current_state_ = sim::init_game_state(
-            0xED6ECA5Eu, player_count_, active_roster_, starting_stocks_, active_stage_, rules_, hazards_enabled_);
+            0xED6ECA5Eu, player_count_, active_roster_, starting_stocks_, active_stage_, rules_,
+            hazards_enabled_, items_mode_);
         history_start_ = 0u;
         history_count_ = 0u;
         history_cursor_ = 0u;

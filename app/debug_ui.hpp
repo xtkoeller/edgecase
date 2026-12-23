@@ -40,6 +40,7 @@ struct LabUiState {
     int local_player_count{2};
     int local_stocks{4};
     bool local_hazards_enabled{true};
+    sim::ItemsMode local_items_mode{sim::ItemsMode::Med};
     RenderOverlays overlays{};
     CameraConfig camera_cfg{};
     DummyConfig dummy_cfg{};

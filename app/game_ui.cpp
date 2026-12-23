@@ -156,6 +156,8 @@ void draw_title_screen(
             exit_move_preview(session, ui);
             ui.local_player_count = std::clamp(ui.local_player_count, 2, 6);
             session.set_paused(false);
+            session.set_hazards_enabled(ui.local_hazards_enabled);
+            session.set_items_mode(ui.local_items_mode);
             session.reset_match(
                 SessionMode::LocalVersus,
                 static_cast<uint8_t>(ui.local_player_count),
@@ -176,6 +178,7 @@ void draw_title_screen(
                 "PRACTICE MOVES, HITBOXES & COMBOS VS DUMMY")) {
             exit_move_preview(session, ui);
             session.set_paused(false);
+            session.set_items_mode(sim::ItemsMode::Off);
             session.reset_match(SessionMode::TrainingLab, 2u, 0u);
             input.configure_defaults_for_lab(false);
             sync_local_presentation_colors(session, ui);
@@ -194,6 +197,7 @@ void draw_title_screen(
                 "STAGE, FIGHTER, ANIMATION & MUSIC EDITORS")) {
             exit_move_preview(session, ui);
             session.set_paused(false);
+            session.set_items_mode(sim::ItemsMode::Off);
             session.reset_match(SessionMode::TrainingLab, 2u, 0u);
             input.configure_defaults_for_lab(false);
             sync_local_presentation_colors(session, ui);
@@ -296,6 +300,7 @@ void draw_local_setup_screen(
                 if (ui::toggle_pill(slbl, s == cur_stage, true)) {
                     session.set_stage(static_cast<sim::StageId>(s));
                     session.set_hazards_enabled(ui.local_hazards_enabled);
+                    session.set_items_mode(ui.local_items_mode);
                     session.reset_match(
                         SessionMode::LocalVersus,
                         static_cast<uint8_t>(ui.local_player_count),
@@ -317,6 +322,7 @@ void draw_local_setup_screen(
                 if (ui::toggle_pill(plbl, ui.local_player_count == pc, true)) {
                     ui.local_player_count = pc;
                     session.set_hazards_enabled(ui.local_hazards_enabled);
+                    session.set_items_mode(ui.local_items_mode);
                     session.reset_match(
                         SessionMode::LocalVersus,
                         static_cast<uint8_t>(ui.local_player_count),
@@ -341,6 +347,7 @@ void draw_local_setup_screen(
                 if (ui::toggle_pill(sklbl, ui.local_stocks == sk, true)) {
                     ui.local_stocks = sk;
                     session.set_hazards_enabled(ui.local_hazards_enabled);
+                    session.set_items_mode(ui.local_items_mode);
                     session.reset_match(
                         SessionMode::LocalVersus,
                         static_cast<uint8_t>(ui.local_player_count),
@@ -365,12 +372,26 @@ void draw_local_setup_screen(
             const bool active_stg_has_hz =
                 sim::stage_has_hazards(session.rules().stage(session.active_stage()));
             if (!active_stg_has_hz) {
-                ImGui::SameLine(0.0f, 10.0f);
+                ImGui::SameLine(0.0f, 8.0f);
                 ui::ScopedFont mf(ui.fonts.mono);
-                ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "NO HAZARDS ON THIS STAGE");
+                ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "(PURE STAGE)");
             }
 
-            ImGui::SameLine(0.0f, 18.0f);
+            ImGui::SameLine(0.0f, 16.0f);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "ITEMS:");
+            static constexpr std::array<const char*, 4> kLocItemPills = {
+                "OFF##LocIt0", "LOW##LocIt1", "MED##LocIt2", "HIGH##LocIt3"
+            };
+            for (uint8_t im = 0u; im < sim::kItemsModeCount; ++im) {
+                ImGui::SameLine(0.0f, 4.0f);
+                if (ui::toggle_pill(kLocItemPills[im], ui.local_items_mode == static_cast<sim::ItemsMode>(im), true)) {
+                    ui.local_items_mode = static_cast<sim::ItemsMode>(im);
+                    session.set_items_mode(ui.local_items_mode);
+                }
+            }
+
+            ImGui::SameLine(0.0f, 16.0f);
             {
                 ui::ScopedFont mf(ui.fonts.mono);
                 ImGui::TextColored(
@@ -522,6 +543,7 @@ void draw_local_setup_screen(
             sync_local_presentation_colors(session, ui);
             input.configure_defaults_for_local(static_cast<uint8_t>(pcount), true);
             session.set_hazards_enabled(ui.local_hazards_enabled);
+            session.set_items_mode(ui.local_items_mode);
             session.reset_match(
                 SessionMode::LocalVersus,
                 static_cast<uint8_t>(pcount),

@@ -47,6 +47,7 @@ int main(int argc, char** argv) {
 
     int smoke_test_frames = 0;
     std::string capture_roster_path{};
+    std::string capture_items_dir{};
     std::string capture_angle = "threequarter";
     int capture_slot = -1;
     std::string cli_server_override{};
@@ -67,6 +68,8 @@ int main(int argc, char** argv) {
             }
         } else if (std::strcmp(argv[i], "--capture-roster") == 0 && i + 1 < argc) {
             capture_roster_path = argv[++i];
+        } else if (std::strcmp(argv[i], "--capture-items-showcase") == 0 && i + 1 < argc) {
+            capture_items_dir = argv[++i];
         } else if (std::strcmp(argv[i], "--capture-angle") == 0 && i + 1 < argc) {
             capture_angle = argv[++i];
         } else if (std::strcmp(argv[i], "--capture-slot") == 0 && i + 1 < argc) {
@@ -82,7 +85,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    const bool headless_cli = (smoke_test_frames > 0 || !capture_roster_path.empty());
+    const bool headless_cli = (smoke_test_frames > 0 || !capture_roster_path.empty() || !capture_items_dir.empty());
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "[edgecase] SDL_Init failed: %s\n", SDL_GetError());
@@ -176,6 +179,181 @@ int main(int argc, char** argv) {
         SDL_DestroyWindow(window);
         SDL_Quit();
         return 1;
+    }
+
+    if (!capture_items_dir.empty()) {
+        const SimRules& cap_rules = default_rules();
+        int vp_w = 1280;
+        int vp_h = 720;
+        SDL_GetWindowSizeInPixels(window, &vp_w, &vp_h);
+        if (vp_w <= 0 || vp_h <= 0) {
+            vp_w = 1280;
+            vp_h = 720;
+        }
+        std::vector<uint8_t> raw_pixels(static_cast<std::size_t>(vp_w) * static_cast<std::size_t>(vp_h) * 4u);
+        RenderOverlays no_ov{};
+
+        auto render_and_save = [&](const std::string& filename,
+                                   const GameState& gs,
+                                   const EditorVisualHighlights& hi,
+                                   const CameraConfig& ccfg,
+                                   uint32_t rtick) -> bool {
+            ArenaCamera cam{};
+            cam.set_config(ccfg);
+            cam.update(gs, cap_rules.stage(StageId::Arena), 0.0f);
+            for (int rf = 0; rf < 2; ++rf) {
+                renderer.render(gs, cap_rules, cam, vp_w, vp_h, no_ov, rtick, hi, nullptr, 0.5f);
+                SDL_GL_SwapWindow(window);
+            }
+            renderer.render(gs, cap_rules, cam, vp_w, vp_h, no_ov, rtick, hi, nullptr, 0.5f);
+            glFinish();
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glReadBuffer(GL_BACK);
+            glReadPixels(0, 0, vp_w, vp_h, GL_RGBA, GL_UNSIGNED_BYTE, raw_pixels.data());
+            SDL_Surface* surf = SDL_CreateSurface(vp_w, vp_h, SDL_PIXELFORMAT_RGBA32);
+            bool ok = false;
+            if (surf != nullptr) {
+                const std::size_t row_bytes = static_cast<std::size_t>(vp_w) * 4u;
+                uint8_t* dst_base = static_cast<uint8_t*>(surf->pixels);
+                for (int y = 0; y < vp_h; ++y) {
+                    const uint8_t* src_row = raw_pixels.data() + static_cast<std::size_t>(vp_h - 1 - y) * row_bytes;
+                    uint8_t* dst_row = dst_base + static_cast<std::size_t>(y) * static_cast<std::size_t>(surf->pitch);
+                    std::memcpy(dst_row, src_row, row_bytes);
+                }
+                const std::string full_path = capture_items_dir + "/" + filename;
+                ok = SDL_SaveBMP(surf, full_path.c_str());
+                SDL_DestroySurface(surf);
+            }
+            return ok;
+        };
+
+        EditorVisualHighlights hi{};
+        hi.player_color_slots = {1u, 5u, 0u, 2u, 4u, 3u};
+
+        // Shot 1: Sheet A lineup (DataCrate, PrismBlade, ArcBlaster, PulseMine)
+        {
+            GameState gs{};
+            gs.frame = 36u;
+            gs.stage.stage_id = static_cast<uint8_t>(StageId::Arena);
+            const std::array<ItemKind, 4> kinds = {
+                ItemKind::DataCrate, ItemKind::PrismBlade, ItemKind::ArcBlaster, ItemKind::PulseMine};
+            const std::array<int, 4> xs = {-300, -100, 100, 300};
+            for (std::size_t k = 0u; k < 4u; ++k) {
+                gs.items[k].kind = kinds[k];
+                gs.items[k].phase = (kinds[k] == ItemKind::PulseMine) ? ItemPhase::Armed : ItemPhase::Grounded;
+                gs.items[k].pos = Vec2{Fixed32::from_ratio(xs[k], 100), Fixed32::zero()};
+                gs.items[k].timer = (kinds[k] == ItemKind::PulseMine) ? 0u : 600u;
+            }
+            CameraConfig ccfg{};
+            ccfg.orbit_mode = true;
+            ccfg.orbit_target = Vec3f{0.0f, 0.55f, 0.0f};
+            ccfg.orbit_yaw_rad = 0.28f;
+            ccfg.orbit_pitch_rad = 0.22f;
+            ccfg.orbit_distance = 6.8f;
+            (void)render_and_save("items_sheet_a.bmp", gs, hi, ccfg, 18u);
+        }
+
+        // Shot 2: Sheet B lineup (VoidBomb, MendCore, OverclockShard, SingularityCore)
+        {
+            GameState gs{};
+            gs.frame = 36u;
+            gs.stage.stage_id = static_cast<uint8_t>(StageId::Arena);
+            const std::array<ItemKind, 4> kinds = {
+                ItemKind::VoidBomb, ItemKind::MendCore, ItemKind::OverclockShard, ItemKind::SingularityCore};
+            const std::array<int, 4> xs = {-300, -100, 100, 300};
+            for (std::size_t k = 0u; k < 4u; ++k) {
+                gs.items[k].kind = kinds[k];
+                gs.items[k].phase = (kinds[k] == ItemKind::VoidBomb) ? ItemPhase::Armed : ItemPhase::Grounded;
+                gs.items[k].pos = Vec2{Fixed32::from_ratio(xs[k], 100), Fixed32::zero()};
+                gs.items[k].timer = (kinds[k] == ItemKind::VoidBomb) ? 140u : 600u;
+            }
+            CameraConfig ccfg{};
+            ccfg.orbit_mode = true;
+            ccfg.orbit_target = Vec3f{0.0f, 0.52f, 0.0f};
+            ccfg.orbit_yaw_rad = 0.28f;
+            ccfg.orbit_pitch_rad = 0.22f;
+            ccfg.orbit_distance = 6.8f;
+            (void)render_and_save("items_sheet_b.bmp", gs, hi, ccfg, 18u);
+        }
+
+        // Shot 3: Fighters wielding PrismBlade + ArcBlaster (with live magenta ArcBolt!) + Overclock aura + armed SingularityCore
+        {
+            GameState gs{};
+            gs.frame = 48u;
+            gs.stage.stage_id = static_cast<uint8_t>(StageId::Arena);
+            // P0 Vanguard swinging PrismBlade
+            gs.fighters[0].active = 1u;
+            gs.fighters[0].grounded = 1u;
+            gs.fighters[0].facing = 1;
+            gs.fighters[0].character_id = CharacterId::Base;
+            gs.fighters[0].action_state = ActionState::Attack;
+            gs.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+            gs.fighters[0].state_frame = 11u;
+            gs.fighters[0].pos = Vec2{Fixed32::from_ratio(-420, 100), Fixed32::zero()};
+            gs.fighters[0].held_item = 0;
+            gs.fighters[0].item_flags = kFighterItemFlagHoldingBlade;
+            gs.items[0].kind = ItemKind::PrismBlade;
+            gs.items[0].phase = ItemPhase::Held;
+            gs.items[0].owner = 0;
+
+            // P1 Striker aiming ArcBlaster with live ArcBolt streaking out
+            gs.fighters[1].active = 1u;
+            gs.fighters[1].grounded = 1u;
+            gs.fighters[1].facing = 1;
+            gs.fighters[1].character_id = CharacterId::Striker;
+            gs.fighters[1].action_state = ActionState::Idle;
+            gs.fighters[1].pos = Vec2{Fixed32::from_ratio(-120, 100), Fixed32::zero()};
+            gs.fighters[1].held_item = 1;
+            gs.items[1].kind = ItemKind::ArcBlaster;
+            gs.items[1].phase = ItemPhase::Held;
+            gs.items[1].owner = 1;
+            gs.projectiles[0].active = 1u;
+            gs.projectiles[0].owner = 1;
+            gs.projectiles[0].facing = 1;
+            gs.projectiles[0].move_id = kProjMoveIdArcBolt;
+            gs.projectiles[0].flags = make_proj_flags(CharacterId::Striker, 0u);
+            gs.projectiles[0].pos = Vec2{Fixed32::from_ratio(45, 100), Fixed32::from_ratio(112, 100)};
+            gs.projectiles[0].vel = Vec2{Fixed32::from_ratio(72, 100), Fixed32::zero()};
+
+            // P2 Blitz glowing with Overclock aura holding DataCrate
+            gs.fighters[2].active = 1u;
+            gs.fighters[2].grounded = 1u;
+            gs.fighters[2].facing = -1;
+            gs.fighters[2].character_id = CharacterId::Blitz;
+            gs.fighters[2].action_state = ActionState::Idle;
+            gs.fighters[2].pos = Vec2{Fixed32::from_ratio(440, 100), Fixed32::zero()};
+            gs.fighters[2].overclock_frames = 360u;
+            gs.fighters[2].held_item = 2;
+            gs.items[2].kind = ItemKind::DataCrate;
+            gs.items[2].phase = ItemPhase::Held;
+            gs.items[2].owner = 2;
+
+            // Live armed SingularityCore pulling in center-right
+            gs.items[3].kind = ItemKind::SingularityCore;
+            gs.items[3].phase = ItemPhase::Armed;
+            gs.items[3].timer = 110u;
+            gs.items[3].pos = Vec2{Fixed32::from_ratio(200, 100), Fixed32::from_ratio(30, 100)};
+
+            CameraConfig ccfg{};
+            ccfg.orbit_mode = true;
+            ccfg.orbit_target = Vec3f{0.2f, 1.05f, 0.0f};
+            ccfg.orbit_yaw_rad = 0.24f;
+            ccfg.orbit_pitch_rad = 0.14f;
+            ccfg.orbit_distance = 11.4f;
+            (void)render_and_save("items_held_action.bmp", gs, hi, ccfg, 24u);
+        }
+
+        const GLenum gl_err = glGetError();
+        std::printf("[edgecase] items showcase captured to %s (gl_err=%u)\n",
+                    capture_items_dir.c_str(), static_cast<unsigned>(gl_err));
+        renderer.shutdown();
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        SDL_GL_DestroyContext(gl_ctx);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return (gl_err == GL_NO_ERROR) ? 0 : 1;
     }
 
     if (!capture_roster_path.empty()) {

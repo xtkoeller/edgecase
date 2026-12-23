@@ -830,6 +830,90 @@ EDGECASE_TEST(test_pass54_reset_dummy_clears_special_state) {
     EXPECT_EQ(ctrl.state().fighters[1].special_flags, static_cast<uint8_t>(0u));
 }
 
+EDGECASE_TEST(test_pass63_session_items_mode_lab_spawner_and_rewind_safety) {
+    SessionController ctrl{};
+    DummyConfig dummy_cfg{};
+    dummy_cfg.behavior = DummyBehavior::Stand;
+
+    // 1. set_items_mode persists across reset_match, updates live state, and truncates scrubbed history
+    ctrl.set_items_mode(ItemsMode::High);
+    EXPECT_EQ(ctrl.items_mode(), ItemsMode::High);
+    ctrl.reset_match(SessionMode::LocalVersus, 2u, 3u, 0x6350u);
+    EXPECT_EQ(ctrl.state().stage.items_mode, static_cast<uint8_t>(ItemsMode::High));
+    EXPECT_TRUE(ctrl.state().stage.item_spawn_timer > 0u);
+
+    for (int f = 0; f < 10; ++f) {
+        ctrl.advance_live_tick(FrameInputs{}, dummy_cfg);
+    }
+    for (int b = 0; b < 5; ++b) {
+        EXPECT_TRUE(ctrl.step_back_one_frame());
+    }
+    EXPECT_EQ(ctrl.history_cursor(), static_cast<std::size_t>(5u));
+    ctrl.set_items_mode(ItemsMode::Low);
+    EXPECT_EQ(ctrl.history_count(), static_cast<std::size_t>(6u));
+    EXPECT_EQ(ctrl.state().stage.items_mode, static_cast<uint8_t>(ItemsMode::Low));
+
+    // 2. Move preview forces preview_state().stage.items_mode == Off (0u)
+    ctrl.begin_move_preview(CharacterId::Base, MoveId::Jab, 4u);
+    EXPECT_EQ(ctrl.preview_state().stage.items_mode, static_cast<uint8_t>(ItemsMode::Off));
+    ctrl.end_move_preview();
+
+    // 3. OnlineMatchParams::items_mode propagates into start_online_match
+    {
+        edgecase::net::NetworkSimConfig ncfg{};
+        ncfg.seed = 6351u;
+        edgecase::net::LoopbackNetwork lnet(2u, ncfg);
+        edgecase::net::LoopbackPeerTransport tr(lnet, 0u);
+
+        OnlineMatchParams params{};
+        params.player_count = 2u;
+        params.local_slot = 0u;
+        params.starting_stocks = 3u;
+        params.stage = StageId::Arena;
+        params.seed = 0x6351u;
+        params.items_mode = ItemsMode::Med;
+        ctrl.start_online_match(params, &tr);
+        EXPECT_EQ(ctrl.state().stage.items_mode, static_cast<uint8_t>(ItemsMode::Med));
+        ctrl.end_online_match();
+    }
+
+    // 4. Training Lab spawn_lab_item, clear_lab_items, and rewind snapshot restoration (Review Focus #5)
+    ctrl.set_items_mode(ItemsMode::Off);
+    ctrl.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x6352u);
+    EXPECT_TRUE(ctrl.spawn_lab_item(ItemKind::PrismBlade));
+
+    bool found_blade = false;
+    for (const ItemState& it : ctrl.state().items) {
+        if (it.kind == ItemKind::PrismBlade && it.phase == ItemPhase::Falling) {
+            found_blade = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(found_blade);
+
+    // Step forward 20 frames so the blade falls toward the deck, then rewind 10 frames and verify prior Y restored
+    for (int f = 0; f < 20; ++f) {
+        ctrl.advance_live_tick(FrameInputs{}, dummy_cfg);
+    }
+    const Fixed32 y_after_20 = ctrl.state().items[0].pos.y;
+    for (int b = 0; b < 10; ++b) {
+        EXPECT_TRUE(ctrl.step_back_one_frame());
+    }
+    const Fixed32 y_at_10 = ctrl.state().items[0].pos.y;
+    EXPECT_TRUE(y_at_10 > y_after_20);
+
+    // Clear items clears all item slots and fighter held-item state cleanly
+    ctrl.clear_lab_items();
+    for (const ItemState& it : ctrl.state().items) {
+        EXPECT_EQ(it.kind, ItemKind::None);
+        EXPECT_EQ(it.phase, ItemPhase::Inactive);
+    }
+    for (const FighterState& f : ctrl.state().fighters) {
+        EXPECT_EQ(f.held_item, static_cast<int8_t>(-1));
+        EXPECT_EQ(static_cast<uint8_t>(f.item_flags & kFighterItemFlagHoldingBlade), static_cast<uint8_t>(0u));
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

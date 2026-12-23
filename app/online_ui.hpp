@@ -45,6 +45,8 @@ struct OnlineUiState {
     bool create_ranked{true};
     bool create_hazards_enabled{true};
     bool create_hazards_manual{false};
+    int create_items_mode{static_cast<int>(sim::ItemsMode::Med)};
+    bool create_items_manual{false};
 
     int selected_room_idx{-1};
     bool show_join_pw_prompt{false};
