@@ -414,6 +414,12 @@ void draw_display_and_version_block(
             input.stop_all_rumble();
         }
     }
+    ImGui::SameLine(0.0f, 8.0f);
+    ImGui::BeginDisabled(!input.controls().rumble_enabled || input.connected_gamepad_count() == 0u);
+    if (ui::ghost_button("TEST RUMBLE##TestRumbleBtn", ImVec2(0.0f, 0.0f), true)) {
+        (void)input.trigger_test_rumble();
+    }
+    ImGui::EndDisabled();
     ImGui::Checkbox("Show Perf Telemetry", &ui.frontend.show_perf_telemetry);
     draw_online_disp_audio_separator();
     draw_audio_controls_block(audio, ui);

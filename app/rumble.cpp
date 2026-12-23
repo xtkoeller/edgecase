@@ -83,11 +83,11 @@ RumbleFrameEvents compute_rumble_pulses(
             const float kbx = fixed_to_float(cf.knockback_vel.x);
             const float kby = fixed_to_float(cf.knockback_vel.y);
             const float kb_mag = std::hypot(kbx, kby);
-            if (dmg_delta >= 9.0f || kb_mag >= 0.65f) {
-                const float s = std::clamp((dmg_delta - 8.0f) / 18.0f + kb_mag * 0.35f, 0.25f, 1.0f);
-                const uint16_t low = static_cast<uint16_t>(std::lround(16000.0f + s * 28000.0f));
-                const uint16_t high = static_cast<uint16_t>(std::lround(10000.0f + s * 16000.0f));
-                const uint32_t dur = static_cast<uint32_t>(std::lround(65.0f + s * 55.0f));
+            if (dmg_delta >= 3.0f || kb_mag >= 0.45f) {
+                const float s = std::clamp((dmg_delta - 2.5f) / 18.0f + kb_mag * 0.35f, 0.15f, 1.0f);
+                const uint16_t low = static_cast<uint16_t>(std::lround(18000.0f + s * 28000.0f));
+                const uint16_t high = static_cast<uint16_t>(std::lround(14000.0f + s * 16000.0f));
+                const uint32_t dur = static_cast<uint32_t>(std::lround(75.0f + s * 60.0f));
                 merge_pulse(out.pulses[i], RumblePulse{low, high, dur});
                 is_defender[i] = true;
                 max_melee_confirm_strength = std::max(max_melee_confirm_strength, s);
@@ -97,10 +97,11 @@ RumbleFrameEvents compute_rumble_pulses(
 
     // Melee attacker hit-confirm tap: sim/combat.cpp increments attacker hitlag_frames
     // while keeping the attacker in Attack/LedgeAttack (never ActionState::Hitlag).
+    // Tuned above Xbox motor spin-up floor so jabs, tilts, aerials, and strongs all feel crisp.
     if (max_melee_confirm_strength > 0.0f) {
-        const uint16_t low = static_cast<uint16_t>(std::lround(7000.0f + max_melee_confirm_strength * 11000.0f));
-        const uint16_t high = static_cast<uint16_t>(std::lround(14000.0f + max_melee_confirm_strength * 14000.0f));
-        const uint32_t dur = static_cast<uint32_t>(std::lround(55.0f + max_melee_confirm_strength * 30.0f));
+        const uint16_t low = static_cast<uint16_t>(std::lround(16000.0f + max_melee_confirm_strength * 20000.0f));
+        const uint16_t high = static_cast<uint16_t>(std::lround(22000.0f + max_melee_confirm_strength * 22000.0f));
+        const uint32_t dur = static_cast<uint32_t>(std::lround(75.0f + max_melee_confirm_strength * 40.0f));
         for (std::size_t i = 0u; i < sim::kMaxPlayers; ++i) {
             if (is_defender[i]) {
                 continue;

@@ -4210,19 +4210,38 @@ EDGECASE_TEST(test_rumble_pulses_thresholds_melee_confirm_online_isolation_and_d
     GameState base = init_game_state(1u, 2u, roster, 4u, rules);
     base.frame = 40u;
 
-    // 1. Light hit (5% dmg, 0.30 kb) -> zero rumble for both defender and attacker
+    // 1. Tiny chip damage (1.5% dmg, 0.15 kb) -> zero rumble for both defender and attacker
     {
         GameState prev = base;
         prev.fighters[0].action_state = ActionState::Attack;
         GameState curr = prev;
         curr.frame = 41u;
-        curr.fighters[1].damage = prev.fighters[1].damage + Fixed32::from_int(5);
-        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(30, 100), Fixed32::zero()};
-        curr.fighters[0].hitlag_frames = 3u;
+        curr.fighters[1].damage = prev.fighters[1].damage + Fixed32::from_ratio(15, 10);
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(15, 100), Fixed32::zero()};
+        curr.fighters[0].hitlag_frames = 2u;
         const RumbleFrameEvents ev = compute_rumble_pulses(
             prev, curr, rules, SessionMode::LocalVersus, 0u, true);
         EXPECT_EQ(ev.pulses[0].duration_ms, 0u);
         EXPECT_EQ(ev.pulses[1].duration_ms, 0u);
+    }
+
+    // 1b. Jab / light melee hit (4% dmg, 0.30 kb on P1; P0 attacker hitlag 0 -> 3) -> crisp Xbox spin-up pulse
+    {
+        GameState prev = base;
+        prev.fighters[0].action_state = ActionState::Attack;
+        prev.fighters[0].hitlag_frames = 0u;
+        GameState curr = prev;
+        curr.frame = 41u;
+        curr.fighters[1].damage = prev.fighters[1].damage + Fixed32::from_int(4);
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(30, 100), Fixed32::zero()};
+        curr.fighters[0].hitlag_frames = 3u;
+        const RumbleFrameEvents ev = compute_rumble_pulses(
+            prev, curr, rules, SessionMode::LocalVersus, 0u, true);
+        EXPECT_TRUE(ev.pulses[1].low_freq >= 18000u);
+        EXPECT_TRUE(ev.pulses[1].duration_ms >= 75u);
+        EXPECT_TRUE(ev.pulses[0].low_freq >= 16000u);
+        EXPECT_TRUE(ev.pulses[0].high_freq >= 22000u);
+        EXPECT_TRUE(ev.pulses[0].duration_ms >= 75u);
     }
 
     // 2. Heavy melee hit (15% dmg, 1.0 kb on P1; P0 stays in Attack with hitlag_frames 0 -> 6)
@@ -4240,11 +4259,11 @@ EDGECASE_TEST(test_rumble_pulses_thresholds_melee_confirm_online_isolation_and_d
 
         const RumbleFrameEvents ev = compute_rumble_pulses(
             prev, curr, rules, SessionMode::LocalVersus, 0u, true);
-        EXPECT_TRUE(ev.pulses[1].low_freq >= 20000u);
-        EXPECT_TRUE(ev.pulses[1].duration_ms >= 65u && ev.pulses[1].duration_ms <= 120u);
-        EXPECT_TRUE(ev.pulses[0].low_freq >= 7000u && ev.pulses[0].low_freq <= 18000u);
-        EXPECT_TRUE(ev.pulses[0].high_freq >= 14000u);
-        EXPECT_TRUE(ev.pulses[0].duration_ms >= 55u && ev.pulses[0].duration_ms <= 85u);
+        EXPECT_TRUE(ev.pulses[1].low_freq >= 24000u);
+        EXPECT_TRUE(ev.pulses[1].duration_ms >= 85u && ev.pulses[1].duration_ms <= 140u);
+        EXPECT_TRUE(ev.pulses[0].low_freq >= 16000u && ev.pulses[0].low_freq <= 36000u);
+        EXPECT_TRUE(ev.pulses[0].high_freq >= 22000u && ev.pulses[0].high_freq <= 44000u);
+        EXPECT_TRUE(ev.pulses[0].duration_ms >= 75u && ev.pulses[0].duration_ms <= 115u);
     }
 
     // 3. Shield Break on P1 + melee attacker P0 hitlag_frames 0 -> 6
@@ -6310,6 +6329,72 @@ EDGECASE_TEST(test_pass65_display_config_alt_enter_and_16_9_presentation_viewpor
         const UserConfigPaths paths = build_user_config_paths("C:/Users/test/Edgecase");
         EXPECT_TRUE(paths.display_json.find("edgecase_display.json") != std::string::npos);
         EXPECT_TRUE(paths.crash_log_path.find("edgecase_crash.log") != std::string::npos);
+    }
+}
+
+EDGECASE_TEST(test_pass65_gamepad_menu_nav_cancel_guard_and_xbox_rumble_tuning) {
+    // 1. ImGui gamepad nav enabled on all front-end menus, overlays, and results; disabled in live combat or rebind
+    {
+        FrontEndState fe{};
+        fe.screen = FrontEndScreen::Title;
+        EXPECT_TRUE(should_enable_imgui_gamepad_nav(fe, false, false, false));
+        EXPECT_TRUE(!should_enable_imgui_gamepad_nav(fe, false, false, true));
+
+        fe.screen = FrontEndScreen::LocalSetup;
+        EXPECT_TRUE(should_enable_imgui_gamepad_nav(fe, false, false, false));
+
+        fe.screen = FrontEndScreen::Settings;
+        EXPECT_TRUE(should_enable_imgui_gamepad_nav(fe, false, false, false));
+        EXPECT_TRUE(!should_enable_imgui_gamepad_nav(fe, false, false, true));
+
+        fe.screen = FrontEndScreen::Online;
+        EXPECT_TRUE(should_enable_imgui_gamepad_nav(fe, true, false, false));
+
+        fe.screen = FrontEndScreen::InMatch;
+        fe.pause_menu_open = false;
+        fe.online_match_menu_open = false;
+        EXPECT_TRUE(!should_enable_imgui_gamepad_nav(fe, false, false, false));
+        EXPECT_TRUE(should_enable_imgui_gamepad_nav(fe, false, true, false));  // Results overlay
+
+        fe.pause_menu_open = true;
+        EXPECT_TRUE(should_enable_imgui_gamepad_nav(fe, false, false, false));
+        fe.pause_menu_open = false;
+        fe.online_match_menu_open = true;
+        EXPECT_TRUE(should_enable_imgui_gamepad_nav(fe, false, false, false));
+    }
+
+    // 2. Gamepad B cancel action respects typing_text and rebinding_active guards (Review Focus #2)
+    {
+        FrontEndState fe{};
+        fe.screen = FrontEndScreen::Settings;
+        EXPECT_EQ(evaluate_gamepad_cancel_action(fe, false, false, false), GamepadCancelAction::CloseSettings);
+        EXPECT_EQ(evaluate_gamepad_cancel_action(fe, false, true, false), GamepadCancelAction::None);
+        EXPECT_EQ(evaluate_gamepad_cancel_action(fe, false, false, true), GamepadCancelAction::None);
+
+        fe.screen = FrontEndScreen::LocalSetup;
+        EXPECT_EQ(evaluate_gamepad_cancel_action(fe, false, false, false), GamepadCancelAction::BackToTitle);
+
+        fe.screen = FrontEndScreen::Online;
+        EXPECT_EQ(evaluate_gamepad_cancel_action(fe, true, false, false), GamepadCancelAction::OnlineEscape);
+        EXPECT_EQ(evaluate_gamepad_cancel_action(fe, true, true, false), GamepadCancelAction::None);
+
+        fe.screen = FrontEndScreen::InMatch;
+        fe.pause_menu_open = true;
+        EXPECT_EQ(evaluate_gamepad_cancel_action(fe, false, false, false), GamepadCancelAction::ClosePause);
+
+        fe.pause_menu_open = false;
+        fe.online_match_menu_open = true;
+        EXPECT_EQ(evaluate_gamepad_cancel_action(fe, false, false, false), GamepadCancelAction::CloseOnlineMatchMenu);
+
+        fe.online_match_menu_open = false;
+        EXPECT_EQ(evaluate_gamepad_cancel_action(fe, false, false, false), GamepadCancelAction::None);
+    }
+
+    // 3. Test rumble cleanly returns false when no gamepad is connected (never crashes)
+    {
+        InputDriver drv{};
+        EXPECT_TRUE(!drv.trigger_test_rumble());
+        EXPECT_TRUE(!drv.consume_gamepad_cancel_pressed());
     }
 }
 

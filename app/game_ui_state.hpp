@@ -35,11 +35,33 @@ struct FrontEndState {
     FrontEndScreen settings_return_screen{FrontEndScreen::Title};
     int settings_tab{0};
     bool pause_menu_open{false};
+    bool online_match_menu_open{false};
     bool show_perf_telemetry{false};
     bool show_server_editor{false};
     bool request_quit{false};
     std::array<uint8_t, sim::kMaxPlayers> local_color_slots{0u, 1u, 2u, 3u, 4u, 5u};
 };
+
+enum class GamepadCancelAction : uint8_t {
+    None = 0,
+    CloseSettings = 1,
+    BackToTitle = 2,
+    ClosePause = 3,
+    CloseOnlineMatchMenu = 4,
+    OnlineEscape = 5,
+};
+
+[[nodiscard]] bool should_enable_imgui_gamepad_nav(
+    const FrontEndState& fe,
+    bool online_modal_open,
+    bool results_visible,
+    bool rebinding_active) noexcept;
+
+[[nodiscard]] GamepadCancelAction evaluate_gamepad_cancel_action(
+    const FrontEndState& fe,
+    bool online_modal_open,
+    bool typing_text,
+    bool rebinding_active) noexcept;
 
 [[nodiscard]] bool is_frontend_blocking_gameplay(
     const FrontEndState& fe,

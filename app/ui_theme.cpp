@@ -167,6 +167,7 @@ void apply_edgecase_theme(UiThemeFonts& out_fonts, float pixel_density) noexcept
 
     c[ImGuiCol_TextSelectedBg] = to_imvec4(kAccentOrange.with_alpha(0.32f));
     c[ImGuiCol_NavHighlight] = to_imvec4(kAccentAmber);
+    c[ImGuiCol_NavWindowingHighlight] = to_imvec4(kAccentOrange);
 
     // ---- 6-Slot Embedded TTF Typography (HiDPI Pixel-Density Oversampling) ----
     const float density = (std::isfinite(pixel_density) && pixel_density > 0.0f)
@@ -551,7 +552,8 @@ bool cyber_button(
     const ImVec2 p_max(p_min.x + w, p_min.y + h);
 
     const bool clicked = ImGui::InvisibleButton(id_and_label, ImVec2(w, h));
-    const bool hovered = ImGui::IsItemHovered();
+    const bool focused = ImGui::IsItemFocused();
+    const bool hovered = ImGui::IsItemHovered() || focused;
     const bool held = ImGui::IsItemActive();
     const ImGuiID btn_id = ImGui::GetItemID();
 
@@ -619,14 +621,15 @@ bool cyber_button(
                                  ? (4.0f + 3.0f * anim.hover_t)
                                  : (3.0f + 4.5f * anim.hover_t);
 
-    // Subtle outer neon glow halo on hover
-    if (anim.hover_t > 0.02f) {
+    // Subtle outer neon glow halo on hover or gamepad/keyboard nav focus
+    if (anim.hover_t > 0.02f || focused) {
+        const UiColor halo_col = focused ? kAccentAmber.with_alpha(0.75f) : accent.with_alpha(0.32f * anim.hover_t);
         draw_chamfer_panel(
             dl,
             ImVec2(p_min.x - 2.0f, p_min.y - 2.0f),
             ImVec2(p_max.x + 2.0f, p_max.y + 2.0f),
             UiColor{0.0f, 0.0f, 0.0f, 0.0f},
-            scale_alpha(accent.with_alpha(0.32f * anim.hover_t), alpha),
+            scale_alpha(halo_col, alpha),
             0.0f, cut + 1.5f, 0.0f, cut + 1.5f);
     }
 

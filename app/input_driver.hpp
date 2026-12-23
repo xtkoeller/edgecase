@@ -71,11 +71,13 @@ public:
 
     [[nodiscard]] sim::FrameInputs poll_frame_inputs(bool suppress_keyboard);
     [[nodiscard]] bool consume_start_pressed() noexcept;
+    [[nodiscard]] bool consume_gamepad_cancel_pressed() noexcept;
 
     void apply_rumble_events(
         const RumbleFrameEvents& events,
         SessionMode mode,
         uint8_t local_online_slot) noexcept;
+    [[nodiscard]] bool trigger_test_rumble() noexcept;
     void stop_all_rumble() noexcept;
 
     [[nodiscard]] std::array<PlayerInputSlot, sim::kMaxPlayers>& slots() noexcept { return slots_; }
@@ -142,6 +144,8 @@ private:
     bool controls_dirty_{false};
     bool prev_any_start_{false};
     bool pending_start_press_{false};
+    bool prev_any_cancel_{false};
+    bool pending_cancel_press_{false};
 };
 
 }  // namespace edgecase::app

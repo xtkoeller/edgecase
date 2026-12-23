@@ -865,6 +865,46 @@ int main(int argc, char** argv) {
         }
         const bool results_visible_start =
             session.match_result().match_over && !session.match_result().dismissed;
+        if (input.consume_gamepad_cancel_pressed()) {
+            const GamepadCancelAction cact = evaluate_gamepad_cancel_action(
+                ui.frontend,
+                ui.online.modal_open,
+                ImGui::GetIO().WantTextInput,
+                input.is_rebinding());
+            switch (cact) {
+                case GamepadCancelAction::CloseSettings:
+                    close_settings(ui.frontend);
+                    break;
+                case GamepadCancelAction::BackToTitle:
+                    ui.frontend.screen = FrontEndScreen::Title;
+                    break;
+                case GamepadCancelAction::ClosePause:
+                    ui.frontend.pause_menu_open = false;
+                    session.set_paused(false);
+                    break;
+                case GamepadCancelAction::CloseOnlineMatchMenu:
+                    ui.frontend.online_match_menu_open = false;
+                    break;
+                case GamepadCancelAction::OnlineEscape: {
+                    const OnlineEscapeAction act = evaluate_online_escape(ui.online.client.state());
+                    if (act == OnlineEscapeAction::CloseToTitleWipePassword) {
+                        wipe_all_online_passwords(ui.online);
+                        leave_online_screen(ui.frontend, ui.online.modal_open);
+                    } else if (act == OnlineEscapeAction::DisconnectAndCloseToTitle) {
+                        wipe_all_online_passwords(ui.online);
+                        ui.online.client.disconnect();
+                        leave_online_screen(ui.frontend, ui.online.modal_open);
+                    } else if (act == OnlineEscapeAction::CloseToTitleKeepConnection) {
+                        wipe_all_online_passwords(ui.online);
+                        leave_online_screen(ui.frontend, ui.online.modal_open);
+                    }
+                    break;
+                }
+                case GamepadCancelAction::None:
+                default:
+                    break;
+            }
+        }
         if (input.consume_start_pressed() &&
             session.mode() != SessionMode::OnlineMatch &&
             ui.frontend.screen == FrontEndScreen::InMatch &&
@@ -1008,6 +1048,20 @@ int main(int argc, char** argv) {
         // Start Dear ImGui frame and handle UI controls
         const uint32_t frame_before_ui = session.state().frame;
         const uint64_t chk_before_ui = checksum(session.state());
+        // Toggle Dear ImGui gamepad + keyboard nav strictly when menus/overlays/results are active
+        {
+            const bool results_vis_nav =
+                session.match_result().match_over &&
+                (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed);
+            const bool enable_nav = (smoke_test_frames == 0) && should_enable_imgui_gamepad_nav(
+                ui.frontend, ui.online.modal_open, results_vis_nav, input.is_rebinding());
+            ImGuiIO& nav_cfg_io = ImGui::GetIO();
+            if (enable_nav) {
+                nav_cfg_io.ConfigFlags |= (ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
+            } else {
+                nav_cfg_io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
+            }
+        }
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();

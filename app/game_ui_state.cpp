@@ -45,6 +45,48 @@ bool is_frontend_blocking_gameplay(
     return (fe.screen != FrontEndScreen::InMatch) || fe.pause_menu_open || online_modal_open;
 }
 
+bool should_enable_imgui_gamepad_nav(
+    const FrontEndState& fe,
+    bool online_modal_open,
+    bool results_visible,
+    bool rebinding_active) noexcept {
+    if (rebinding_active) {
+        return false;
+    }
+    if (fe.screen != FrontEndScreen::InMatch) {
+        return true;
+    }
+    return fe.pause_menu_open || fe.online_match_menu_open || online_modal_open || results_visible;
+}
+
+GamepadCancelAction evaluate_gamepad_cancel_action(
+    const FrontEndState& fe,
+    bool online_modal_open,
+    bool typing_text,
+    bool rebinding_active) noexcept {
+    if (typing_text || rebinding_active) {
+        return GamepadCancelAction::None;
+    }
+    if (fe.screen == FrontEndScreen::Settings) {
+        return GamepadCancelAction::CloseSettings;
+    }
+    if (fe.screen == FrontEndScreen::LocalSetup) {
+        return GamepadCancelAction::BackToTitle;
+    }
+    if (fe.screen == FrontEndScreen::Online || online_modal_open) {
+        return GamepadCancelAction::OnlineEscape;
+    }
+    if (fe.screen == FrontEndScreen::InMatch) {
+        if (fe.online_match_menu_open) {
+            return GamepadCancelAction::CloseOnlineMatchMenu;
+        }
+        if (fe.pause_menu_open) {
+            return GamepadCancelAction::ClosePause;
+        }
+    }
+    return GamepadCancelAction::None;
+}
+
 void open_settings(FrontEndState& fe, int initial_tab) noexcept {
     if (fe.screen != FrontEndScreen::Settings) {
         fe.settings_return_screen = fe.screen;

@@ -595,16 +595,25 @@ sim::GamepadState InputDriver::poll_gamepad_state(SDL_Gamepad* handle) const noe
 
 sim::FrameInputs InputDriver::poll_frame_inputs(bool suppress_keyboard) {
     bool any_start = false;
+    bool any_cancel = false;
     for (SDL_Gamepad* h : handles_) {
-        if (h != nullptr && SDL_GetGamepadButton(h, SDL_GAMEPAD_BUTTON_START)) {
-            any_start = true;
-            break;
+        if (h != nullptr) {
+            if (SDL_GetGamepadButton(h, SDL_GAMEPAD_BUTTON_START)) {
+                any_start = true;
+            }
+            if (SDL_GetGamepadButton(h, SDL_GAMEPAD_BUTTON_EAST)) {
+                any_cancel = true;
+            }
         }
     }
     if (!rebind_.active && any_start && !prev_any_start_) {
         pending_start_press_ = true;
     }
+    if (!rebind_.active && any_cancel && !prev_any_cancel_) {
+        pending_cancel_press_ = true;
+    }
     prev_any_start_ = any_start;
+    prev_any_cancel_ = any_cancel;
 
     if (rebind_.active) {
         if (rebind_.is_gamepad) {
@@ -686,6 +695,27 @@ bool InputDriver::consume_start_pressed() noexcept {
     const bool hit = pending_start_press_;
     pending_start_press_ = false;
     return hit;
+}
+
+bool InputDriver::consume_gamepad_cancel_pressed() noexcept {
+    const bool hit = pending_cancel_press_;
+    pending_cancel_press_ = false;
+    return hit;
+}
+
+bool InputDriver::trigger_test_rumble() noexcept {
+    if (!controls_.rumble_enabled) {
+        return false;
+    }
+    bool rumbled = false;
+    for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
+        if (slot_table_.is_connected(g) && handles_[g] != nullptr) {
+            if (SDL_RumbleGamepad(handles_[g], 28000u, 34000u, 160u)) {
+                rumbled = true;
+            }
+        }
+    }
+    return rumbled;
 }
 
 void InputDriver::stop_all_rumble() noexcept {
