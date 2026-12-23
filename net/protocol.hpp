@@ -13,7 +13,7 @@
 
 namespace edgecase::net {
 
-inline constexpr uint8_t kProtocolVersion = 3u;
+inline constexpr uint8_t kProtocolVersion = 4u;
 inline constexpr std::size_t kHeaderBytes = 8u;
 inline constexpr std::size_t kMaxDatagramBytes = 1200u;
 inline constexpr std::size_t kMaxPlayerNameLen = 20u;

@@ -1927,7 +1927,7 @@ EDGECASE_TEST(test_protocol_mismatch_hello_handshake) {
 }
 
 EDGECASE_TEST(test_protocol_v3_hazards_enabled_roundtrip_lobby_sync_and_v2_rejection) {
-    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(3u));
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(4u));
 
     // 1. Wire round-trip for hazards_enabled = 0u and 1u across all 5 room/match messages
     for (uint8_t hz = 0u; hz <= 1u; ++hz) {
@@ -2126,6 +2126,125 @@ EDGECASE_TEST(test_protocol_v3_hazards_enabled_roundtrip_lobby_sync_and_v2_rejec
         ErrorRespMsg err{};
         EXPECT_TRUE(decode_error_resp(rx.data(), rx_len, err));
         EXPECT_EQ(err.code, ErrorCode::ProtocolMismatch);
+    }
+}
+
+EDGECASE_TEST(test_pass54_protocol_v4_12_slot_lobby_and_legacy_account_store) {
+    // 1. Review Focus #5: AccountStore loads legacy 18-column (8-character) accounts.tsv rows into 12 slots cleanly
+    {
+        const std::filesystem::path tmp_dir =
+            std::filesystem::temp_directory_path() / "edgecase_test_account_store_pass54";
+        std::error_code ec{};
+        std::filesystem::remove_all(tmp_dir, ec);
+        std::filesystem::create_directories(tmp_dir, ec);
+
+        // Build valid hex salt (16B = 32 hex), verifier (32B = 64 hex), token_hash (32B = 64 hex)
+        const std::string hex16(32u, 'a');
+        const std::string hex32(64u, 'b');
+        const std::string hex32_zero(64u, '0');
+        {
+            std::ofstream ofs(tmp_dir / "accounts.tsv", std::ios::binary | std::ios::trunc);
+            ofs << "#EDGECASE_ACCOUNTS_V1\n";
+            // 10 core cols + 8 legacy char_picks cols = 18 cols total
+            ofs << "1\tLegacyPilot\t" << hex16 << "\t" << hex32 << "\t" << hex32_zero
+                << "\t1150\t4\t2\t1\t7\t1\t0\t3\t2\t1\t0\t0\t0\n";
+        }
+
+        AccountStore store{};
+        EXPECT_TRUE(store.init(tmp_dir.string()));
+        EXPECT_EQ(store.account_count(), static_cast<std::size_t>(1u));
+        const AccountRecord* leg = store.find_by_username("LegacyPilot");
+        EXPECT_TRUE(leg != nullptr);
+        const uint32_t leg_id = (leg != nullptr) ? leg->account_id : 0u;
+        if (leg != nullptr) {
+            EXPECT_EQ(leg->elo, 1150);
+            EXPECT_EQ(leg->char_picks[2], 3u);
+            EXPECT_EQ(leg->char_picks[3], 2u);
+            for (std::size_t c = 8u; c < edgecase::sim::kCharacterCount; ++c) {
+                EXPECT_EQ(leg->char_picks[c], 0u);
+            }
+        }
+
+        // Record a match using Quake (5) and Custom6 (11), reload from disk, verify all 12 slots survive
+        std::string err{};
+        Bytes16 salt{};
+        Bytes32 ver{}, tok{};
+        AccountRecord q_created{};
+        EXPECT_TRUE(store.register_account("QuakeMain", salt, ver, q_created, tok, err));
+        const uint32_t second_id = q_created.account_id;
+
+        MatchRecordInput m{};
+        m.timestamp_unix_s = 1700005400u;
+        m.stage_id = static_cast<uint8_t>(edgecase::sim::StageId::StarshipCruiser);
+        m.stocks = 3u;
+        m.ranked = 1u;
+        m.player_count = 2u;
+        m.winner_slot = 0u;
+        m.final_frame = 500u;
+        m.slots[0] = MatchRecordSlotInput{
+            0u, second_id, "QuakeMain",
+            static_cast<uint8_t>(edgecase::sim::CharacterId::Quake), 1u, 2u};
+        m.slots[1] = MatchRecordSlotInput{
+            1u, leg_id, "LegacyPilot",
+            static_cast<uint8_t>(edgecase::sim::CharacterId::Custom6), 2u, 0u};
+        MatchRatedBroadcastData rated{};
+        EXPECT_TRUE(store.record_completed_match(m, rated));
+
+        AccountStore reloaded{};
+        EXPECT_TRUE(reloaded.init(tmp_dir.string()));
+        EXPECT_EQ(reloaded.account_count(), static_cast<std::size_t>(2u));
+        const AccountRecord* q_rec = reloaded.find_by_username("QuakeMain");
+        const AccountRecord* l_rec = reloaded.find_by_username("LegacyPilot");
+        EXPECT_TRUE(q_rec != nullptr && l_rec != nullptr);
+        EXPECT_EQ(q_rec->char_picks[static_cast<std::size_t>(edgecase::sim::CharacterId::Quake)], 1u);
+        EXPECT_EQ(l_rec->char_picks[static_cast<std::size_t>(edgecase::sim::CharacterId::Custom6)], 1u);
+        EXPECT_EQ(l_rec->char_picks[2], 3u);
+        std::filesystem::remove_all(tmp_dir, ec);
+    }
+
+    // 2. Online lobby preserves Quake (5) & Custom6 (11) character selections without clamping to 7
+    {
+        OnlineServer srv{};
+        OnlineServerConfig cfg{};
+        cfg.port = 0u;
+        cfg.bind_host = "127.0.0.1";
+        EXPECT_TRUE(srv.start(cfg));
+        const std::string addr = "127.0.0.1:" + std::to_string(srv.bound_port());
+        OnlineClient host{};
+        OnlineClient peer{};
+        const uint64_t def_chk = edgecase::sim::checksum_rules(edgecase::sim::default_rules());
+        uint64_t now_ms = 5000u;
+        EXPECT_TRUE(host.connect_guest(addr, "QuakeHost", def_chk, now_ms));
+        EXPECT_TRUE(peer.connect_guest(addr, "CustomPeer", def_chk, now_ms));
+        std::vector<OnlineClient*> both = {&host, &peer};
+        EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+            return host.state() == OnlineClientState::InBrowser &&
+                   peer.state() == OnlineClientState::InBrowser;
+        }));
+
+        host.create_room("TwelveSlots", "", 0u, 3u, 4u, 2u, false, true, now_ms);
+        EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+            return host.state() == OnlineClientState::InLobby;
+        }));
+        peer.join_room(host.current_room().room_id, "", now_ms);
+        EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+            return peer.state() == OnlineClientState::InLobby &&
+                   host.current_room().members.size() == 2u;
+        }));
+
+        const uint8_t quake_id = static_cast<uint8_t>(edgecase::sim::CharacterId::Quake);
+        const uint8_t custom6_id = static_cast<uint8_t>(edgecase::sim::CharacterId::Custom6);
+        host.update_member(quake_id, 0u, true, now_ms);
+        peer.update_member(custom6_id, 1u, true, now_ms);
+        EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+            return host.current_room().members.size() == 2u &&
+                   host.current_room().members[0].character_id == quake_id &&
+                   host.current_room().members[1].character_id == custom6_id &&
+                   host.current_room().members[0].ready == 1u &&
+                   host.current_room().members[1].ready == 1u;
+        }));
+        EXPECT_EQ(peer.current_room().members[0].character_id, quake_id);
+        EXPECT_EQ(peer.current_room().members[1].character_id, custom6_id);
     }
 }
 

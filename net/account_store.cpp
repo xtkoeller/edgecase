@@ -622,7 +622,8 @@ bool AccountStore::load_accounts() {
         }
 
         const auto cols = split_tsv(line);
-        if (cols.size() < 10u + sim::kCharacterCount) {
+        constexpr std::size_t kLegacyMinCharCols = 8u;
+        if (cols.size() < 10u + kLegacyMinCharCols) {
             continue;
         }
         AccountRecord rec{};
@@ -639,7 +640,9 @@ bool AccountStore::load_accounts() {
         if (!parse_u32(cols[8], rec.draws)) continue;
         if (!parse_u32(cols[9], rec.matches_played)) continue;
         bool picks_ok = true;
-        for (std::size_t c = 0; c < sim::kCharacterCount; ++c) {
+        const std::size_t pick_cols =
+            std::min<std::size_t>(sim::kCharacterCount, cols.size() - 10u);
+        for (std::size_t c = 0; c < pick_cols; ++c) {
             if (!parse_u32(cols[10u + c], rec.char_picks[c])) {
                 picks_ok = false;
                 break;
