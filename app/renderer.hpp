@@ -150,6 +150,18 @@ struct StageVisualTheme {
 [[nodiscard]] StageVisualTheme stage_visual_theme_for(sim::StageId id) noexcept;
 [[nodiscard]] bool stage_matches_canonical_layout(sim::StageId id, const sim::StageDef& stage) noexcept;
 [[nodiscard]] bool mat4_has_positive_det3(const Mat4& m) noexcept;
+void resolve_stage_submesh_material(
+    uint8_t role_raw,
+    const StageVisualTheme& theme,
+    const std::array<float, 3>& custom_base,
+    const std::array<float, 3>& custom_rim,
+    const std::array<float, 3>* override_trim,
+    std::array<float, 3>& out_base,
+    std::array<float, 3>& out_rim) noexcept;
+[[nodiscard]] constexpr float waterfall_streak_render_z() noexcept { return -0.38f; }
+[[nodiscard]] constexpr bool should_draw_legacy_solid_box_wireframe(bool use_canonical_arch) noexcept {
+    return !use_canonical_arch;
+}
 
 struct FighterDropShadow {
     bool valid{false};

@@ -642,10 +642,14 @@ StageArchKitData build_starship_fleet_kit() {
         add_box(micro.vertices, sp, {0.42f, 0.14f, 0.08f});
     }
 
-    // 3. Heavy titanium ventral warship keel, stern bulkheads, razor bow belly & swept lower stabilizer wing
+    // 3. Heavy titanium ventral warship keel (split into 2 strictly convex polygons -> zero folded cap tris!), stern bulkheads & swept winglet
     add_extruded_xy(
         under.vertices,
-        {{-14.8f, -4.75f}, {11.6f, -4.55f}, {17.44f, -1.88f}, {8.8f, -6.55f}, {-9.8f, -7.05f}, {-15.6f, -6.10f}},
+        {{-14.8f, -4.75f}, {11.6f, -4.55f}, {8.8f, -6.55f}, {-9.8f, -7.05f}, {-15.6f, -6.10f}},
+        -1.35f, 1.35f);
+    add_extruded_xy(
+        under.vertices,
+        {{11.6f, -4.55f}, {17.44f, -1.88f}, {8.8f, -6.55f}},
         -1.35f, 1.35f);
     // Ventral centerline armored keel spine
     add_extruded_xy(
@@ -1021,10 +1025,14 @@ StageArchKitData build_ledge_cap_kit() {
         {{-0.08f, -0.02f}, {0.68f, -0.02f}, {0.58f, -0.34f}, {0.04f, -0.42f}, {-0.08f, -0.22f}},
         -1.56f, 1.56f);
 
-    // Luminous angular grab-fang & top beacon bar (replaced with player accent color when grabbed!)
+    // Luminous angular grab-fang & top beacon bar (split into 2 strictly convex quads -> zero folded caps!)
     add_extruded_xy(
         trim.vertices,
-        {{-0.12f, 0.03f}, {0.56f, 0.03f}, {0.48f, -0.10f}, {0.02f, -0.12f}, {-0.06f, -0.34f}, {-0.14f, -0.16f}},
+        {{-0.12f, 0.03f}, {0.56f, 0.03f}, {0.48f, -0.10f}, {-0.12f, -0.10f}},
+        -1.60f, 1.60f);
+    add_extruded_xy(
+        trim.vertices,
+        {{-0.12f, -0.10f}, {0.02f, -0.10f}, {-0.05f, -0.34f}, {-0.14f, -0.18f}},
         -1.60f, 1.60f);
 
     push_if_nonempty(kit, std::move(armor));
@@ -1066,20 +1074,20 @@ StageArchKitData build_hazard_mesh_kit(StageHazardVisualKind kind) {
             // Rear spoiler crest
             add_box(hull.vertices, {-0.40f, 0.27f, 0.0f}, {0.08f, 0.07f, 0.42f});
 
-            // Swept forward cyan cockpit canopy + glowing magenta side trim rails
+            // Swept forward cyan cockpit canopy + sleek glowing side trim rails proud outside intake pods (|z| > 0.50)
             add_extruded_xy(
                 canopy.vertices,
                 {{-0.24f, 0.14f}, {0.28f, 0.10f}, {0.16f, 0.40f}, {-0.26f, 0.36f}},
                 -0.31f, 0.31f);
-            for (float sz : {-0.46f, 0.46f}) {
-                add_box(canopy.vertices, {-0.04f, -0.05f, sz}, {0.36f, 0.045f, 0.03f});
+            for (float sz : {-0.514f, 0.514f}) {
+                add_box(canopy.vertices, {-0.06f, -0.04f, sz}, {0.32f, 0.040f, 0.022f});
             }
 
-            // Integrated flush chamfered amber nose headlight grille (no protruding block!)
+            // Sleek chamfered amber nose headlight blade seated proud on the prow tip (max_x = 0.512 > 0.49 hull!)
             add_extruded_xy(
                 glow.vertices,
-                {{0.35f, -0.14f}, {0.485f, -0.04f}, {0.37f, 0.08f}, {0.31f, -0.02f}},
-                -0.30f, 0.30f);
+                {{0.39f, -0.13f}, {0.512f, -0.04f}, {0.42f, 0.06f}, {0.35f, -0.03f}},
+                -0.34f, 0.34f);
             // Twin rear magenta-violet plasma thruster exhaust cones
             for (float sz : {-0.20f, 0.20f}) {
                 add_prism(wake.vertices, {-0.48f, -0.02f, sz}, 6, 0.0f, 0.13f, 0.13f, 0.24f, 0.01f, 0.01f, 0.0f, {0.0f, 0.0f, 0.5f * kPi});
@@ -1198,14 +1206,13 @@ StageArchKitData build_hazard_mesh_kit(StageHazardVisualKind kind) {
             break;
         }
         case StageHazardVisualKind::WaterfallCurtain: {
-            // Layered translucent aqua hydro-waterfall curtain (restrained alpha so fighters stay crisp!) + foaming mist crest
+            // Layered translucent aqua hydro-waterfall curtain (low alpha so fighters pop cleanly!) + flat soft mist cushion
             auto curtain = make_hazard_part(
                 StageMaterialRole::HazardAccent,
-                {0.12f, 0.72f, 0.84f}, {0.74f, 0.96f, 1.0f}, 0.68f, 0.26f, 0.32f, 0.20f, 0.22f, false);
-            // Soft translucent foaming mist cloud at the chasm base (scaled across 40u waterfall height)
+                {0.12f, 0.72f, 0.84f}, {0.72f, 0.96f, 1.0f}, 0.66f, 0.22f, 0.30f, 0.16f, 0.18f, false);
             auto foam = make_hazard_part(
                 StageMaterialRole::HazardEmissive,
-                {0.44f, 0.90f, 0.96f}, {0.88f, 0.99f, 1.0f}, 0.78f, 0.38f, 0.20f, 0.28f, 0.26f, false);
+                {0.42f, 0.88f, 0.96f}, {0.86f, 0.98f, 1.0f}, 0.74f, 0.34f, 0.18f, 0.24f, 0.22f, false);
 
             // 5 sculpted vertical faceted water ribbons forming a layered waterfall veil
             for (int i = 0; i < 5; ++i) {
@@ -1214,13 +1221,9 @@ StageArchKitData build_hazard_mesh_kit(StageHazardVisualKind kind) {
                 const float w = (i == 2) ? 0.105f : 0.082f;
                 add_taper_box(curtain.vertices, {u, 0.0f, z_off}, -0.49f, w * 1.15f, 0.18f, 0.49f, w * 0.88f, 0.12f);
             }
-            // Gentle horizontal mist puffs clustered softly at the chasm base & boulder splash level
-            for (int m = 0; m < 6; ++m) {
-                const float mx = -0.38f + 0.152f * static_cast<float>(m);
-                const float mz = (m % 2 == 0) ? 0.16f : -0.06f;
-                add_taper_box(foam.vertices, {mx, -0.46f, mz}, -0.03f, 0.13f, 0.22f, 0.035f, 0.07f, 0.12f);
-            }
-            add_taper_box(foam.vertices, {0.0f, -0.10f, 0.12f}, -0.025f, 0.42f, 0.22f, 0.025f, 0.30f, 0.14f);
+            // Low-profile soft mist bands (normalized height <= 0.018 so 40u chasm scaling stays <= 0.72u — zero sawtooth!)
+            add_taper_box(foam.vertices, {0.0f, -0.486f, 0.04f}, -0.009f, 0.48f, 0.28f, 0.009f, 0.40f, 0.18f);
+            add_taper_box(foam.vertices, {0.0f, -0.102f, 0.08f}, -0.008f, 0.44f, 0.24f, 0.008f, 0.32f, 0.14f);
 
             push_if_nonempty(kit, std::move(curtain));
             push_if_nonempty(kit, std::move(foam));

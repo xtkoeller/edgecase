@@ -6091,6 +6091,119 @@ EDGECASE_TEST(test_pass_6_4_renderer_mirror_det_and_stage_showcase_timings) {
     }
 }
 
+EDGECASE_TEST(test_pass_6_4_review_fixes_convex_caps_hazard_override_speeder_waterfall_and_wireframe) {
+    // Important #1: Zero folded/overlapping coplanar cap triangles on ledge_cap_kit_ and StarshipFleet ventral keel
+    auto check_no_folded_caps = [](const StageArchKitData& kit) {
+        struct Tri2D {
+            float ax, ay, bx, by, cx, cy, z;
+        };
+        for (const StageSubMesh& sm : kit.parts) {
+            std::vector<Tri2D> front_caps;
+            for (std::size_t i = 0u; i + 2u < sm.vertices.size(); i += 3u) {
+                const MeshVertex& a = sm.vertices[i];
+                const MeshVertex& b = sm.vertices[i + 1u];
+                const MeshVertex& c = sm.vertices[i + 2u];
+                if (a.nz > 0.99f && std::fabs(a.pz - b.pz) < 1e-3f && std::fabs(a.pz - c.pz) < 1e-3f) {
+                    front_caps.push_back(Tri2D{a.px, a.py, b.px, b.py, c.px, c.py, a.pz});
+                }
+            }
+            auto pt_strictly_in_tri = [](float px, float py, const Tri2D& t) {
+                auto cross2 = [](float ux, float uy, float vx, float vy) { return ux * vy - uy * vx; };
+                const float c0 = cross2(t.bx - t.ax, t.by - t.ay, px - t.ax, py - t.ay);
+                const float c1 = cross2(t.cx - t.bx, t.cy - t.by, px - t.bx, py - t.by);
+                const float c2 = cross2(t.ax - t.cx, t.ay - t.cy, px - t.cx, py - t.cy);
+                const bool pos = (c0 > 1e-5f && c1 > 1e-5f && c2 > 1e-5f);
+                const bool neg = (c0 < -1e-5f && c1 < -1e-5f && c2 < -1e-5f);
+                return pos || neg;
+            };
+            for (std::size_t i = 0u; i < front_caps.size(); ++i) {
+                const float mx = (front_caps[i].ax + front_caps[i].bx + front_caps[i].cx) / 3.0f;
+                const float my = (front_caps[i].ay + front_caps[i].by + front_caps[i].cy) / 3.0f;
+                for (std::size_t j = 0u; j < front_caps.size(); ++j) {
+                    if (i == j || std::fabs(front_caps[i].z - front_caps[j].z) > 1e-3f) {
+                        continue;
+                    }
+                    EXPECT_TRUE(!pt_strictly_in_tri(mx, my, front_caps[j]));
+                }
+            }
+        }
+    };
+    check_no_folded_caps(build_ledge_cap_kit());
+    check_no_folded_caps(build_stage_arch_kit(StageBackdropStyle::StarshipFleet));
+
+    // Important #2: ThrusterNacelle Warning override tints HazardAccent & HazardEmissive orange (not ignored!)
+    {
+        const StageVisualTheme theme = stage_visual_theme_for(StageId::StarshipCruiser);
+        const std::array<float, 3> warn_col{1.0f, 0.58f, 0.14f};
+        const std::array<float, 3> cyan_core{0.58f, 0.92f, 1.0f};
+        const std::array<float, 3> white_rim{1.0f, 1.0f, 1.0f};
+        std::array<float, 3> out_base{};
+        std::array<float, 3> out_rim{};
+        resolve_stage_submesh_material(
+            static_cast<uint8_t>(StageMaterialRole::HazardEmissive),
+            theme, cyan_core, white_rim, &warn_col, out_base, out_rim);
+        EXPECT_TRUE(std::fabs(out_base[0] - warn_col[0]) < 1e-4f);
+        EXPECT_TRUE(std::fabs(out_base[1] - warn_col[1]) < 1e-4f);
+        EXPECT_TRUE(std::fabs(out_base[2] - warn_col[2]) < 1e-4f);
+
+        resolve_stage_submesh_material(
+            static_cast<uint8_t>(StageMaterialRole::HazardAccent),
+            theme, cyan_core, white_rim, &warn_col, out_base, out_rim);
+        EXPECT_TRUE(std::fabs(out_base[0] - warn_col[0]) < 1e-4f);
+    }
+
+    // Important #3: HoverSpeeder amber headlight proud of prow & cyan side rails proud of intake pods
+    {
+        const StageArchKitData speeder = build_hazard_mesh_kit(StageHazardVisualKind::HoverSpeeder);
+        float max_hull_x = -10.0f;
+        float max_headlight_x = -10.0f;
+        float max_rail_abs_z_mid = 0.0f;
+        for (const StageSubMesh& sm : speeder.parts) {
+            if (sm.role == StageMaterialRole::HazardPrimary) {
+                for (const MeshVertex& v : sm.vertices) {
+                    max_hull_x = std::max(max_hull_x, v.px);
+                }
+            } else if (sm.role == StageMaterialRole::HazardEmissive) {
+                for (const MeshVertex& v : sm.vertices) {
+                    max_headlight_x = std::max(max_headlight_x, v.px);
+                }
+            } else if (sm.role == StageMaterialRole::HazardAccent && !sm.additive) {
+                for (const MeshVertex& v : sm.vertices) {
+                    if (v.px >= -0.40f && v.px <= 0.30f) {
+                        max_rail_abs_z_mid = std::max(max_rail_abs_z_mid, std::fabs(v.pz));
+                    }
+                }
+            }
+        }
+        EXPECT_TRUE(max_headlight_x > max_hull_x);
+        EXPECT_TRUE(max_rail_abs_z_mid > 0.501f);
+    }
+
+    // Important #4: CascadeGorge waterfall streaks sit behind active fighters (z <= -0.35) & no giant sawtooth base mist
+    {
+        EXPECT_TRUE(waterfall_streak_render_z() <= -0.35f);
+        const StageArchKitData wf = build_hazard_mesh_kit(StageHazardVisualKind::WaterfallCurtain);
+        for (const StageSubMesh& sm : wf.parts) {
+            if (sm.role == StageMaterialRole::HazardEmissive) {
+                float min_y = 10.0f, max_y = -10.0f;
+                for (const MeshVertex& v : sm.vertices) {
+                    if (v.py < -0.30f) {
+                        min_y = std::min(min_y, v.py);
+                        max_y = std::max(max_y, v.py);
+                    }
+                }
+                if (max_y > min_y) {
+                    EXPECT_TRUE((max_y - min_y) <= 0.025f);
+                }
+            }
+        }
+    }
+
+    // Important #5: Legacy lower rectangular wireframe suppressed on canonical arch stages, retained on Custom/edited
+    EXPECT_TRUE(!should_draw_legacy_solid_box_wireframe(true));
+    EXPECT_TRUE(should_draw_legacy_solid_box_wireframe(false));
+}
+
 int main() {
     return edgecase::test::run_all();
 }

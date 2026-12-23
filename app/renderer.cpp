@@ -1516,6 +1516,47 @@ bool mat4_has_positive_det3(const Mat4& m) noexcept {
     return det > 1e-6f;
 }
 
+void resolve_stage_submesh_material(
+    uint8_t role_raw,
+    const StageVisualTheme& theme,
+    const std::array<float, 3>& custom_base,
+    const std::array<float, 3>& custom_rim,
+    const std::array<float, 3>* override_trim,
+    std::array<float, 3>& out_base,
+    std::array<float, 3>& out_rim) noexcept {
+    const StageMaterialRole role = static_cast<StageMaterialRole>(role_raw);
+    out_base = custom_base;
+    out_rim = custom_rim;
+    switch (role) {
+        case StageMaterialRole::DeckArmor:
+            out_base = theme.deck_base;
+            out_rim = theme.deck_rim;
+            break;
+        case StageMaterialRole::UnderStruct:
+            out_base = theme.under_base;
+            out_rim = theme.deck_rim;
+            break;
+        case StageMaterialRole::RimTrim:
+            out_base = (override_trim != nullptr) ? *override_trim : theme.deck_rim;
+            out_rim = (override_trim != nullptr) ? std::array<float, 3>{1.0f, 1.0f, 1.0f} : theme.deck_trim;
+            break;
+        case StageMaterialRole::MicroAccent:
+            out_base = theme.accent_micro;
+            out_rim = theme.deck_trim;
+            break;
+        case StageMaterialRole::HazardAccent:
+        case StageMaterialRole::HazardEmissive:
+            if (override_trim != nullptr) {
+                out_base = *override_trim;
+                out_rim = {1.0f, 0.94f, 0.68f};
+            }
+            break;
+        case StageMaterialRole::HazardPrimary:
+        default:
+            break;
+    }
+}
+
 BloomFboDims compute_bloom_fbo_dims(int viewport_w, int viewport_h) noexcept {
     if (viewport_w <= 0 || viewport_h <= 0) {
         return BloomFboDims{};
@@ -3114,32 +3155,10 @@ void TelemetryRenderer::render(
             if (sm.mesh.vao == 0u || sm.mesh.vertex_count <= 0) {
                 continue;
             }
-            const StageMaterialRole role = static_cast<StageMaterialRole>(sm.role);
-            std::array<float, 3> base = sm.custom_base;
-            std::array<float, 3> rim = sm.custom_rim;
-            switch (role) {
-                case StageMaterialRole::DeckArmor:
-                    base = theme.deck_base;
-                    rim = theme.deck_rim;
-                    break;
-                case StageMaterialRole::UnderStruct:
-                    base = theme.under_base;
-                    rim = theme.deck_rim;
-                    break;
-                case StageMaterialRole::RimTrim:
-                    base = (override_trim != nullptr) ? *override_trim : theme.deck_rim;
-                    rim = (override_trim != nullptr) ? std::array<float, 3>{1.0f, 1.0f, 1.0f} : theme.deck_trim;
-                    break;
-                case StageMaterialRole::MicroAccent:
-                    base = theme.accent_micro;
-                    rim = theme.deck_trim;
-                    break;
-                case StageMaterialRole::HazardPrimary:
-                case StageMaterialRole::HazardAccent:
-                case StageMaterialRole::HazardEmissive:
-                default:
-                    break;
-            }
+            std::array<float, 3> base{};
+            std::array<float, 3> rim{};
+            resolve_stage_submesh_material(
+                sm.role, theme, sm.custom_base, sm.custom_rim, override_trim, base, rim);
             const float out_alpha = std::clamp(sm.alpha * alpha_scale, 0.0f, 1.0f);
             const float out_em = std::clamp(sm.emissive * emi_scale, 0.0f, 1.45f);
             const float out_bloom = sm.bloom_boost * std::clamp(emi_scale, 0.0f, 1.4f);
@@ -3283,6 +3302,12 @@ void TelemetryRenderer::render(
 
         const uint8_t sc = sim::effective_solid_count(stage);
         const bool is_multi_solid = (stage.solid_count > 0u);
+        const std::size_t arch_idx = static_cast<std::size_t>(theme.backdrop_style);
+        const bool use_canonical_arch =
+            stage_matches_canonical_layout(stage_id, stage) &&
+            arch_idx < stage_arch_kits_.size() &&
+            !stage_arch_kits_[arch_idx].empty();
+        const bool draw_legacy_box_wire = should_draw_legacy_solid_box_wireframe(use_canonical_arch);
         for (uint8_t si = 0u; si < sc; ++si) {
             const sim::SolidBlockDef blk = sim::effective_solid(stage, si);
             const float bx0_s = to_f(blk.x_min);
@@ -3379,24 +3404,26 @@ void TelemetryRenderer::render(
                 });
             }
 
-            // Crisp luminous sloped top rails, cap seam, bottom edge, and exposed side walls only
+            // Crisp luminous sloped top rails always on; lower rectangular box outlines only for Custom/edited stages
             push_line(opaque_lines_, Vec3f{bx0_s, tl + 0.02f, 1.54f}, Vec3f{bx1_s, tr + 0.02f, 1.54f},
                       theme.deck_trim[0], theme.deck_trim[1], theme.deck_trim[2], 0.98f);
             push_line(opaque_lines_, Vec3f{bx0_s, tl + 0.02f, -1.54f}, Vec3f{bx1_s, tr + 0.02f, -1.54f},
                       theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.72f);
-            if (cap_h > 1e-4f) {
-                push_line(opaque_lines_, Vec3f{bx0_s, tl - cap_h, 1.54f}, Vec3f{bx1_s, tr - cap_h, 1.54f},
-                          theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.74f);
-            }
-            push_line(opaque_lines_, Vec3f{bx0_s, bot, 1.52f}, Vec3f{bx1_s, bot, 1.52f},
-                      theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.68f);
-            if (sim::is_solid_wall_exposed(stage, si, false, blk.bottom_y, blk.top_y_left)) {
-                push_line(opaque_lines_, Vec3f{bx0_s, bot, 1.52f}, Vec3f{bx0_s, tl, 1.52f},
-                          theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.76f);
-            }
-            if (sim::is_solid_wall_exposed(stage, si, true, blk.bottom_y, blk.top_y_right)) {
-                push_line(opaque_lines_, Vec3f{bx1_s, bot, 1.52f}, Vec3f{bx1_s, tr, 1.52f},
-                          theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.76f);
+            if (draw_legacy_box_wire) {
+                if (cap_h > 1e-4f) {
+                    push_line(opaque_lines_, Vec3f{bx0_s, tl - cap_h, 1.54f}, Vec3f{bx1_s, tr - cap_h, 1.54f},
+                              theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.74f);
+                }
+                push_line(opaque_lines_, Vec3f{bx0_s, bot, 1.52f}, Vec3f{bx1_s, bot, 1.52f},
+                          theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.68f);
+                if (sim::is_solid_wall_exposed(stage, si, false, blk.bottom_y, blk.top_y_left)) {
+                    push_line(opaque_lines_, Vec3f{bx0_s, bot, 1.52f}, Vec3f{bx0_s, tl, 1.52f},
+                              theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.76f);
+                }
+                if (sim::is_solid_wall_exposed(stage, si, true, blk.bottom_y, blk.top_y_right)) {
+                    push_line(opaque_lines_, Vec3f{bx1_s, bot, 1.52f}, Vec3f{bx1_s, tr, 1.52f},
+                              theme.deck_rim[0], theme.deck_rim[1], theme.deck_rim[2], 0.76f);
+                }
             }
 
             // Highway dashed centerline decoration on Neon Overpass
@@ -3416,11 +3443,6 @@ void TelemetryRenderer::render(
         }
 
         // Sculpted Brutalist Prism stage architecture set-pieces (canonical built-ins) OR dynamic trim (Custom / edited!)
-        const std::size_t arch_idx = static_cast<std::size_t>(theme.backdrop_style);
-        const bool use_canonical_arch =
-            stage_matches_canonical_layout(stage_id, stage) &&
-            arch_idx < stage_arch_kits_.size() &&
-            !stage_arch_kits_[arch_idx].empty();
         if (use_canonical_arch) {
             push_stage_kit(stage_arch_kits_[arch_idx], Mat4::identity());
             if (theme.backdrop_style == StageBackdropStyle::FloatingIsle) {
@@ -3595,21 +3617,22 @@ void TelemetryRenderer::render(
                     }
                     const bool surging = (hrs.phase == sim::HazardPhase::Active);
                     const bool warning = (hrs.phase == sim::HazardPhase::Warning);
-                    const float wf_alpha_scale = surging ? 1.18f : (warning ? (0.85f + 0.20f * pulse) : 0.72f);
-                    const float wf_emi_scale = surging ? 1.25f : (warning ? 0.95f : 0.72f);
-                    const Mat4 wm = make_trs(Vec3f{hcx, hcy, -0.58f}, Vec3f{hw, hh, 1.45f});
+                    const float wf_alpha_scale = surging ? 1.05f : (warning ? (0.85f + 0.15f * pulse) : 0.72f);
+                    const float wf_emi_scale = surging ? 1.10f : (warning ? 0.90f : 0.70f);
+                    const Mat4 wm = make_trs(Vec3f{hcx, hcy, -0.62f}, Vec3f{hw, hh, 1.35f});
                     push_stage_kit(
                         hazard_kits_[static_cast<std::size_t>(StageHazardVisualKind::WaterfallCurtain)],
                         wm, nullptr, wf_emi_scale, wf_alpha_scale);
                     const float fall_speed = surging ? 22.0f : 11.5f;
+                    const float streak_z = waterfall_streak_render_z();
                     for (int st = 0; st < 8; ++st) {
                         const float u = (static_cast<float>(st) + 0.5f) / 8.0f;
                         const float sx = hx0 + hw * u;
                         const float drop = std::fmod(std::fabs(anim_time_sec * fall_speed + static_cast<float>(st) * 5.7f), hh);
                         const float sy1 = hy1 - drop;
                         const float sy0 = std::max(hy0, sy1 - (surging ? 4.8f : 3.0f));
-                        push_line(additive_lines_, Vec3f{sx, sy1, 0.28f}, Vec3f{sx, sy0, 0.28f},
-                                  0.65f, 0.96f, 1.0f, surging ? 0.85f : 0.46f);
+                        push_line(additive_lines_, Vec3f{sx, sy1, streak_z}, Vec3f{sx, sy0, streak_z},
+                                  0.65f, 0.96f, 1.0f, surging ? 0.76f : 0.42f);
                     }
                     break;
                 }
