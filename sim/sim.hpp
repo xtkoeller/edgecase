@@ -2,6 +2,7 @@
 
 #include "sim/character.hpp"
 #include "sim/input.hpp"
+#include "sim/items.hpp"
 #include "sim/rules.hpp"
 #include "sim/state.hpp"
 
@@ -17,7 +18,8 @@ namespace edgecase::sim {
     uint8_t starting_stocks,
     StageId stage_id,
     const SimRules& rules = default_rules(),
-    bool hazards_enabled = true) noexcept;
+    bool hazards_enabled = true,
+    ItemsMode items_mode = ItemsMode::Off) noexcept;
 
 [[nodiscard]] GameState init_game_state(
     uint32_t seed,

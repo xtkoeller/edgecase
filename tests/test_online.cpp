@@ -2248,6 +2248,160 @@ EDGECASE_TEST(test_pass54_protocol_v4_12_slot_lobby_and_legacy_account_store) {
     }
 }
 
+EDGECASE_TEST(test_pass63_protocol_v5_items_mode_roundtrip_lobby_and_ranked_lock) {
+    // 1. Wire round-trip for items_mode = 0..3 across all 5 room/match messages
+    for (uint8_t im = 0u; im <= 3u; ++im) {
+        CreateRoomReqMsg cr{};
+        cr.client_id = 11u;
+        cr.req_id = 22u;
+        cr.room_name = "Items Room";
+        cr.stage_id = 0u;
+        cr.stocks = 3u;
+        cr.max_players = 4u;
+        cr.input_delay = 2u;
+        cr.rules_checksum = 0x1122334455667788ULL;
+        cr.ranked = 0u;
+        cr.hazards_enabled = 1u;
+        cr.items_mode = im;
+        CreateRoomReqMsg cr_out{};
+        const auto cr_wire = encode_create_room_req(cr);
+        EXPECT_TRUE(decode_create_room_req(cr_wire.data(), cr_wire.size(), cr_out));
+        EXPECT_EQ(cr_out.items_mode, im);
+
+        RoomListRespMsg rl{};
+        rl.req_id = 33u;
+        RoomSummary rs{};
+        rs.room_id = 7u;
+        rs.room_name = "Items Room";
+        rs.host_name = "Host";
+        rs.max_players = 4u;
+        rs.items_mode = im;
+        rl.rooms.push_back(rs);
+        RoomListRespMsg rl_out{};
+        const auto rl_wire = encode_room_list_resp(rl);
+        EXPECT_TRUE(decode_room_list_resp(rl_wire.data(), rl_wire.size(), rl_out));
+        EXPECT_EQ(rl_out.rooms[0].items_mode, im);
+
+        RoomSettingsReqMsg rset{};
+        rset.client_id = 11u;
+        rset.room_id = 7u;
+        rset.stocks = 3u;
+        rset.max_players = 4u;
+        rset.input_delay = 2u;
+        rset.items_mode = im;
+        RoomSettingsReqMsg rset_out{};
+        const auto rset_wire = encode_room_settings_req(rset);
+        EXPECT_TRUE(decode_room_settings_req(rset_wire.data(), rset_wire.size(), rset_out));
+        EXPECT_EQ(rset_out.items_mode, im);
+
+        RoomSnapshotMsg snap{};
+        snap.room_id = 7u;
+        snap.room_name = "Items Room";
+        snap.items_mode = im;
+        RoomSnapshotMsg snap_out{};
+        const auto snap_wire = encode_room_snapshot(snap);
+        EXPECT_TRUE(decode_room_snapshot(snap_wire.data(), snap_wire.size(), snap_out));
+        EXPECT_EQ(snap_out.items_mode, im);
+
+        MatchStartMsg ms{};
+        ms.room_id = 7u;
+        ms.match_id = 2u;
+        ms.items_mode = im;
+        MatchStartMsg ms_out{};
+        const auto ms_wire = encode_match_start(ms);
+        EXPECT_TRUE(decode_match_start(ms_wire.data(), ms_wire.size(), ms_out));
+        EXPECT_EQ(ms_out.items_mode, im);
+    }
+
+    // 2. End-to-end lobby sync + legacy overload preservation + Review Focus #5 Ranked forces items_mode == 0u
+    OnlineServer srv{};
+    OnlineServerConfig cfg{};
+    cfg.port = 0u;
+    cfg.bind_host = "127.0.0.1";
+    EXPECT_TRUE(srv.start(cfg));
+    const std::string addr = "127.0.0.1:" + std::to_string(srv.bound_port());
+    const uint64_t def_chk = edgecase::sim::checksum_rules(edgecase::sim::default_rules());
+
+    OnlineClient host{};
+    OnlineClient peer{};
+    std::vector<OnlineClient*> both = {&host, &peer};
+    uint64_t now_ms = 6000u;
+
+    EXPECT_TRUE(host.connect_register(addr, "ItemHost", "SecretPass123", def_chk, now_ms));
+    EXPECT_TRUE(peer.connect_register(addr, "ItemPeer", "SecretPass456", def_chk, now_ms));
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 120, [&] {
+        return host.state() == OnlineClientState::InBrowser &&
+               peer.state() == OnlineClientState::InBrowser;
+    }));
+
+    // Create casual room with items_mode = High (3)
+    host.create_room("Chaos Arena", "", 0u, 3u, 4u, 2u, false, true, 3u, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.state() == OnlineClientState::InLobby && host.current_room().room_id != 0u;
+    }));
+    EXPECT_EQ(host.current_room().items_mode, static_cast<uint8_t>(3u));
+
+    // Legacy 5-arg update_room_settings must preserve items_mode == 3u
+    host.update_room_settings(0u, 4u, 4u, 2u, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.current_room().stocks == 4u;
+    }));
+    EXPECT_EQ(host.current_room().items_mode, static_cast<uint8_t>(3u));
+
+    // Toggle Ranked ON while requesting items_mode == 3u -> server MUST force items_mode == 0u!
+    host.update_room_settings(0u, 4u, 4u, 2u, true, false, 3u, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.current_room().ranked == 1u;
+    }));
+    EXPECT_EQ(host.current_room().items_mode, static_cast<uint8_t>(0u));
+
+    // Toggle back to Casual with items_mode = Low (1) -> peer sees 1 in RoomList, Snapshot, and MatchStart
+    host.update_room_settings(0u, 3u, 4u, 2u, false, true, 1u, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.current_room().ranked == 0u && host.current_room().items_mode == 1u;
+    }));
+
+    peer.request_room_list(now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] { return !peer.rooms().empty(); }));
+    EXPECT_EQ(peer.rooms()[0].items_mode, static_cast<uint8_t>(1u));
+
+    peer.join_room(host.current_room().room_id, "", now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return peer.state() == OnlineClientState::InLobby && peer.current_room().members.size() == 2u;
+    }));
+    EXPECT_EQ(peer.current_room().items_mode, static_cast<uint8_t>(1u));
+
+    peer.update_member(0u, 1u, true, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.current_room().members.size() == 2u && host.current_room().members[1].ready == 1u;
+    }));
+    host.request_start_match(now_ms);
+    MatchStartMsg m_h{};
+    MatchStartMsg m_p{};
+    bool gh = false;
+    bool gp = false;
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        if (!gh) gh = host.consume_match_start_event(m_h);
+        if (!gp) gp = peer.consume_match_start_event(m_p);
+        return gh && gp;
+    }));
+    EXPECT_EQ(m_h.items_mode, static_cast<uint8_t>(1u));
+    EXPECT_EQ(m_p.items_mode, static_cast<uint8_t>(1u));
+
+    // Creating a Ranked room directly while sending items_mode = 3u -> server MUST force items_mode == 0u!
+    host.leave_room(now_ms);
+    peer.leave_room(now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.state() == OnlineClientState::InBrowser && peer.state() == OnlineClientState::InBrowser;
+    }));
+    host.create_room("Ranked Pure", "", 0u, 3u, 2u, 2u, true, false, 3u, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.state() == OnlineClientState::InLobby && host.current_room().room_id != 0u;
+    }));
+    EXPECT_EQ(host.current_room().ranked, static_cast<uint8_t>(1u));
+    EXPECT_EQ(host.current_room().items_mode, static_cast<uint8_t>(0u));
+}
+
 int main() {
     return edgecase::test::run_all();
 }

@@ -15,7 +15,8 @@ GameState init_game_state(
     uint8_t starting_stocks,
     StageId stage_id,
     const SimRules& rules,
-    bool hazards_enabled) noexcept {
+    bool hazards_enabled,
+    ItemsMode items_mode) noexcept {
     GameState state{};
     state.frame = 0u;
     state.rng = Xorshift32::from_seed(seed);
@@ -24,7 +25,11 @@ GameState init_game_state(
     const StageId valid_sid = raw_sid < kStageCount ? stage_id : StageId::Arena;
     state.stage.stage_id = static_cast<uint8_t>(valid_sid);
     state.stage.hazards_enabled = hazards_enabled ? 1u : 0u;
-    state.stage._pad = {0u, 0u};
+    const uint8_t raw_im = static_cast<uint8_t>(items_mode);
+    const uint8_t valid_im = (raw_im < kItemsModeCount) ? raw_im : static_cast<uint8_t>(ItemsMode::Med);
+    state.stage.items_mode = valid_im;
+    state.stage.item_spawn_timer = (valid_im != 0u) ? 180u : 0u;
+    state.stage._pad = {0u, 0u, 0u};
     state.stage.ledge_occupant.fill(-1);
 
     const StageDef& stage = rules.stage(valid_sid);
@@ -74,6 +79,9 @@ GameState init_game_state(
         f.flick_tap_y = 0u;
         f.helpless = 0u;
         f.tech_window = 0u;
+        f.overclock_frames = 0u;
+        f.held_item = -1;
+        f.item_flags = 0u;
     }
 
     return state;
@@ -93,6 +101,7 @@ void step_frame(GameState& state, const FrameInputs& inputs, const SimRules& rul
     ++state.stage.stage_timer;
 
     step_physics_pre_combat(state, inputs, rules);
+    step_items_pre_combat(state, rules);
     step_combat(state, rules);
     step_blast_zones(state, rules);
 

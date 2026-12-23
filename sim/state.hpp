@@ -14,8 +14,59 @@ namespace edgecase::sim {
 
 inline constexpr uint32_t kTickRateHz = 60u;
 inline constexpr std::size_t kMaxProjectiles = 16;
+inline constexpr std::size_t kMaxItems = 6;
 inline constexpr std::size_t kMaxLedges = 4;
 inline constexpr Fixed32 kShieldMaxHp = Fixed32::from_int(50);
+
+enum class ItemsMode : uint8_t {
+    Off = 0,
+    Low = 1,
+    Med = 2,
+    High = 3,
+};
+inline constexpr uint8_t kItemsModeCount = 4u;
+
+enum class ItemKind : uint8_t {
+    None = 0,
+    DataCrate = 1,
+    PrismBlade = 2,
+    ArcBlaster = 3,
+    PulseMine = 4,
+    VoidBomb = 5,
+    MendCore = 6,
+    OverclockShard = 7,
+    SingularityCore = 8,
+};
+inline constexpr std::size_t kItemKindCount = 9u;
+
+enum class ItemPhase : uint8_t {
+    Inactive = 0,
+    Falling = 1,
+    Grounded = 2,
+    Held = 3,
+    Thrown = 4,
+    Armed = 5,
+    Exploding = 6,
+};
+
+inline constexpr uint8_t kItemFlagPickupGrace = 0x01u;
+inline constexpr uint8_t kItemFlagArmedLive = 0x02u;
+inline constexpr uint8_t kItemFlagPickupBurst = 0x04u;
+inline constexpr uint8_t kItemFlagVolatileCrate = 0x08u;
+inline constexpr uint8_t kItemFlagBlastHitsAll = 0x10u;
+
+// FighterState::item_flags:
+// Low nibble (0x0F): 1-tick presentation pulses cleared at top of step_physics (even during hitlag).
+// High nibble (0xF0): persistent held-weapon state synced on pickup/drop/break/KO.
+inline constexpr uint8_t kFighterItemFlagMendPulse = 0x01u;
+inline constexpr uint8_t kFighterItemFlagOverclockPulse = 0x02u;
+inline constexpr uint8_t kFighterItemFlagPickupPulse = 0x04u;
+inline constexpr uint8_t kFighterItemFlagThrowPulse = 0x08u;
+inline constexpr uint8_t kFighterItemFlagHoldingBlade = 0x10u;
+inline constexpr uint8_t kFighterItemPulseMask = 0x0Fu;
+
+// Sentinel move_id for ArcBlaster bolts inside ProjectileState (keeps ProjectileState == 24 B untouched).
+inline constexpr uint16_t kProjMoveIdArcBolt = 0x8001u;
 
 enum class ActionState : uint8_t {
     Inactive = 0,
@@ -79,6 +130,7 @@ struct FighterState {
     uint16_t shieldstun_frames{0};
     uint16_t grab_timer{0};
     Angle16 special_angle{0};
+    uint16_t overclock_frames{0};
     CharacterId character_id{CharacterId::Base};
     ActionState action_state{ActionState::Inactive};
     int8_t facing{1};
@@ -102,11 +154,13 @@ struct FighterState {
     uint8_t special_flags{0};
     uint8_t special_phase{0};
     uint8_t special_aux{0};
+    int8_t held_item{-1};
+    uint8_t item_flags{0};
 
     [[nodiscard]] constexpr bool operator==(const FighterState&) const noexcept = default;
 };
 
-static_assert(sizeof(FighterState) == 76);
+static_assert(sizeof(FighterState) == 80);
 static_assert(std::is_trivially_copyable_v<FighterState>);
 static_assert(std::is_standard_layout_v<FighterState>);
 static_assert(std::has_unique_object_representations_v<FighterState>);
@@ -153,22 +207,49 @@ struct ProjectileState {
     return (p.flags & kProjFlagCrescentWave) != 0u;
 }
 
+[[nodiscard]] constexpr bool proj_is_arc_bolt(const ProjectileState& p) noexcept {
+    return p.move_id == kProjMoveIdArcBolt;
+}
+
 static_assert(sizeof(ProjectileState) == 24);
 static_assert(std::is_trivially_copyable_v<ProjectileState>);
 static_assert(std::is_standard_layout_v<ProjectileState>);
 static_assert(std::has_unique_object_representations_v<ProjectileState>);
 
+struct ItemState {
+    Vec2 pos{};
+    Vec2 vel{};
+    uint16_t timer{0};
+    uint16_t aux{0};
+    Angle16 spin_angle{0};
+    ItemKind kind{ItemKind::None};
+    ItemPhase phase{ItemPhase::Inactive};
+    int8_t owner{-1};
+    int8_t facing{1};
+    uint8_t hit_targets_mask{0};
+    uint8_t flags{0};
+
+    [[nodiscard]] constexpr bool operator==(const ItemState&) const noexcept = default;
+};
+
+static_assert(sizeof(ItemState) == 28);
+static_assert(std::is_trivially_copyable_v<ItemState>);
+static_assert(std::is_standard_layout_v<ItemState>);
+static_assert(std::has_unique_object_representations_v<ItemState>);
+
 struct StageState {
     uint32_t stage_timer{0};
+    uint16_t item_spawn_timer{0};
     uint8_t stage_id{0};
     uint8_t hazards_enabled{1};
-    std::array<uint8_t, 2> _pad{0, 0};
+    uint8_t items_mode{0};
+    std::array<uint8_t, 3> _pad{0, 0, 0};
     std::array<int8_t, kMaxLedges> ledge_occupant{-1, -1, -1, -1};
 
     [[nodiscard]] constexpr bool operator==(const StageState&) const noexcept = default;
 };
 
-static_assert(sizeof(StageState) == 12);
+static_assert(sizeof(StageState) == 16);
 static_assert(std::is_trivially_copyable_v<StageState>);
 static_assert(std::is_standard_layout_v<StageState>);
 static_assert(std::has_unique_object_representations_v<StageState>);
@@ -179,13 +260,14 @@ struct GameState {
     StageState stage{};
     std::array<FighterState, kMaxPlayers> fighters{};
     std::array<ProjectileState, kMaxProjectiles> projectiles{};
+    std::array<ItemState, kMaxItems> items{};
     uint8_t active_player_count{0};
     std::array<uint8_t, 3> _pad{0, 0, 0};
 
     [[nodiscard]] constexpr bool operator==(const GameState&) const noexcept = default;
 };
 
-static_assert(sizeof(GameState) == 864);
+static_assert(sizeof(GameState) == 1060);
 static_assert(std::is_trivially_copyable_v<GameState>);
 static_assert(std::is_standard_layout_v<GameState>);
 static_assert(std::has_unique_object_representations_v<GameState>);

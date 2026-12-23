@@ -428,8 +428,8 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     EXPECT_EQ(kStageCount, static_cast<std::size_t>(12));
     EXPECT_EQ(kMoveCount, static_cast<std::size_t>(25));
     EXPECT_TRUE(sizeof(SimRules) <= 64u * 1024u);
-    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(864));
-    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(76));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1060));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(80));
     EXPECT_EQ(sizeof(ProjectileState), static_cast<std::size_t>(24));
     EXPECT_EQ(sizeof(MoveDef), static_cast<std::size_t>(120));
 
@@ -781,8 +781,8 @@ EDGECASE_TEST(test_anim_bank_bezier_easing_sanitization_and_hitbox_sync) {
 
     // 2. Stack-safe POD layout invariants
     EXPECT_TRUE(sizeof(SimRules) <= 64u * 1024u);
-    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(864));
-    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(76));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1060));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(80));
 
     // 3. Canonical checksum_rules parity: anim_bank == nullptr matches empty AnimBank
     auto bank_a = std::make_unique<AnimBank>();
@@ -1294,9 +1294,9 @@ EDGECASE_TEST(test_pass54_special_behavior_helpers_sanitizer_and_charge_pose) {
 
 EDGECASE_TEST(test_pass62_state_layout_special_behaviors_and_hitbox_resolver) {
     // 1. POD layout & new flag/projectile helpers
-    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(76));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(80));
     EXPECT_EQ(sizeof(ProjectileState), static_cast<std::size_t>(24));
-    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(864));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1060));
     EXPECT_EQ(kSpecialFlagCounterStance, static_cast<uint8_t>(0x40u));
     EXPECT_EQ(kSpecialFlagSpecialBurst, static_cast<uint8_t>(0x80u));
     EXPECT_EQ(kProjFlagCrescentWave, static_cast<uint8_t>(0x08u));
@@ -1685,6 +1685,110 @@ EDGECASE_TEST(test_pass62_review_fixes_timeline_phases_and_remapped_waves) {
     // DrumSlam: P0 ground beats f8..10, P1 air hammer f9..15
     EXPECT_EQ(resolve_timeline_hitbox_mask(*rules, CharacterId::Titan, MoveId::DownSpecial, 9u, 0u), 0x01u);
     EXPECT_EQ(resolve_timeline_hitbox_mask(*rules, CharacterId::Titan, MoveId::DownSpecial, 12u, 1u), 0x01u);
+}
+
+EDGECASE_TEST(test_pass63_item_state_layout_arc_bolt_and_prism_blade_hitboxes) {
+    // 1. Exact POD layouts & zero-padding traits
+    EXPECT_EQ(sizeof(ItemState), static_cast<std::size_t>(28));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(80));
+    EXPECT_EQ(sizeof(StageState), static_cast<std::size_t>(16));
+    EXPECT_EQ(sizeof(ProjectileState), static_cast<std::size_t>(24));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1060));
+    EXPECT_TRUE(std::is_trivially_copyable_v<ItemState>);
+    EXPECT_TRUE(std::has_unique_object_representations_v<ItemState>);
+    EXPECT_TRUE(std::has_unique_object_representations_v<StageState>);
+    EXPECT_TRUE(std::has_unique_object_representations_v<GameState>);
+
+    const SimRules& rules = default_rules();
+
+    // 2. Review Focus #1: kProjMoveIdArcBolt resolves safely (never indexes rules.move with 0x8001) + 1.25x reflect
+    ProjectileState bolt{};
+    bolt.active = 1u;
+    bolt.owner = 0;
+    bolt.facing = 1;
+    bolt.move_id = kProjMoveIdArcBolt;
+    bolt.flags = make_proj_flags(CharacterId::Blitz, 0u);
+    EXPECT_TRUE(proj_is_arc_bolt(bolt));
+    HitboxDef bhb{};
+    EXPECT_TRUE(resolve_projectile_hitbox(bolt, rules, bhb));
+    EXPECT_EQ(bhb.damage, Fixed32::from_int(6));
+    EXPECT_EQ(bhb.radius, Fixed32::from_ratio(24, 100));
+    EXPECT_EQ(bhb.kb_base, Fixed32::from_int(12));
+    EXPECT_EQ(bhb.kb_scaling, Fixed32::from_ratio(25, 100));
+
+    bolt.flags = make_proj_flags(CharacterId::Blitz, kProjFlagReflected);
+    HitboxDef refl_hb{};
+    EXPECT_TRUE(resolve_projectile_hitbox(bolt, rules, refl_hb));
+    EXPECT_EQ(refl_hb.damage, Fixed32::from_ratio(75, 10));  // 6 * 5/4 = 7.5%
+    EXPECT_EQ(refl_hb.kb_base, Fixed32::from_ratio(144, 10)); // 12 * 6/5 = 14.4
+
+    // 3. PrismBlade amplification across all 14 physical moves (isotropic radius +0.28u, +5% dmg, +14 kb_base, +0.18 scaling)
+    EXPECT_TRUE(is_prism_blade_boosted_move(MoveId::Jab));
+    EXPECT_TRUE(is_prism_blade_boosted_move(MoveId::DashAttack));
+    EXPECT_TRUE(is_prism_blade_boosted_move(MoveId::BackAir));
+    EXPECT_TRUE(is_prism_blade_boosted_move(MoveId::DownAir));
+    EXPECT_TRUE(is_prism_blade_boosted_move(MoveId::LedgeAttack));
+    EXPECT_TRUE(!is_prism_blade_boosted_move(MoveId::Grab));
+    EXPECT_TRUE(!is_prism_blade_boosted_move(MoveId::UpSpecial));
+    EXPECT_TRUE(!is_prism_blade_boosted_move(MoveId::DownSpecial));
+
+    auto check_blade_boost = [&](MoveId mid, uint16_t frame, bool expect_boost) {
+        FighterState f_plain{};
+        f_plain.character_id = CharacterId::Base;
+        f_plain.copied_character = -1;
+        f_plain.action_state = ActionState::Attack;
+        f_plain.active_move_id = static_cast<uint16_t>(mid);
+        f_plain.state_frame = frame;
+        FighterState f_blade = f_plain;
+        f_blade.item_flags = kFighterItemFlagHoldingBlade;
+
+        std::array<HitboxDef, kMaxHitboxesPerMove> h_plain{};
+        std::array<HitboxDef, kMaxHitboxesPerMove> h_blade{};
+        const uint8_t c_plain = resolve_active_move_hitboxes(f_plain, mid, rules, h_plain);
+        const uint8_t c_blade = resolve_active_move_hitboxes(f_blade, mid, rules, h_blade);
+        EXPECT_TRUE(c_plain > 0u);
+        EXPECT_EQ(c_blade, c_plain);
+        if (expect_boost) {
+            EXPECT_EQ(h_blade[0].radius, h_plain[0].radius + Fixed32::from_ratio(28, 100));
+            EXPECT_EQ(h_blade[0].damage, h_plain[0].damage + Fixed32::from_int(5));
+            EXPECT_EQ(h_blade[0].kb_base, h_plain[0].kb_base + Fixed32::from_int(14));
+            EXPECT_EQ(h_blade[0].kb_scaling, h_plain[0].kb_scaling + Fixed32::from_ratio(18, 100));
+            EXPECT_EQ(h_blade[0].local_offset.x, h_plain[0].local_offset.x);  // Isotropic, zero bone-local drift
+        } else {
+            EXPECT_EQ(h_blade[0].radius, h_plain[0].radius);
+            EXPECT_EQ(h_blade[0].damage, h_plain[0].damage);
+        }
+    };
+    check_blade_boost(MoveId::Jab, 4u, true);
+    check_blade_boost(MoveId::DashAttack, 7u, true);
+    check_blade_boost(MoveId::BackAir, 7u, true);
+    check_blade_boost(MoveId::ForwardStrong, 13u, true);
+    check_blade_boost(MoveId::LedgeAttack, 10u, true);
+    check_blade_boost(MoveId::Grab, 7u, false);
+    check_blade_boost(MoveId::UpSpecial, 5u, false);
+
+    // 4. spawn_item fills kMaxItems = 6 with exact initial aux and returns -1 when full
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    GameState st = init_game_state(6301u, 2u, roster, 3u, StageId::Arena, rules, true, ItemsMode::Med);
+    EXPECT_EQ(st.stage.items_mode, static_cast<uint8_t>(ItemsMode::Med));
+    EXPECT_TRUE(st.stage.item_spawn_timer > 0u);
+    const StageDef& stg = rules.stage(StageId::Arena);
+    const int8_t s0 = spawn_item(st, ItemKind::DataCrate, Vec2{Fixed32::zero(), Fixed32::from_int(4)}, stg);
+    const int8_t s1 = spawn_item(st, ItemKind::PrismBlade, Vec2{Fixed32::from_int(1), Fixed32::from_int(4)}, stg);
+    const int8_t s2 = spawn_item(st, ItemKind::ArcBlaster, Vec2{Fixed32::from_int(2), Fixed32::from_int(4)}, stg);
+    EXPECT_EQ(s0, static_cast<int8_t>(0));
+    EXPECT_EQ(st.items[0].aux, static_cast<uint16_t>(14u));
+    EXPECT_EQ(s1, static_cast<int8_t>(1));
+    EXPECT_EQ(st.items[1].aux, static_cast<uint16_t>(12u));
+    EXPECT_EQ(s2, static_cast<int8_t>(2));
+    EXPECT_EQ(st.items[2].aux, static_cast<uint16_t>(10u));
+    EXPECT_TRUE(spawn_item(st, ItemKind::PulseMine, Vec2::zero(), stg) >= 0);
+    EXPECT_TRUE(spawn_item(st, ItemKind::VoidBomb, Vec2::zero(), stg) >= 0);
+    EXPECT_TRUE(spawn_item(st, ItemKind::MendCore, Vec2::zero(), stg) >= 0);
+    EXPECT_EQ(spawn_item(st, ItemKind::OverclockShard, Vec2::zero(), stg), static_cast<int8_t>(-1));
 }
 
 int main() {

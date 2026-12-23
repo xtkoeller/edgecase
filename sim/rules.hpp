@@ -148,6 +148,13 @@ static_assert(sizeof(SimRules) <= 64u * 1024u);
             Fixed32::from_ratio(44, 100), 1, 60,
             Fixed32::from_int(10), Fixed32::from_int(24), Fixed32::from_ratio(65, 100),
             degrees_to_bam(36), 0, 0, 0};
+    } else if (proj_is_arc_bolt(proj)) {
+        // ArcBlaster plasma bolt sentinel: must resolve before rules.move lookup!
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3::zero(),
+            Fixed32::from_ratio(24, 100), 1, 42,
+            Fixed32::from_int(6), Fixed32::from_int(12), Fixed32::from_ratio(25, 100),
+            degrees_to_bam(32), 0, 0, 0};
     } else if (proj_is_crescent(proj)) {
         out_hb = HitboxDef{
             BoneId::Root, Vec3::zero(),
@@ -293,6 +300,28 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
             break;
         default:
             break;
+    }
+}
+
+[[nodiscard]] constexpr bool is_prism_blade_boosted_move(MoveId move_id) noexcept {
+    switch (move_id) {
+        case MoveId::Jab:
+        case MoveId::DashAttack:
+        case MoveId::ForwardTilt:
+        case MoveId::UpTilt:
+        case MoveId::DownTilt:
+        case MoveId::ForwardStrong:
+        case MoveId::UpStrong:
+        case MoveId::DownStrong:
+        case MoveId::NeutralAir:
+        case MoveId::ForwardAir:
+        case MoveId::BackAir:
+        case MoveId::UpAir:
+        case MoveId::DownAir:
+        case MoveId::LedgeAttack:
+            return true;
+        default:
+            return false;
     }
 }
 
@@ -570,15 +599,24 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
     }
 
     uint8_t count = 0u;
+    const bool blade_boost =
+        ((f.item_flags & kFighterItemFlagHoldingBlade) != 0u) && is_prism_blade_boosted_move(move_id);
     for (uint8_t h = 0u; h < m.hitbox_count && h < kMaxHitboxesPerMove; ++h) {
         const HitboxDef& raw_hb = m.hitboxes[h];
         if (fr < raw_hb.start_frame || fr > raw_hb.end_frame) {
             continue;
         }
-        out_hitboxes[count++] =
+        HitboxDef hb =
             (m.special_behavior == SpecialBehavior::ChargePunch && f.release_charge > 0u)
                 ? scale_charge_punch_hitbox(raw_hb, f.release_charge)
                 : raw_hb;
+        if (blade_boost && hb.is_grab == 0u) {
+            hb.radius += F::from_ratio(28, 100);
+            hb.damage += F::from_int(5);
+            hb.kb_base += F::from_int(14);
+            hb.kb_scaling += F::from_ratio(18, 100);
+        }
+        out_hitboxes[count++] = hb;
     }
     return count;
 }

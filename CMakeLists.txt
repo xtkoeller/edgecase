@@ -21,6 +21,7 @@ endif()
 # Zero-dependency deterministic simulation static library
 add_library(edgecase_sim STATIC
     sim/combat.cpp
+    sim/items.cpp
     sim/physics.cpp
     sim/sim.cpp
 )

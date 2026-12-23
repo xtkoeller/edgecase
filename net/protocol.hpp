@@ -137,6 +137,7 @@ struct RoomSummary {
     uint64_t rules_checksum{0u};
     uint8_t ranked{0u};
     uint8_t hazards_enabled{1u};
+    uint8_t items_mode{2u};
 };
 
 struct RoomListRespMsg {
@@ -156,6 +157,7 @@ struct CreateRoomReqMsg {
     uint64_t rules_checksum{0u};
     uint8_t ranked{0u};
     uint8_t hazards_enabled{1u};
+    uint8_t items_mode{2u};
 };
 
 struct JoinRoomReqMsg {
@@ -194,6 +196,7 @@ struct RoomSettingsReqMsg {
     uint8_t input_delay{2u};
     uint8_t ranked{0u};
     uint8_t hazards_enabled{1u};
+    uint8_t items_mode{2u};
 };
 
 struct LobbyChatReqMsg {
@@ -234,6 +237,7 @@ struct MatchStartMsg {
     std::vector<MatchStartSlot> slots{};
     uint8_t ranked{0u};
     uint8_t hazards_enabled{1u};
+    uint8_t items_mode{2u};
 };
 
 struct MatchStartAckMsg {
@@ -306,6 +310,7 @@ struct RoomSnapshotMsg {
     std::vector<LobbyMemberInfo> members{};
     uint8_t ranked{0u};
     uint8_t hazards_enabled{1u};
+    uint8_t items_mode{2u};
 };
 
 struct ErrorRespMsg {

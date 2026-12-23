@@ -403,6 +403,7 @@ std::vector<uint8_t> encode_room_list_resp(const RoomListRespMsg& m) {
         w.write_u64(rs.rules_checksum);
         w.write_u8(rs.ranked);
         w.write_u8(rs.hazards_enabled);
+        w.write_u8(rs.items_mode);
     }
     return w.take();
 }
@@ -430,6 +431,7 @@ bool decode_room_list_resp(const uint8_t* data, std::size_t len, RoomListRespMsg
         r.read_u64(rs.rules_checksum);
         r.read_u8(rs.ranked);
         r.read_u8(rs.hazards_enabled);
+        r.read_u8(rs.items_mode);
         if (!r.ok()) {
             return false;
         }
@@ -451,6 +453,7 @@ std::vector<uint8_t> encode_create_room_req(const CreateRoomReqMsg& m) {
     w.write_u64(m.rules_checksum);
     w.write_u8(m.ranked);
     w.write_u8(m.hazards_enabled);
+    w.write_u8(m.items_mode);
     return w.take();
 }
 
@@ -467,6 +470,7 @@ bool decode_create_room_req(const uint8_t* data, std::size_t len, CreateRoomReqM
     r.read_u64(out.rules_checksum);
     r.read_u8(out.ranked);
     r.read_u8(out.hazards_enabled);
+    r.read_u8(out.items_mode);
     return r.finish();
 }
 
@@ -550,6 +554,7 @@ std::vector<uint8_t> encode_room_settings_req(const RoomSettingsReqMsg& m) {
     w.write_u8(m.input_delay);
     w.write_u8(m.ranked);
     w.write_u8(m.hazards_enabled);
+    w.write_u8(m.items_mode);
     return w.take();
 }
 
@@ -563,6 +568,7 @@ bool decode_room_settings_req(const uint8_t* data, std::size_t len, RoomSettings
     r.read_u8(out.input_delay);
     r.read_u8(out.ranked);
     r.read_u8(out.hazards_enabled);
+    r.read_u8(out.items_mode);
     return r.finish();
 }
 
@@ -627,6 +633,7 @@ std::vector<uint8_t> encode_match_start(const MatchStartMsg& m) {
     w.write_u64(m.rules_checksum);
     w.write_u8(m.ranked);
     w.write_u8(m.hazards_enabled);
+    w.write_u8(m.items_mode);
     const std::size_t cnt = std::min<std::size_t>(m.slots.size(), sim::kMaxPlayers);
     w.write_u8(static_cast<uint8_t>(cnt));
     for (std::size_t i = 0u; i < cnt; ++i) {
@@ -651,6 +658,7 @@ bool decode_match_start(const uint8_t* data, std::size_t len, MatchStartMsg& out
     r.read_u64(out.rules_checksum);
     r.read_u8(out.ranked);
     r.read_u8(out.hazards_enabled);
+    r.read_u8(out.items_mode);
     uint8_t cnt = 0u;
     if (!r.read_u8(cnt) || cnt > sim::kMaxPlayers) {
         return false;
@@ -835,6 +843,7 @@ std::vector<uint8_t> encode_room_snapshot(const RoomSnapshotMsg& m) {
     w.write_u64(m.rules_checksum);
     w.write_u8(m.ranked);
     w.write_u8(m.hazards_enabled);
+    w.write_u8(m.items_mode);
     const std::size_t cnt = std::min<std::size_t>(m.members.size(), sim::kMaxPlayers);
     w.write_u8(static_cast<uint8_t>(cnt));
     for (std::size_t i = 0u; i < cnt; ++i) {
@@ -871,6 +880,7 @@ bool decode_room_snapshot(const uint8_t* data, std::size_t len, RoomSnapshotMsg&
     r.read_u64(out.rules_checksum);
     r.read_u8(out.ranked);
     r.read_u8(out.hazards_enabled);
+    r.read_u8(out.items_mode);
     uint8_t cnt = 0u;
     if (!r.read_u8(cnt) || cnt > sim::kMaxPlayers) {
         return false;
