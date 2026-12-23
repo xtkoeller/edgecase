@@ -1488,6 +1488,159 @@ EDGECASE_TEST(test_pass62_state_layout_special_behaviors_and_hitbox_resolver) {
     }
 }
 
+EDGECASE_TEST(test_pass62_special_animations_phases_and_custom_inheritance) {
+    auto rules = std::make_unique<SimRules>(SimRules::defaults());
+
+    auto pose_differs_world = [](const SkeletonWorldPose& a, const SkeletonWorldPose& b) -> bool {
+        const Fixed32 eps = Fixed32::from_ratio(2, 100);
+        for (std::size_t i = 0u; i < kBoneCount; ++i) {
+            if (abs(a.bones[i].pos.x - b.bones[i].pos.x) > eps ||
+                abs(a.bones[i].pos.y - b.bones[i].pos.y) > eps ||
+                abs(a.bones[i].pos.z - b.bones[i].pos.z) > eps) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto sample_spec = [&](CharacterId cid, MoveId mid, uint8_t phase, uint16_t frame, Angle16 ang = 0u) {
+        FighterState f{};
+        f.active = 1u;
+        f.character_id = cid;
+        f.facing = 1;
+        f.action_state = ActionState::Attack;
+        f.active_move_id = static_cast<uint16_t>(mid);
+        f.special_phase = phase;
+        f.state_frame = frame;
+        f.special_angle = ang;
+        return sample_fighter_pose(f, *rules, 0u);
+    };
+
+    // 1. Every one of the 11 new SpecialBehaviors differs from generic Standard default pose at peak frame
+    auto generic_rules = std::make_unique<SimRules>(SimRules::defaults());
+    for (std::size_t c = 0u; c < 6u; ++c) {
+        generic_rules->characters[c].moves[static_cast<std::size_t>(MoveId::UpSpecial)].special_behavior =
+            SpecialBehavior::Standard;
+        generic_rules->characters[c].moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior =
+            SpecialBehavior::Standard;
+    }
+    struct SpecCheck { CharacterId cid; MoveId mid; uint16_t frame; };
+    const SpecCheck checks[] = {
+        {CharacterId::Base, MoveId::UpSpecial, 9u},
+        {CharacterId::Base, MoveId::DownSpecial, 8u},
+        {CharacterId::Striker, MoveId::UpSpecial, 8u},
+        {CharacterId::Striker, MoveId::DownSpecial, 10u},
+        {CharacterId::Blitz, MoveId::UpSpecial, 8u},
+        {CharacterId::Zephyr, MoveId::UpSpecial, 8u},
+        {CharacterId::Zephyr, MoveId::DownSpecial, 6u},
+        {CharacterId::Titan, MoveId::UpSpecial, 14u},
+        {CharacterId::Titan, MoveId::DownSpecial, 9u},
+        {CharacterId::Quake, MoveId::UpSpecial, 10u},
+        {CharacterId::Quake, MoveId::DownSpecial, 14u},
+    };
+    for (const SpecCheck& sc : checks) {
+        FighterState f{};
+        f.active = 1u;
+        f.character_id = sc.cid;
+        f.facing = 1;
+        f.action_state = ActionState::Attack;
+        f.active_move_id = static_cast<uint16_t>(sc.mid);
+        f.state_frame = sc.frame;
+        const SkeletonWorldPose spec_p = sample_fighter_pose(f, *rules, 0u);
+        const SkeletonWorldPose std_p = sample_fighter_pose(f, *generic_rules, 0u);
+        EXPECT_TRUE(pose_differs_world(spec_p, std_p));
+    }
+
+    // 2. Multi-phase moves produce distinct poses across phases
+    EXPECT_TRUE(pose_differs_world(
+        sample_spec(CharacterId::Base, MoveId::DownSpecial, 0u, 8u),
+        sample_spec(CharacterId::Base, MoveId::DownSpecial, 1u, 5u)));
+    EXPECT_TRUE(pose_differs_world(
+        sample_spec(CharacterId::Striker, MoveId::UpSpecial, 0u, 8u),
+        sample_spec(CharacterId::Striker, MoveId::UpSpecial, 1u, 6u)));
+    EXPECT_TRUE(pose_differs_world(
+        sample_spec(CharacterId::Striker, MoveId::DownSpecial, 0u, 10u),
+        sample_spec(CharacterId::Striker, MoveId::DownSpecial, 1u, 10u)));
+    EXPECT_TRUE(pose_differs_world(
+        sample_spec(CharacterId::Striker, MoveId::DownSpecial, 1u, 10u),
+        sample_spec(CharacterId::Striker, MoveId::DownSpecial, 2u, 3u)));
+    EXPECT_TRUE(pose_differs_world(
+        sample_spec(CharacterId::Blitz, MoveId::UpSpecial, 0u, 8u),
+        sample_spec(CharacterId::Blitz, MoveId::UpSpecial, 1u, 22u, kAngle90)));
+    EXPECT_TRUE(pose_differs_world(
+        sample_spec(CharacterId::Zephyr, MoveId::UpSpecial, 0u, 8u),
+        sample_spec(CharacterId::Zephyr, MoveId::UpSpecial, 1u, 20u)));
+    EXPECT_TRUE(pose_differs_world(
+        sample_spec(CharacterId::Zephyr, MoveId::UpSpecial, 1u, 20u),
+        sample_spec(CharacterId::Zephyr, MoveId::UpSpecial, 2u, 3u)));
+    EXPECT_TRUE(pose_differs_world(
+        sample_spec(CharacterId::Zephyr, MoveId::DownSpecial, 0u, 5u),
+        sample_spec(CharacterId::Zephyr, MoveId::DownSpecial, 3u, 5u)));
+    EXPECT_TRUE(pose_differs_world(
+        sample_spec(CharacterId::Titan, MoveId::DownSpecial, 0u, 9u),
+        sample_spec(CharacterId::Titan, MoveId::DownSpecial, 1u, 11u)));
+
+    // 3. AimableDashRise Phase 1 tilts torso along special_angle (0 deg horizontal vs 90 deg vertical)
+    {
+        const SkeletonWorldPose horiz = sample_spec(CharacterId::Blitz, MoveId::UpSpecial, 1u, 22u, 0u);
+        const SkeletonWorldPose vert = sample_spec(CharacterId::Blitz, MoveId::UpSpecial, 1u, 22u, kAngle90);
+        EXPECT_TRUE(horiz.bones[static_cast<std::size_t>(BoneId::Head)].pos.x >
+                    vert.bones[static_cast<std::size_t>(BoneId::Head)].pos.x + Fixed32::from_ratio(30, 100));
+        EXPECT_TRUE(vert.bones[static_cast<std::size_t>(BoneId::Head)].pos.y >
+                    horiz.bones[static_cast<std::size_t>(BoneId::Head)].pos.y + Fixed32::from_ratio(30, 100));
+    }
+
+    // 4. HelicopterSpin sweeps HandR across distinct X/Z spin quadrants on f6, f14, f22
+    {
+        const SkeletonWorldPose h6 = sample_spec(CharacterId::Titan, MoveId::UpSpecial, 0u, 6u);
+        const SkeletonWorldPose h14 = sample_spec(CharacterId::Titan, MoveId::UpSpecial, 0u, 14u);
+        const SkeletonWorldPose h22 = sample_spec(CharacterId::Titan, MoveId::UpSpecial, 0u, 22u);
+        EXPECT_TRUE(pose_differs_world(h6, h14));
+        EXPECT_TRUE(pose_differs_world(h14, h22));
+    }
+
+    // 5. Grounded poses (CounterRiposte P0 f6, DrumSlam P0 f8, CitadelAnchor f14) keep feet grounded cleanly
+    const SpecCheck grounded_checks[] = {
+        {CharacterId::Base, MoveId::DownSpecial, 6u},
+        {CharacterId::Titan, MoveId::DownSpecial, 8u},
+        {CharacterId::Quake, MoveId::DownSpecial, 14u},
+    };
+    for (const SpecCheck& gc : grounded_checks) {
+        const SkeletonWorldPose p = sample_spec(gc.cid, gc.mid, 0u, gc.frame);
+        const Fixed32 min_foot_y = min(
+            p.bones[static_cast<std::size_t>(BoneId::FootL)].pos.y,
+            p.bones[static_cast<std::size_t>(BoneId::FootR)].pos.y);
+        EXPECT_TRUE(min_foot_y >= Fixed32::from_ratio(-5, 100));
+        EXPECT_TRUE(min_foot_y <= Fixed32::from_ratio(35, 100));
+    }
+
+    // 6. Custom1 assigned CitadelAnchor inherits Quake's slam clip; AnimBank override takes priority
+    {
+        rules->characters[static_cast<std::size_t>(CharacterId::Custom1)]
+            .moves[static_cast<std::size_t>(MoveId::DownSpecial)]
+            .special_behavior = SpecialBehavior::CitadelAnchor;
+        const AnimClip c1_clip = resolve_fighter_clip(CharacterId::Custom1, ActionState::Attack, MoveId::DownSpecial, *rules);
+        const AnimClip q_clip = resolve_fighter_clip(CharacterId::Quake, ActionState::Attack, MoveId::DownSpecial, *rules);
+        EXPECT_EQ(c1_clip.keyframe_count, q_clip.keyframe_count);
+        EXPECT_EQ(eval_anim_clip(c1_clip, 14u).bones[static_cast<std::size_t>(BoneId::ShoulderR)].rz,
+                  eval_anim_clip(q_clip, 14u).bones[static_cast<std::size_t>(BoneId::ShoulderR)].rz);
+
+        auto bank = std::make_unique<AnimBank>();
+        AnimClip custom_ov{};
+        custom_ov.keyframe_count = 2u;
+        custom_ov.keyframes[0] = AnimKeyframe{0u, {BoneKey{BoneId::ShoulderR, Vec3::zero(), 0u, 0u, degrees_to_bam(150)}}, 1u};
+        custom_ov.keyframes[1] = AnimKeyframe{20u, {BoneKey{BoneId::ShoulderR, Vec3::zero(), 0u, 0u, degrees_to_bam(150)}}, 1u};
+        bank->characters[static_cast<std::size_t>(CharacterId::Custom1)]
+            .moves[static_cast<std::size_t>(MoveId::DownSpecial)].has_override = 1u;
+        bank->characters[static_cast<std::size_t>(CharacterId::Custom1)]
+            .moves[static_cast<std::size_t>(MoveId::DownSpecial)].clip = custom_ov;
+        rules->anim_bank = bank.get();
+        const AnimClip ov_clip = resolve_fighter_clip(CharacterId::Custom1, ActionState::Attack, MoveId::DownSpecial, *rules);
+        EXPECT_EQ(eval_anim_clip(ov_clip, 10u).bones[static_cast<std::size_t>(BoneId::ShoulderR)].rz,
+                  degrees_to_bam(150));
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }
