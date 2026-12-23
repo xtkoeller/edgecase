@@ -5911,6 +5911,67 @@ EDGECASE_TEST(test_pass_6_4_stage_shared_kits_hazards_and_backdrop_meshes) {
     verify_verts(build_backdrop_cruiser_mesh(), true);
 }
 
+EDGECASE_TEST(test_pass_6_4_sheet_a_stage_arch_kits_and_corridor_clearance) {
+    const std::array<StageBackdropStyle, 4> sheet_a = {
+        StageBackdropStyle::ForgeStruts,
+        StageBackdropStyle::FloatingIsle,
+        StageBackdropStyle::SynthFins,
+        StageBackdropStyle::CitadelPillars,
+    };
+    const StageDef spire_def = get_stage_def(StageId::Spire);
+
+    for (StageBackdropStyle style : sheet_a) {
+        const StageArchKitData kit = build_stage_arch_kit(style);
+        EXPECT_TRUE(!kit.parts.empty());
+
+        std::array<bool, 7> seen_roles{};
+        for (const StageSubMesh& sm : kit.parts) {
+            EXPECT_TRUE(sm.vertices.size() >= 3u);
+            EXPECT_EQ(sm.vertices.size() % 3u, static_cast<std::size_t>(0u));
+            seen_roles[static_cast<std::size_t>(sm.role)] = true;
+            for (const MeshVertex& v : sm.vertices) {
+                EXPECT_TRUE(std::isfinite(v.px) && std::isfinite(v.py) && std::isfinite(v.pz));
+                const float nlen = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+                EXPECT_TRUE(std::fabs(nlen - 1.0f) < 0.02f);
+
+                // Strict playable-corridor clearance: zero fake geometry above floors in active fighter lane
+                if (style == StageBackdropStyle::ForgeStruts ||
+                    style == StageBackdropStyle::FloatingIsle ||
+                    style == StageBackdropStyle::SynthFins) {
+                    if (std::fabs(v.pz) < 1.10f) {
+                        EXPECT_TRUE(v.py <= 0.02f);
+                    }
+                    if (style == StageBackdropStyle::SynthFins && std::fabs(v.px) > 15.55f) {
+                        EXPECT_TRUE(v.py <= -0.60f);
+                    }
+                } else if (style == StageBackdropStyle::CitadelPillars) {
+                    if (std::fabs(v.pz) < 1.10f) {
+                        // Must never intrude into playable cavern lane or above sloped upper battlements
+                        if (std::fabs(v.px) <= 13.2f) {
+                            const bool in_cavern_lane = (v.py > -7.0f && v.py < -2.0f);
+                            EXPECT_TRUE(!in_cavern_lane);
+                        }
+                        if (std::fabs(v.px) <= 17.5f) {
+                            const float upper_top =
+                                (v.px < -5.0f)
+                                    ? static_cast<float>(sample_solid_top_y(spire_def.solids[0], Fixed32::from_ratio(static_cast<int>(v.px * 100.0f), 100)).raw) / 65536.0f
+                                    : ((v.px > 5.0f)
+                                           ? static_cast<float>(sample_solid_top_y(spire_def.solids[2], Fixed32::from_ratio(static_cast<int>(v.px * 100.0f), 100)).raw) / 65536.0f
+                                           : 0.0f);
+                            EXPECT_TRUE(v.py <= upper_top + 0.02f);
+                        }
+                    }
+                }
+            }
+        }
+        int distinct_roles = 0;
+        for (bool b : seen_roles) {
+            if (b) ++distinct_roles;
+        }
+        EXPECT_TRUE(distinct_roles >= 3);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

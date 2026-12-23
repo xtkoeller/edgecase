@@ -280,9 +280,323 @@ void push_if_nonempty(StageArchKitData& kit, StageSubMesh&& sm) {
 
 }  // namespace
 
+StageArchKitData build_forge_struts_kit() {
+    // Forge Tri-Deck (Arena): floor x in [-14, 14], y in [-6, 0], z in [-1.5, 1.5]
+    StageArchKitData kit{};
+    auto armor = make_role_part(StageMaterialRole::DeckArmor, 0.72f, 0.02f, 0.52f, 0.0f);
+    auto under = make_role_part(StageMaterialRole::UnderStruct, 0.62f, 0.0f, 0.54f, 0.0f);
+    auto trim = make_role_part(StageMaterialRole::RimTrim, 0.86f, 0.66f, 0.24f, 0.66f);
+    auto micro = make_role_part(StageMaterialRole::MicroAccent, 0.90f, 0.74f, 0.20f, 0.74f);
+
+    // 1. Bold faceted central keystone prow on front fascia (z in [1.46, 1.98], y <= -0.06)
+    add_extruded_xy(
+        armor.vertices,
+        {{-3.6f, -0.08f}, {3.6f, -0.08f}, {2.4f, -5.85f}, {0.0f, -6.55f}, {-2.4f, -5.85f}},
+        1.46f, 1.94f);
+    add_extruded_xy(
+        armor.vertices,
+        {{-2.4f, -0.35f}, {2.4f, -0.35f}, {1.35f, -5.45f}, {0.0f, -6.10f}, {-1.35f, -5.45f}},
+        1.90f, 2.08f);
+
+    // Left & right chamfered front armor flank aprons
+    for (float side : {-1.0f, 1.0f}) {
+        add_extruded_xy(
+            armor.vertices,
+            {{side * 3.8f, -0.10f}, {side * 13.4f, -0.10f}, {side * 12.6f, -5.25f}, {side * 3.0f, -5.55f}},
+            1.46f, 1.76f);
+        // Outer angled chamfer shoulder gussets
+        add_extruded_xy(
+            armor.vertices,
+            {{side * 11.4f, -0.35f}, {side * 13.8f, -0.35f}, {side * 12.2f, -5.65f}, {side * 10.6f, -5.65f}},
+            1.52f, 1.84f);
+
+        // Diagonal burnt-amber energy slash framing the central prow
+        add_strut(trim.vertices, {side * 3.55f, -0.32f, 1.92f}, {side * 2.15f, -5.65f, 1.92f}, 0.24f, 0.16f);
+        // Horizontal upper fascia amber conduit rail
+        add_box(trim.vertices, {side * 8.4f, -0.42f, 1.80f}, {4.4f, 0.10f, 0.08f});
+
+        // Recessed cyan tech conduit panel + flank micro-nodes
+        add_box(micro.vertices, {side * 7.8f, -2.55f, 1.80f}, {2.1f, 0.18f, 0.08f});
+        add_box(micro.vertices, {side * 11.4f, -2.55f, 1.82f}, {0.36f, 0.22f, 0.10f});
+    }
+
+    // 2. Heavy steel-blue faceted underside truss keel & diagonal V-lattice girders (y in [-10.4, -6.0])
+    add_extruded_xy(
+        under.vertices,
+        {{-2.8f, -5.95f}, {2.8f, -5.95f}, {1.6f, -9.85f}, {0.0f, -10.55f}, {-1.6f, -9.85f}},
+        -1.35f, 1.35f);
+    add_box(under.vertices, {0.0f, -6.55f, 0.0f}, {11.6f, 0.55f, 1.25f});
+
+    for (float sz : {-1.05f, 1.05f}) {
+        // Lower horizontal steel truss chord
+        add_strut(under.vertices, {-10.6f, -8.55f, sz}, {10.6f, -8.55f, sz}, 0.44f, 0.42f);
+        // Outer angled knee braces tying down from deck ends to lower truss chord
+        add_strut(under.vertices, {-13.0f, -5.85f, sz}, {-10.4f, -8.55f, sz}, 0.52f, 0.46f);
+        add_strut(under.vertices, {13.0f, -5.85f, sz}, {10.4f, -8.55f, sz}, 0.52f, 0.46f);
+
+        // Symmetric diagonal V-truss lattice web
+        for (float side : {-1.0f, 1.0f}) {
+            add_strut(under.vertices, {side * 10.4f, -8.55f, sz}, {side * 8.4f, -6.05f, sz}, 0.34f, 0.32f);
+            add_strut(under.vertices, {side * 8.4f, -6.05f, sz}, {side * 6.0f, -8.55f, sz}, 0.34f, 0.32f);
+            add_strut(under.vertices, {side * 6.0f, -8.55f, sz}, {side * 3.8f, -6.05f, sz}, 0.34f, 0.32f);
+            add_strut(under.vertices, {side * 3.8f, -6.05f, sz}, {side * 1.9f, -8.55f, sz}, 0.34f, 0.32f);
+        }
+    }
+    // Central keel amber core accent bar
+    add_box(trim.vertices, {0.0f, -7.85f, 1.40f}, {1.25f, 0.24f, 0.12f});
+
+    push_if_nonempty(kit, std::move(armor));
+    push_if_nonempty(kit, std::move(under));
+    push_if_nonempty(kit, std::move(trim));
+    push_if_nonempty(kit, std::move(micro));
+    return kit;
+}
+
+StageArchKitData build_floating_isle_kit() {
+    // Skyward Sanctuary (Dreamscape): floor x in [-16, 16], y in [-7, 0], z in [-1.5, 1.5]
+    StageArchKitData kit{};
+    auto armor = make_role_part(StageMaterialRole::DeckArmor, 0.66f, 0.02f, 0.56f, 0.0f);
+    auto under = make_role_part(StageMaterialRole::UnderStruct, 0.62f, 0.0f, 0.58f, 0.0f);
+    auto trim = make_role_part(StageMaterialRole::RimTrim, 0.86f, 0.64f, 0.22f, 0.60f);
+    auto micro = make_role_part(StageMaterialRole::MicroAccent, 0.88f, 0.62f, 0.28f, 0.62f);
+
+    // 1. Stepped sea-slate central sanctuary keystone & faceted flank stone aprons (z in [1.46, 1.98], y <= -0.06)
+    add_extruded_xy(
+        armor.vertices,
+        {{-3.8f, -0.08f}, {3.8f, -0.08f}, {2.9f, -6.85f}, {0.0f, -7.65f}, {-2.9f, -6.85f}},
+        1.46f, 1.96f);
+    for (float side : {-1.0f, 1.0f}) {
+        add_extruded_xy(
+            armor.vertices,
+            {{side * 4.0f, -0.10f}, {side * 15.2f, -0.10f}, {side * 14.0f, -6.40f}, {side * 3.4f, -6.70f}},
+            1.46f, 1.78f);
+        // Jade-teal glowing recessed deck-fascia circuit lines & stepped central chevron
+        add_box(trim.vertices, {side * 9.4f, -0.45f, 1.82f}, {5.1f, 0.11f, 0.08f});
+        add_strut(trim.vertices, {side * 3.6f, -0.45f, 1.98f}, {side * 2.5f, -6.40f, 1.98f}, 0.20f, 0.12f);
+    }
+    add_box(trim.vertices, {0.0f, -0.45f, 2.00f}, {3.5f, 0.11f, 0.08f});
+
+    // 2. Dramatic multi-tiered faceted plum-indigo crystal-rock inverted pyramid underside (y in [-14.8, -6.9])
+    add_prism(under.vertices, {0.0f, -7.0f, 0.0f}, 6, -7.6f, 0.05f, 0.05f, 0.1f, 5.8f, 2.35f, kPi / 6.0f);
+    for (float side : {-1.0f, 1.0f}) {
+        // Tier-1 flanking crystal massifs
+        add_prism(under.vertices, {side * 5.6f, -7.0f, 0.15f}, 6, -5.6f, 0.12f, 0.12f, 0.1f, 4.2f, 2.05f, 0.35f * side);
+        // Tier-2 mid-span inverted shards
+        add_prism(under.vertices, {side * 10.2f, -7.0f, -0.10f}, 5, -4.1f, 0.08f, 0.08f, 0.1f, 3.4f, 1.80f, 0.20f * side);
+        // Tier-3 outer island cliff taper
+        add_prism(under.vertices, {side * 13.6f, -6.9f, 0.0f}, 5, -2.6f, 0.06f, 0.06f, 0.1f, 2.3f, 1.50f, 0.45f * side);
+    }
+
+    // 3. Six orbiting rose-gold double-ended crystal prism shards flanking the inverted keel
+    const std::array<V3, 3> shard_pos = {
+        V3{4.9f, -12.1f, 1.05f},
+        V3{9.6f, -10.8f, -1.05f},
+        V3{13.8f, -9.2f, 0.95f},
+    };
+    const std::array<float, 3> shard_h = {1.35f, 1.15f, 0.95f};
+    for (float side : {-1.0f, 1.0f}) {
+        for (std::size_t i = 0u; i < shard_pos.size(); ++i) {
+            const V3 p{side * shard_pos[i].x, shard_pos[i].y, shard_pos[i].z};
+            const float sh = shard_h[i];
+            const V3 tilt{0.16f, 0.35f * static_cast<float>(i), side * -0.24f};
+            add_prism(micro.vertices, p, 5, 0.0f, sh * 0.48f, sh * 0.42f, sh, 0.01f, 0.01f, 0.0f, tilt);
+            add_prism(micro.vertices, p, 5, -sh * 0.85f, 0.01f, 0.01f, 0.0f, sh * 0.48f, sh * 0.42f, 0.0f, tilt);
+        }
+    }
+
+    push_if_nonempty(kit, std::move(armor));
+    push_if_nonempty(kit, std::move(under));
+    push_if_nonempty(kit, std::move(trim));
+    push_if_nonempty(kit, std::move(micro));
+    return kit;
+}
+
+StageArchKitData build_synth_fins_kit() {
+    // Hexgrid Core (FinalGrid): floor x in [-15.5, 15.5], y in [-5, 0], z in [-1.5, 1.5]
+    StageArchKitData kit{};
+    auto armor = make_role_part(StageMaterialRole::DeckArmor, 0.78f, 0.02f, 0.54f, 0.0f);
+    auto under = make_role_part(StageMaterialRole::UnderStruct, 0.70f, 0.02f, 0.56f, 0.0f);
+    auto trim = make_role_part(StageMaterialRole::RimTrim, 0.90f, 0.72f, 0.22f, 0.72f);
+    auto micro = make_role_part(StageMaterialRole::MicroAccent, 0.92f, 0.78f, 0.20f, 0.78f);
+
+    // 1. Razor-faceted central synth prow & angled front fascia plates (z in [1.46, 2.04], y <= -0.06)
+    add_extruded_xy(
+        armor.vertices,
+        {{-4.4f, -0.08f}, {4.4f, -0.08f}, {2.8f, -4.95f}, {0.0f, -5.65f}, {-2.8f, -4.95f}},
+        1.46f, 2.02f);
+    for (float side : {-1.0f, 1.0f}) {
+        add_extruded_xy(
+            armor.vertices,
+            {{side * 4.5f, -0.10f}, {side * 14.9f, -0.10f}, {side * 13.6f, -4.75f}, {side * 3.2f, -4.95f}},
+            1.46f, 1.78f);
+
+        // Glowing electric-violet front prow accent rails
+        add_box(trim.vertices, {side * 9.4f, -0.40f, 1.82f}, {4.9f, 0.11f, 0.08f});
+        add_strut(trim.vertices, {side * 4.3f, -0.28f, 2.04f}, {side * 2.65f, -4.85f, 2.04f}, 0.20f, 0.12f);
+
+        // Signature symmetric angled ice-cyan synth chevron light seams
+        add_strut(micro.vertices, {side * 4.8f, -4.25f, 1.84f}, {side * 6.8f, -1.65f, 1.84f}, 0.22f, 0.10f);
+        add_strut(micro.vertices, {side * 6.8f, -1.65f, 1.84f}, {side * 12.6f, -1.65f, 1.84f}, 0.18f, 0.10f);
+        add_strut(micro.vertices, {side * 8.6f, -3.55f, 1.84f}, {side * 12.2f, -3.55f, 1.84f}, 0.14f, 0.08f);
+    }
+
+    // 2. Sleek tapered midnight petrol-teal ventral keel (y in [-8.9, -4.95])
+    add_extruded_xy(
+        under.vertices,
+        {{-12.2f, -4.95f}, {12.2f, -4.95f}, {6.4f, -7.85f}, {0.0f, -8.85f}, {-6.4f, -7.85f}},
+        -1.35f, 1.35f);
+    add_prism(under.vertices, {0.0f, -5.0f, 0.0f}, 4, -4.0f, 0.10f, 0.10f, 0.0f, 4.6f, 1.65f, kPi * 0.25f);
+    add_box(micro.vertices, {0.0f, -7.15f, 1.42f}, {3.2f, 0.16f, 0.10f});
+
+    // 3. Twin swept lateral Brutalist wing-fins jutting symmetrically outside |x| > 15.5 (strictly y <= -0.80!)
+    for (float side : {-1.0f, 1.0f}) {
+        // Upper swept cyber wing blade
+        add_extruded_xy(
+            under.vertices,
+            {{side * 15.1f, -1.10f}, {side * 19.2f, -0.85f}, {side * 17.6f, -1.85f}, {side * 15.0f, -2.05f}},
+            -1.05f, 1.05f);
+        add_strut(trim.vertices, {side * 15.2f, -1.06f, 1.08f}, {side * 19.1f, -0.88f, 1.08f}, 0.14f, 0.10f);
+
+        // Lower downward-swept stabilizer blade
+        add_extruded_xy(
+            under.vertices,
+            {{side * 13.6f, -3.10f}, {side * 17.8f, -4.55f}, {side * 16.5f, -5.20f}, {side * 12.8f, -4.35f}},
+            -0.85f, 0.85f);
+        add_strut(trim.vertices, {side * 13.8f, -3.22f, 0.88f}, {side * 17.7f, -4.60f, 0.88f}, 0.12f, 0.09f);
+
+        // Rear angled dorsal fin recessed cleanly behind z <= -1.60
+        add_extruded_xy(
+            under.vertices,
+            {{side * 13.4f, -0.95f}, {side * 16.6f, -0.82f}, {side * 15.8f, -2.20f}, {side * 12.6f, -2.40f}},
+            -2.45f, -1.62f);
+    }
+
+    push_if_nonempty(kit, std::move(armor));
+    push_if_nonempty(kit, std::move(under));
+    push_if_nonempty(kit, std::move(trim));
+    push_if_nonempty(kit, std::move(micro));
+    return kit;
+}
+
+StageArchKitData build_citadel_pillars_kit() {
+    // Obsidian Citadel (Spire):
+    // Upper battlements: x=[-17.5,-5] top 1.6->0, x=[-5,5] top 0, x=[5,17.5] top 0->1.6, bot=-1.8
+    // Lower cavern floor: x=[-13.5,0] top -7.2->-8.2, x=[0,13.5] top -8.2->-7.2, bot=-10.5
+    StageArchKitData kit{};
+    auto armor = make_role_part(StageMaterialRole::DeckArmor, 0.56f, 0.01f, 0.56f, 0.0f);
+    auto under = make_role_part(StageMaterialRole::UnderStruct, 0.50f, 0.0f, 0.58f, 0.0f);
+    auto trim = make_role_part(StageMaterialRole::RimTrim, 0.84f, 0.56f, 0.24f, 0.52f);
+    auto micro = make_role_part(StageMaterialRole::MicroAccent, 0.90f, 0.86f, 0.18f, 0.88f);
+
+    auto upper_top_at = [](float x) noexcept {
+        const float ax = std::fabs(x);
+        if (ax <= 5.0f) return 0.0f;
+        const float u = std::clamp((ax - 5.0f) / 12.5f, 0.0f, 1.0f);
+        return 1.6f * u;
+    };
+    auto lower_top_at = [](float x) noexcept {
+        const float u = std::clamp(std::fabs(x) / 13.5f, 0.0f, 1.0f);
+        return -8.2f + 1.0f * u;
+    };
+
+    // 1. Rear castle parapet crenellations & corner bastion turrets strictly behind z in [-2.45, -1.52]
+    for (int i = -6; i <= 6; ++i) {
+        const float mx = static_cast<float>(i) * 2.55f;
+        const float base_y = upper_top_at(mx);
+        const bool corner = (std::abs(i) == 6);
+        const float mh = corner ? 1.85f : 1.05f;
+        const float mw = corner ? 0.95f : 0.72f;
+        add_taper_box(armor.vertices, {mx, base_y - 0.15f, -1.96f}, 0.0f, mw, 0.40f, mh, mw * 0.82f, 0.34f);
+        if (corner) {
+            add_box(trim.vertices, {mx, base_y + mh * 0.55f, -1.58f}, {mw * 0.78f, 0.10f, 0.06f});
+        }
+    }
+    // Rear parapet curtain wall linking merlons behind z = -1.55
+    for (float side : {-1.0f, 1.0f}) {
+        add_extruded_xy(
+            armor.vertices,
+            {{side * 5.0f, -1.75f}, {side * 17.3f, -1.75f}, {side * 17.3f, 2.05f}, {side * 5.0f, 0.45f}},
+            -2.22f, -1.56f);
+    }
+    add_box(armor.vertices, {0.0f, -0.65f, -1.89f}, {5.0f, 1.10f, 0.33f});
+
+    // 2. Front fascia burnished-gold moldings & masonry ribs (z in [1.46, 1.72], strictly below top_y)
+    for (float side : {-1.0f, 1.0f}) {
+        add_strut(trim.vertices, {side * 5.0f, -0.45f, 1.62f}, {side * 17.0f, 1.15f, 1.62f}, 0.16f, 0.12f);
+        add_strut(trim.vertices, {0.0f, -8.65f, 1.60f}, {side * 13.0f, -7.65f, 1.60f}, 0.16f, 0.12f);
+        // Sculpted fortress arch corbel piers flanking the cavern entrances on front face
+        add_box(armor.vertices, {side * 12.6f, -9.1f, 1.62f}, {0.85f, 1.35f, 0.20f});
+    }
+    add_box(trim.vertices, {0.0f, -0.45f, 1.62f}, {5.0f, 0.09f, 0.08f});
+
+    // 3. Vaulted Gothic Cavern Back-Wall Arches, Pilasters & Crimson Braziers (strictly behind z in [-2.65, -1.48]!)
+    // Back masonry cavern wall backing
+    add_box(under.vertices, {0.0f, -5.05f, -2.52f}, {13.2f, 3.25f, 0.18f});
+    // 4 heavy faceted stone cavern pilasters
+    for (float px : {-12.4f, -5.1f, 5.1f, 12.4f}) {
+        const float fy = lower_top_at(px);
+        add_taper_box(under.vertices, {px, fy, -1.96f}, -0.10f, 0.88f, 0.46f, (-1.82f - fy), 0.72f, 0.42f);
+        add_box(trim.vertices, {px, -2.35f, -1.52f}, {0.80f, 0.12f, 0.06f});
+    }
+    // 3 pointed gothic rib arches spanning between the pilasters along the cavern ceiling back-wall
+    auto add_gothic_arch = [&](float x0, float x1, float spring_y, float crown_y) {
+        const float xm = 0.5f * (x0 + x1);
+        const float half_w = 0.5f * (x1 - x0);
+        constexpr int kHalfSegs = 4;
+        for (float s : {-1.0f, 1.0f}) {
+            for (int k = 0; k < kHalfSegs; ++k) {
+                const float t0 = static_cast<float>(k) / static_cast<float>(kHalfSegs);
+                const float t1 = static_cast<float>(k + 1) / static_cast<float>(kHalfSegs);
+                const float ax0 = xm + s * half_w * (1.0f - t0);
+                const float ax1 = xm + s * half_w * (1.0f - t1);
+                const float ay0 = spring_y + (crown_y - spring_y) * std::sin(t0 * 0.5f * kPi);
+                const float ay1 = spring_y + (crown_y - spring_y) * std::sin(t1 * 0.5f * kPi);
+                add_strut(armor.vertices, {ax0, ay0, -1.92f}, {ax1, ay1, -1.92f}, 0.44f, 0.48f);
+                add_strut(trim.vertices, {ax0, ay0 - 0.16f, -1.66f}, {ax1, ay1 - 0.16f, -1.66f}, 0.10f, 0.08f);
+            }
+        }
+    };
+    add_gothic_arch(-12.2f, -5.2f, -4.8f, -1.95f);
+    add_gothic_arch(-5.0f, 5.0f, -4.4f, -1.92f);
+    add_gothic_arch(5.2f, 12.2f, -4.8f, -1.95f);
+
+    // Twin stone brazier bowls on pedestals + faceted glowing crimson-ember flames (z = -1.95)
+    for (float bx : {-8.7f, 8.7f}) {
+        const float by = lower_top_at(bx);
+        add_prism(under.vertices, {bx, by, -1.95f}, 6, 0.0f, 0.72f, 0.42f, 0.95f, 0.92f, 0.46f);
+        add_prism(micro.vertices, {bx, by + 0.92f, -1.95f}, 5, 0.0f, 0.55f, 0.32f, 1.35f, 0.04f, 0.04f);
+        add_prism(micro.vertices, {bx - 0.24f, by + 0.88f, -1.92f}, 4, 0.0f, 0.28f, 0.22f, 0.92f, 0.02f, 0.02f, 0.3f);
+        add_prism(micro.vertices, {bx + 0.24f, by + 0.88f, -1.92f}, 4, 0.0f, 0.28f, 0.22f, 0.92f, 0.02f, 0.02f, -0.3f);
+    }
+
+    // 4. Monumental weathered gunmetal-slate fortress foundation & columns below y = -10.5
+    add_taper_box(under.vertices, {0.0f, -10.5f, 0.0f}, -1.9f, 11.2f, 1.35f, 0.0f, 13.0f, 1.50f);
+    for (float cx : {-9.4f, 0.0f, 9.4f}) {
+        add_taper_box(under.vertices, {cx, -12.2f, -0.25f}, -7.8f, 1.35f, 1.20f, 0.0f, 1.75f, 1.45f);
+        add_box(micro.vertices, {cx, -13.4f, 1.24f}, {0.42f, 0.26f, 0.14f});
+        add_box(trim.vertices, {cx, -12.6f, 1.32f}, {1.50f, 0.12f, 0.10f});
+    }
+
+    push_if_nonempty(kit, std::move(armor));
+    push_if_nonempty(kit, std::move(under));
+    push_if_nonempty(kit, std::move(trim));
+    push_if_nonempty(kit, std::move(micro));
+    return kit;
+}
+
 StageArchKitData build_stage_arch_kit(StageBackdropStyle style) {
-    (void)style;
-    return StageArchKitData{};
+    switch (style) {
+        case StageBackdropStyle::ForgeStruts:
+            return build_forge_struts_kit();
+        case StageBackdropStyle::FloatingIsle:
+            return build_floating_isle_kit();
+        case StageBackdropStyle::SynthFins:
+            return build_synth_fins_kit();
+        case StageBackdropStyle::CitadelPillars:
+            return build_citadel_pillars_kit();
+        default:
+            return StageArchKitData{};
+    }
 }
 
 StageArchKitData build_platform_endcap_kit() {
