@@ -32,12 +32,13 @@ Oracle Cloud Always Free gives up to 2 small AMD 1 GB Linux VMs (or Ampere ARM),
 
 1. Create an **Always Free** Ubuntu 22.04/24.04 VM (`VM.Standard.E2.1.Micro` is almost always in stock and handles dozens of rooms effortlessly).
 2. Open **UDP port `7777`** in your Oracle VCN **Security List** (Ingress Rule: Source `0.0.0.0/0`, IP Protocol `UDP`, Destination Port Range `7777`).
-3. SSH into the VM, open Ubuntu's firewall, create the persistent data directory, and build headless:
+3. SSH into the VM, open Ubuntu's firewall (Oracle Cloud Ubuntu images use `iptables` by default instead of `ufw`), create the persistent data directory, and build headless:
    ```bash
    sudo apt update && sudo apt install -y git build-essential cmake
-   sudo ufw allow 7777/udp
+   sudo iptables -I INPUT 6 -m state --state NEW -p udp --dport 7777 -j ACCEPT
+   sudo netfilter-persistent save
    sudo mkdir -p /var/lib/edgecase
-   git clone <your-repo-url> edgecase && cd edgecase
+   git clone https://github.com/xtkoeller/edgecase.git edgecase && cd edgecase
    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEDGECASE_BUILD_APP=OFF
    cmake --build build --target edgecase_server -j"$(nproc)"
    sudo cp build/edgecase_server /usr/local/bin/edgecase_server

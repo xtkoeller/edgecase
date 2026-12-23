@@ -27,6 +27,7 @@
 #include "sim/state.hpp"
 #include "tests/test_harness.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>

@@ -84,21 +84,6 @@ constexpr float kTwoPi = 6.28318530717958647692f;
     return out;
 }
 
-[[nodiscard]] Mat4 make_rot_y_trs(Vec3f pos, float angle_rad, Vec3f scale) noexcept {
-    const float c = std::cos(angle_rad);
-    const float s = std::sin(angle_rad);
-    Mat4 out = Mat4::identity();
-    out.m[0] = c * scale.x;
-    out.m[2] = -s * scale.x;
-    out.m[5] = scale.y;
-    out.m[8] = s * scale.z;
-    out.m[10] = c * scale.z;
-    out.m[12] = pos.x;
-    out.m[13] = pos.y;
-    out.m[14] = pos.z;
-    return out;
-}
-
 [[nodiscard]] Mat4 make_euler_trs(Vec3f pos, Vec3f rot_rad, Vec3f scale) noexcept {
     const float cx = std::cos(rot_rad.x), sx = std::sin(rot_rad.x);
     const float cy = std::cos(rot_rad.y), sy = std::sin(rot_rad.y);

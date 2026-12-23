@@ -171,16 +171,7 @@ jobs:
         run: |
           TAG="${{ needs.prepare.outputs.tag }}"
           VER="${{ needs.prepare.outputs.version }}"
-          BODY="## Edgecase v${VER}
-
-${NOTES}
-
-### Downloads
-- **Windows (x64):** \`Edgecase-${VER}-windows-x64.zip\` — unzip anywhere and run \`edgecase_app.exe\`.
-- **Linux (x64 Native AppImage):** \`Edgecase-${VER}-linux-x64.AppImage\` — \`chmod +x\` once and run natively (no Wine/Proton needed).
-- **Headless Server (Linux x64):** \`Edgecase-server-${VER}-linux-x64.tar.gz\`
-
-Existing Player Clients update automatically via **Online -> Update & Restart**."
+          BODY="$(printf '## Edgecase v%s\n\n%s\n\n### Downloads\n- **Windows (x64):** `Edgecase-%s-windows-x64.zip` — unzip anywhere and run `edgecase_app.exe`.\n- **Linux (x64 Native AppImage):** `Edgecase-%s-linux-x64.AppImage` — `chmod +x` once and run natively (no Wine/Proton needed).\n- **Headless Server (Linux x64):** `Edgecase-server-%s-linux-x64.tar.gz`\n\nExisting Player Clients update automatically via **Online -> Update & Restart**.\n' "${VER}" "${NOTES}" "${VER}" "${VER}" "${VER}")"
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" release_assets/* --clobber

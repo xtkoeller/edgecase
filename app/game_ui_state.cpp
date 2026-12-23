@@ -78,6 +78,9 @@ OnlineEscapeAction evaluate_online_escape(net::OnlineClientState state) noexcept
             return OnlineEscapeAction::CloseToTitleKeepConnection;
         case net::OnlineClientState::InLobby:
             return OnlineEscapeAction::None;
+        case net::OnlineClientState::InMatch:
+        case net::OnlineClientState::PostMatch:
+            return OnlineEscapeAction::CloseToTitleWipePassword;
     }
     return OnlineEscapeAction::CloseToTitleWipePassword;
 }
