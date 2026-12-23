@@ -176,6 +176,7 @@ if(EDGECASE_BUILD_APP)
         app/content_io.cpp
         app/fighter_meshes.cpp
         app/item_meshes.cpp
+        app/stage_meshes.cpp
         app/game_ui_state.cpp
         app/online_config.cpp
         app/user_paths.cpp

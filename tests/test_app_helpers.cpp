@@ -12,6 +12,7 @@
 #include "app/input_driver.hpp"
 #include "app/item_meshes.hpp"
 #include "app/renderer.hpp"
+#include "app/stage_meshes.hpp"
 #include "app/rumble.hpp"
 #include "app/online_config.hpp"
 #include "app/session_controller.hpp"
@@ -5838,6 +5839,76 @@ EDGECASE_TEST(test_pass_6_4_stage_sky_themes_grid_styles_backdrops_and_canonical
     StageDef edited_multi = get_stage_def(StageId::StarshipCruiser);
     edited_multi.solids[1].top_y_right = edited_multi.solids[1].top_y_right + Fixed32::from_int(1);
     EXPECT_TRUE(!stage_matches_canonical_layout(StageId::StarshipCruiser, edited_multi));
+}
+
+EDGECASE_TEST(test_pass_6_4_stage_shared_kits_hazards_and_backdrop_meshes) {
+    auto verify_verts = [](const std::vector<MeshVertex>& verts, bool check_unit_half_box) {
+        EXPECT_TRUE(verts.size() >= 3u);
+        EXPECT_EQ(verts.size() % 3u, static_cast<std::size_t>(0u));
+        for (const MeshVertex& v : verts) {
+            EXPECT_TRUE(std::isfinite(v.px) && std::isfinite(v.py) && std::isfinite(v.pz));
+            EXPECT_TRUE(std::isfinite(v.nx) && std::isfinite(v.ny) && std::isfinite(v.nz));
+            const float nlen = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+            EXPECT_TRUE(std::fabs(nlen - 1.0f) < 0.02f);
+            if (check_unit_half_box) {
+                EXPECT_TRUE(std::fabs(v.px) <= 0.501f);
+                EXPECT_TRUE(std::fabs(v.py) <= 0.501f);
+                EXPECT_TRUE(std::fabs(v.pz) <= 0.501f);
+            }
+        }
+    };
+    auto verify_kit = [&](const StageArchKitData& kit) {
+        EXPECT_TRUE(!kit.parts.empty());
+        for (const StageSubMesh& sm : kit.parts) {
+            verify_verts(sm.vertices, false);
+        }
+    };
+
+    // 1. Dynamic playable trim kits (platform end-cap, platform arch truss, ledge grab-fang)
+    verify_kit(build_platform_endcap_kit());
+    verify_kit(build_ledge_cap_kit());
+    const StageArchKitData arch_truss = build_platform_arch_truss_kit();
+    verify_kit(arch_truss);
+    for (const StageSubMesh& sm : arch_truss.parts) {
+        for (const MeshVertex& v : sm.vertices) {
+            EXPECT_TRUE(v.px >= -0.501f && v.px <= 0.501f);
+            EXPECT_TRUE(v.py >= -1.001f && v.py <= 0.001f);
+        }
+    }
+
+    // 2. All 6 sculpted hazard kits
+    for (std::size_t k = 0u; k < static_cast<std::size_t>(StageHazardVisualKind::Count); ++k) {
+        verify_kit(build_hazard_mesh_kit(static_cast<StageHazardVisualKind>(k)));
+    }
+    const StageArchKitData speeder = build_hazard_mesh_kit(StageHazardVisualKind::HoverSpeeder);
+    bool has_hp = false, has_ha = false, has_he = false;
+    for (const StageSubMesh& sm : speeder.parts) {
+        if (sm.role == StageMaterialRole::HazardPrimary) has_hp = true;
+        if (sm.role == StageMaterialRole::HazardAccent) has_ha = true;
+        if (sm.role == StageMaterialRole::HazardEmissive) has_he = true;
+    }
+    EXPECT_TRUE(has_hp && has_ha && has_he);
+
+    const StageArchKitData wf = build_hazard_mesh_kit(StageHazardVisualKind::WaterfallCurtain);
+    bool has_translucent = false;
+    for (const StageSubMesh& sm : wf.parts) {
+        if (sm.alpha < 0.99f) has_translucent = true;
+    }
+    EXPECT_TRUE(has_translucent);
+
+    for (StageHazardVisualKind pk : {StageHazardVisualKind::ThrusterPlume, StageHazardVisualKind::MagmaGeyserPlume}) {
+        const StageArchKitData plume = build_hazard_mesh_kit(pk);
+        bool has_add = false;
+        for (const StageSubMesh& sm : plume.parts) {
+            if (sm.additive) has_add = true;
+        }
+        EXPECT_TRUE(has_add);
+    }
+
+    // 3. Sculpted backdrop unit primitives stay strictly within [-0.5, +0.5] per axis
+    verify_verts(build_backdrop_monolith_mesh(), true);
+    verify_verts(build_backdrop_spire_mesh(), true);
+    verify_verts(build_backdrop_cruiser_mesh(), true);
 }
 
 int main() {
