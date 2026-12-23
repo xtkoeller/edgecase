@@ -790,6 +790,46 @@ EDGECASE_TEST(test_pass_5_3_review_fix_hazards_toggle_truncates_scrubbed_history
     EXPECT_EQ(ctrl.state().stage.hazards_enabled, static_cast<uint8_t>(0u));
 }
 
+EDGECASE_TEST(test_pass54_reset_dummy_clears_special_state) {
+    SessionController ctrl{};
+    ctrl.set_player_character(1u, CharacterId::Zephyr);
+    ctrl.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x5454u);
+
+    // Manually seed special fields via combat/preview-free live simulation: charge/copy via step
+    // Use Titan on P0 and Zephyr on P1: let P1 inhale P0, then reset_dummy and assert all 4 special fields cleared!
+    ctrl.set_player_character(0u, CharacterId::Titan);
+    ctrl.set_player_character(1u, CharacterId::Zephyr);
+    ctrl.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x5455u);
+    DummyConfig dcfg{};
+    dcfg.behavior = DummyBehavior::Stand;
+    // Walk P0 close to P1 and let P0 charge NeutralB while we test P1 reset_dummy directly after P1 copies P0
+    for (int f = 0; f < 40; ++f) {
+        FrameInputs in{};
+        in.players[0].stick_x = 127;
+        ctrl.advance_live_tick(in, dcfg);
+    }
+    // P1 inhales P0? Instead test reset_dummy via Titan on P1 charging NeutralB via dummy or direct manual input!
+    // In TrainingLab, slot 1 is overridden by DummyDriver, whereas in LocalVersus slot 1 accepts FrameInputs[1],
+    // AND reset_dummy works on slot 1 in any mode with player_count >= 2!
+    ctrl.reset_match(SessionMode::LocalVersus, 2u, 3u, 0x5456u);
+    FrameInputs p1_sp{};
+    p1_sp.players[1].buttons = InputButton::Special;
+    // Give P1 Titan so NeutralB charges special_charge cleanly
+    ctrl.set_player_character(1u, CharacterId::Titan);
+    ctrl.reset_match(SessionMode::LocalVersus, 2u, 3u, 0x5457u);
+    ctrl.advance_live_tick(p1_sp, dcfg);
+    for (int f = 0; f < 10; ++f) {
+        ctrl.advance_live_tick(FrameInputs{}, dcfg);
+    }
+    EXPECT_TRUE(ctrl.state().fighters[1].special_charge >= static_cast<uint8_t>(10u));
+
+    ctrl.reset_dummy(1u, Fixed32::zero());
+    EXPECT_EQ(ctrl.state().fighters[1].special_charge, static_cast<uint8_t>(0u));
+    EXPECT_EQ(ctrl.state().fighters[1].release_charge, static_cast<uint8_t>(0u));
+    EXPECT_EQ(ctrl.state().fighters[1].copied_character, static_cast<int8_t>(-1));
+    EXPECT_EQ(ctrl.state().fighters[1].special_flags, static_cast<uint8_t>(0u));
+}
+
 int main() {
     return edgecase::test::run_all();
 }

@@ -534,6 +534,85 @@ void FeelAudio::trigger_cue(SoundCue cue, float intensity, float pan) {
             v.attack_samples = 48u;
             v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.095f);
             break;
+
+        case SoundCue::ChargeReady:
+            v.wave_a = SfxWave::Triangle;
+            v.wave_b = SfxWave::Sine;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 520.0f;
+            v.end_freq = 1040.0f;
+            v.osc_b_ratio = 1.50f;
+            v.osc_b_mix = 0.55f;
+            v.filter_start_hz = 1600.0f;
+            v.filter_end_hz = 4400.0f;
+            v.filter_q = 2.4f;
+            v.gain = 0.46f;
+            v.noise_mix = 0.04f;
+            v.stereo_spread = 0.36f;
+            v.decay_power = 1.5f;
+            v.attack_samples = 64u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.16f);
+            break;
+
+        case SoundCue::Reflect:
+            v.wave_a = SfxWave::Square;
+            v.wave_b = SfxWave::Sine;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 1280.0f;
+            v.end_freq = 1920.0f;
+            v.osc_b_ratio = 1.414f;
+            v.osc_b_mix = 0.52f;
+            v.filter_start_hz = 3200.0f;
+            v.filter_end_hz = 6200.0f;
+            v.filter_q = 3.0f;
+            v.gain = 0.50f;
+            v.noise_mix = 0.08f;
+            v.stereo_spread = 0.42f;
+            v.decay_power = 2.1f;
+            v.attack_samples = 32u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.12f);
+            break;
+
+        case SoundCue::CopyAcquire:
+            v.wave_a = SfxWave::Sine;
+            v.wave_b = SfxWave::Triangle;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 660.0f;
+            v.end_freq = 1320.0f;
+            v.osc_b_ratio = 1.25f;
+            v.osc_b_mix = 0.50f;
+            v.filter_start_hz = 2400.0f;
+            v.filter_end_hz = 5600.0f;
+            v.filter_q = 1.8f;
+            v.gain = 0.48f;
+            v.noise_mix = 0.05f;
+            v.stereo_spread = 0.38f;
+            v.decay_power = 1.6f;
+            v.attack_samples = 48u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.17f);
+            break;
+
+        case SoundCue::SeismicSlam:
+            v.wave_a = SfxWave::Saw;
+            v.wave_b = SfxWave::Triangle;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 165.0f;
+            v.end_freq = 42.0f;
+            v.osc_b_ratio = 0.50f;
+            v.osc_b_mix = 0.45f;
+            v.sub_start_freq = 120.0f;
+            v.sub_end_freq = 36.0f;
+            v.sub_mix = 0.68f;
+            v.filter_start_hz = 1800.0f;
+            v.filter_end_hz = 260.0f;
+            v.filter_q = 1.4f;
+            v.gain = 0.62f;
+            v.noise_mix = 0.42f;
+            v.stereo_spread = 0.24f;
+            v.decay_power = 1.8f;
+            v.attack_samples = 48u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.22f);
+            break;
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
@@ -670,12 +749,33 @@ void FeelAudio::on_state_step(const sim::GameState& prev, const sim::GameState& 
             trigger_cue(SoundCue::Land, 1.0f, pan);
             ++last_triggered_count_;
         }
+
+        if (p.special_charge < 100u && c.special_charge >= 100u) {
+            trigger_cue(SoundCue::ChargeReady, 1.0f, pan);
+            ++last_triggered_count_;
+        }
+        if ((c.special_flags & sim::kSpecialFlagReflectBurst) != 0u) {
+            trigger_cue(SoundCue::Reflect, 1.0f, pan);
+            ++last_triggered_count_;
+        }
+        if ((c.special_flags & sim::kSpecialFlagCopyBurst) != 0u) {
+            trigger_cue(SoundCue::CopyAcquire, 1.0f, pan);
+            ++last_triggered_count_;
+        }
+        if ((c.special_flags & sim::kSpecialFlagArmorHit) != 0u) {
+            trigger_cue(SoundCue::Hit, 0.85f, pan);
+            ++last_triggered_count_;
+        }
     }
 
     for (std::size_t p = 0; p < sim::kMaxProjectiles; ++p) {
         if (curr.projectiles[p].active != 0u && prev.projectiles[p].active == 0u) {
             const float ppan = compute_stage_pan(to_f(curr.projectiles[p].pos.x), stage);
-            trigger_cue(SoundCue::Projectile, 1.0f, ppan);
+            if (sim::proj_is_seismic(curr.projectiles[p])) {
+                trigger_cue(SoundCue::SeismicSlam, 1.0f, ppan);
+            } else {
+                trigger_cue(SoundCue::Projectile, 1.0f, ppan);
+            }
             ++last_triggered_count_;
         }
     }

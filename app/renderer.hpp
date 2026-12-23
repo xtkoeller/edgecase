@@ -66,6 +66,8 @@ struct RenderSkeletonPose {
     bool snapped{false};
 };
 
+[[nodiscard]] bool is_two_foot_planted_state(sim::ActionState st) noexcept;
+
 [[nodiscard]] RenderSkeletonPose interpolate_fighter_pose(
     const sim::FighterState& prev,
     const sim::FighterState& curr,
@@ -175,6 +177,7 @@ enum class HeadAccessory : uint8_t {
     TwinEars = 2,
     RoundBody = 3,
     HeavyHorns = 4,
+    SiegeCrown = 5,
 };
 
 struct FighterSilhouetteSpec {

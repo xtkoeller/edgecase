@@ -199,22 +199,6 @@ void build_orthonormal_basis(Vec3f normal, Vec3f& out_u, Vec3f& out_v) noexcept 
     };
 }
 
-[[nodiscard]] bool is_two_foot_planted_state(sim::ActionState st) noexcept {
-    switch (st) {
-        case sim::ActionState::Idle:
-        case sim::ActionState::Crouch:
-        case sim::ActionState::Jumpsquat:
-        case sim::ActionState::Landing:
-        case sim::ActionState::Shield:
-        case sim::ActionState::ShieldBreak:
-        case sim::ActionState::GrabHold:
-        case sim::ActionState::SpotDodge:
-            return true;
-        default:
-            return false;
-    }
-}
-
 [[nodiscard]] Vec3f rotate_z_around(Vec3f p, Vec3f pivot, float c, float s) noexcept {
     const float dx = p.x - pivot.x;
     const float dy = p.y - pivot.y;
@@ -1264,6 +1248,23 @@ StageVisualTheme stage_visual_theme_for(sim::StageId id) noexcept {
     }
 }
 
+bool is_two_foot_planted_state(sim::ActionState st) noexcept {
+    switch (st) {
+        case sim::ActionState::Idle:
+        case sim::ActionState::Crouch:
+        case sim::ActionState::Jumpsquat:
+        case sim::ActionState::Landing:
+        case sim::ActionState::Shield:
+        case sim::ActionState::ShieldBreak:
+        case sim::ActionState::GrabHold:
+        case sim::ActionState::SpotDodge:
+        case sim::ActionState::SpecialCharge:
+            return true;
+        default:
+            return false;
+    }
+}
+
 ProjectileVisualStyle projectile_visual_style_for(
     sim::CharacterId cid,
     sim::AnimStyle anim_style) noexcept {
@@ -1275,6 +1276,7 @@ ProjectileVisualStyle projectile_visual_style_for(
         case sim::CharacterId::Blitz:
             return ProjectileVisualStyle::LaserLance;
         case sim::CharacterId::Titan:
+        case sim::CharacterId::Quake:
             return ProjectileVisualStyle::SeismicCore;
         case sim::CharacterId::Zephyr:
             return ProjectileVisualStyle::VortexStar;
@@ -1287,6 +1289,7 @@ ProjectileVisualStyle projectile_visual_style_for(
         case sim::AnimStyle::Spacie:
             return ProjectileVisualStyle::LaserLance;
         case sim::AnimStyle::Heavy:
+        case sim::AnimStyle::Siege:
             return ProjectileVisualStyle::SeismicCore;
         case sim::AnimStyle::Floaty:
             return ProjectileVisualStyle::VortexStar;
@@ -1678,6 +1681,34 @@ FighterSilhouetteSpec fighter_silhouette_for(sim::AnimStyle style) noexcept {
             s.has_tail = false;
             s.round_core = false;
             s.accessory = HeadAccessory::HeavyHorns;
+            return s;
+
+        case sim::AnimStyle::Siege:
+            // Quake: stockier wide-plated armored siege golem, angular siege crown visor, broad pauldrons & boots
+            s.torso_rx = 0.44f;
+            s.torso_rz = 0.54f;
+            s.chest_rx = 0.54f;
+            s.chest_rz = 0.72f;
+            s.upper_arm_r = 0.19f;
+            s.forearm_r = 0.24f;
+            s.hand_scale = 0.40f;
+            s.hand_boxy = true;
+            s.thigh_r = 0.22f;
+            s.shin_r = 0.21f;
+            s.foot_len = 0.40f;
+            s.foot_h = 0.18f;
+            s.foot_w = 0.26f;
+            s.foot_round = false;
+            s.head_sx = 0.39f;
+            s.head_sy = 0.32f;
+            s.head_sz = 0.40f;
+            s.visor_w = 0.33f;
+            s.visor_h = 0.070f;
+            s.shoulder_pad_scale = 0.33f;
+            s.knee_guard = true;
+            s.has_tail = false;
+            s.round_core = false;
+            s.accessory = HeadAccessory::SiegeCrown;
             return s;
 
         case sim::AnimStyle::Balanced:
@@ -3028,9 +3059,90 @@ void TelemetryRenderer::render(
         const auto& chest_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::Chest)];
         const auto& pelvis_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::Pelvis)];
 
+        auto draw_head_accessory = [&](HeadAccessory acc_kind,
+                                       const RenderBoneTransform& anchor_bt,
+                                       float y_base,
+                                       float head_sy_ref,
+                                       const std::array<float, 3>& acc_base,
+                                       const std::array<float, 3>& acc_rim) {
+            if (acc_kind == HeadAccessory::Crest) {
+                target_solids.push_back(SolidDraw{
+                    &chamfer_box_,
+                    make_bone_mat(
+                        anchor_bt, jitter, Vec3f{-0.02f * mod, y_base + head_sy_ref * 0.56f * mod, 0.0f},
+                        Vec3f{0.26f * mod, 0.09f * mod, 0.07f * mod}),
+                    acc_base, acc_rim, body_alpha, 0.84f, seam_emissive * 0.30f,
+                });
+            } else if (acc_kind == HeadAccessory::SweptFin) {
+                target_solids.push_back(SolidDraw{
+                    &unit_taper_,
+                    make_bone_mat(
+                        anchor_bt, jitter, Vec3f{-0.14f * mod, y_base + head_sy_ref * 0.54f * mod, 0.0f},
+                        Vec3f{0.26f * mod, 0.16f * mod, 0.08f * mod}),
+                    acc_base, acc_rim, body_alpha, 0.84f, seam_emissive * 0.30f,
+                });
+            } else if (acc_kind == HeadAccessory::TwinEars) {
+                for (float side : {-1.0f, 1.0f}) {
+                    target_solids.push_back(SolidDraw{
+                        &unit_taper_,
+                        make_bone_mat(
+                            anchor_bt, jitter,
+                            Vec3f{-0.03f * mod, y_base + head_sy_ref * 0.68f * mod, side * 0.11f * mod},
+                            Vec3f{0.10f * mod, 0.24f * mod, 0.09f * mod}),
+                        acc_base, acc_rim, body_alpha, 0.82f, seam_emissive * 0.25f,
+                    });
+                }
+            } else if (acc_kind == HeadAccessory::HeavyHorns) {
+                target_solids.push_back(SolidDraw{
+                    &chamfer_box_,
+                    make_bone_mat(
+                        anchor_bt, jitter, Vec3f{0.10f * mod, y_base + head_sy_ref * 0.36f * mod, 0.0f},
+                        Vec3f{0.26f * mod, 0.10f * mod, 0.40f * mod}),
+                    acc_base, acc_rim, body_alpha, 0.80f,
+                });
+                for (float side : {-1.0f, 1.0f}) {
+                    target_solids.push_back(SolidDraw{
+                        &unit_taper_,
+                        make_bone_mat(
+                            anchor_bt, jitter,
+                            Vec3f{0.02f * mod, y_base + head_sy_ref * 0.60f * mod, side * 0.18f * mod},
+                            Vec3f{0.12f * mod, 0.22f * mod, 0.12f * mod}),
+                        acc_base, acc_rim, body_alpha, 0.82f, seam_emissive * 0.30f,
+                    });
+                }
+            } else if (acc_kind == HeadAccessory::SiegeCrown) {
+                // Quake angular siege brow plate + central ridge + armored twin cheek plates
+                target_solids.push_back(SolidDraw{
+                    &chamfer_box_,
+                    make_bone_mat(
+                        anchor_bt, jitter, Vec3f{0.08f * mod, y_base + head_sy_ref * 0.44f * mod, 0.0f},
+                        Vec3f{0.34f * mod, 0.11f * mod, 0.44f * mod}),
+                    acc_base, acc_rim, body_alpha, 0.84f, seam_emissive * 0.25f,
+                });
+                target_solids.push_back(SolidDraw{
+                    &chamfer_box_,
+                    make_bone_mat(
+                        anchor_bt, jitter, Vec3f{-0.04f * mod, y_base + head_sy_ref * 0.64f * mod, 0.0f},
+                        Vec3f{0.30f * mod, 0.11f * mod, 0.16f * mod}),
+                    acc_base, acc_rim, body_alpha, 0.86f, seam_emissive * 0.35f,
+                });
+                for (float side : {-1.0f, 1.0f}) {
+                    target_solids.push_back(SolidDraw{
+                        &chamfer_box_,
+                        make_bone_mat(
+                            anchor_bt, jitter,
+                            Vec3f{0.06f * mod, y_base + head_sy_ref * 0.14f * mod, side * 0.21f * mod},
+                            Vec3f{0.20f * mod, 0.16f * mod, 0.07f * mod}),
+                        acc_base, acc_rim, body_alpha, 0.82f,
+                    });
+                }
+            }
+        };
+
+        const RoundCoreLayout rc = compute_round_core_layout(sil, mod);
+
         if (sil.round_core) {
             // Zephyr (Floaty): big plump spherical body core + protruding chamfered luminous visor locked to Chest
-            const RoundCoreLayout rc = compute_round_core_layout(sil, mod);
             target_solids.push_back(SolidDraw{
                 &unit_sphere_,
                 make_bone_mat(
@@ -3072,7 +3184,9 @@ void TelemetryRenderer::render(
             // Sculpted Pelvis + Faceted Cyber Armor Torso + Chest + Neck
             add_limb_mesh(&faceted_armor_, sim::BoneId::Pelvis, sim::BoneId::Spine,
                           sil.torso_rx * mod, sil.torso_rz * mod, body_base, 0.65f, 0.45f);
-            const Mesh* chest_mesh = (sil.accessory == HeadAccessory::HeavyHorns) ? &chamfer_box_ : &faceted_armor_;
+            const bool blocky_heavy =
+                (sil.accessory == HeadAccessory::HeavyHorns || sil.accessory == HeadAccessory::SiegeCrown);
+            const Mesh* chest_mesh = blocky_heavy ? &chamfer_box_ : &faceted_armor_;
             add_limb_mesh(chest_mesh, sim::BoneId::Spine, sim::BoneId::Chest,
                           sil.chest_rx * mod, sil.chest_rz * mod, armor_base, 0.80f, 0.55f);
             add_limb_mesh(&unit_prism_, sim::BoneId::Chest, sim::BoneId::Neck,
@@ -3115,13 +3229,13 @@ void TelemetryRenderer::render(
                 seam_emissive * 0.85f,
             });
 
-            // Heavy Titan hunched chamfered upper-back carapace block for unmistakable brute mass
-            if (sil.accessory == HeadAccessory::HeavyHorns) {
+            // Heavy Titan / Quake chamfered upper-back carapace block for unmistakable brute mass
+            if (blocky_heavy) {
                 target_solids.push_back(SolidDraw{
                     &chamfer_box_,
                     make_bone_mat(
                         chest_bt, jitter, Vec3f{-0.06f * mod, 0.06f * mod, 0.0f},
-                        Vec3f{0.44f * mod, 0.34f * mod, 0.64f * mod}),
+                        Vec3f{0.44f * mod, 0.34f * mod, (sil.accessory == HeadAccessory::SiegeCrown ? 0.72f : 0.64f) * mod}),
                     armor_base,
                     body_rim,
                     body_alpha,
@@ -3152,73 +3266,33 @@ void TelemetryRenderer::render(
                 0.85f,
             });
 
-            if (sil.accessory == HeadAccessory::Crest) {
-                // Vanguard beveled hero helmet crest ridge
-                target_solids.push_back(SolidDraw{
-                    &chamfer_box_,
-                    make_bone_mat(
-                        head_bt, jitter, Vec3f{-0.02f * mod, sil.head_sy * 0.56f * mod, 0.0f},
-                        Vec3f{0.26f * mod, 0.09f * mod, 0.07f * mod}),
-                    armor_base,
-                    body_rim,
-                    body_alpha,
-                    0.84f,
-                    seam_emissive * 0.30f,
-                });
-            } else if (sil.accessory == HeadAccessory::SweptFin) {
-                // Striker aerodynamic swept helmet crest fin
-                target_solids.push_back(SolidDraw{
-                    &unit_taper_,
-                    make_bone_mat(
-                        head_bt, jitter, Vec3f{-0.14f * mod, sil.head_sy * 0.54f * mod, 0.0f},
-                        Vec3f{0.26f * mod, 0.16f * mod, 0.08f * mod}),
-                    armor_base,
-                    body_rim,
-                    body_alpha,
-                    0.84f,
-                    seam_emissive * 0.30f,
-                });
-            } else if (sil.accessory == HeadAccessory::TwinEars) {
-                // Blitz twin angular ear / antenna fins
-                for (float side : {-1.0f, 1.0f}) {
-                    target_solids.push_back(SolidDraw{
-                        &unit_taper_,
-                        make_bone_mat(
-                            head_bt, jitter,
-                            Vec3f{-0.03f * mod, sil.head_sy * 0.68f * mod, side * 0.11f * mod},
-                            Vec3f{0.10f * mod, 0.24f * mod, 0.09f * mod}),
+            draw_head_accessory(sil.accessory, head_bt, 0.0f, sil.head_sy, armor_base, body_rim);
+        }
+
+        // Copied Ability Headgear (rendered outside round_core split so Zephyr wears copied crests/fins/ears/horns/crowns!)
+        if (f.copied_character >= 0 &&
+            static_cast<std::size_t>(f.copied_character) < sim::kCharacterCount) {
+            const sim::AnimStyle copied_style =
+                rules.character(static_cast<sim::CharacterId>(f.copied_character)).anim_style;
+            const FighterSilhouetteSpec copied_sil = fighter_silhouette_for(copied_style);
+            if (copied_sil.accessory != HeadAccessory::RoundBody) {
+                const std::array<float, 3> copy_rim{0.96f, 0.88f, 0.28f};
+                if (sil.round_core) {
+                    draw_head_accessory(
+                        copied_sil.accessory,
+                        chest_bt,
+                        rc.core_offset_y + rc.radius_y * 0.78f,
+                        0.34f,
                         armor_base,
-                        body_rim,
-                        body_alpha,
-                        0.82f,
-                        seam_emissive * 0.25f,
-                    });
-                }
-            } else if (sil.accessory == HeadAccessory::HeavyHorns) {
-                // Titan beveled brow ridge & twin swept horns
-                target_solids.push_back(SolidDraw{
-                    &chamfer_box_,
-                    make_bone_mat(
-                        head_bt, jitter, Vec3f{0.10f * mod, sil.head_sy * 0.36f * mod, 0.0f},
-                        Vec3f{0.26f * mod, 0.10f * mod, 0.40f * mod}),
-                    armor_base,
-                    body_rim,
-                    body_alpha,
-                    0.80f,
-                });
-                for (float side : {-1.0f, 1.0f}) {
-                    target_solids.push_back(SolidDraw{
-                        &unit_taper_,
-                        make_bone_mat(
-                            head_bt, jitter,
-                            Vec3f{0.02f * mod, sil.head_sy * 0.60f * mod, side * 0.18f * mod},
-                            Vec3f{0.12f * mod, 0.22f * mod, 0.12f * mod}),
+                        copy_rim);
+                } else {
+                    draw_head_accessory(
+                        copied_sil.accessory,
+                        head_bt,
+                        0.06f * mod,
+                        sil.head_sy,
                         armor_base,
-                        body_rim,
-                        body_alpha,
-                        0.82f,
-                        seam_emissive * 0.30f,
-                    });
+                        copy_rim);
                 }
             }
         }
@@ -3245,10 +3319,13 @@ void TelemetryRenderer::render(
             });
         }
 
-        // Shoulder pauldrons (Vanguard / Striker / Blitz / huge beveled pauldrons on Titan)
+        // Shoulder pauldrons (Vanguard / Striker / Blitz / huge beveled pauldrons on Titan & Quake)
         if (sil.shoulder_pad_scale > 0.01f) {
             const float ps = sil.shoulder_pad_scale * mod;
-            const Mesh* pad_mesh = (sil.accessory == HeadAccessory::HeavyHorns) ? &chamfer_box_ : &faceted_armor_;
+            const Mesh* pad_mesh =
+                (sil.accessory == HeadAccessory::HeavyHorns || sil.accessory == HeadAccessory::SiegeCrown)
+                    ? &chamfer_box_
+                    : &faceted_armor_;
             for (sim::BoneId sh_id : {sim::BoneId::ShoulderL, sim::BoneId::ShoulderR}) {
                 const auto& sh_bt = pose.bones[static_cast<std::size_t>(sh_id)];
                 target_solids.push_back(SolidDraw{
@@ -3350,6 +3427,68 @@ void TelemetryRenderer::render(
                 body_alpha,
                 0.82f,
             });
+        }
+
+        // Signature Special 3D Visuals: ChargePunch aura, Reflector hex shell, InhaleCopy vortex rings
+        if (f.action_state == sim::ActionState::SpecialCharge || f.special_charge >= 100u) {
+            const float chg_t = std::clamp(static_cast<float>(f.special_charge) / 100.0f, 0.0f, 1.0f);
+            const Vec3f hand_p = add(bone_pos(sim::BoneId::HandR), jitter);
+            const float pulse = 1.0f + 0.12f * std::sin(anim_t * 18.0f + static_cast<float>(i));
+            const float aura_r = (f.action_state == sim::ActionState::SpecialCharge)
+                                     ? ((0.16f + 0.32f * chg_t) * pulse)
+                                     : (0.28f * pulse);
+            const std::array<float, 3> chg_col = (f.special_charge >= 100u)
+                                                     ? std::array<float, 3>{1.0f, 0.88f, 0.25f}
+                                                     : std::array<float, 3>{1.0f, 0.56f, 0.14f};
+            additive_solids_.push_back(SolidDraw{
+                &unit_sphere_,
+                make_trs(hand_p, Vec3f{aura_r, aura_r, aura_r}),
+                chg_col,
+                {1.0f, 0.98f, 0.88f},
+                (f.action_state == sim::ActionState::SpecialCharge) ? (0.36f + 0.32f * chg_t) : 0.48f,
+                0.95f,
+                0.95f,
+            });
+            push_circle_xy(
+                additive_lines_, hand_p.x, hand_p.y, hand_p.z + 0.05f,
+                aura_r * 1.25f, 18, chg_col[0], chg_col[1], chg_col[2], 0.92f);
+        }
+
+        if ((f.special_flags & sim::kSpecialFlagReflector) != 0u) {
+            const Vec3f ref_c = add(bone_pos(sim::BoneId::Chest), jitter);
+            const float ref_r = 0.92f + 0.04f * std::sin(anim_t * 28.0f);
+            alpha_solids_.push_back(SolidDraw{
+                &unit_octa_,
+                make_euler_trs(ref_c, Vec3f{anim_t * 1.4f, anim_t * 2.8f, 0.0f}, Vec3f{ref_r, ref_r, ref_r}),
+                {0.24f, 0.90f, 1.0f},
+                {1.0f, 0.94f, 0.52f},
+                0.38f,
+                0.95f,
+                0.85f,
+            });
+            push_circle_xy(additive_lines_, ref_c.x, ref_c.y, 0.12f, ref_r * 1.04f, 6, 0.45f, 0.96f, 1.0f, 0.96f);
+            push_circle_xy(additive_lines_, ref_c.x, ref_c.y, 0.14f, ref_r * 0.72f, 6, 1.0f, 0.92f, 0.46f, 0.92f);
+        }
+
+        if (f.action_state == sim::ActionState::Attack &&
+            f.active_move_id == static_cast<uint16_t>(sim::MoveId::NeutralSpecial) &&
+            (f.special_flags & sim::kSpecialFlagUsingCopy) == 0u &&
+            f.state_frame >= 6u && f.state_frame <= 28u &&
+            rules.move(f.character_id, sim::MoveId::NeutralSpecial).special_behavior ==
+                sim::SpecialBehavior::InhaleCopy) {
+            const float fdir = static_cast<float>(f.facing);
+            const Vec3f mouth{pose.root_pos.x + 0.70f * fdir, pose.root_pos.y + 0.70f, 0.0f};
+            for (int r = 0; r < 3; ++r) {
+                const float phase = std::fmod(anim_t * 3.8f + static_cast<float>(r) * 0.333f, 1.0f);
+                const float inv = 1.0f - phase;
+                const float dist = 0.25f + inv * 2.75f;
+                const float ring_r = 0.22f + inv * 0.68f;
+                const Vec3f rc_pos{mouth.x + fdir * dist, mouth.y, 0.0f};
+                push_ring_3d(
+                    additive_lines_, rc_pos,
+                    Vec3f{0.0f, 1.0f, 0.0f}, Vec3f{0.0f, 0.0f, 1.0f},
+                    ring_r, 18, 0.75f, 0.96f, 1.0f, 0.25f + 0.65f * phase);
+            }
         }
 
         // Animated faceted geodesic energy shield with breathing, low-HP jitter & counter-rotating 3D bands
@@ -3587,12 +3726,18 @@ void TelemetryRenderer::render(
                 f.action_state == sim::ActionState::LedgeAttack ||
                 f.action_state == sim::ActionState::Grab;
             if (attacking) {
-                const sim::MoveDef& m = rules.move(f.character_id, static_cast<sim::MoveId>(f.active_move_id));
+                const sim::MoveId mid = static_cast<sim::MoveId>(f.active_move_id);
+                const sim::CharacterId eff_cid = sim::effective_move_character(f, mid, rules);
+                const sim::MoveDef& m = rules.move(eff_cid, mid);
                 for (uint8_t h = 0u; h < m.hitbox_count && h < sim::kMaxHitboxesPerMove; ++h) {
-                    const sim::HitboxDef& hb = m.hitboxes[h];
-                    if (f.state_frame < hb.start_frame || f.state_frame > hb.end_frame) {
+                    const sim::HitboxDef& raw_hb = m.hitboxes[h];
+                    if (f.state_frame < raw_hb.start_frame || f.state_frame > raw_hb.end_frame) {
                         continue;
                     }
+                    const sim::HitboxDef hb =
+                        (m.special_behavior == sim::SpecialBehavior::ChargePunch && f.release_charge > 0u)
+                            ? sim::scale_charge_punch_hitbox(raw_hb, f.release_charge)
+                            : raw_hb;
                     const Vec3f hp = to_v3(sim::bone_world_point(sim_pose, hb.bone, hb.local_offset));
                     const float r = to_f(hb.radius);
                     const bool is_sel = (static_cast<int>(h) == highlights.selected_hitbox);
@@ -3673,18 +3818,20 @@ void TelemetryRenderer::render(
         }
     }
 
-    // 5. Active Projectiles (5 Archetype-Distinct 3D Silhouettes oriented along flight velocity)
+    // 5. Active Projectiles (Archetype-Distinct 3D Silhouettes + SeismicWave Crest + SpitStar + Reflected Flare)
     for (std::size_t p = 0; p < sim::kMaxProjectiles; ++p) {
         const sim::ProjectileState& proj = state.projectiles[p];
         if (proj.active == 0u) {
             continue;
         }
-        const sim::CharacterId owner_cid =
-            (proj.owner >= 0 && static_cast<std::size_t>(proj.owner) < sim::kMaxPlayers)
-                ? state.fighters[static_cast<std::size_t>(proj.owner)].character_id
-                : sim::CharacterId::Base;
-        const sim::AnimStyle owner_style = rules.character(owner_cid).anim_style;
-        const ProjectileVisualStyle pstyle = projectile_visual_style_for(owner_cid, owner_style);
+        const sim::CharacterId src_cid = sim::proj_source_char(proj);
+        const sim::AnimStyle src_style = rules.character(src_cid).anim_style;
+        const bool is_seismic = sim::proj_is_seismic(proj);
+        const bool is_star = sim::proj_is_spit_star(proj);
+        const bool is_reflected = sim::proj_is_reflected(proj);
+        const ProjectileVisualStyle pstyle = is_star
+            ? ProjectileVisualStyle::VortexStar
+            : projectile_visual_style_for(src_cid, src_style);
 
         const auto acc = player_accent_color(
             resolve_projectile_color_slot(proj.owner, highlights.player_color_slots));
@@ -3704,7 +3851,33 @@ void TelemetryRenderer::render(
         const Vec3f perp{-dir.y, dir.x, 0.0f};
         const float spin = static_cast<float>(render_tick) * 0.22f;
 
-        switch (pstyle) {
+        if (is_seismic) {
+            // Quake SeismicWave: jagged low-slung terrain-hugging energy/stone shockwave crest
+            const float fdir = (proj.facing < 0) ? -1.0f : 1.0f;
+            opaque_solids_.push_back(SolidDraw{
+                &unit_taper_,
+                make_euler_trs(
+                    Vec3f{pp.x, pp.y + 0.06f, 0.0f},
+                    Vec3f{0.0f, 0.0f, -fdir * 0.28f},
+                    Vec3f{0.54f, 0.72f, 0.42f}),
+                {p_col[0] * 0.65f + 0.14f, p_col[1] * 0.50f + 0.10f, p_col[2] * 0.40f + 0.08f},
+                core_col,
+                1.0f, 0.90f, 0.72f,
+            });
+            additive_solids_.push_back(SolidDraw{
+                &chamfer_box_,
+                make_euler_trs(
+                    Vec3f{pp.x - fdir * 0.22f, pp.y - 0.14f, 0.0f},
+                    Vec3f{0.0f, 0.0f, -fdir * 0.14f},
+                    Vec3f{0.68f, 0.24f, 0.46f}),
+                p_col,
+                {1.0f, 0.92f, 0.72f},
+                0.78f, 0.94f, 0.92f,
+            });
+            push_circle_xz(additive_lines_, pp.x, pp.y - 0.26f, 0.0f, 0.52f, 16,
+                           p_col[0], p_col[1], p_col[2], 0.90f);
+        } else {
+            switch (pstyle) {
             case ProjectileVisualStyle::PlasmaDart: {
                 // Striker: luminous white core inside translucent forward-aimed tapered plasma shell + rear wake ring
                 const Vec3f tail = sub(pp, scale_v(dir, 0.36f));
@@ -3849,12 +4022,25 @@ void TelemetryRenderer::render(
                              core_col[0], core_col[1], core_col[2], 0.78f);
                 break;
             }
+            }
+        }
+
+        if (is_reflected) {
+            // Hot electric-cyan/white outer flare shell on reflected projectiles
+            additive_solids_.push_back(SolidDraw{
+                &unit_octa_,
+                make_euler_trs(pp, Vec3f{-spin * 1.4f, spin * 1.8f, flight_angle}, Vec3f{0.46f, 0.46f, 0.46f}),
+                {0.45f, 0.96f, 1.0f},
+                {1.0f, 1.0f, 1.0f},
+                0.42f, 1.0f, 1.0f,
+            });
+            push_circle_xy(additive_lines_, pp.x, pp.y, 0.08f, 0.50f, 18, 0.65f, 0.98f, 1.0f, 0.96f);
         }
 
         if (overlays.show_hitboxes) {
-            const sim::MoveDef& pm = rules.move(owner_cid, static_cast<sim::MoveId>(proj.move_id));
-            if (pm.hitbox_count > 0u) {
-                const float r = to_f(pm.hitboxes[0].radius);
+            sim::HitboxDef phb{};
+            if (sim::resolve_projectile_hitbox(proj, rules, phb)) {
+                const float r = to_f(phb.radius);
                 alpha_solids_.push_back(SolidDraw{
                     &unit_sphere_,
                     make_trs(sim_pp, Vec3f{r, r, r}),

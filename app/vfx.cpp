@@ -479,12 +479,14 @@ void VfxSystem::on_state_step(
             }
         }
 
-        // 5. Active-hitbox-only melee limb trails
+        // 5. Active-hitbox-only melee limb trails (uses effective_move_character for copied specials)
         const bool attacking =
             (cf.action_state == sim::ActionState::Attack) ||
             (cf.action_state == sim::ActionState::LedgeAttack);
         if (attacking) {
-            const sim::MoveDef& move = rules.move(cf.character_id, static_cast<sim::MoveId>(cf.active_move_id));
+            const sim::MoveId mid = static_cast<sim::MoveId>(cf.active_move_id);
+            const sim::CharacterId eff_cid = sim::effective_move_character(cf, mid, rules);
+            const sim::MoveDef& move = rules.move(eff_cid, mid);
             for (uint8_t h = 0u; h < move.hitbox_count && h < sim::kMaxHitboxesPerMove; ++h) {
                 const sim::HitboxDef& hb = move.hitboxes[h];
                 if (hb.is_grab != 0u) {
@@ -501,6 +503,82 @@ void VfxSystem::on_state_step(
                     break;
                 }
             }
+        }
+
+        // 5b. Signature Special VFX: ChargePunch sparks/ready ring/high-charge impact, ArmorHit clang,
+        //     Reflector deflection burst, InhaleCopy suction wind streaks & copy burst ring.
+        if (cf.action_state == sim::ActionState::SpecialCharge && (curr.frame % 3u == 0u)) {
+            const float a = next_unit() * kTwoPi;
+            const float r = 0.65f + next_unit() * 0.45f;
+            const Vec3f sp_pos{c_chest.x + std::cos(a) * r, c_chest.y + std::sin(a) * r, next_signed() * 0.25f};
+            spawn_particle(VfxParticle{
+                sp_pos,
+                Vec3f{-std::cos(a) * 3.8f, -std::sin(a) * 3.8f, 0.0f},
+                {1.0f, 0.72f, 0.22f},
+                0.075f, 0.0f, 0.16f, 0.0f, true, true, true});
+        }
+        if (pf.special_charge < 100u && cf.special_charge >= 100u) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.88f, 0.24f}, 0.25f, 1.65f, 0.0f, 0.26f, true, true});
+            for (int k = 0; k < 6; ++k) {
+                const float a = (static_cast<float>(k) / 6.0f) * kTwoPi;
+                spawn_particle(VfxParticle{
+                    c_chest,
+                    Vec3f{std::cos(a) * 5.2f, std::sin(a) * 5.2f, next_signed() * 1.4f},
+                    {1.0f, 0.94f, 0.48f}, 0.095f, 0.0f, 0.22f, 0.0f, true, true, true});
+            }
+        }
+        if (cf.action_state == sim::ActionState::Attack &&
+            cf.release_charge >= 80u &&
+            cf.hitlag_frames > pf.hitlag_frames) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.62f, 0.14f}, 0.30f, 2.30f, 0.0f, 0.28f, true, true});
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.98f, 0.86f}, 0.16f, 1.50f, 0.0f, 0.22f, true, true});
+        }
+        if ((cf.special_flags & sim::kSpecialFlagArmorHit) != 0u) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.84f, 0.34f}, 0.22f, 1.15f, 0.0f, 0.18f, true, true});
+            for (int k = 0; k < 5; ++k) {
+                const float a = (static_cast<float>(k) / 5.0f) * kTwoPi + next_signed() * 0.25f;
+                spawn_particle(VfxParticle{
+                    c_chest,
+                    Vec3f{std::cos(a) * 5.5f, std::sin(a) * 5.5f, next_signed() * 1.2f},
+                    {1.0f, 0.95f, 0.72f}, 0.085f, 0.0f, 0.16f, 0.0f, true, true, true});
+            }
+        }
+        if ((cf.special_flags & sim::kSpecialFlagReflectBurst) != 0u) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {0.35f, 0.96f, 1.0f}, 0.32f, 1.85f, 0.0f, 0.24f, true, true});
+            for (int k = 0; k < 8; ++k) {
+                const float a = (static_cast<float>(k) / 8.0f) * kTwoPi;
+                spawn_particle(VfxParticle{
+                    c_chest,
+                    Vec3f{std::cos(a) * 6.8f, std::sin(a) * 6.8f, next_signed() * 1.6f},
+                    (k % 2 == 0) ? std::array<float, 3>{0.42f, 0.98f, 1.0f}
+                                 : std::array<float, 3>{1.0f, 0.96f, 0.56f},
+                    0.095f, 0.0f, 0.20f, 0.0f, true, true, true});
+            }
+        }
+        if ((cf.special_flags & sim::kSpecialFlagCopyBurst) != 0u) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.92f, 0.36f}, 0.22f, 1.55f, 0.0f, 0.26f, true, true});
+            for (int k = 0; k < 6; ++k) {
+                const float a = (static_cast<float>(k) / 6.0f) * kTwoPi + 0.2f;
+                spawn_particle(VfxParticle{
+                    c_chest,
+                    Vec3f{std::cos(a) * 5.0f, std::sin(a) * 5.0f, next_signed() * 1.5f},
+                    {1.0f, 0.96f, 0.72f}, 0.10f, 0.0f, 0.24f, 0.0f, true, true, true});
+            }
+        }
+        if (cf.action_state == sim::ActionState::Attack &&
+            cf.active_move_id == static_cast<uint16_t>(sim::MoveId::NeutralSpecial) &&
+            (cf.special_flags & sim::kSpecialFlagUsingCopy) == 0u &&
+            cf.state_frame >= 6u && cf.state_frame <= 28u &&
+            (curr.frame % 2u == 0u) &&
+            rules.move(cf.character_id, sim::MoveId::NeutralSpecial).special_behavior ==
+                sim::SpecialBehavior::InhaleCopy) {
+            const float fdir = static_cast<float>(cf.facing);
+            const float dist = 1.6f + next_unit() * 1.6f;
+            const float y_off = next_signed() * 0.75f;
+            spawn_particle(VfxParticle{
+                Vec3f{to_f(cf.pos.x) + fdir * dist, to_f(cf.pos.y) + 0.70f + y_off, next_signed() * 0.25f},
+                Vec3f{-fdir * 7.2f, -y_off * 2.2f, 0.0f},
+                {0.82f, 0.98f, 1.0f}, 0.07f, 0.0f, 0.14f, 0.0f, true, true, true});
         }
     }
 
@@ -530,6 +608,21 @@ void VfxSystem::on_state_step(
 
         if (pp.active == 0u) {
             spawn_ring(VfxRing{pos, Vec3f{0.0f, 0.0f, 1.0f}, p_bright, 0.14f, 0.65f, 0.0f, 0.15f, true, true});
+        }
+        if (sim::proj_is_seismic(cp) && (curr.frame % 2u == 0u)) {
+            // Ground-skimming stone/ember kickup beneath SeismicWave
+            spawn_particle(VfxParticle{
+                Vec3f{pos.x - dir_x * 0.20f, pos.y - 0.28f, next_signed() * 0.16f},
+                Vec3f{-dir_x * 1.4f + next_signed() * 0.6f, 2.2f + next_unit() * 1.8f, next_signed() * 0.8f},
+                {0.96f, 0.68f, 0.28f},
+                0.085f + next_unit() * 0.03f,
+                0.0f,
+                0.22f,
+                -8.5f,
+                true,
+                false,
+                true,
+            });
         }
         const float trail_spd = std::max(1.8f, spd * 6.0f);
         const float jitter = next_signed() * 0.35f;

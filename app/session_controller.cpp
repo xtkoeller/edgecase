@@ -390,6 +390,10 @@ void SessionController::reset_dummy(std::size_t dummy_slot, sim::Fixed32 reset_d
     f.flick_tap_y = 0u;
     f.helpless = 0u;
     f.tech_window = 0u;
+    f.special_charge = 0u;
+    f.release_charge = 0u;
+    f.copied_character = -1;
+    f.special_flags = 0u;
 
     dummy_driver_.reset();
     dummy_calm_frames_ = 0u;
@@ -600,7 +604,7 @@ void SessionController::start_online_match(const OnlineMatchParams& params, net:
 
     if (params.use_default_rules) {
         saved_studio_rules_ = std::make_unique<sim::SimRules>(rules_);
-        rules_ = sim::SimRules::defaults();
+        rules_ = sim::default_rules();
         rules_.anim_bank = nullptr;
     } else {
         saved_studio_rules_.reset();

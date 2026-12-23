@@ -23,6 +23,7 @@ struct ContentMetadata {
 [[nodiscard]] const char* bone_id_name(sim::BoneId bone) noexcept;
 [[nodiscard]] const char* anim_style_name(sim::AnimStyle style) noexcept;
 [[nodiscard]] const char* move_boost_mode_name(sim::MoveBoostMode mode) noexcept;
+[[nodiscard]] const char* special_behavior_name(sim::SpecialBehavior behavior) noexcept;
 [[nodiscard]] const char* move_id_key_name(sim::MoveId id) noexcept;
 [[nodiscard]] const char* editable_anim_state_name(sim::EditableAnimState state) noexcept;
 

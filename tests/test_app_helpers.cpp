@@ -762,12 +762,12 @@ EDGECASE_TEST(test_content_io_stage_and_character_json_roundtrip_sanitization_an
         EXPECT_EQ(loaded_rules.character(CharacterId::Base).max_jumps, static_cast<uint8_t>(6));
         EXPECT_EQ(meta.character_names[1], std::string("Striker"));
 
-        // Preferred custom slots & unslotted spillover loaded cleanly into custom range
+        // Preferred custom slots & unslotted spillover loaded cleanly into custom range (Custom1 = 6, Custom2 = 7)
         EXPECT_EQ(meta.stage_names[6], std::string("PreferredSix"));
         EXPECT_EQ(meta.stage_names[8], std::string("UnslottedStage"));
         EXPECT_EQ(meta.character_names[7], std::string("PreferredSeven"));
-        EXPECT_EQ(meta.character_names[5], std::string("UnslottedChar"));
-        EXPECT_EQ(loaded_rules.character(CharacterId::Custom3).max_jumps, static_cast<uint8_t>(6));
+        EXPECT_EQ(meta.character_names[6], std::string("UnslottedChar"));
+        EXPECT_EQ(loaded_rules.character(CharacterId::Custom2).max_jumps, static_cast<uint8_t>(6));
 
         std::filesystem::remove_all(tmp_root, ec);
     }
@@ -807,9 +807,10 @@ EDGECASE_TEST(test_review_fixes_content_io_empty_cross_type_and_canonical_roundt
         SimRules r = SimRules::defaults();
         ContentMetadata meta = ContentMetadata::defaults();
         autoload_custom_content(tmp_root, r, meta);
-        EXPECT_EQ(meta.character_names[5], std::string("Custom 1"));
-        EXPECT_EQ(meta.character_names[6], std::string("Custom 2"));
-        EXPECT_EQ(meta.character_names[7], std::string("Custom 3"));
+        EXPECT_EQ(meta.character_names[5], std::string("Quake"));
+        EXPECT_EQ(meta.character_names[6], std::string("Custom 1"));
+        EXPECT_EQ(meta.character_names[7], std::string("Custom 2"));
+        EXPECT_EQ(meta.character_names[8], std::string("Custom 3"));
         std::filesystem::remove_all(tmp_root, ec);
     }
 
@@ -1390,14 +1391,15 @@ EDGECASE_TEST(test_fighter_silhouettes_and_stage_visual_themes) {
     using namespace edgecase::app;
     using namespace edgecase::sim;
 
-    // 1. All 5 AnimStyle silhouettes are finite, positive, and visually distinct
+    // 1. All 6 AnimStyle silhouettes are finite, positive, and visually distinct
     const FighterSilhouetteSpec s_bal = fighter_silhouette_for(AnimStyle::Balanced);
     const FighterSilhouetteSpec s_rush = fighter_silhouette_for(AnimStyle::Rushdown);
     const FighterSilhouetteSpec s_spac = fighter_silhouette_for(AnimStyle::Spacie);
     const FighterSilhouetteSpec s_flt = fighter_silhouette_for(AnimStyle::Floaty);
     const FighterSilhouetteSpec s_hvy = fighter_silhouette_for(AnimStyle::Heavy);
+    const FighterSilhouetteSpec s_siege = fighter_silhouette_for(AnimStyle::Siege);
 
-    for (const FighterSilhouetteSpec& s : {s_bal, s_rush, s_spac, s_flt, s_hvy}) {
+    for (const FighterSilhouetteSpec& s : {s_bal, s_rush, s_spac, s_flt, s_hvy, s_siege}) {
         EXPECT_TRUE(std::isfinite(s.torso_rx) && s.torso_rx > 0.05f);
         EXPECT_TRUE(std::isfinite(s.torso_rz) && s.torso_rz > 0.05f);
         EXPECT_TRUE(std::isfinite(s.chest_rx) && s.chest_rx > 0.05f);
@@ -3867,12 +3869,16 @@ EDGECASE_TEST(test_archetype_projectile_visual_styles) {
     EXPECT_EQ(projectile_visual_style_for(CharacterId::Blitz, AnimStyle::Floaty), ProjectileVisualStyle::LaserLance);
     EXPECT_EQ(projectile_visual_style_for(CharacterId::Titan, AnimStyle::Spacie), ProjectileVisualStyle::SeismicCore);
     EXPECT_EQ(projectile_visual_style_for(CharacterId::Zephyr, AnimStyle::Rushdown), ProjectileVisualStyle::VortexStar);
+    EXPECT_EQ(projectile_visual_style_for(CharacterId::Quake, AnimStyle::Balanced), ProjectileVisualStyle::SeismicCore);
 
     // Custom slots and out-of-range CharacterId dispatch cleanly via AnimStyle
-    const std::array<CharacterId, 4> custom_ids = {
+    const std::array<CharacterId, 7> custom_ids = {
         CharacterId::Custom1,
         CharacterId::Custom2,
         CharacterId::Custom3,
+        CharacterId::Custom4,
+        CharacterId::Custom5,
+        CharacterId::Custom6,
         static_cast<CharacterId>(99),
     };
     for (CharacterId cid : custom_ids) {
@@ -3880,6 +3886,7 @@ EDGECASE_TEST(test_archetype_projectile_visual_styles) {
         EXPECT_EQ(projectile_visual_style_for(cid, AnimStyle::Rushdown), ProjectileVisualStyle::PlasmaDart);
         EXPECT_EQ(projectile_visual_style_for(cid, AnimStyle::Spacie), ProjectileVisualStyle::LaserLance);
         EXPECT_EQ(projectile_visual_style_for(cid, AnimStyle::Heavy), ProjectileVisualStyle::SeismicCore);
+        EXPECT_EQ(projectile_visual_style_for(cid, AnimStyle::Siege), ProjectileVisualStyle::SeismicCore);
         EXPECT_EQ(projectile_visual_style_for(cid, AnimStyle::Floaty), ProjectileVisualStyle::VortexStar);
         EXPECT_EQ(projectile_visual_style_for(cid, static_cast<AnimStyle>(99)), ProjectileVisualStyle::CyberCrystal);
     }
@@ -4649,6 +4656,112 @@ EDGECASE_TEST(test_pass_5_3_review_fix_dormant_lava_crust_below_floor) {
     const float crust_top = crust_cy + 0.5f * crust_h;
     EXPECT_TRUE(crust_top <= trench_floor_y + 0.02f);
     EXPECT_TRUE(crust_top >= trench_floor_y - 0.05f);
+}
+
+EDGECASE_TEST(test_pass54_content_io_siege_special_behavior_and_renderer_vfx_audio) {
+    // 1. 12 default character names & AnimStyle::Siege + all 5 SpecialBehavior JSON round-trip + backward compat
+    {
+        const ContentMetadata meta = ContentMetadata::defaults();
+        EXPECT_EQ(meta.character_names.size(), static_cast<std::size_t>(12u));
+        EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Quake)], std::string("Quake"));
+        EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Custom1)], std::string("Custom 1"));
+        EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Custom6)], std::string("Custom 6"));
+
+        CharacterDef ch = default_rules().character(CharacterId::Quake);
+        ch.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior = SpecialBehavior::SeismicWave;
+        ch.moves[static_cast<std::size_t>(MoveId::SideSpecial)].special_behavior = SpecialBehavior::ChargePunch;
+        ch.moves[static_cast<std::size_t>(MoveId::UpSpecial)].special_behavior = SpecialBehavior::InhaleCopy;
+        ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior = SpecialBehavior::Reflector;
+
+        const std::string js = serialize_character_json("SiegeCustom", ch, 11);
+        std::string out_name;
+        CharacterDef out_ch{};
+        int out_slot = -1;
+        EXPECT_TRUE(deserialize_character_json(js, out_name, out_ch, out_slot));
+        EXPECT_EQ(out_name, std::string("SiegeCustom"));
+        EXPECT_EQ(out_slot, 11);
+        EXPECT_EQ(out_ch.anim_style, AnimStyle::Siege);
+        EXPECT_EQ(out_ch.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior, SpecialBehavior::SeismicWave);
+        EXPECT_EQ(out_ch.moves[static_cast<std::size_t>(MoveId::SideSpecial)].special_behavior, SpecialBehavior::ChargePunch);
+        EXPECT_EQ(out_ch.moves[static_cast<std::size_t>(MoveId::UpSpecial)].special_behavior, SpecialBehavior::InhaleCopy);
+        EXPECT_EQ(out_ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior, SpecialBehavior::Reflector);
+
+        // Legacy JSON missing "special_behavior" defaults cleanly to Standard
+        const std::string legacy_char = R"({
+            "version": 1,
+            "kind": "character",
+            "name": "LegacyFighter",
+            "anim_style": "Balanced",
+            "moves": {
+                "NeutralSpecial": {
+                    "total_frames": 30,
+                    "spawns_projectile": true,
+                    "projectile_spawn_frame": 10,
+                    "proj_speed": 0.45,
+                    "proj_lifetime": 60,
+                    "hitboxes": []
+                }
+            }
+        })";
+        EXPECT_TRUE(deserialize_character_json(legacy_char, out_name, out_ch, out_slot));
+        EXPECT_EQ(out_ch.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior, SpecialBehavior::Standard);
+    }
+
+    // 2. Renderer SiegeCrown silhouette & SpecialCharge slope-IK planted state
+    {
+        const FighterSilhouetteSpec siege = fighter_silhouette_for(AnimStyle::Siege);
+        EXPECT_EQ(siege.accessory, HeadAccessory::SiegeCrown);
+        EXPECT_TRUE(is_two_foot_planted_state(ActionState::SpecialCharge));
+    }
+
+    // 3. VFX & FeelAudio respond cleanly to ChargeReady, Reflect, CopyAcquire, ArmorHit, and SeismicSlam
+    {
+        const SimRules& rules = default_rules();
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Titan, CharacterId::Blitz, CharacterId::Zephyr,
+            CharacterId::Quake, CharacterId::Base, CharacterId::Base,
+        };
+        const std::array<uint8_t, kMaxPlayers> cols = {0u, 1u, 2u, 3u, 4u, 5u};
+        GameState prev = init_game_state(777u, 4u, roster, 3u, StageId::Arena, rules, false);
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+
+        // Titan reaches 100 charge + tanks armor hit; Blitz triggers ReflectBurst; Zephyr triggers CopyBurst; Quake spawns SeismicWave
+        prev.fighters[0].special_charge = 99u;
+        curr.fighters[0].special_charge = 100u;
+        curr.fighters[0].special_flags = kSpecialFlagArmorHit;
+        curr.fighters[1].special_flags = kSpecialFlagReflectBurst;
+        curr.fighters[2].special_flags = kSpecialFlagCopyBurst;
+        curr.projectiles[0].active = 1u;
+        curr.projectiles[0].owner = 3;
+        curr.projectiles[0].facing = 1;
+        curr.projectiles[0].move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+        curr.projectiles[0].flags = make_proj_flags(CharacterId::Quake, kProjFlagSeismicWave);
+        curr.projectiles[0].pos = Vec2{Fixed32::from_int(2), Fixed32::from_ratio(35, 100)};
+        curr.projectiles[0].vel = Vec2{Fixed32::from_ratio(34, 100), Fixed32::zero()};
+
+        VfxSystem vfx{};
+        vfx.on_state_step(prev, curr, rules, cols);
+        EXPECT_TRUE(vfx.active_ring_count() >= 3u);
+        EXPECT_TRUE(vfx.active_particle_count() >= 10u);
+
+        FeelAudio audio{};
+        audio.on_state_step(prev, curr);
+        EXPECT_TRUE(audio.last_triggered_count() >= 5u);
+
+        // Explicitly mix stereo samples for all 4 new SoundCues and confirm non-zero audio
+        FeelAudio cue_audio{};
+        for (SoundCue cue : {SoundCue::ChargeReady, SoundCue::Reflect, SoundCue::CopyAcquire, SoundCue::SeismicSlam}) {
+            cue_audio.trigger_cue(cue, 1.0f, 0.0f);
+        }
+        std::array<float, 512> stereo{};
+        cue_audio.mix_stereo_frames(stereo.data(), stereo.size() / 2u);
+        float peak = 0.0f;
+        for (float s : stereo) {
+            peak = std::max(peak, std::fabs(s));
+        }
+        EXPECT_TRUE(peak > 0.01f);
+    }
 }
 
 int main() {

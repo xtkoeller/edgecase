@@ -153,7 +153,7 @@ void read_vec3_array(const nlohmann::json& arr, sim::Vec3& dst) noexcept {
 }
 
 [[nodiscard]] std::optional<sim::AnimStyle> parse_anim_style(const std::string& name) noexcept {
-    for (uint8_t i = 0u; i <= static_cast<uint8_t>(sim::AnimStyle::Heavy); ++i) {
+    for (uint8_t i = 0u; i <= static_cast<uint8_t>(sim::AnimStyle::Siege); ++i) {
         const auto s = static_cast<sim::AnimStyle>(i);
         if (name == anim_style_name(s)) {
             return s;
@@ -167,6 +167,16 @@ void read_vec3_array(const nlohmann::json& arr, sim::Vec3& dst) noexcept {
         const auto m = static_cast<sim::MoveBoostMode>(i);
         if (name == move_boost_mode_name(m)) {
             return m;
+        }
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] std::optional<sim::SpecialBehavior> parse_special_behavior(const std::string& name) noexcept {
+    for (uint8_t i = 0u; i <= static_cast<uint8_t>(sim::SpecialBehavior::Reflector); ++i) {
+        const auto sb = static_cast<sim::SpecialBehavior>(i);
+        if (name == special_behavior_name(sb)) {
+            return sb;
         }
     }
     return std::nullopt;
@@ -384,9 +394,13 @@ ContentMetadata ContentMetadata::defaults() {
         "Blitz",
         "Zephyr",
         "Titan",
+        "Quake",
         "Custom 1",
         "Custom 2",
         "Custom 3",
+        "Custom 4",
+        "Custom 5",
+        "Custom 6",
     };
     meta.stage_names = {
         "Arena",
@@ -438,6 +452,7 @@ const char* anim_style_name(sim::AnimStyle style) noexcept {
         case sim::AnimStyle::Spacie: return "Spacie";
         case sim::AnimStyle::Floaty: return "Floaty";
         case sim::AnimStyle::Heavy: return "Heavy";
+        case sim::AnimStyle::Siege: return "Siege";
     }
     return "Balanced";
 }
@@ -449,6 +464,17 @@ const char* move_boost_mode_name(sim::MoveBoostMode mode) noexcept {
         case sim::MoveBoostMode::LungeNoHelpless: return "LungeNoHelpless";
     }
     return "None";
+}
+
+const char* special_behavior_name(sim::SpecialBehavior behavior) noexcept {
+    switch (behavior) {
+        case sim::SpecialBehavior::Standard: return "Standard";
+        case sim::SpecialBehavior::ChargePunch: return "ChargePunch";
+        case sim::SpecialBehavior::SeismicWave: return "SeismicWave";
+        case sim::SpecialBehavior::InhaleCopy: return "InhaleCopy";
+        case sim::SpecialBehavior::Reflector: return "Reflector";
+    }
+    return "Standard";
 }
 
 const char* move_id_key_name(sim::MoveId id) noexcept {
@@ -890,6 +916,7 @@ std::string serialize_character_json(
             {"proj_lifetime", static_cast<int>(m.proj_lifetime)},
             {"boost_mode", move_boost_mode_name(m.boost_mode)},
             {"boost_frame", static_cast<int>(m.boost_frame)},
+            {"special_behavior", special_behavior_name(m.special_behavior)},
             {"boost_vel_x", fixed_to_json(m.boost_vel_x)},
             {"boost_vel_y", fixed_to_json(m.boost_vel_y)},
             {"hitboxes", std::move(hbs)},
@@ -1054,6 +1081,11 @@ bool deserialize_character_json(
                     }
                 }
                 read_u8_field(mobj, "boost_frame", m.boost_frame);
+                if (const auto sbit = mobj.find("special_behavior"); sbit != mobj.end() && sbit->is_string()) {
+                    if (const auto sb = parse_special_behavior(sbit->get<std::string>()); sb.has_value()) {
+                        m.special_behavior = *sb;
+                    }
+                }
                 read_fixed_field(mobj, "boost_vel_x", m.boost_vel_x);
                 read_fixed_field(mobj, "boost_vel_y", m.boost_vel_y);
 
@@ -1243,7 +1275,7 @@ void autoload_custom_content(
     sim::AnimBank* anim_bank) {
     const std::filesystem::path root(data_root);
 
-    // 1. Auto-load stages: Pass 1 honors explicit preferred_slot [0..7]; Pass 2 spills unslotted into [4..7].
+    // 1. Auto-load stages: Pass 1 honors explicit preferred_slot [0..kStageCount-1]; Pass 2 spills into custom slots.
     {
         struct LoadedStage {
             std::string name;
@@ -1292,7 +1324,7 @@ void autoload_custom_content(
         }
     }
 
-    // 2. Auto-load characters (+ animations): Pass 1 honors explicit preferred_slot [0..7]; Pass 2 spills into [5..7].
+    // 2. Auto-load characters (+ animations): Pass 1 honors explicit preferred_slot [0..kCharacterCount-1]; Pass 2 spills into custom slots.
     {
         struct LoadedChar {
             std::string name;

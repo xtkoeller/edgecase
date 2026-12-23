@@ -43,6 +43,10 @@ enum class SoundCue : uint8_t {
     KO = 9,
     Dodge = 10,
     Tech = 11,
+    ChargeReady = 12,
+    Reflect = 13,
+    CopyAcquire = 14,
+    SeismicSlam = 15,
 };
 
 class FeelAudio {
