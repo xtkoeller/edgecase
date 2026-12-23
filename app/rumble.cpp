@@ -68,6 +68,16 @@ RumbleFrameEvents compute_rumble_pulses(
             merge_pulse(out.pulses[i], RumblePulse{22000u, 28000u, 85u});
         }
 
+        // Pass 6.3 item pickup / throw / consumable pulses
+        if ((cf.item_flags & sim::kFighterItemFlagOverclockPulse) != 0u) {
+            merge_pulse(out.pulses[i], RumblePulse{16000u, 28000u, 90u});
+        } else if ((cf.item_flags & (sim::kFighterItemFlagPickupPulse | sim::kFighterItemFlagMendPulse)) != 0u) {
+            merge_pulse(out.pulses[i], RumblePulse{10000u, 22000u, 65u});
+        }
+        if ((cf.item_flags & sim::kFighterItemFlagThrowPulse) != 0u) {
+            merge_pulse(out.pulses[i], RumblePulse{12000u, 18000u, 55u});
+        }
+
         if (pf.active != 0u && cf.damage > pf.damage) {
             const float dmg_delta = fixed_to_float(cf.damage - pf.damage);
             const float kbx = fixed_to_float(cf.knockback_vel.x);
@@ -105,6 +115,44 @@ RumbleFrameEvents compute_rumble_pulses(
                 (cf.action_state == sim::ActionState::LedgeAttack);
             if (cf.hitlag_frames > pf.hitlag_frames && is_melee_attack_state) {
                 merge_pulse(out.pulses[i], RumblePulse{low, high, dur});
+            }
+        }
+    }
+
+    // Pass 6.3 ArcBlaster firing tap on shooter
+    for (std::size_t p = 0u; p < sim::kMaxProjectiles; ++p) {
+        const sim::ProjectileState& cp = curr.projectiles[p];
+        if (cp.active != 0u && prev.projectiles[p].active == 0u && sim::proj_is_arc_bolt(cp)) {
+            if (cp.owner >= 0 && cp.owner < static_cast<int8_t>(sim::kMaxPlayers)) {
+                merge_pulse(out.pulses[static_cast<std::size_t>(cp.owner)], RumblePulse{10000u, 24000u, 55u});
+            }
+        }
+    }
+
+    // Pass 6.3 Item explosion arena-wide rumble (filtered to local slot in OnlineMatch below)
+    RumblePulse blast_pulse{};
+    for (std::size_t s = 0u; s < sim::kMaxItems; ++s) {
+        const sim::ItemState& ci = curr.items[s];
+        const sim::ItemState& pi = prev.items[s];
+        if (ci.kind == sim::ItemKind::None ||
+            ci.phase != sim::ItemPhase::Exploding ||
+            pi.phase == sim::ItemPhase::Exploding) {
+            continue;
+        }
+        if (ci.kind == sim::ItemKind::VoidBomb) {
+            merge_pulse(blast_pulse, RumblePulse{48000u, 32000u, 160u});
+        } else if (ci.kind == sim::ItemKind::PulseMine) {
+            merge_pulse(blast_pulse, RumblePulse{36000u, 28000u, 125u});
+        } else if (ci.kind == sim::ItemKind::SingularityCore) {
+            merge_pulse(blast_pulse, RumblePulse{40000u, 36000u, 145u});
+        } else if (ci.kind == sim::ItemKind::DataCrate && (ci.flags & sim::kItemFlagVolatileCrate) != 0u) {
+            merge_pulse(blast_pulse, RumblePulse{34000u, 26000u, 115u});
+        }
+    }
+    if (blast_pulse.duration_ms > 0u) {
+        for (std::size_t i = 0u; i < sim::kMaxPlayers; ++i) {
+            if (curr.fighters[i].active != 0u && curr.fighters[i].action_state != sim::ActionState::Inactive) {
+                merge_pulse(out.pulses[i], blast_pulse);
             }
         }
     }

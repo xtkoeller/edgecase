@@ -52,6 +52,12 @@ enum class SoundCue : uint8_t {
     ThrusterIgnite = 18,
     MonolithSlam = 19,
     CitadelShock = 20,
+    ItemPickup = 21,
+    ItemThrow = 22,
+    CrateBreak = 23,
+    ArcBlaster = 24,
+    ItemExplosion = 25,
+    SingularityBurst = 26,
 };
 
 class FeelAudio {

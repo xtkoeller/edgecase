@@ -719,6 +719,52 @@ void VfxSystem::on_state_step(
                 Vec3f{-fdir * 7.2f, -y_off * 2.2f, 0.0f},
                 {0.82f, 0.98f, 1.0f}, 0.07f, 0.0f, 0.14f, 0.0f, true, true, true});
         }
+
+        // 5c. Pass 6.3 Fighter Item VFX: Pickup, MendCore heal, Overclock burst & trail, PrismBlade slash sparks
+        if ((cf.item_flags & sim::kFighterItemFlagPickupPulse) != 0u) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {0.72f, 0.96f, 1.0f}, 0.16f, 0.95f, 0.0f, 0.18f, true, true});
+        }
+        if ((cf.item_flags & sim::kFighterItemFlagMendPulse) != 0u) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {0.10f, 1.0f, 0.54f}, 0.22f, 1.70f, 0.0f, 0.28f, true, true});
+            for (int k = 0; k < 8; ++k) {
+                const float a = (static_cast<float>(k) / 8.0f) * kTwoPi;
+                spawn_particle(VfxParticle{
+                    Vec3f{c_chest.x + std::cos(a) * 0.45f, c_chest.y - 0.35f + next_unit() * 0.4f, next_signed() * 0.35f},
+                    Vec3f{std::cos(a) * 1.4f, 3.6f + next_unit() * 2.2f, next_signed() * 0.8f},
+                    (k % 2 == 0) ? std::array<float, 3>{0.10f, 1.0f, 0.54f}
+                                 : std::array<float, 3>{0.72f, 1.0f, 0.86f},
+                    0.095f, 0.0f, 0.30f, 0.0f, true, true, true});
+            }
+        }
+        if ((cf.item_flags & sim::kFighterItemFlagOverclockPulse) != 0u) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.85f, 0.12f}, 0.20f, 1.95f, 0.0f, 0.26f, true, true});
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.98f, 0.72f}, 0.12f, 1.25f, 0.0f, 0.20f, true, true});
+            for (int k = 0; k < 10; ++k) {
+                const float a = (static_cast<float>(k) / 10.0f) * kTwoPi;
+                spawn_particle(VfxParticle{
+                    c_chest,
+                    Vec3f{std::cos(a) * 6.5f, std::sin(a) * 6.5f, next_signed() * 1.5f},
+                    (k % 2 == 0) ? std::array<float, 3>{1.0f, 0.85f, 0.12f}
+                                 : std::array<float, 3>{1.0f, 0.98f, 0.78f},
+                    0.095f, 0.0f, 0.22f, 0.0f, true, true, true});
+            }
+        }
+        if (cf.overclock_frames > 0u && (curr.frame % 3u == 0u)) {
+            spawn_particle(VfxParticle{
+                Vec3f{c_chest.x + next_signed() * 0.35f, c_chest.y + next_signed() * 0.45f, next_signed() * 0.25f},
+                Vec3f{-to_f(cf.vel.x) * 4.0f + next_signed() * 1.2f, 1.8f + next_unit() * 1.4f, next_signed() * 0.6f},
+                {1.0f, 0.86f, 0.16f}, 0.075f, 0.0f, 0.18f, 0.0f, true, true, true});
+        }
+        if (attacking &&
+            (cf.item_flags & sim::kFighterItemFlagHoldingBlade) != 0u &&
+            sim::is_prism_blade_boosted_move(static_cast<sim::MoveId>(cf.active_move_id)) &&
+            (curr.frame % 2u == 0u)) {
+            const float fdir = static_cast<float>(cf.facing);
+            spawn_particle(VfxParticle{
+                Vec3f{c_chest.x + fdir * (0.65f + next_unit() * 0.55f), c_chest.y + next_signed() * 0.45f, next_signed() * 0.2f},
+                Vec3f{fdir * 3.8f, next_signed() * 2.2f, next_signed() * 0.8f},
+                {0.14f, 0.94f, 1.0f}, 0.088f, 0.0f, 0.16f, 0.0f, true, true, true});
+        }
     }
 
     // 6. Active projectile muzzle flash rings & player-colored flight energy trails
@@ -728,14 +774,19 @@ void VfxSystem::on_state_step(
         if (cp.active == 0u) {
             continue;
         }
+        const bool is_arc_bolt = sim::proj_is_arc_bolt(cp);
         const std::size_t col_slot = resolve_projectile_color_slot(cp.owner, color_slots);
         const auto acc4 = player_accent_color(col_slot);
-        const std::array<float, 3> p_acc = {acc4[0], acc4[1], acc4[2]};
-        const std::array<float, 3> p_bright = {
-            std::min(1.0f, acc4[0] * 0.55f + 0.45f),
-            std::min(1.0f, acc4[1] * 0.55f + 0.45f),
-            std::min(1.0f, acc4[2] * 0.55f + 0.45f),
-        };
+        const std::array<float, 3> p_acc = is_arc_bolt
+            ? std::array<float, 3>{1.0f, 0.18f, 0.65f}
+            : std::array<float, 3>{acc4[0], acc4[1], acc4[2]};
+        const std::array<float, 3> p_bright = is_arc_bolt
+            ? std::array<float, 3>{1.0f, 0.76f, 0.94f}
+            : std::array<float, 3>{
+                  std::min(1.0f, acc4[0] * 0.55f + 0.45f),
+                  std::min(1.0f, acc4[1] * 0.55f + 0.45f),
+                  std::min(1.0f, acc4[2] * 0.55f + 0.45f),
+              };
         const Vec3f pos{to_f(cp.pos.x), to_f(cp.pos.y), 0.0f};
         const float vx = to_f(cp.vel.x);
         const float vy = to_f(cp.vel.y);
@@ -787,6 +838,100 @@ void VfxSystem::on_state_step(
             true,
             true,
         });
+    }
+
+    // 7. Pass 6.3 World Arena Item Explosions, Crate Shatter, Fuse Sparks & Singularity Inflow Ribbons
+    for (std::size_t s = 0u; s < sim::kMaxItems; ++s) {
+        const sim::ItemState& ci = curr.items[s];
+        const sim::ItemState& pi = prev.items[s];
+        if (ci.kind == sim::ItemKind::None || ci.phase == sim::ItemPhase::Inactive) {
+            continue;
+        }
+        const Vec3f ip{to_f(ci.pos.x), to_f(ci.pos.y) + 0.38f, 0.0f};
+
+        if (ci.phase == sim::ItemPhase::Exploding && pi.phase != sim::ItemPhase::Exploding) {
+            if (ci.kind == sim::ItemKind::DataCrate) {
+                const bool vol = (ci.flags & sim::kItemFlagVolatileCrate) != 0u;
+                spawn_ring(VfxRing{ip, Vec3f{0.0f, 0.0f, 1.0f},
+                                   vol ? std::array<float, 3>{1.0f, 0.44f, 0.12f}
+                                       : std::array<float, 3>{1.0f, 0.68f, 0.14f},
+                                   0.26f, vol ? 2.50f : 1.55f, 0.0f, 0.26f, true, true});
+                if (vol) {
+                    spawn_ring(VfxRing{ip, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.94f, 0.72f},
+                                       0.14f, 1.65f, 0.0f, 0.22f, true, true});
+                }
+                const int n = vol ? 14 : 10;
+                for (int k = 0; k < n; ++k) {
+                    const float a = (static_cast<float>(k) / static_cast<float>(n)) * kTwoPi + next_signed() * 0.2f;
+                    const float spd = (vol ? 7.8f : 5.2f) + next_unit() * 4.0f;
+                    spawn_particle(VfxParticle{
+                        ip,
+                        Vec3f{std::cos(a) * spd, std::sin(a) * spd + 2.2f, next_signed() * 2.4f},
+                        (k % 2 == 0) ? std::array<float, 3>{1.0f, 0.68f, 0.14f}
+                                     : std::array<float, 3>{0.26f, 0.30f, 0.36f},
+                        0.105f, 0.0f, 0.30f, -9.5f, true, (k % 2 == 0), true});
+                }
+            } else if (ci.kind == sim::ItemKind::VoidBomb) {
+                spawn_ring(VfxRing{ip, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.44f, 0.08f}, 0.35f, 3.60f, 0.0f, 0.34f, true, true});
+                spawn_ring(VfxRing{ip, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.96f, 0.78f}, 0.20f, 2.35f, 0.0f, 0.26f, true, true});
+                spawn_ring(VfxRing{ip, Vec3f{0.0f, 1.0f, 0.0f}, {1.0f, 0.56f, 0.14f}, 0.30f, 3.30f, 0.0f, 0.30f, true, true});
+                for (int k = 0; k < 16; ++k) {
+                    const float a = (static_cast<float>(k) / 16.0f) * kTwoPi + next_signed() * 0.18f;
+                    const float spd = 8.5f + next_unit() * 6.5f;
+                    spawn_particle(VfxParticle{
+                        ip,
+                        Vec3f{std::cos(a) * spd, std::sin(a) * spd, next_signed() * 3.0f},
+                        (k % 3 == 0) ? std::array<float, 3>{1.0f, 0.98f, 0.88f}
+                                     : std::array<float, 3>{1.0f, 0.44f, 0.08f},
+                        0.125f, 0.0f, 0.32f, -3.5f, true, true, true});
+                }
+            } else if (ci.kind == sim::ItemKind::PulseMine) {
+                spawn_ring(VfxRing{ip, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.16f, 0.22f}, 0.28f, 2.40f, 0.0f, 0.28f, true, true});
+                spawn_ring(VfxRing{ip, Vec3f{0.0f, 1.0f, 0.0f}, {1.0f, 0.78f, 0.82f}, 0.18f, 2.20f, 0.0f, 0.24f, true, true});
+                for (int k = 0; k < 12; ++k) {
+                    const float a = (static_cast<float>(k) / 12.0f) * kTwoPi;
+                    const float spd = 6.8f + next_unit() * 4.5f;
+                    spawn_particle(VfxParticle{
+                        ip,
+                        Vec3f{std::cos(a) * spd, std::fabs(std::sin(a)) * spd + 1.8f, next_signed() * 2.2f},
+                        (k % 2 == 0) ? std::array<float, 3>{1.0f, 0.16f, 0.22f}
+                                     : std::array<float, 3>{1.0f, 0.88f, 0.88f},
+                        0.110f, 0.0f, 0.26f, -4.0f, true, true, true});
+                }
+            } else if (ci.kind == sim::ItemKind::SingularityCore) {
+                spawn_ring(VfxRing{ip, Vec3f{0.0f, 0.0f, 1.0f}, {0.68f, 0.22f, 1.0f}, 0.30f, 3.20f, 0.0f, 0.32f, true, true});
+                spawn_ring(VfxRing{ip, Vec3f{0.0f, 0.0f, 1.0f}, {0.42f, 0.94f, 1.0f}, 0.18f, 2.20f, 0.0f, 0.24f, true, true});
+                for (int k = 0; k < 14; ++k) {
+                    const float a = (static_cast<float>(k) / 14.0f) * kTwoPi;
+                    const float spd = 7.8f + next_unit() * 5.2f;
+                    spawn_particle(VfxParticle{
+                        ip,
+                        Vec3f{std::cos(a) * spd, std::sin(a) * spd, next_signed() * 2.6f},
+                        (k % 2 == 0) ? std::array<float, 3>{0.68f, 0.22f, 1.0f}
+                                     : std::array<float, 3>{0.42f, 0.94f, 1.0f},
+                        0.115f, 0.0f, 0.28f, 0.0f, true, true, true});
+                }
+            }
+        } else if (ci.phase == sim::ItemPhase::Armed) {
+            if (ci.kind == sim::ItemKind::SingularityCore && (curr.frame % 2u == 0u)) {
+                for (int k = 0; k < 2; ++k) {
+                    const float a = next_unit() * kTwoPi;
+                    const float r = 2.4f + next_unit() * 2.0f;
+                    const Vec3f sp{ip.x + std::cos(a) * r, ip.y + std::sin(a) * r, next_signed() * 0.4f};
+                    spawn_particle(VfxParticle{
+                        sp,
+                        Vec3f{-std::cos(a) * 8.2f, -std::sin(a) * 8.2f, 0.0f},
+                        (k == 0) ? std::array<float, 3>{0.68f, 0.22f, 1.0f}
+                                 : std::array<float, 3>{0.42f, 0.92f, 1.0f},
+                        0.085f, 0.0f, 0.22f, 0.0f, true, true, true});
+                }
+            } else if (ci.kind == sim::ItemKind::VoidBomb && (curr.frame % 4u == 0u)) {
+                spawn_particle(VfxParticle{
+                    Vec3f{ip.x + 0.14f, ip.y + 0.45f, 0.0f},
+                    Vec3f{next_signed() * 2.4f, 2.8f + next_unit() * 2.0f, next_signed() * 1.0f},
+                    {1.0f, 0.62f, 0.14f}, 0.070f, 0.0f, 0.18f, -6.0f, true, true, true});
+            }
+        }
     }
 }
 

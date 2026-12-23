@@ -717,6 +717,129 @@ void FeelAudio::trigger_cue(SoundCue cue, float intensity, float pan) {
             v.attack_samples = 40u;
             v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.24f);
             break;
+
+        case SoundCue::ItemPickup:
+            v.wave_a = SfxWave::Triangle;
+            v.wave_b = SfxWave::Sine;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 580.0f;
+            v.end_freq = 1160.0f;
+            v.osc_b_ratio = 1.50f;
+            v.osc_b_mix = 0.52f;
+            v.filter_start_hz = 2000.0f;
+            v.filter_end_hz = 4800.0f;
+            v.filter_q = 2.0f;
+            v.gain = std::min(0.62f, 0.38f * clamped);
+            v.noise_mix = 0.05f;
+            v.stereo_spread = 0.30f;
+            v.decay_power = 1.7f;
+            v.attack_samples = 36u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.11f);
+            break;
+
+        case SoundCue::ItemThrow:
+            v.wave_a = SfxWave::Triangle;
+            v.wave_b = SfxWave::Saw;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 460.0f;
+            v.end_freq = 190.0f;
+            v.osc_b_ratio = 1.25f;
+            v.osc_b_mix = 0.28f;
+            v.filter_start_hz = 2600.0f;
+            v.filter_end_hz = 780.0f;
+            v.filter_q = 1.6f;
+            v.gain = 0.38f;
+            v.noise_mix = 0.36f;
+            v.stereo_spread = 0.22f;
+            v.decay_power = 2.0f;
+            v.attack_samples = 48u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.095f);
+            break;
+
+        case SoundCue::CrateBreak:
+            v.wave_a = SfxWave::Saw;
+            v.wave_b = SfxWave::Square;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 320.0f;
+            v.end_freq = 78.0f;
+            v.osc_b_ratio = 1.414f;
+            v.osc_b_mix = 0.44f;
+            v.sub_start_freq = 115.0f;
+            v.sub_end_freq = 42.0f;
+            v.sub_mix = 0.46f;
+            v.filter_start_hz = 4200.0f;
+            v.filter_end_hz = 460.0f;
+            v.filter_q = 1.7f;
+            v.gain = 0.58f;
+            v.noise_mix = 0.56f;
+            v.stereo_spread = 0.34f;
+            v.decay_power = 1.9f;
+            v.attack_samples = 32u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.19f);
+            break;
+
+        case SoundCue::ArcBlaster:
+            v.wave_a = SfxWave::Square;
+            v.wave_b = SfxWave::Saw;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 1760.0f;
+            v.end_freq = 420.0f;
+            v.osc_b_ratio = 1.012f;
+            v.osc_b_mix = 0.48f;
+            v.filter_start_hz = 5200.0f;
+            v.filter_end_hz = 1100.0f;
+            v.filter_q = 2.6f;
+            v.gain = 0.44f;
+            v.noise_mix = 0.16f;
+            v.stereo_spread = 0.28f;
+            v.decay_power = 1.9f;
+            v.attack_samples = 24u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.11f);
+            break;
+
+        case SoundCue::ItemExplosion:
+            v.wave_a = SfxWave::Saw;
+            v.wave_b = SfxWave::Triangle;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 185.0f;
+            v.end_freq = 32.0f;
+            v.osc_b_ratio = 1.498f;
+            v.osc_b_mix = 0.42f;
+            v.sub_start_freq = 140.0f;
+            v.sub_end_freq = 28.0f;
+            v.sub_mix = 0.78f;
+            v.filter_start_hz = 4200.0f;
+            v.filter_end_hz = 220.0f;
+            v.filter_q = 1.6f;
+            v.gain = std::min(0.92f, 0.72f * clamped);
+            v.noise_mix = 0.56f;
+            v.stereo_spread = 0.44f;
+            v.decay_power = 1.45f;
+            v.attack_samples = 48u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.42f);
+            break;
+
+        case SoundCue::SingularityBurst:
+            v.wave_a = SfxWave::Sine;
+            v.wave_b = SfxWave::Saw;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 95.0f;
+            v.end_freq = 620.0f;
+            v.osc_b_ratio = 1.414f;
+            v.osc_b_mix = 0.54f;
+            v.sub_start_freq = 125.0f;
+            v.sub_end_freq = 30.0f;
+            v.sub_mix = 0.70f;
+            v.filter_start_hz = 900.0f;
+            v.filter_end_hz = 4400.0f;
+            v.filter_q = 2.4f;
+            v.gain = std::min(0.86f, 0.68f * clamped);
+            v.noise_mix = 0.28f;
+            v.stereo_spread = 0.48f;
+            v.decay_power = 1.55f;
+            v.attack_samples = 56u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.36f);
+            break;
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
@@ -909,11 +1032,36 @@ void FeelAudio::on_state_step(
             trigger_cue(burst_cue, 1.0f, pan);
             ++last_triggered_count_;
         }
+
+        // Pass 6.3 item fighter presentation pulses
+        if ((c.item_flags & sim::kFighterItemFlagPickupPulse) != 0u) {
+            trigger_cue(SoundCue::ItemPickup, 1.0f, pan);
+            ++last_triggered_count_;
+        }
+        if ((c.item_flags & sim::kFighterItemFlagThrowPulse) != 0u) {
+            trigger_cue(SoundCue::ItemThrow, 1.0f, pan);
+            ++last_triggered_count_;
+        }
+        if ((c.item_flags & sim::kFighterItemFlagMendPulse) != 0u) {
+            trigger_cue(SoundCue::ItemPickup, 1.25f, pan);
+            ++last_triggered_count_;
+        }
+        if ((c.item_flags & sim::kFighterItemFlagOverclockPulse) != 0u) {
+            trigger_cue(SoundCue::ChargeReady, 1.15f, pan);
+            ++last_triggered_count_;
+        }
     }
 
     for (std::size_t p = 0; p < sim::kMaxProjectiles; ++p) {
         if (curr.projectiles[p].active != 0u && prev.projectiles[p].active == 0u) {
             const sim::ProjectileState& proj = curr.projectiles[p];
+            const float ppan = compute_stage_pan(to_f(proj.pos.x), stage);
+            // Guard ArcBlaster sentinel move_id BEFORE any rules.move(...) lookup!
+            if (sim::proj_is_arc_bolt(proj)) {
+                trigger_cue(SoundCue::ArcBlaster, 1.0f, ppan);
+                ++last_triggered_count_;
+                continue;
+            }
             // CitadelAnchor already emits a dedicated CitadelShock cue on its burst tick;
             // suppress stacked SeismicSlam cues from its twin shockwaves on the same tick.
             if (sim::proj_is_seismic(proj) &&
@@ -921,12 +1069,38 @@ void FeelAudio::on_state_step(
                         .special_behavior == sim::SpecialBehavior::CitadelAnchor) {
                 continue;
             }
-            const float ppan = compute_stage_pan(to_f(proj.pos.x), stage);
             if (sim::proj_is_seismic(proj)) {
                 trigger_cue(SoundCue::SeismicSlam, 1.0f, ppan);
             } else {
                 trigger_cue(SoundCue::Projectile, 1.0f, ppan);
             }
+            ++last_triggered_count_;
+        }
+    }
+
+    // Pass 6.3 world item destruction & explosion cues
+    for (std::size_t s = 0u; s < sim::kMaxItems; ++s) {
+        const sim::ItemState& ci = curr.items[s];
+        const sim::ItemState& pi = prev.items[s];
+        if (ci.kind == sim::ItemKind::None ||
+            ci.phase != sim::ItemPhase::Exploding ||
+            pi.phase == sim::ItemPhase::Exploding) {
+            continue;
+        }
+        const float ipan = compute_stage_pan(to_f(ci.pos.x), stage);
+        if (ci.kind == sim::ItemKind::DataCrate) {
+            trigger_cue(SoundCue::CrateBreak, 1.0f, ipan);
+            ++last_triggered_count_;
+            if ((ci.flags & sim::kItemFlagVolatileCrate) != 0u) {
+                trigger_cue(SoundCue::ItemExplosion, 0.90f, ipan);
+                ++last_triggered_count_;
+            }
+        } else if (ci.kind == sim::ItemKind::SingularityCore) {
+            trigger_cue(SoundCue::SingularityBurst, 1.15f, ipan);
+            ++last_triggered_count_;
+        } else if (ci.kind == sim::ItemKind::VoidBomb || ci.kind == sim::ItemKind::PulseMine) {
+            const float boom_i = (ci.kind == sim::ItemKind::VoidBomb) ? 1.25f : 1.0f;
+            trigger_cue(SoundCue::ItemExplosion, boom_i, ipan);
             ++last_triggered_count_;
         }
     }

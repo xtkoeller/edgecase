@@ -171,6 +171,31 @@ CameraShakeImpulse compute_combat_camera_shake(
             }
         }
     }
+
+    // Pass 6.3 Item Explosion trauma impulses
+    for (std::size_t s = 0u; s < sim::kMaxItems; ++s) {
+        const sim::ItemState& ci = curr.items[s];
+        const sim::ItemState& pi = prev.items[s];
+        if (ci.kind == sim::ItemKind::None ||
+            ci.phase != sim::ItemPhase::Exploding ||
+            pi.phase == sim::ItemPhase::Exploding) {
+            continue;
+        }
+        float trauma = 0.0f;
+        if (ci.kind == sim::ItemKind::VoidBomb) {
+            trauma = 0.85f;
+        } else if (ci.kind == sim::ItemKind::PulseMine) {
+            trauma = 0.68f;
+        } else if (ci.kind == sim::ItemKind::SingularityCore) {
+            trauma = 0.60f;
+        } else if (ci.kind == sim::ItemKind::DataCrate) {
+            trauma = ((ci.flags & sim::kItemFlagVolatileCrate) != 0u) ? 0.58f : 0.24f;
+        }
+        if (trauma > best.trauma) {
+            best = CameraShakeImpulse{trauma, 0.0f, 0.85f};
+        }
+    }
+
     return best;
 }
 

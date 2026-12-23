@@ -5567,6 +5567,158 @@ EDGECASE_TEST(test_pass63_brutalist_prism_item_meshes_valid_normals_and_bounds) 
     }
 }
 
+EDGECASE_TEST(test_pass63_item_vfx_audio_camera_shake_and_rumble) {
+    const SimRules rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const std::array<uint8_t, kMaxPlayers> colors{0u, 1u, 2u, 3u, 4u, 5u};
+
+    // 1. All 6 new Pass 6.3 SoundCues synthesize finite, non-zero, bounded stereo PCM (|s| <= 1.0f)
+    const std::array<SoundCue, 6> item_cues = {
+        SoundCue::ItemPickup,
+        SoundCue::ItemThrow,
+        SoundCue::CrateBreak,
+        SoundCue::ArcBlaster,
+        SoundCue::ItemExplosion,
+        SoundCue::SingularityBurst,
+    };
+    for (SoundCue cue : item_cues) {
+        FeelAudio audio{};
+        audio.set_music_playing(false);
+        audio.trigger_cue(cue, 1.0f, 0.25f);
+        std::array<float, 1024> buf{};
+        audio.mix_stereo_frames(buf.data(), buf.size() / 2u);
+        float peak = 0.0f;
+        for (float s : buf) {
+            EXPECT_TRUE(std::isfinite(s));
+            EXPECT_TRUE(std::fabs(s) <= 1.0f);
+            peak = std::max(peak, std::fabs(s));
+        }
+        EXPECT_TRUE(peak > 0.01f);
+    }
+
+    // 2. FeelAudio::on_state_step triggers cleanly for pickup, throw, Mend/Overclock, ArcBolt (Review Focus #1!),
+    //    crate break, VoidBomb/PulseMine explosion, and SingularityCore burst
+    {
+        GameState prev = init_game_state(6340u, 2u, roster, 3u, StageId::Arena, rules, false);
+        prev.frame = 10u;
+        GameState curr = prev;
+        curr.frame = 11u;
+        curr.fighters[0].item_flags = kFighterItemFlagPickupPulse | kFighterItemFlagMendPulse;
+        curr.fighters[1].item_flags = kFighterItemFlagThrowPulse | kFighterItemFlagOverclockPulse;
+        // Fresh ArcBlaster plasma bolt with sentinel move_id = kProjMoveIdArcBolt (0x8001)
+        curr.projectiles[0].active = 1u;
+        curr.projectiles[0].owner = 0;
+        curr.projectiles[0].facing = 1;
+        curr.projectiles[0].move_id = kProjMoveIdArcBolt;
+        curr.projectiles[0].flags = make_proj_flags(CharacterId::Base, 0u);
+        curr.projectiles[0].pos = Vec2{Fixed32::from_int(1), Fixed32::from_int(1)};
+        curr.projectiles[0].vel = Vec2{Fixed32::from_ratio(72, 100), Fixed32::zero()};
+        // Exploding DataCrate + VoidBomb + SingularityCore transitions
+        prev.items[0].kind = ItemKind::DataCrate;
+        prev.items[0].phase = ItemPhase::Grounded;
+        curr.items[0].kind = ItemKind::DataCrate;
+        curr.items[0].phase = ItemPhase::Exploding;
+        prev.items[1].kind = ItemKind::VoidBomb;
+        prev.items[1].phase = ItemPhase::Armed;
+        curr.items[1].kind = ItemKind::VoidBomb;
+        curr.items[1].phase = ItemPhase::Exploding;
+        prev.items[2].kind = ItemKind::SingularityCore;
+        prev.items[2].phase = ItemPhase::Armed;
+        curr.items[2].kind = ItemKind::SingularityCore;
+        curr.items[2].phase = ItemPhase::Exploding;
+
+        FeelAudio audio{};
+        audio.on_state_step(prev, curr, rules);
+        EXPECT_TRUE(audio.last_triggered_count() >= 7u);
+    }
+
+    // 3. VfxSystem::on_state_step spawns particles & rings for explosions, Mend/Overclock, ArcBolt & armed SingularityCore
+    {
+        GameState prev = init_game_state(6341u, 2u, roster, 3u, StageId::Arena, rules, false);
+        prev.frame = 20u;
+        GameState curr = prev;
+        curr.frame = 21u;
+        curr.fighters[0].item_flags = kFighterItemFlagMendPulse | kFighterItemFlagOverclockPulse;
+        curr.fighters[0].overclock_frames = 300u;
+        curr.projectiles[0].active = 1u;
+        curr.projectiles[0].owner = 0;
+        curr.projectiles[0].facing = 1;
+        curr.projectiles[0].move_id = kProjMoveIdArcBolt;
+        curr.projectiles[0].pos = Vec2{Fixed32::from_int(2), Fixed32::from_int(1)};
+        curr.projectiles[0].vel = Vec2{Fixed32::from_ratio(72, 100), Fixed32::zero()};
+        prev.items[0].kind = ItemKind::VoidBomb;
+        prev.items[0].phase = ItemPhase::Armed;
+        curr.items[0].kind = ItemKind::VoidBomb;
+        curr.items[0].phase = ItemPhase::Exploding;
+        curr.items[1].kind = ItemKind::SingularityCore;
+        curr.items[1].phase = ItemPhase::Armed;
+        curr.items[1].pos = Vec2{Fixed32::zero(), Fixed32::from_int(1)};
+
+        VfxSystem vfx{};
+        vfx.on_state_step(prev, curr, rules, colors);
+        EXPECT_TRUE(vfx.active_particle_count() >= 12u);
+        EXPECT_TRUE(vfx.active_ring_count() >= 4u);
+    }
+
+    // 4. Camera shake emits trauma >= 0.50f on VoidBomb / PulseMine / SingularityCore / volatile DataCrate explosions
+    {
+        for (ItemKind kind : {ItemKind::VoidBomb, ItemKind::PulseMine, ItemKind::SingularityCore, ItemKind::DataCrate}) {
+            GameState prev = init_game_state(6342u, 2u, roster, 3u, StageId::Arena, rules, false);
+            prev.frame = 30u;
+            prev.items[0].kind = kind;
+            prev.items[0].phase = (kind == ItemKind::DataCrate) ? ItemPhase::Grounded : ItemPhase::Armed;
+            if (kind == ItemKind::DataCrate) {
+                prev.items[0].flags = kItemFlagVolatileCrate;
+            }
+            GameState curr = prev;
+            curr.frame = 31u;
+            curr.items[0].phase = ItemPhase::Exploding;
+            const CameraShakeImpulse imp = compute_combat_camera_shake(prev, curr, rules);
+            EXPECT_TRUE(imp.trauma >= 0.55f);
+        }
+    }
+
+    // 5. Rumble emits crisp pickup/throw/explosion pulses and filters remote slots in SessionMode::OnlineMatch
+    {
+        GameState prev = init_game_state(6343u, 2u, roster, 3u, StageId::Arena, rules, false);
+        prev.frame = 40u;
+        GameState curr = prev;
+        curr.frame = 41u;
+        curr.fighters[0].item_flags = kFighterItemFlagPickupPulse;
+        curr.fighters[1].item_flags = kFighterItemFlagThrowPulse;
+
+        const RumbleFrameEvents local_ev = compute_rumble_pulses(
+            prev, curr, rules, SessionMode::LocalVersus, 0u, true);
+        EXPECT_TRUE(local_ev.pulses[0].duration_ms > 0u);
+        EXPECT_TRUE(local_ev.pulses[1].duration_ms > 0u);
+
+        const RumbleFrameEvents online_ev = compute_rumble_pulses(
+            prev, curr, rules, SessionMode::OnlineMatch, 0u, true);
+        EXPECT_TRUE(online_ev.pulses[0].duration_ms > 0u);
+        EXPECT_EQ(online_ev.pulses[1].duration_ms, 0u);
+
+        // Explosion shakes all active local players (and local online slot only in OnlineMatch)
+        GameState exp_prev = init_game_state(6344u, 2u, roster, 3u, StageId::Arena, rules, false);
+        exp_prev.frame = 45u;
+        exp_prev.items[0].kind = ItemKind::VoidBomb;
+        exp_prev.items[0].phase = ItemPhase::Armed;
+        GameState exp_curr = exp_prev;
+        exp_curr.frame = 46u;
+        exp_curr.items[0].phase = ItemPhase::Exploding;
+        const RumbleFrameEvents exp_local = compute_rumble_pulses(
+            exp_prev, exp_curr, rules, SessionMode::LocalVersus, 0u, true);
+        EXPECT_TRUE(exp_local.pulses[0].low_freq >= 30000u);
+        EXPECT_TRUE(exp_local.pulses[1].low_freq >= 30000u);
+        const RumbleFrameEvents exp_online = compute_rumble_pulses(
+            exp_prev, exp_curr, rules, SessionMode::OnlineMatch, 1u, true);
+        EXPECT_EQ(exp_online.pulses[0].duration_ms, 0u);
+        EXPECT_TRUE(exp_online.pulses[1].low_freq >= 30000u);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }
