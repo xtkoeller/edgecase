@@ -154,6 +154,7 @@ private:
     int8_t strafe_bias_{1};
     uint8_t strafe_timer_{0u};
     int8_t tier_exit_dir_{0};
+    uint8_t tier_exit_mode_{0u};  // 0 = none, 1 = climb, 2 = drop
 };
 
 }  // namespace edgecase::sim
