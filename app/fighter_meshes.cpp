@@ -421,6 +421,99 @@ void append_extruded_zy_profile(
     }
 }
 
+// Projects a convex 4-corner quad in (z, y) conformally onto the +X front hemisphere of an ellipsoid
+// centered at (0, cy, 0) with radii (rx, ry, rz). Uses a 2x2 subdivided curved shell with back embedded
+// at inner_scale (< 1.0) and front hugging closely at outer_scale (~1.03) so zero corners float!
+void append_conformal_ellipsoid_quad(
+    std::vector<MeshVertex>& out,
+    const std::array<P2, 4>& quad_zy,
+    float cy,
+    float rx,
+    float ry,
+    float rz,
+    float inner_scale,
+    float outer_scale) {
+    auto eval_uv = [&](float u, float v) noexcept -> P2 {
+        // Bilinear interpolation across quad_zy[0..3] (0=BL, 1=BR, 2=TR, 3=TL in (z,y))
+        const float w0 = (1.0f - u) * (1.0f - v);
+        const float w1 = u * (1.0f - v);
+        const float w2 = u * v;
+        const float w3 = (1.0f - u) * v;
+        return P2{
+            w0 * quad_zy[0].x + w1 * quad_zy[1].x + w2 * quad_zy[2].x + w3 * quad_zy[3].x,
+            w0 * quad_zy[0].y + w1 * quad_zy[1].y + w2 * quad_zy[2].y + w3 * quad_zy[3].y,
+        };
+    };
+
+    auto project_pt = [&](P2 zy, float scale) noexcept -> P3 {
+        const float nz = zy.x / rz;
+        const float ny = (zy.y - cy) / ry;
+        const float rem = std::max(0.04f, 1.0f - nz * nz - ny * ny);
+        const float nx = std::sqrt(rem);
+        return P3{
+            nx * rx * scale,
+            cy + ny * ry * scale,
+            nz * rz * scale,
+        };
+    };
+
+    constexpr int kSub = 2;
+    P3 front[kSub + 1][kSub + 1];
+    P3 back[kSub + 1][kSub + 1];
+    for (int iu = 0; iu <= kSub; ++iu) {
+        const float u = static_cast<float>(iu) / static_cast<float>(kSub);
+        for (int iv = 0; iv <= kSub; ++iv) {
+            const float v = static_cast<float>(iv) / static_cast<float>(kSub);
+            const P2 zy = eval_uv(u, v);
+            front[iu][iv] = project_pt(zy, outer_scale);
+            back[iu][iv] = project_pt(zy, inner_scale);
+        }
+    }
+
+    const P3 center{0.0f, cy, 0.0f};
+    for (int iu = 0; iu < kSub; ++iu) {
+        for (int iv = 0; iv < kSub; ++iv) {
+            const P3 f00 = front[iu][iv];
+            const P3 f10 = front[iu + 1][iv];
+            const P3 f11 = front[iu + 1][iv + 1];
+            const P3 f01 = front[iu][iv + 1];
+            const P3 out_ref{
+                0.25f * (f00.x + f10.x + f11.x + f01.x) - center.x,
+                0.25f * (f00.y + f10.y + f11.y + f01.y) - center.y,
+                0.25f * (f00.z + f10.z + f11.z + f01.z) - center.z,
+            };
+            push_flat_quad_outward(out, f00, f10, f11, f01, out_ref);
+
+            const P3 b00 = back[iu][iv];
+            const P3 b10 = back[iu + 1][iv];
+            const P3 b11 = back[iu + 1][iv + 1];
+            const P3 b01 = back[iu][iv + 1];
+            const P3 in_ref{-out_ref.x, -out_ref.y, -out_ref.z};
+            push_flat_quad_outward(out, b00, b01, b11, b10, in_ref);
+        }
+    }
+
+    // Perimeter rim connecting front and back curved shells cleanly
+    std::vector<std::pair<P3, P3>> rim;
+    rim.reserve(static_cast<std::size_t>(kSub * 4));
+    for (int iu = 0; iu < kSub; ++iu) rim.emplace_back(front[iu][0], back[iu][0]);
+    for (int iv = 0; iv < kSub; ++iv) rim.emplace_back(front[kSub][iv], back[kSub][iv]);
+    for (int iu = kSub; iu > 0; --iu) rim.emplace_back(front[iu][kSub], back[iu][kSub]);
+    for (int iv = kSub; iv > 0; --iv) rim.emplace_back(front[0][iv], back[0][iv]);
+
+    const P3 mid_pt = front[1][1];
+    for (std::size_t i = 0u; i < rim.size(); ++i) {
+        const auto& a = rim[i];
+        const auto& b = rim[(i + 1u) % rim.size()];
+        const P3 edge_mid{
+            0.5f * (a.first.x + b.first.x) - mid_pt.x,
+            0.5f * (a.first.y + b.first.y) - mid_pt.y,
+            0.5f * (a.first.z + b.first.z) - mid_pt.z,
+        };
+        push_flat_quad_outward(out, a.first, b.first, b.second, a.second, edge_mid);
+    }
+}
+
 void transform_vertices(
     std::vector<MeshVertex>& verts,
     P3 translate,
@@ -567,23 +660,24 @@ void add_flared_shin_greave(
     float flare_bottom,
     float front_ridge,
     bool accent_ankle_band) {
-    // Pinched knee -> crisp angular calf peak -> SLEEK tapered ankle stopping cleanly at y=+0.30
-    // so calves/ankles NEVER swallow the sculpted combat boots below!
+    // Pinched knee -> crisp angular calf peak -> continuous slim ankle taper reaching y=+0.46
+    // so shins seat seamlessly into the low-cut boot opening at every knee bend angle!
     std::vector<MeshVertex> obs;
     append_lofted_prism(obs, {
         make_oct_ring(-0.48f, 0.01f * r, 0.0f, r * 0.68f, r * 0.62f, r * 0.66f, r * 0.66f, 0.28f),
         make_oct_ring(-0.14f, 0.05f * r, 0.0f, r * (1.02f + front_ridge), r * 0.90f, r * 0.84f, r * 0.84f, 0.24f),
-        make_oct_ring(0.12f, 0.01f * r, 0.0f, r * (0.66f * flare_bottom), r * (0.60f * flare_bottom), r * (0.62f * flare_bottom), r * (0.62f * flare_bottom), 0.26f),
-        make_oct_ring(0.28f, 0.01f * r, 0.0f, r * (0.58f * flare_bottom), r * (0.54f * flare_bottom), r * (0.56f * flare_bottom), r * (0.56f * flare_bottom), 0.28f),
+        make_oct_ring(0.16f, 0.01f * r, 0.0f, r * (0.64f * flare_bottom), r * (0.58f * flare_bottom), r * (0.60f * flare_bottom), r * (0.60f * flare_bottom), 0.26f),
+        make_oct_ring(0.34f, 0.00f, 0.0f, r * (0.52f * flare_bottom), r * (0.50f * flare_bottom), r * (0.52f * flare_bottom), r * (0.52f * flare_bottom), 0.28f),
+        make_oct_ring(0.46f, 0.00f, 0.0f, r * (0.46f * flare_bottom), r * (0.45f * flare_bottom), r * (0.46f * flare_bottom), r * (0.46f * flare_bottom), 0.28f),
     });
     append_submesh(dst, std::move(obs), ArmorMaterialRole::Obsidian, 0.82f, 0.0f);
 
     if (accent_ankle_band) {
-        // Crisp fitted ankle cuff seated cleanly ABOVE the boot instep (y = 0.16..0.26)
+        // Sleek fitted ankle band hugging the tapered lower shin just above the boot rim (y = 0.22..0.32)
         std::vector<MeshVertex> band;
         append_lofted_prism(band, {
-            make_oct_ring(0.16f, 0.02f * r, 0.0f, r * (0.72f * flare_bottom), r * (0.64f * flare_bottom), r * (0.68f * flare_bottom), r * (0.68f * flare_bottom), 0.24f),
-            make_oct_ring(0.26f, 0.02f * r, 0.0f, r * (0.76f * flare_bottom), r * (0.66f * flare_bottom), r * (0.70f * flare_bottom), r * (0.70f * flare_bottom), 0.24f),
+            make_oct_ring(0.22f, 0.01f * r, 0.0f, r * (0.66f * flare_bottom), r * (0.60f * flare_bottom), r * (0.64f * flare_bottom), r * (0.64f * flare_bottom), 0.24f),
+            make_oct_ring(0.32f, 0.01f * r, 0.0f, r * (0.62f * flare_bottom), r * (0.58f * flare_bottom), r * (0.60f * flare_bottom), r * (0.60f * flare_bottom), 0.24f),
         });
         append_submesh(dst, std::move(band), ArmorMaterialRole::Accent, 0.88f, 0.16f);
     }
@@ -608,7 +702,8 @@ void add_armored_fist(std::vector<SculptedSubMesh>& dst, float s, bool accent_kn
     append_submesh(dst, std::move(knuck), ArmorMaterialRole::Accent, 0.90f, 0.20f);
 }
 
-// Sculpted cyber combat boot with clear forward toe-box, visible instep, distinct heel, and flat sole at y = 0.0!
+// Sculpted low-cut cyber combat boot with bold forward toe-box, sleek instep, distinct heel,
+// and flat sole at y = 0.0 — avoids tall detached high-top cuffs so the shin flows seamlessly into the ankle!
 void add_armored_boot(
     std::vector<SculptedSubMesh>& dst,
     float len,
@@ -616,36 +711,35 @@ void add_armored_boot(
     float w,
     bool glowing_sole_trim,
     bool skate_hover_pad = false) {
-    const float sole_h = h * 0.24f;
-    // Accent/glowing sole extending clearly forward (+X) to reveal crisp toe-box silhouette
+    const float sole_h = h * 0.26f;
+    // Bold elongated sole extending cleanly forward (+X) & rearward (-X) for grounded combat-boot stance
     std::vector<MeshVertex> sole;
     append_lofted_prism(sole, {
-        make_tapered_front_ring(0.0f, len * 0.16f, len * 0.56f, len * 0.30f, w * 0.50f, 0.58f, 0.68f),
-        make_tapered_front_ring(sole_h, len * 0.15f, len * 0.54f, len * 0.29f, w * 0.48f, 0.56f, 0.66f),
+        make_tapered_front_ring(0.0f, len * 0.16f, len * 0.60f, len * 0.34f, w * 0.50f, 0.56f, 0.68f),
+        make_tapered_front_ring(sole_h, len * 0.15f, len * 0.58f, len * 0.33f, w * 0.48f, 0.54f, 0.66f),
     });
     append_submesh(
         dst, std::move(sole),
         glowing_sole_trim ? ArmorMaterialRole::Accent : ArmorMaterialRole::Obsidian,
         0.88f, glowing_sole_trim ? 0.18f : 0.0f);
 
-    // Distinct sculpted forward toe-cap & instep sloping cleanly back into a slim ankle opening
+    // Sculpted low-cut upper sloping smoothly from bold toe-cap into a flush ankle opening at h * 0.78
     std::vector<MeshVertex> upper;
     append_lofted_prism(upper, {
-        make_tapered_front_ring(sole_h, len * 0.14f, len * 0.50f, len * 0.28f, w * 0.44f, 0.52f, 0.64f),
-        make_tapered_front_ring(h * 0.54f, len * 0.08f, len * 0.38f, len * 0.25f, w * 0.39f, 0.48f, 0.62f),
-        make_tapered_front_ring(h * 0.88f, -len * 0.02f, len * 0.18f, len * 0.21f, w * 0.33f, 0.50f, 0.66f),
-        make_tapered_front_ring(h * 1.12f, -len * 0.03f, len * 0.14f, len * 0.17f, w * 0.28f, 0.55f, 0.68f),
+        make_tapered_front_ring(sole_h, len * 0.14f, len * 0.55f, len * 0.31f, w * 0.45f, 0.52f, 0.64f),
+        make_tapered_front_ring(h * 0.52f, len * 0.08f, len * 0.42f, len * 0.26f, w * 0.39f, 0.48f, 0.62f),
+        make_tapered_front_ring(h * 0.78f, 0.0f, len * 0.20f, len * 0.20f, w * 0.32f, 0.54f, 0.66f),
     });
     append_submesh(dst, std::move(upper), ArmorMaterialRole::Obsidian, 0.82f, 0.0f);
 
-    // Crisp faceted instep tongue / toe-ridge trim
+    // Flush low-profile instep vamp accent strip seated neatly on the forward boot upper
     std::vector<MeshVertex> strap;
-    append_beveled_block(strap, len * 0.14f, h * 0.68f, 0.0f, len * 0.24f, h * 0.20f, w * 0.62f, 0.20f);
+    append_beveled_block(strap, len * 0.18f, h * 0.48f, 0.0f, len * 0.24f, h * 0.14f, w * 0.56f, 0.20f);
     append_submesh(dst, std::move(strap), ArmorMaterialRole::Accent, 0.88f, 0.16f);
 
     if (skate_hover_pad) {
         std::vector<MeshVertex> pad;
-        append_beveled_block(pad, len * 0.14f, sole_h * 0.42f, 0.0f, len * 0.84f, sole_h * 0.55f, w * 0.94f, 0.18f);
+        append_beveled_block(pad, len * 0.15f, sole_h * 0.42f, 0.0f, len * 0.90f, sole_h * 0.55f, w * 0.94f, 0.18f);
         append_submesh(dst, std::move(pad), ArmorMaterialRole::Emissive, 0.94f, 0.72f);
     }
 }
@@ -937,7 +1031,7 @@ ArchetypeMeshKitData build_vanguard_kit() {
     add_tapered_thigh(kit.thigh, 0.096f);
     add_knee_shield(kit.knee_guard, 0.086f, 0.135f, 0.092f, false);
     add_flared_shin_greave(kit.shin, 0.090f, 1.16f, 0.16f, true);
-    add_armored_boot(kit.foot, 0.29f, 0.125f, 0.155f, true, false);
+    add_armored_boot(kit.foot, 0.36f, 0.130f, 0.168f, true, false);
     return kit;
 }
 
@@ -1075,7 +1169,7 @@ ArchetypeMeshKitData build_striker_kit() {
     add_tapered_thigh(kit.thigh, 0.086f);
     add_knee_shield(kit.knee_guard, 0.092f, 0.165f, 0.086f, false);
     add_flared_shin_greave(kit.shin, 0.084f, 1.32f, 0.24f, true);  // Sleek flared street-kick greaves!
-    add_armored_boot(kit.foot, 0.31f, 0.112f, 0.138f, true, false);
+    add_armored_boot(kit.foot, 0.38f, 0.122f, 0.155f, true, false);
     return kit;
 }
 
@@ -1181,38 +1275,34 @@ ArchetypeMeshKitData build_blitz_kit() {
     add_tapered_thigh(kit.thigh, 0.084f);
     add_knee_shield(kit.knee_guard, 0.080f, 0.120f, 0.088f, true);  // Glowing cyan hexagonal knee pads!
     add_flared_shin_greave(kit.shin, 0.076f, 1.18f, 0.14f, true);
-    add_armored_boot(kit.foot, 0.27f, 0.115f, 0.148f, true, false);  // Sleek street-cyber sneakers!
+    add_armored_boot(kit.foot, 0.34f, 0.122f, 0.160f, true, false);  // Sleek street-cyber sneakers!
     return kit;
 }
 
 ArchetypeMeshKitData build_zephyr_kit() {
     ArchetypeMeshKitData kit{};
 
-    // Core chassis: true 80-triangle flat-faceted geodesic icosphere (240 verts) + fierce slanted glowing eyes
+    // Core chassis: true 80-triangle flat-faceted geodesic icosphere (240 verts) + conformal flush slanted eyes
     {
         std::vector<MeshVertex> ico = build_geodesic_icosphere_mesh(1);
-        // Sculpted geodesic crystal orb cleanly clearing legs below & flanking arms on +-Z
+        // Clean geodesic crystal orb (side shoulder cubes removed for detached floating gauntlets!)
         transform_vertices(ico, {0.0f, -0.01f, 0.0f}, {0.445f, 0.435f, 0.430f});
         append_submesh(kit.chest, std::move(ico), ArmorMaterialRole::Obsidian, 0.88f, 0.0f);
 
-        // Fierce slanted dual triangular glowing pink eyes cleanly proud of front icosphere facets
+        // Fierce slanted dual glowing pink eyes projected conformally onto the curved ellipsoid surface
         std::vector<MeshVertex> eyes;
         for (float side : {-1.0f, 1.0f}) {
-            append_extruded_zy_profile(eyes, {
-                {side * 0.045f,  0.045f},
-                {side * 0.205f,  0.140f},
-                {side * 0.185f,  0.015f},
-                {side * 0.070f, -0.015f},
-            }, 0.042f, 0.425f);
+            // Ordered BL, BR, TR, TL in (z, y) for clean 2x2 curved subdivision hugging the sphere
+            const std::array<P2, 4> eye_quad = {{
+                {side * 0.068f, -0.012f},
+                {side * 0.188f,  0.016f},
+                {side * 0.206f,  0.138f},
+                {side * 0.048f,  0.048f},
+            }};
+            append_conformal_ellipsoid_quad(
+                eyes, eye_quad, -0.01f, 0.445f, 0.435f, 0.430f, 0.92f, 1.028f);
         }
         append_submesh(kit.chest, std::move(eyes), ArmorMaterialRole::Emissive, 0.96f, 0.88f);
-
-        // Side-shoulder cyber arm mount sockets on +-Z
-        std::vector<MeshVertex> sockets;
-        for (float side : {-1.0f, 1.0f}) {
-            append_beveled_block(sockets, 0.0f, -0.02f, side * 0.420f, 0.14f, 0.14f, 0.06f, 0.28f);
-        }
-        append_submesh(kit.chest, std::move(sockets), ArmorMaterialRole::Accent, 0.88f, 0.20f);
     }
 
     // Rear angled hover-vent thruster panel on -X back face of orb
@@ -1253,8 +1343,8 @@ ArchetypeMeshKitData build_zephyr_kit() {
     add_tapered_thigh(kit.thigh, 0.052f);
     add_knee_shield(kit.knee_guard, 0.058f, 0.080f, 0.068f, false);
     add_flared_shin_greave(kit.shin, 0.054f, 1.10f, 0.06f, false);
-    // Chunky flared hover-skate boots with glowing under-sole pads (contrast against slim cyber-stalk legs!)
-    add_armored_boot(kit.foot, 0.38f, 0.185f, 0.23f, true, true);
+    // Bold low-cut hover-skate boots with glowing under-sole pads (seamless ankle transition!)
+    add_armored_boot(kit.foot, 0.43f, 0.165f, 0.245f, true, true);
     return kit;
 }
 
@@ -1365,7 +1455,7 @@ ArchetypeMeshKitData build_titan_kit() {
     add_tapered_thigh(kit.thigh, 0.112f);
     add_knee_shield(kit.knee_guard, 0.105f, 0.155f, 0.112f, false);
     add_flared_shin_greave(kit.shin, 0.100f, 1.14f, 0.14f, true);
-    add_armored_boot(kit.foot, 0.31f, 0.140f, 0.185f, true, false);
+    add_armored_boot(kit.foot, 0.39f, 0.150f, 0.205f, true, false);
     return kit;
 }
 
@@ -1462,7 +1552,7 @@ ArchetypeMeshKitData build_quake_kit() {
     add_tapered_thigh(kit.thigh, 0.116f);
     add_knee_shield(kit.knee_guard, 0.110f, 0.160f, 0.120f, false);
     add_flared_shin_greave(kit.shin, 0.105f, 1.16f, 0.16f, true);
-    add_armored_boot(kit.foot, 0.32f, 0.145f, 0.195f, true, false);
+    add_armored_boot(kit.foot, 0.40f, 0.155f, 0.215f, true, false);
     return kit;
 }
 

@@ -55,12 +55,24 @@ struct PendingHit {
 
 [[nodiscard]] bool hitbox_overlaps_defender(
     Fixed32 hx, Fixed32 hy, Fixed32 h_rad,
+    const FighterState& def_f,
     const CharacterDef& def_char,
     const SkeletonWorldPose& def_pose) noexcept {
     for (std::size_t h = 0; h < kMaxHurtboxes; ++h) {
         const HurtboxDef& hurt = def_char.hurtboxes[h];
         const Vec3 h_pos = bone_world_point(def_pose, hurt.bone, hurt.local_offset);
         if (circles_overlap_2d(hx, hy, h_rad, h_pos.x, h_pos.y, hurt.radius)) {
+            return true;
+        }
+    }
+    // While hanging on a ledge (once invulnerability expires), the hands gripping the ledge lip
+    // are exposed to low ledge-poking attacks (matching the sculpted gauntlets on the ledge corner).
+    if (def_f.action_state == ActionState::LedgeHang) {
+        const Fixed32 kLedgeHandRadius = Fixed32::from_ratio(22, 100);
+        const Vec3 hl = def_pose.bones[static_cast<std::size_t>(BoneId::HandL)].pos;
+        const Vec3 hr = def_pose.bones[static_cast<std::size_t>(BoneId::HandR)].pos;
+        if (circles_overlap_2d(hx, hy, h_rad, hl.x, hl.y, kLedgeHandRadius) ||
+            circles_overlap_2d(hx, hy, h_rad, hr.x, hr.y, kLedgeHandRadius)) {
             return true;
         }
     }
@@ -499,7 +511,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 bool hit_any = false;
                 for (uint8_t h = 0u; h < gc; ++h) {
                     const Vec3 hp = bone_world_point(poses[i], grab_hbs[h].bone, grab_hbs[h].local_offset);
-                    if (hitbox_overlaps_defender(hp.x, hp.y, grab_hbs[h].radius, def_char, poses[d])) {
+                    if (hitbox_overlaps_defender(hp.x, hp.y, grab_hbs[h].radius, def_f, def_char, poses[d])) {
                         hit_any = true;
                         break;
                     }
@@ -653,7 +665,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                     continue;
                 }
                 const CharacterDef& def_char = rules.character(state.fighters[d].character_id);
-                if (hitbox_overlaps_defender(star_x, star_y, kStarRadius, def_char, poses[d])) {
+                if (hitbox_overlaps_defender(star_x, star_y, kStarRadius, state.fighters[d], def_char, poses[d])) {
                     star.hit_targets_mask = static_cast<uint8_t>(star.hit_targets_mask | bit);
                     const int8_t atk_credit = (spitter >= 0) ? spitter : static_cast<int8_t>(i);
                     pending[d] = PendingHit{
@@ -790,7 +802,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                         }
                     }
                     const CharacterDef& def_char = rules.character(def_f.character_id);
-                    if (hitbox_overlaps_defender(hb_pos.x, hb_pos.y, hb.radius, def_char, poses[d])) {
+                    if (hitbox_overlaps_defender(hb_pos.x, hb_pos.y, hb.radius, def_f, def_char, poses[d])) {
                         atk.hit_targets_mask = static_cast<uint8_t>(atk.hit_targets_mask | bit);
                         pending[d] = PendingHit{
                             true, static_cast<int8_t>(i), atk.facing, -1, 0u, hb};
@@ -889,7 +901,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 }
             }
             const CharacterDef& def_char = rules.character(state.fighters[d].character_id);
-            if (hitbox_overlaps_defender(proj.pos.x, proj.pos.y, hb.radius, def_char, poses[d])) {
+            if (hitbox_overlaps_defender(proj.pos.x, proj.pos.y, hb.radius, state.fighters[d], def_char, poses[d])) {
                 pending[d] = PendingHit{
                     true, proj.owner, proj.facing, static_cast<int8_t>(p), 0u, hb};
                 consume_proj[p] = true;
@@ -967,7 +979,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 continue;
             }
             const CharacterDef& def_char = rules.character(state.fighters[d].character_id);
-            if (hitbox_overlaps_defender(it.pos.x, it.pos.y, hit_r, def_char, poses[d])) {
+            if (hitbox_overlaps_defender(it.pos.x, it.pos.y, hit_r, state.fighters[d], def_char, poses[d])) {
                 const uint64_t d2 = dist_sq_2d(it.pos.x, it.pos.y, state.fighters[d].pos.x, state.fighters[d].pos.y);
                 if (best_d < 0 || d2 < best_d2) {
                     best_d = static_cast<int>(d);
@@ -1095,7 +1107,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             }
             const FighterState& def_f = state.fighters[d];
             const CharacterDef& def_char = rules.character(def_f.character_id);
-            if (!hitbox_overlaps_defender(it.pos.x, it.pos.y, blast_r, def_char, poses[d])) {
+            if (!hitbox_overlaps_defender(it.pos.x, it.pos.y, blast_r, def_f, def_char, poses[d])) {
                 continue;
             }
             const int8_t blast_face = (def_f.pos.x >= it.pos.x) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);

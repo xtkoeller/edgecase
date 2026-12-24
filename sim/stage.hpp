@@ -452,32 +452,34 @@ namespace detail {
     s.floor_x_min = F::from_ratio(-175, 10);
     s.floor_x_max = F::from_ratio(175, 10);
     s.floor_y = F::zero();
-    s.bottom_y = F::from_ratio(-105, 10);
+    s.bottom_y = F::from_ratio(-92, 10);
 
     s.solid_count = 5u;
-    // Upper sloped castle battlements + central bridge ceiling above cavern
-    s.solids[0] = SolidBlockDef{F::from_ratio(-175, 10), F::from_int(-5), F::from_ratio(16, 10), F::zero(), F::from_ratio(-18, 10), 2u};
+    // Upper sloped castle battlements (30u wide, leaving open-air lower outer terraces beyond x = +-15.0)
+    s.solids[0] = SolidBlockDef{F::from_int(-15), F::from_int(-5), F::from_int(1), F::zero(), F::from_ratio(-18, 10), 2u};
     s.solids[1] = SolidBlockDef{F::from_int(-5), F::from_int(5), F::zero(), F::zero(), F::from_ratio(-18, 10), 2u};
-    s.solids[2] = SolidBlockDef{F::from_int(5), F::from_ratio(175, 10), F::zero(), F::from_ratio(16, 10), F::from_ratio(-18, 10), 2u};
-    // Lower cavernous stone floor (wide side entrances, 6.4u ceiling headroom)
-    s.solids[3] = SolidBlockDef{F::from_ratio(-135, 10), F::zero(), F::from_ratio(-72, 10), F::from_ratio(-82, 10), F::from_ratio(-105, 10), 3u};
-    s.solids[4] = SolidBlockDef{F::zero(), F::from_ratio(135, 10), F::from_ratio(-82, 10), F::from_ratio(-72, 10), F::from_ratio(-105, 10), 3u};
+    s.solids[2] = SolidBlockDef{F::from_int(5), F::from_int(15), F::zero(), F::from_int(1), F::from_ratio(-18, 10), 2u};
+    // Lower cavernous stone floor + open-air outer stone terraces (35u wide, 3.9u-4.8u cavern headroom)
+    s.solids[3] = SolidBlockDef{F::from_ratio(-175, 10), F::zero(), F::from_ratio(-56, 10), F::from_ratio(-66, 10), F::from_ratio(-92, 10), 3u};
+    s.solids[4] = SolidBlockDef{F::zero(), F::from_ratio(175, 10), F::from_ratio(-66, 10), F::from_ratio(-56, 10), F::from_ratio(-92, 10), 3u};
 
-    s.platform_count = 4u;
-    s.platforms[0] = PlatformDef{F::from_ratio(-135, 10), F::from_ratio(-75, 10), F::from_int(5)};
-    s.platforms[1] = PlatformDef{F::from_ratio(75, 10), F::from_ratio(135, 10), F::from_int(5)};
+    s.platform_count = 6u;
+    s.platforms[0] = PlatformDef{F::from_ratio(-122, 10), F::from_ratio(-68, 10), F::from_int(5)};
+    s.platforms[1] = PlatformDef{F::from_ratio(68, 10), F::from_ratio(122, 10), F::from_int(5)};
     s.platforms[2] = PlatformDef{F::from_ratio(-42, 10), F::from_ratio(42, 10), F::from_ratio(85, 10)};
-    s.platforms[3] = PlatformDef{F::from_int(-4), F::from_int(4), F::from_ratio(-46, 10)};
+    s.platforms[3] = PlatformDef{F::from_int(-4), F::from_int(4), F::from_ratio(-45, 10)};
+    s.platforms[4] = PlatformDef{F::from_ratio(-192, 10), F::from_ratio(-154, 10), F::from_ratio(-24, 10)};
+    s.platforms[5] = PlatformDef{F::from_ratio(154, 10), F::from_ratio(192, 10), F::from_ratio(-24, 10)};
 
     s.ledge_count = 4u;
-    s.ledges[0] = LedgeDef{Vec2{F::from_ratio(-175, 10), F::from_ratio(16, 10)},
-                           Vec2{F::from_ratio(-165, 10), sample_solid_top_y(s.solids[0], F::from_ratio(-165, 10))}, 1};
-    s.ledges[1] = LedgeDef{Vec2{F::from_ratio(175, 10), F::from_ratio(16, 10)},
-                           Vec2{F::from_ratio(165, 10), sample_solid_top_y(s.solids[2], F::from_ratio(165, 10))}, -1};
-    s.ledges[2] = LedgeDef{Vec2{F::from_ratio(-135, 10), F::from_ratio(-72, 10)},
-                           Vec2{F::from_ratio(-125, 10), sample_solid_top_y(s.solids[3], F::from_ratio(-125, 10))}, 1};
-    s.ledges[3] = LedgeDef{Vec2{F::from_ratio(135, 10), F::from_ratio(-72, 10)},
-                           Vec2{F::from_ratio(125, 10), sample_solid_top_y(s.solids[4], F::from_ratio(125, 10))}, -1};
+    s.ledges[0] = LedgeDef{Vec2{F::from_int(-15), F::from_int(1)},
+                           Vec2{F::from_int(-14), sample_solid_top_y(s.solids[0], F::from_int(-14))}, 1};
+    s.ledges[1] = LedgeDef{Vec2{F::from_int(15), F::from_int(1)},
+                           Vec2{F::from_int(14), sample_solid_top_y(s.solids[2], F::from_int(14))}, -1};
+    s.ledges[2] = LedgeDef{Vec2{F::from_ratio(-175, 10), F::from_ratio(-56, 10)},
+                           Vec2{F::from_ratio(-165, 10), sample_solid_top_y(s.solids[3], F::from_ratio(-165, 10))}, 1};
+    s.ledges[3] = LedgeDef{Vec2{F::from_ratio(175, 10), F::from_ratio(-56, 10)},
+                           Vec2{F::from_ratio(165, 10), sample_solid_top_y(s.solids[4], F::from_ratio(165, 10))}, -1};
 
     s.blast_x_min = F::from_int(-38);
     s.blast_x_max = F::from_int(38);

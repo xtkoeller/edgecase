@@ -481,8 +481,8 @@ StageArchKitData build_synth_fins_kit() {
 
 StageArchKitData build_citadel_pillars_kit() {
     // Obsidian Citadel (Spire):
-    // Upper battlements: x=[-17.5,-5] top 1.6->0, x=[-5,5] top 0, x=[5,17.5] top 0->1.6, bot=-1.8
-    // Lower cavern floor: x=[-13.5,0] top -7.2->-8.2, x=[0,13.5] top -8.2->-7.2, bot=-10.5
+    // Upper battlements: x=[-15.0,-5] top 1.0->0, x=[-5,5] top 0, x=[5,15.0] top 0->1.0, bot=-1.8
+    // Lower cavern + outer terraces: x=[-17.5,0] top -5.6->-6.6, x=[0,17.5] top -6.6->-5.6, bot=-9.2
     StageArchKitData kit{};
     auto armor = make_role_part(StageMaterialRole::DeckArmor, 0.56f, 0.01f, 0.56f, 0.0f);
     auto under = make_role_part(StageMaterialRole::UnderStruct, 0.50f, 0.0f, 0.58f, 0.0f);
@@ -492,19 +492,19 @@ StageArchKitData build_citadel_pillars_kit() {
     auto upper_top_at = [](float x) noexcept {
         const float ax = std::fabs(x);
         if (ax <= 5.0f) return 0.0f;
-        const float u = std::clamp((ax - 5.0f) / 12.5f, 0.0f, 1.0f);
-        return 1.6f * u;
+        const float u = std::clamp((ax - 5.0f) / 10.0f, 0.0f, 1.0f);
+        return 1.0f * u;
     };
     auto lower_top_at = [](float x) noexcept {
-        const float u = std::clamp(std::fabs(x) / 13.5f, 0.0f, 1.0f);
-        return -8.2f + 1.0f * u;
+        const float u = std::clamp(std::fabs(x) / 17.5f, 0.0f, 1.0f);
+        return -6.6f + 1.0f * u;
     };
 
     // 1. Rear castle parapet crenellations & corner bastion turrets strictly behind z in [-2.45, -1.52]
-    for (int i = -6; i <= 6; ++i) {
-        const float mx = static_cast<float>(i) * 2.55f;
+    for (int i = -5; i <= 5; ++i) {
+        const float mx = static_cast<float>(i) * 2.65f;
         const float base_y = upper_top_at(mx);
-        const bool corner = (std::abs(i) == 6);
+        const bool corner = (std::abs(i) == 5);
         const float mh = corner ? 1.85f : 1.05f;
         const float mw = corner ? 0.95f : 0.72f;
         add_taper_box(armor.vertices, {mx, base_y - 0.15f, -1.96f}, 0.0f, mw, 0.40f, mh, mw * 0.82f, 0.34f);
@@ -516,25 +516,25 @@ StageArchKitData build_citadel_pillars_kit() {
     for (float side : {-1.0f, 1.0f}) {
         add_extruded_xy(
             armor.vertices,
-            {{side * 5.0f, -1.75f}, {side * 17.3f, -1.75f}, {side * 17.3f, 2.05f}, {side * 5.0f, 0.45f}},
+            {{side * 5.0f, -1.75f}, {side * 14.8f, -1.75f}, {side * 14.8f, 1.45f}, {side * 5.0f, 0.45f}},
             -2.22f, -1.56f);
     }
     add_box(armor.vertices, {0.0f, -0.65f, -1.89f}, {5.0f, 1.10f, 0.33f});
 
     // 2. Front fascia burnished-gold moldings & masonry ribs (z in [1.46, 1.72], strictly below top_y)
     for (float side : {-1.0f, 1.0f}) {
-        add_strut(trim.vertices, {side * 5.0f, -0.45f, 1.62f}, {side * 17.0f, 1.15f, 1.62f}, 0.16f, 0.12f);
-        add_strut(trim.vertices, {0.0f, -8.65f, 1.60f}, {side * 13.0f, -7.65f, 1.60f}, 0.16f, 0.12f);
+        add_strut(trim.vertices, {side * 5.0f, -0.45f, 1.62f}, {side * 14.6f, 0.55f, 1.62f}, 0.16f, 0.12f);
+        add_strut(trim.vertices, {0.0f, -7.05f, 1.60f}, {side * 17.0f, -6.05f, 1.60f}, 0.16f, 0.12f);
         // Sculpted fortress arch corbel piers flanking the cavern entrances on front face
-        add_box(armor.vertices, {side * 12.6f, -9.1f, 1.62f}, {0.85f, 1.35f, 0.20f});
+        add_box(armor.vertices, {side * 16.4f, -7.55f, 1.62f}, {0.95f, 1.40f, 0.20f});
     }
     add_box(trim.vertices, {0.0f, -0.45f, 1.62f}, {5.0f, 0.09f, 0.08f});
 
     // 3. Vaulted Gothic Cavern Back-Wall Arches, Pilasters & Crimson Braziers (strictly behind z in [-2.65, -1.48]!)
     // Back masonry cavern wall backing
-    add_box(under.vertices, {0.0f, -5.05f, -2.52f}, {13.2f, 3.25f, 0.18f});
+    add_box(under.vertices, {0.0f, -4.25f, -2.52f}, {13.6f, 2.45f, 0.18f});
     // 4 heavy faceted stone cavern pilasters
-    for (float px : {-12.4f, -5.1f, 5.1f, 12.4f}) {
+    for (float px : {-13.0f, -5.1f, 5.1f, 13.0f}) {
         const float fy = lower_top_at(px);
         add_taper_box(under.vertices, {px, fy, -1.96f}, -0.10f, 0.88f, 0.46f, (-1.82f - fy), 0.72f, 0.42f);
         add_box(trim.vertices, {px, -2.35f, -1.52f}, {0.80f, 0.12f, 0.06f});
@@ -557,9 +557,9 @@ StageArchKitData build_citadel_pillars_kit() {
             }
         }
     };
-    add_gothic_arch(-12.2f, -5.2f, -4.8f, -1.95f);
-    add_gothic_arch(-5.0f, 5.0f, -4.4f, -1.92f);
-    add_gothic_arch(5.2f, 12.2f, -4.8f, -1.95f);
+    add_gothic_arch(-12.8f, -5.2f, -4.1f, -1.95f);
+    add_gothic_arch(-5.0f, 5.0f, -3.8f, -1.92f);
+    add_gothic_arch(5.2f, 12.8f, -4.1f, -1.95f);
 
     // Twin stone brazier bowls on pedestals + rich volcanic crimson-orange flames (z = -1.95)
     auto flame_outer = make_hazard_part(
@@ -568,21 +568,21 @@ StageArchKitData build_citadel_pillars_kit() {
     auto flame_inner = make_hazard_part(
         StageMaterialRole::HazardAccent,
         {1.0f, 0.58f, 0.10f}, {1.0f, 0.90f, 0.42f}, 0.92f, 0.88f, 0.18f, 0.65f);
-    for (float bx : {-8.7f, 8.7f}) {
+    for (float bx : {-9.0f, 9.0f}) {
         const float by = lower_top_at(bx);
-        add_prism(under.vertices, {bx, by, -1.95f}, 6, 0.0f, 0.72f, 0.42f, 0.95f, 0.92f, 0.46f);
-        add_prism(flame_outer.vertices, {bx, by + 0.92f, -1.95f}, 5, 0.0f, 0.52f, 0.30f, 1.38f, 0.04f, 0.04f);
-        add_prism(flame_outer.vertices, {bx - 0.24f, by + 0.88f, -1.92f}, 4, 0.0f, 0.26f, 0.20f, 0.94f, 0.02f, 0.02f, 0.3f);
-        add_prism(flame_outer.vertices, {bx + 0.24f, by + 0.88f, -1.92f}, 4, 0.0f, 0.26f, 0.20f, 0.94f, 0.02f, 0.02f, -0.3f);
-        add_prism(flame_inner.vertices, {bx, by + 0.94f, -1.90f}, 4, 0.0f, 0.24f, 0.16f, 0.78f, 0.02f, 0.02f, 0.15f);
+        add_prism(under.vertices, {bx, by, -1.95f}, 6, 0.0f, 0.72f, 0.42f, 0.85f, 0.92f, 0.46f);
+        add_prism(flame_outer.vertices, {bx, by + 0.82f, -1.95f}, 5, 0.0f, 0.50f, 0.28f, 1.20f, 0.04f, 0.04f);
+        add_prism(flame_outer.vertices, {bx - 0.22f, by + 0.78f, -1.92f}, 4, 0.0f, 0.24f, 0.18f, 0.84f, 0.02f, 0.02f, 0.3f);
+        add_prism(flame_outer.vertices, {bx + 0.22f, by + 0.78f, -1.92f}, 4, 0.0f, 0.24f, 0.18f, 0.84f, 0.02f, 0.02f, -0.3f);
+        add_prism(flame_inner.vertices, {bx, by + 0.84f, -1.90f}, 4, 0.0f, 0.22f, 0.15f, 0.70f, 0.02f, 0.02f, 0.15f);
     }
 
-    // 4. Monumental weathered gunmetal-slate fortress foundation & columns below y = -10.5
-    add_taper_box(under.vertices, {0.0f, -10.5f, 0.0f}, -1.9f, 11.2f, 1.35f, 0.0f, 13.0f, 1.50f);
-    for (float cx : {-9.4f, 0.0f, 9.4f}) {
-        add_taper_box(under.vertices, {cx, -12.2f, -0.25f}, -7.8f, 1.35f, 1.20f, 0.0f, 1.75f, 1.45f);
-        add_box(micro.vertices, {cx, -13.4f, 1.24f}, {0.42f, 0.26f, 0.14f});
-        add_box(trim.vertices, {cx, -12.6f, 1.32f}, {1.50f, 0.12f, 0.10f});
+    // 4. Monumental weathered gunmetal-slate fortress foundation & columns below y = -9.2
+    add_taper_box(under.vertices, {0.0f, -9.2f, 0.0f}, -1.9f, 14.5f, 1.35f, 0.0f, 16.8f, 1.50f);
+    for (float cx : {-12.0f, 0.0f, 12.0f}) {
+        add_taper_box(under.vertices, {cx, -10.9f, -0.25f}, -7.8f, 1.35f, 1.20f, 0.0f, 1.75f, 1.45f);
+        add_box(micro.vertices, {cx, -12.1f, 1.24f}, {0.42f, 0.26f, 0.14f});
+        add_box(trim.vertices, {cx, -11.3f, 1.32f}, {1.50f, 0.12f, 0.10f});
     }
 
     push_if_nonempty(kit, std::move(armor));

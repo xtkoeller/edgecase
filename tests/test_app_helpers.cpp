@@ -680,7 +680,7 @@ EDGECASE_TEST(test_content_io_stage_and_character_json_roundtrip_sanitization_an
     EXPECT_TRUE(deserialize_stage_json(st_json, rt_st_name, rt_st, rt_st_slot));
     EXPECT_EQ(rt_st_name, std::string("Sky Fortress"));
     EXPECT_EQ(rt_st_slot, 5);
-    EXPECT_EQ(rt_st.platform_count, static_cast<uint8_t>(4));
+    EXPECT_EQ(rt_st.platform_count, static_cast<uint8_t>(6));
     EXPECT_NEAR_RAW(rt_st.floor_y.raw, orig_st.floor_y.raw, 64);
     EXPECT_NEAR_RAW(rt_st.platforms[3].y.raw, orig_st.platforms[3].y.raw, 64);
     EXPECT_NEAR_RAW(rt_st.blast_x_max.raw, orig_st.blast_x_max.raw, 64);
@@ -6934,6 +6934,77 @@ EDGECASE_TEST(test_training_lab_autoreset_preserves_damage_while_swallowed_and_s
     for (int f = 0; f < 18; ++f) {
         sess.advance_live_tick(FrameInputs{}, dcfg, 1u, false);
         EXPECT_EQ(sess.state().fighters[1].damage.raw, dmg_on_spit.raw);
+    }
+}
+
+EDGECASE_TEST(test_pass68_zephyr_orb_and_boot_mesh_polish) {
+    // 1. Zephyr (Floaty): side shoulder-socket cubes removed AND dual eyes conform flush to geodesic orb
+    {
+        const ArchetypeMeshKitData zkit = build_archetype_mesh_kit(AnimStyle::Floaty);
+        bool saw_emissive_eyes = false;
+        for (const SculptedSubMesh& sm : zkit.chest) {
+            // Leftover side shoulder cubes were the Accent submesh protruding at |z| > 0.415
+            EXPECT_TRUE(sm.role != ArmorMaterialRole::Accent);
+            if (sm.role == ArmorMaterialRole::Emissive) {
+                saw_emissive_eyes = true;
+                EXPECT_TRUE(sm.vertices.size() >= 24u);
+                float max_r_norm = 0.0f;
+                for (const MeshVertex& v : sm.vertices) {
+                    const float nx = v.px / 0.445f;
+                    const float ny = (v.py + 0.01f) / 0.435f;
+                    const float nz = v.pz / 0.430f;
+                    const float r_norm = std::sqrt(nx * nx + ny * ny + nz * nz);
+                    if (r_norm > max_r_norm) {
+                        max_r_norm = r_norm;
+                    }
+                    // Every eye vertex must stay tightly pinned to the orb (no protruding corners > 1.07)
+                    EXPECT_TRUE(r_norm <= 1.07f);
+                    // Unit-length outward/bevel normals
+                    const float nl = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+                    EXPECT_TRUE(std::fabs(nl - 1.0f) < 1e-3f);
+                }
+                // Front face sits cleanly proud of the geodesic facets (no z-fighting)
+                EXPECT_TRUE(max_r_norm >= 1.015f);
+            }
+        }
+        EXPECT_TRUE(saw_emissive_eyes);
+    }
+
+    // 2. All 6 archetypes: seamless shin-to-ankle reach + enlarged low-cut sculpted boots (no high-top break)
+    static constexpr std::array<AnimStyle, 6> kStyles = {
+        AnimStyle::Balanced, AnimStyle::Rushdown, AnimStyle::Spacie,
+        AnimStyle::Floaty, AnimStyle::Heavy, AnimStyle::Siege,
+    };
+    for (AnimStyle st : kStyles) {
+        const ArchetypeMeshKitData kit = build_archetype_mesh_kit(st);
+
+        float shin_max_y = -10.0f;
+        for (const SculptedSubMesh& sm : kit.shin) {
+            for (const MeshVertex& v : sm.vertices) {
+                if (v.py > shin_max_y) {
+                    shin_max_y = v.py;
+                }
+            }
+        }
+        // Shin tapers all the way down into the ankle joint (closes old 0.28 gap)
+        EXPECT_TRUE(shin_max_y >= 0.42f);
+
+        float foot_min_x = 10.0f;
+        float foot_max_x = -10.0f;
+        float foot_min_y = 10.0f;
+        float foot_max_y = -10.0f;
+        for (const SculptedSubMesh& sm : kit.foot) {
+            for (const MeshVertex& v : sm.vertices) {
+                if (v.px < foot_min_x) foot_min_x = v.px;
+                if (v.px > foot_max_x) foot_max_x = v.px;
+                if (v.py < foot_min_y) foot_min_y = v.py;
+                if (v.py > foot_max_y) foot_max_y = v.py;
+            }
+        }
+        // Flat sole flush on floor, enlarged boot footprint (>= 0.31u), low-cut collar (<= 0.155u, no stovepipe high-top)
+        EXPECT_TRUE(foot_min_y >= -0.002f && foot_min_y <= 0.002f);
+        EXPECT_TRUE((foot_max_x - foot_min_x) >= 0.31f);
+        EXPECT_TRUE(foot_max_y <= 0.155f);
     }
 }
 
