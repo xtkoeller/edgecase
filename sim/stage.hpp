@@ -467,7 +467,7 @@ namespace detail {
     s.platforms[0] = PlatformDef{F::from_ratio(-122, 10), F::from_ratio(-68, 10), F::from_int(5)};
     s.platforms[1] = PlatformDef{F::from_ratio(68, 10), F::from_ratio(122, 10), F::from_int(5)};
     s.platforms[2] = PlatformDef{F::from_ratio(-42, 10), F::from_ratio(42, 10), F::from_ratio(85, 10)};
-    s.platforms[3] = PlatformDef{F::from_int(-4), F::from_int(4), F::from_ratio(-38, 10)};
+    s.platforms[3] = PlatformDef{F::from_int(-4), F::from_int(4), F::from_ratio(-45, 10)};
     s.platforms[4] = PlatformDef{F::from_ratio(-192, 10), F::from_ratio(-154, 10), F::from_ratio(-24, 10)};
     s.platforms[5] = PlatformDef{F::from_ratio(154, 10), F::from_ratio(192, 10), F::from_ratio(-24, 10)};
 

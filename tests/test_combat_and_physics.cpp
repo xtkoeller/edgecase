@@ -5632,6 +5632,27 @@ EDGECASE_TEST(test_pass68_gravity_calibration_and_citadel_climb) {
         EXPECT_EQ(st.fighters[0].grounded, static_cast<uint8_t>(1u));
         EXPECT_TRUE(st.fighters[0].pos.x > Fixed32::zero());
         EXPECT_TRUE(st.fighters[0].pos.y < ceil_y - titan_h);
+
+        // Tallest fighter Titan (2.08u) must also jump cleanly from cavern floor onto cavern platform platforms[3]
+        st.fighters[0].pos = Vec2{Fixed32::zero(), sample_solid_top_y(spire.solids[4], Fixed32::zero())};
+        st.fighters[0].vel = Vec2::zero();
+        st.fighters[0].grounded = 1u;
+        st.fighters[0].action_state = ActionState::Idle;
+        bool titan_landed_cav_plat = false;
+        for (int f = 0; f < 45; ++f) {
+            FrameInputs fi{};
+            if (f < 8) {
+                fi.players[0].buttons = InputButton::Jump;
+            }
+            step_frame(st, fi, rules);
+            if (st.fighters[0].grounded != 0u &&
+                abs(st.fighters[0].pos.y - spire.platforms[3].y) < Fixed32::from_ratio(15, 100)) {
+                titan_landed_cav_plat = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(titan_landed_cav_plat);
+        EXPECT_TRUE(ceil_y - (spire.platforms[3].y + titan_h) >= Fixed32::from_ratio(50, 100));
     }
 }
 
