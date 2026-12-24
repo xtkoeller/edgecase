@@ -71,6 +71,13 @@ namespace {
     return Vec2{f.pos.x, f.pos.y + Fixed32::from_ratio(95, 100)};
 }
 
+[[nodiscard]] Vec2 fighter_hand_reach_point(const FighterState& f, int8_t reach_dir) noexcept {
+    return Vec2{
+        f.pos.x + Fixed32::from_int(reach_dir) * Fixed32::from_ratio(35, 100),
+        f.pos.y + Fixed32::from_ratio(55, 100),
+    };
+}
+
 [[nodiscard]] ItemKind roll_weighted_item_kind(Xorshift32& rng, bool allow_crate) noexcept {
     if (!allow_crate) {
         // Non-crate weights summing to 82: Blade 13, Blaster 13, Mine 12, Bomb 12, Mend 11, Overclock 11, Singularity 10
@@ -456,6 +463,14 @@ bool try_fighter_item_interact(
 
     // 2. Not holding an item: Priority A = Grab catch thrown catchable item mid-flight
     const Vec2 f_center = fighter_pickup_center(f);
+    const bool stick_neutral =
+        (abs(sx) < phys.stick_deadzone && abs(sy) < phys.stick_deadzone);
+    const int8_t reach_dir =
+        (abs(sx) >= phys.stick_deadzone)
+            ? ((sx > Fixed32::zero()) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1))
+            : f.facing;
+    const Vec2 f_hand = fighter_hand_reach_point(f, reach_dir);
+
     if (grab_pressed) {
         const uint64_t catch_r2 = radius_sq_shifted(Fixed32::from_ratio(125, 100));
         int best_slot = -1;
@@ -466,27 +481,35 @@ bool try_fighter_item_interact(
                 it.owner == static_cast<int8_t>(fighter_idx)) {
                 continue;
             }
-            const uint64_t d2 = item_dist_sq(f_center, it.pos);
+            const uint64_t d2_body = item_dist_sq(f_center, it.pos);
+            const uint64_t d2_hand = item_dist_sq(f_hand, it.pos);
+            const uint64_t d2 = (d2_body < d2_hand) ? d2_body : d2_hand;
             if (d2 <= catch_r2 && (best_slot < 0 || d2 < best_d2)) {
                 best_slot = static_cast<int>(s);
                 best_d2 = d2;
             }
         }
         if (best_slot >= 0) {
+            if (abs(sx) >= phys.stick_deadzone) {
+                f.facing = reach_dir;
+            }
             equip_item_on_fighter(state, fighter_idx, static_cast<std::size_t>(best_slot));
             return true;
         }
     }
 
     // Priority B = Pick up Grounded/Falling item:
-    // Tight radius (0.72) on grounded Attack so players can punch/shatter DataCrate & VoidBomb at jab range;
-    // generous radius (1.15) on grounded or airborne Grab.
+    // Grab (grounded or airborne): 1.25u radius against feet, body center, and forward hand reach.
+    // Grounded Attack:
+    //   - Normal holdable/instant items: 1.05u radius against feet, body center, and forward hand reach.
+    //   - Heavy DataCrate: neutral stick only, 0.85u radius against feet/body so directional Attacks smash crates.
     const bool allow_pickup = grab_pressed || (attack_pressed && f.grounded != 0u);
     if (!allow_pickup) {
         return false;
     }
-    const Fixed32 pickup_r = grab_pressed ? Fixed32::from_ratio(115, 100) : Fixed32::from_ratio(72, 100);
-    const uint64_t pickup_r2 = radius_sq_shifted(pickup_r);
+    const uint64_t grab_r2 = radius_sq_shifted(Fixed32::from_ratio(125, 100));
+    const uint64_t atk_normal_r2 = radius_sq_shifted(Fixed32::from_ratio(105, 100));
+    const uint64_t atk_crate_r2 = radius_sq_shifted(Fixed32::from_ratio(85, 100));
 
     int best_slot = -1;
     uint64_t best_d2 = UINT64_MAX;
@@ -499,11 +522,22 @@ bool try_fighter_item_interact(
         if (!item_is_holdable(it.kind) && !item_is_instant_pickup(it.kind)) {
             continue;
         }
-        // Measure distance against both feet and body center so grounded floor items pick up cleanly.
+        const bool is_crate = (it.kind == ItemKind::DataCrate);
+        if (!grab_pressed && is_crate && !stick_neutral) {
+            continue;
+        }
+        // Measure distance against feet, body center, and (except Attack on DataCrate) forward hand reach.
         const uint64_t d2_feet = item_dist_sq(f.pos, it.pos);
         const uint64_t d2_body = item_dist_sq(f_center, it.pos);
-        const uint64_t d2 = (d2_feet < d2_body) ? d2_feet : d2_body;
-        if (d2 <= pickup_r2 && (best_slot < 0 || d2 < best_d2)) {
+        uint64_t d2 = (d2_feet < d2_body) ? d2_feet : d2_body;
+        if (grab_pressed || !is_crate) {
+            const uint64_t d2_hand = item_dist_sq(f_hand, it.pos);
+            if (d2_hand < d2) {
+                d2 = d2_hand;
+            }
+        }
+        const uint64_t max_r2 = grab_pressed ? grab_r2 : (is_crate ? atk_crate_r2 : atk_normal_r2);
+        if (d2 <= max_r2 && (best_slot < 0 || d2 < best_d2)) {
             best_slot = static_cast<int>(s);
             best_d2 = d2;
         }
@@ -512,6 +546,9 @@ bool try_fighter_item_interact(
         return false;
     }
 
+    if (abs(sx) >= phys.stick_deadzone) {
+        f.facing = reach_dir;
+    }
     ItemState& chosen = state.items[static_cast<std::size_t>(best_slot)];
     if (item_is_instant_pickup(chosen.kind)) {
         apply_instant_pickup(f, chosen);

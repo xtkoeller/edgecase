@@ -4758,17 +4758,18 @@ EDGECASE_TEST(test_pass63_pulse_mine_void_bomb_and_counter_riposte) {
         EXPECT_EQ(to.fighters[0].damage, Fixed32::from_int(26));
         EXPECT_EQ(to.fighters[0].held_item, static_cast<int8_t>(-1));
 
-        // Melee jab on grounded VoidBomb blasts striker too (kItemFlagBlastHitsAll)
+        // Melee strike on grounded VoidBomb outside pickup reach blasts striker too (kItemFlagBlastHitsAll)
         GameState jb = init_game_state(6334u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
         jb.fighters[0].pos = Vec2::zero();
         jb.fighters[0].facing = 1;
         jb.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
-        const int8_t js = spawn_item(jb, ItemKind::VoidBomb, Vec2{Fixed32::from_ratio(85, 100), Fixed32::zero()}, fg);
+        const int8_t js = spawn_item(jb, ItemKind::VoidBomb, Vec2{Fixed32::from_ratio(145, 100), Fixed32::zero()}, fg);
         jb.items[static_cast<std::size_t>(js)].phase = ItemPhase::Grounded;
-        FrameInputs jab{};
-        jab.players[0].buttons = InputButton::Attack;
-        step_frame(jb, jab, rules);
-        for (int f = 0; f < 10; ++f) {
+        FrameInputs fstr{};
+        fstr.players[0].stick_x = 127;
+        fstr.players[0].buttons = InputButton::Attack;
+        step_frame(jb, fstr, rules);
+        for (int f = 0; f < 22; ++f) {
             step_frame(jb, FrameInputs{}, rules);
         }
         EXPECT_EQ(jb.fighters[0].damage, Fixed32::from_int(26));
@@ -5801,6 +5802,174 @@ EDGECASE_TEST(test_pass68_classic_ledge_hog_and_hand_alignment) {
             const Fixed32 foot_y = p_climb16.bones[static_cast<std::size_t>(BoneId::FootL)].pos.y;
             EXPECT_TRUE(abs(foot_y - ld.stand_pos.y) <= Fixed32::from_ratio(12, 100));
         }
+    }
+}
+
+EDGECASE_TEST(test_pass69_balanced_item_pickup_reach_and_crate_smash) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Blitz, CharacterId::Zephyr,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const StageDef& fg = rules.stage(StageId::FinalGrid);
+
+    // 1. Normal items pick up comfortably at 1.10u in front on BOTH neutral Attack and in-stride directional Attack
+    {
+        GameState st = init_game_state(6910u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        st.fighters[0].pos = Vec2::zero();
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t bs = spawn_item(st, ItemKind::PrismBlade, Vec2{Fixed32::from_ratio(110, 100), Fixed32::zero()}, fg);
+        st.items[static_cast<std::size_t>(bs)].phase = ItemPhase::Grounded;
+        FrameInputs atk{};
+        atk.players[0].buttons = InputButton::Attack;
+        step_frame(st, atk, rules);
+        EXPECT_EQ(st.fighters[0].held_item, bs);
+
+        GameState st2 = init_game_state(6911u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        st2.fighters[0].pos = Vec2::zero();
+        st2.fighters[0].facing = 1;
+        st2.fighters[0].action_state = ActionState::Run;
+        st2.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t gs = spawn_item(st2, ItemKind::ArcBlaster, Vec2{Fixed32::from_ratio(110, 100), Fixed32::zero()}, fg);
+        st2.items[static_cast<std::size_t>(gs)].phase = ItemPhase::Grounded;
+        FrameInputs run_atk{};
+        run_atk.players[0].stick_x = 127;
+        run_atk.players[0].buttons = InputButton::Attack;
+        step_frame(st2, run_atk, rules);
+        EXPECT_EQ(st2.fighters[0].held_item, gs);
+    }
+
+    // 2. Not overly magnetic: item at 1.70u ahead does NOT pick up on Attack
+    {
+        GameState st = init_game_state(6912u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        st.fighters[0].pos = Vec2::zero();
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t bs = spawn_item(st, ItemKind::PrismBlade, Vec2{Fixed32::from_ratio(170, 100), Fixed32::zero()}, fg);
+        st.items[static_cast<std::size_t>(bs)].phase = ItemPhase::Grounded;
+        FrameInputs atk{};
+        atk.players[0].buttons = InputButton::Attack;
+        step_frame(st, atk, rules);
+        EXPECT_EQ(st.fighters[0].held_item, static_cast<int8_t>(-1));
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Attack);
+    }
+
+    // 3. Forward-facing hand bias: 1.15u ahead picks up on Attack, 1.15u behind back does NOT
+    {
+        GameState fwd = init_game_state(6913u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        fwd.fighters[0].pos = Vec2::zero();
+        fwd.fighters[0].facing = 1;
+        fwd.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t fs = spawn_item(fwd, ItemKind::PrismBlade, Vec2{Fixed32::from_ratio(115, 100), Fixed32::zero()}, fg);
+        fwd.items[static_cast<std::size_t>(fs)].phase = ItemPhase::Grounded;
+        FrameInputs atk{};
+        atk.players[0].buttons = InputButton::Attack;
+        step_frame(fwd, atk, rules);
+        EXPECT_EQ(fwd.fighters[0].held_item, fs);
+
+        GameState bwd = init_game_state(6914u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        bwd.fighters[0].pos = Vec2::zero();
+        bwd.fighters[0].facing = 1;
+        bwd.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t bs = spawn_item(bwd, ItemKind::PrismBlade, Vec2{Fixed32::from_ratio(-115, 100), Fixed32::zero()}, fg);
+        bwd.items[static_cast<std::size_t>(bs)].phase = ItemPhase::Grounded;
+        step_frame(bwd, atk, rules);
+        EXPECT_EQ(bwd.fighters[0].held_item, static_cast<int8_t>(-1));
+    }
+
+    // 4. Airborne Attack preserves aerial attacks; Airborne Grab picks up at 1.30u ahead
+    {
+        GameState air_a = init_game_state(6915u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        air_a.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(2)};
+        air_a.fighters[0].grounded = 0u;
+        air_a.fighters[0].action_state = ActionState::Fall;
+        air_a.fighters[0].facing = 1;
+        air_a.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t s1 = spawn_item(air_a, ItemKind::PrismBlade, Vec2{Fixed32::from_ratio(60, 100), Fixed32::from_int(2)}, fg);
+        air_a.items[static_cast<std::size_t>(s1)].phase = ItemPhase::Falling;
+        FrameInputs atk{};
+        atk.players[0].buttons = InputButton::Attack;
+        step_frame(air_a, atk, rules);
+        EXPECT_EQ(air_a.fighters[0].held_item, static_cast<int8_t>(-1));
+        EXPECT_EQ(air_a.fighters[0].action_state, ActionState::Attack);
+
+        GameState air_g = init_game_state(6916u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        air_g.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(2)};
+        air_g.fighters[0].grounded = 0u;
+        air_g.fighters[0].action_state = ActionState::Fall;
+        air_g.fighters[0].facing = 1;
+        air_g.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t s2 = spawn_item(air_g, ItemKind::PrismBlade, Vec2{Fixed32::from_ratio(130, 100), Fixed32::from_int(2)}, fg);
+        air_g.items[static_cast<std::size_t>(s2)].phase = ItemPhase::Falling;
+        FrameInputs grb{};
+        grb.players[0].buttons = InputButton::Grab;
+        step_frame(air_g, grb, rules);
+        EXPECT_EQ(air_g.fighters[0].held_item, s2);
+    }
+
+    // 5. DataCrate hoist vs. directional smash separation
+    {
+        // Neutral Attack at 0.75u hoists crate
+        GameState hc = init_game_state(6917u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        hc.fighters[0].pos = Vec2::zero();
+        hc.fighters[0].facing = 1;
+        hc.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t s1 = spawn_item(hc, ItemKind::DataCrate, Vec2{Fixed32::from_ratio(75, 100), Fixed32::zero()}, fg);
+        hc.items[static_cast<std::size_t>(s1)].phase = ItemPhase::Grounded;
+        FrameInputs atk{};
+        atk.players[0].buttons = InputButton::Attack;
+        step_frame(hc, atk, rules);
+        EXPECT_EQ(hc.fighters[0].held_item, s1);
+
+        // Directional ForwardStrong at 0.75u smashes crate (does NOT hoist!)
+        GameState sc = init_game_state(6918u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        sc.fighters[0].pos = Vec2::zero();
+        sc.fighters[0].facing = 1;
+        sc.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t s2 = spawn_item(sc, ItemKind::DataCrate, Vec2{Fixed32::from_ratio(75, 100), Fixed32::zero()}, fg);
+        sc.items[static_cast<std::size_t>(s2)].phase = ItemPhase::Grounded;
+        sc.items[static_cast<std::size_t>(s2)].flags = 0u;
+        FrameInputs fstr{};
+        fstr.players[0].stick_x = 127;
+        fstr.players[0].buttons = InputButton::Attack;
+        step_frame(sc, fstr, rules);
+        EXPECT_EQ(sc.fighters[0].held_item, static_cast<int8_t>(-1));
+        bool crate_shattered = false;
+        for (int f = 0; f < 22; ++f) {
+            step_frame(sc, FrameInputs{}, rules);
+            if (sc.items[static_cast<std::size_t>(s2)].phase == ItemPhase::Exploding ||
+                sc.items[static_cast<std::size_t>(s2)].phase == ItemPhase::Inactive) {
+                crate_shattered = true;
+            }
+        }
+        EXPECT_TRUE(crate_shattered);
+
+        // Grab at 1.30u ahead hoists DataCrate cleanly
+        GameState gc = init_game_state(6919u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        gc.fighters[0].pos = Vec2::zero();
+        gc.fighters[0].facing = 1;
+        gc.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t s3 = spawn_item(gc, ItemKind::DataCrate, Vec2{Fixed32::from_ratio(130, 100), Fixed32::zero()}, fg);
+        gc.items[static_cast<std::size_t>(s3)].phase = ItemPhase::Grounded;
+        FrameInputs grb{};
+        grb.players[0].buttons = InputButton::Grab;
+        step_frame(gc, grb, rules);
+        EXPECT_EQ(gc.fighters[0].held_item, s3);
+    }
+
+    // 6. VoidBomb: picks up cleanly at 0.90u ahead on Attack, detonates at 1.45u ahead on ForwardStrong
+    {
+        GameState vp = init_game_state(6920u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        vp.fighters[0].pos = Vec2::zero();
+        vp.fighters[0].facing = 1;
+        vp.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        const int8_t vs = spawn_item(vp, ItemKind::VoidBomb, Vec2{Fixed32::from_ratio(90, 100), Fixed32::zero()}, fg);
+        vp.items[static_cast<std::size_t>(vs)].phase = ItemPhase::Grounded;
+        FrameInputs atk{};
+        atk.players[0].buttons = InputButton::Attack;
+        step_frame(vp, atk, rules);
+        EXPECT_EQ(vp.fighters[0].held_item, vs);
     }
 }
 
