@@ -62,6 +62,39 @@ void scale_vector_to_stick(Fixed32 dx, Fixed32 dy, int8_t& out_x, int8_t& out_y)
     return false;
 }
 
+[[nodiscard]] bool is_standing_on_pass_through_platform(const StageDef& stage, Vec2 pos) noexcept {
+    const Fixed32 tol = Fixed32::from_ratio(22, 100);
+    for (uint8_t p = 0u; p < stage.platform_count && p < kMaxPlatforms; ++p) {
+        const PlatformDef& plat = stage.platforms[p];
+        if (pos.x >= plat.x_min && pos.x <= plat.x_max && abs(pos.y - plat.y) <= tol) {
+            return true;
+        }
+    }
+    return false;
+}
+
+[[nodiscard]] bool has_safe_surface_at_x(const StageDef& stage, Fixed32 x, Fixed32 ref_y) noexcept {
+    const uint8_t sc = effective_solid_count(stage);
+    for (uint8_t s = 0u; s < sc; ++s) {
+        const SolidBlockDef blk = effective_solid(stage, s);
+        if (x >= blk.x_min && x <= blk.x_max) {
+            const Fixed32 sy = sample_solid_top_y(blk, x);
+            if (!is_point_inside_lava(stage, x, sy) &&
+                sy >= ref_y - Fixed32::from_ratio(280, 100)) {
+                return true;
+            }
+        }
+    }
+    for (uint8_t p = 0u; p < stage.platform_count && p < kMaxPlatforms; ++p) {
+        const PlatformDef& plat = stage.platforms[p];
+        if (x >= plat.x_min && x <= plat.x_max &&
+            plat.y >= ref_y - Fixed32::from_ratio(280, 100)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 [[nodiscard]] bool find_blocking_overhang(
     const StageDef& stage,
     Vec2 pos,
@@ -75,13 +108,53 @@ void scale_vector_to_stick(Fixed32 dx, Fixed32 dy, int8_t& out_x, int8_t& out_y)
         if (pos.x >= blk.x_min - Fixed32::from_ratio(25, 100) &&
             pos.x <= blk.x_max + Fixed32::from_ratio(25, 100)) {
             const Fixed32 top_y = sample_solid_top_y(blk, pos.x);
-            // Fighter is underneath a solid ceiling/overhang (head below top, feet below bottom + small grace)
             if (pos.y < blk.bottom_y + Fixed32::from_ratio(40, 100) &&
                 head_y < top_y) {
                 const Fixed32 dist_left = abs(pos.x - blk.x_min);
                 const Fixed32 dist_right = abs(blk.x_max - pos.x);
                 out_escape_x = (dist_left <= dist_right) ? (blk.x_min - margin) : (blk.x_max + margin);
                 return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Detects a step-up wall/cliff ahead (such as Starship Cruiser's 4.8u dorsal fin sheer drop cliff)
+// so the CPU climbs over it with full-hop + double-jump instead of running against the wall.
+[[nodiscard]] bool detect_cliff_wall_ahead(
+    const StageDef& stage,
+    Vec2 pos,
+    int8_t dir,
+    Fixed32& out_cliff_top_y,
+    Fixed32& out_cliff_x) noexcept {
+    if (dir == 0) {
+        return false;
+    }
+    const Fixed32 step_rise_min = Fixed32::from_ratio(80, 100);
+    const uint8_t sc = effective_solid_count(stage);
+    static constexpr std::array<int32_t, 4> kProbeDist100 = {55, 120, 200, 290};
+    for (int32_t d100 : kProbeDist100) {
+        const Fixed32 px = pos.x + Fixed32::from_int(dir > 0 ? 1 : -1) * Fixed32::from_ratio(d100, 100);
+        for (uint8_t s = 0u; s < sc; ++s) {
+            const SolidBlockDef blk = effective_solid(stage, s);
+            if (px >= blk.x_min && px <= blk.x_max) {
+                const Fixed32 sy = sample_solid_top_y(blk, px);
+                // Solid top rises steeply above our current feet, and our body overlaps its side wall
+                if (sy > pos.y + step_rise_min && pos.y >= blk.bottom_y - Fixed32::from_ratio(40, 100)) {
+                    // Make sure we aren't already smoothly standing on this same sloped block
+                    const bool already_on_blk =
+                        (pos.x >= blk.x_min && pos.x <= blk.x_max &&
+                         abs(pos.y - sample_solid_top_y(blk, pos.x)) <= Fixed32::from_ratio(45, 100));
+                    if (!already_on_blk) {
+                        out_cliff_top_y = (dir > 0) ? blk.top_y_left : blk.top_y_right;
+                        if (sy > out_cliff_top_y) {
+                            out_cliff_top_y = sy;
+                        }
+                        out_cliff_x = (dir > 0) ? blk.x_min : blk.x_max;
+                        return true;
+                    }
+                }
             }
         }
     }
@@ -114,9 +187,10 @@ void scale_vector_to_stick(Fixed32 dx, Fixed32 dy, int8_t& out_x, int8_t& out_y)
     const uint8_t sc = effective_solid_count(stage);
     for (uint8_t s = 0u; s < sc; ++s) {
         const SolidBlockDef blk = effective_solid(stage, s);
-        const Vec2 left_pt{blk.x_min, blk.top_y_left};
-        const Vec2 right_pt{blk.x_max, blk.top_y_right};
-        const std::array<Vec2, 2> pts = {left_pt, right_pt};
+        const std::array<Vec2, 2> pts = {
+            Vec2{blk.x_min, blk.top_y_left},
+            Vec2{blk.x_max, blk.top_y_right},
+        };
         for (const Vec2& pt : pts) {
             if (is_point_inside_lava(stage, pt.x, pt.y)) {
                 continue;
@@ -160,6 +234,50 @@ void scale_vector_to_stick(Fixed32 dx, Fixed32 dy, int8_t& out_x, int8_t& out_y)
     return f.active != 0u &&
            f.action_state != ActionState::Inactive &&
            f.action_state != ActionState::Respawn;
+}
+
+[[nodiscard]] bool point_in_active_or_warning_hazard(
+    const StageDef& stage,
+    uint8_t hazards_enabled,
+    uint32_t stage_timer,
+    Vec2 pos) noexcept {
+    if (is_point_inside_lava(stage, pos.x, pos.y)) {
+        return true;
+    }
+    if (hazards_enabled == 0u) {
+        return false;
+    }
+    const uint8_t hc = (stage.hazard_count > static_cast<uint8_t>(kMaxStageHazards))
+                           ? static_cast<uint8_t>(kMaxStageHazards)
+                           : stage.hazard_count;
+    for (uint8_t i = 0u; i < hc; ++i) {
+        const StageHazardDef& h = stage.hazards[i];
+        if (h.kind == HazardKind::None) {
+            continue;
+        }
+        const HazardRuntimeState hrs = evaluate_stage_hazard(h, stage_timer);
+        if (hrs.phase != HazardPhase::Warning && hrs.phase != HazardPhase::Active) {
+            continue;
+        }
+        if (pos.x >= hrs.cur_x_min - Fixed32::from_ratio(60, 100) &&
+            pos.x <= hrs.cur_x_max + Fixed32::from_ratio(60, 100) &&
+            pos.y >= hrs.cur_y_min - Fixed32::from_ratio(40, 100) &&
+            pos.y <= hrs.cur_y_max + Fixed32::from_ratio(40, 100)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+[[nodiscard]] const MoveDef& effective_neutral_special_move(
+    const FighterState& self,
+    const SimRules& rules) noexcept {
+    if (self.copied_character >= 0 &&
+        static_cast<std::size_t>(self.copied_character) < kCharacterCount) {
+        return rules.character(static_cast<CharacterId>(self.copied_character))
+            .moves[static_cast<std::size_t>(MoveId::NeutralSpecial)];
+    }
+    return rules.character(self.character_id).moves[static_cast<std::size_t>(MoveId::NeutralSpecial)];
 }
 
 }  // namespace
@@ -283,6 +401,8 @@ PlayerInput CpuBrain::compute_input(
         di_latched_ = false;
         shield_hold_frames_ = 0u;
         ledge_wait_frames_ = 0u;
+        jump_hold_frames_ = 0u;
+        cliff_jump_frames_ = 0u;
         last_seen_frame_ = state.frame;
         record_snapshot(state);
         return out;
@@ -321,8 +441,14 @@ PlayerInput CpuBrain::compute_input(
     if (drop_through_cooldown_ > 0u) {
         --drop_through_cooldown_;
     }
+    if (cliff_jump_frames_ > 0u) {
+        --cliff_jump_frames_;
+    }
     if (target_lock_frames_ > 0u) {
         --target_lock_frames_;
+    }
+    if (strafe_timer_ > 0u) {
+        --strafe_timer_;
     }
 
     const CpuLevelProfile prof = cpu_level_profile(level);
@@ -338,11 +464,13 @@ PlayerInput CpuBrain::compute_input(
         was_in_hitlag_ = false;
         di_latched_ = false;
         shield_hold_frames_ = 0u;
+        jump_hold_frames_ = 0u;
         return out;
     }
 
     if (self.action_state == ActionState::Hitlag || self.action_state == ActionState::Hitstun) {
         shield_hold_frames_ = 0u;
+        jump_hold_frames_ = 0u;
         if (!di_latched_) {
             di_latched_ = true;
             if (roll_pct(prof.di_accuracy_pct)) {
@@ -371,7 +499,6 @@ PlayerInput CpuBrain::compute_input(
         out.stick_x = di_stick_x_;
         out.stick_y = di_stick_y_;
 
-        // Ground tech attempt right before impact
         if (self.grounded == 0u && self.vel.y < Fixed32::zero()) {
             const Fixed32 gdist = distance_to_ground_below(stage, self.pos);
             if (gdist <= Fixed32::from_ratio(65, 100) &&
@@ -386,7 +513,7 @@ PlayerInput CpuBrain::compute_input(
     di_latched_ = false;
 
     // =========================================================================
-    // LAYER 1: Active UpSpecial Steering, Ledge Hang & Overhang-Aware Recovery
+    // LAYER 1: Active UpSpecial Steering, Stance/Charge Safety, Ledge & Recovery
     // =========================================================================
     if (self.action_state == ActionState::Attack &&
         self.active_move_id == static_cast<uint16_t>(MoveId::UpSpecial)) {
@@ -403,15 +530,67 @@ PlayerInput CpuBrain::compute_input(
         return out;
     }
 
+    const bool over_safe = is_over_safe_solid(stage, self.pos, Fixed32::from_ratio(30, 100));
+
+    // MonolithDrop (Zephyr DownSpecial) safe cancel: never sit frozen on ground or plummet offstage!
+    if (self.action_state == ActionState::Attack &&
+        self.active_move_id == static_cast<uint16_t>(MoveId::DownSpecial) &&
+        ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior ==
+            SpecialBehavior::MonolithDrop) {
+        const bool need_cancel =
+            (self.special_phase == 2u && self.state_frame >= 14u) ||
+            (self.special_phase == 1u && self.state_frame >= 16u && !over_safe) ||
+            (self.special_phase == 1u && self.state_frame >= 22u);
+        if (need_cancel && !self.prev_input.has_button(InputButton::Special)) {
+            out.buttons |= InputButton::Special;
+        }
+        return out;
+    }
+
+    // SpecialCharge (Titan ChargePunch) safe release/cancel when threat closes or fully banked
+    if (self.action_state == ActionState::SpecialCharge) {
+        Fixed32 nearest_dist = Fixed32::from_int(100);
+        int8_t toward_x = self.facing >= 0 ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+        for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+            if (i == self_slot || !fighter_is_vulnerable_target(delayed.fighters[i])) {
+                continue;
+            }
+            const Fixed32 d = abs(delayed.fighters[i].pos.x - self.pos.x) +
+                              abs(delayed.fighters[i].pos.y - self.pos.y);
+            if (d < nearest_dist) {
+                nearest_dist = d;
+                toward_x = sign_stick(delayed.fighters[i].pos.x - self.pos.x);
+            }
+        }
+        if (nearest_dist <= Fixed32::from_ratio(280, 100) &&
+            self.state_frame >= 6u &&
+            self.special_charge >= 30u &&
+            !self.prev_input.has_button(InputButton::Special)) {
+            out.stick_x = toward_x;
+            out.buttons |= InputButton::Special;
+            return out;
+        }
+        if ((nearest_dist <= Fixed32::from_ratio(450, 100) || self.special_charge >= 94u) &&
+            self.state_frame >= 4u &&
+            !self.prev_input.has_button(InputButton::Shield)) {
+            out.buttons |= InputButton::Shield;
+            out.stick_x = (nearest_dist <= Fixed32::from_ratio(350, 100))
+                              ? static_cast<int8_t>(-toward_x)
+                              : static_cast<int8_t>(0);
+            return out;
+        }
+        return out;
+    }
+
     if (self.action_state == ActionState::LedgeHang) {
         shield_hold_frames_ = 0u;
+        jump_hold_frames_ = 0u;
         if (self.state_frame < 8u) {
             ledge_wait_frames_ = 0u;
             return out;
         }
         if (ledge_wait_frames_ == 0u) {
             ledge_wait_frames_ = static_cast<uint8_t>(6u + (rng_.next_u32() % 11u));
-            // Choose ledge option based on nearest delayed opponent
             Fixed32 nearest_dx = Fixed32::from_int(100);
             for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
                 if (i == self_slot || !fighter_is_vulnerable_target(delayed.fighters[i])) {
@@ -447,12 +626,12 @@ PlayerInput CpuBrain::compute_input(
     }
     ledge_wait_frames_ = 0u;
 
-    const bool over_safe = is_over_safe_solid(stage, self.pos, Fixed32::from_ratio(30, 100));
     if (self.grounded == 0u && !over_safe) {
         shield_hold_frames_ = 0u;
+        jump_hold_frames_ = 0u;
         const Vec2 rec_target = nearest_recovery_target(stage, self.pos);
 
-        // Overhang / ceiling clearance: steer outward horizontally before burning vertical jumps/UpB
+        // Overhang / ceiling clearance
         Fixed32 escape_x{};
         if (find_blocking_overhang(stage, self.pos, ch.ecb_height, escape_x)) {
             out.stick_x = sign_stick(escape_x - self.pos.x);
@@ -471,7 +650,7 @@ PlayerInput CpuBrain::compute_input(
         const int8_t inward_x = sign_stick(dx_to_ledge);
         out.stick_x = inward_x;
 
-        // Horizontal SideSpecial recovery option (e.g. Blitz Flash Dash) when far and high
+        // Horizontal SideSpecial recovery option when far and high
         const MoveDef& side_m = ch.moves[static_cast<std::size_t>(MoveId::SideSpecial)];
         if (side_m.boost_mode == MoveBoostMode::LungeNoHelpless &&
             side_m.boost_vel_x >= Fixed32::from_ratio(45, 100) &&
@@ -549,7 +728,6 @@ PlayerInput CpuBrain::compute_input(
                 const Fixed32 hmid_x = (hrs.cur_x_min + hrs.cur_x_max) / Fixed32::from_int(2);
                 int8_t esc_dir = (self.pos.x >= hmid_x) ? static_cast<int8_t>(127)
                                                         : static_cast<int8_t>(-127);
-                // Don't escape straight off an outer stage edge if center is clear
                 if ((esc_dir > 0 && self.pos.x > stage.floor_x_max - Fixed32::from_int(3)) ||
                     (esc_dir < 0 && self.pos.x < stage.floor_x_min + Fixed32::from_int(3))) {
                     esc_dir = static_cast<int8_t>(-esc_dir);
@@ -561,6 +739,7 @@ PlayerInput CpuBrain::compute_input(
                     !self.prev_input.has_button(InputButton::Jump) &&
                     (self.grounded != 0u || self.jumps_remaining > 0u)) {
                     out.buttons |= InputButton::Jump;
+                    jump_hold_frames_ = 5u;
                 }
                 return out;
             }
@@ -604,6 +783,7 @@ PlayerInput CpuBrain::compute_input(
                         !self.prev_input.has_button(InputButton::Jump)) {
                         out.stick_x = sign_stick(pr.pos.x - self.pos.x);
                         out.buttons |= InputButton::Jump;
+                        jump_hold_frames_ = 5u;
                         return out;
                     }
                 }
@@ -660,12 +840,10 @@ PlayerInput CpuBrain::compute_input(
                             return out;
                         }
                         if (pick < 82u) {
-                            // Roll away from attacker
                             out.buttons |= InputButton::Shield;
                             out.stick_x = (dx.raw >= 0) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
                             return out;
                         }
-                        // Spot dodge
                         out.buttons |= InputButton::Shield;
                         out.stick_y = -127;
                         return out;
@@ -673,6 +851,7 @@ PlayerInput CpuBrain::compute_input(
                     if (self.grounded != 0u && !self.prev_input.has_button(InputButton::Jump)) {
                         out.stick_x = (dx.raw >= 0) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
                         out.buttons |= InputButton::Jump;
+                        jump_hold_frames_ = 5u;
                         return out;
                     }
                 }
@@ -681,6 +860,637 @@ PlayerInput CpuBrain::compute_input(
         }
     }
 
+    // Sustain full-hop button hold across Jumpsquat so jumps actually reach full height
+    if (jump_hold_frames_ > 0u) {
+        --jump_hold_frames_;
+        if (self.action_state == ActionState::Jumpsquat || self.grounded != 0u) {
+            out.buttons |= InputButton::Jump;
+        }
+    }
+
+    // Shared terrain/cliff/platform navigation helper (pure fixed-point)
+    auto navigate_toward = [&](Vec2 goal, bool allow_gap_jump) {
+        const Fixed32 dx = goal.x - self.pos.x;
+        const Fixed32 dy = goal.y - self.pos.y;
+        const int8_t dir = (dx.raw > Fixed32::from_ratio(22, 100).raw)
+                               ? static_cast<int8_t>(1)
+                               : ((dx.raw < -Fixed32::from_ratio(22, 100).raw) ? static_cast<int8_t>(-1)
+                                                                               : static_cast<int8_t>(0));
+
+        // 1. Cliff / dorsal-fin step-up climb!
+        Fixed32 cliff_top_y{};
+        Fixed32 cliff_x{};
+        if (dir != 0 && detect_cliff_wall_ahead(stage, self.pos, dir, cliff_top_y, cliff_x)) {
+            cliff_jump_frames_ = 18u;
+            const Fixed32 dist_to_wall = abs(self.pos.x - cliff_x);
+            if (self.grounded != 0u) {
+                // If pressed flush against a steep vertical wall, step slightly back while jumping so we clear the lip
+                if (dist_to_wall < Fixed32::from_ratio(75, 100) && cliff_top_y > self.pos.y + Fixed32::from_int(2)) {
+                    out.stick_x = static_cast<int8_t>(dir > 0 ? -90 : 90);
+                } else {
+                    out.stick_x = static_cast<int8_t>(dir > 0 ? 127 : -127);
+                }
+                if (!self.prev_input.has_button(InputButton::Jump)) {
+                    out.buttons |= InputButton::Jump;
+                    jump_hold_frames_ = 7u;
+                }
+                return;
+            }
+            // Airborne climbing the cliff: rise high enough to clear cliff_top_y before drifting inward
+            if (self.pos.y < cliff_top_y - Fixed32::from_ratio(15, 100) &&
+                dist_to_wall < Fixed32::from_ratio(85, 100)) {
+                out.stick_x = static_cast<int8_t>(dir > 0 ? -40 : 40);
+            } else {
+                out.stick_x = static_cast<int8_t>(dir > 0 ? 127 : -127);
+            }
+            if (self.jumps_remaining > 0u &&
+                air_jump_cooldown_ == 0u &&
+                self.vel.y <= Fixed32::from_ratio(14, 100) &&
+                self.pos.y < cliff_top_y + Fixed32::from_ratio(25, 100) &&
+                !self.prev_input.has_button(InputButton::Jump)) {
+                out.buttons |= InputButton::Jump;
+                air_jump_cooldown_ = 8u;
+            }
+            return;
+        }
+
+        // Continue mid-air climb momentum right after launching up a cliff
+        if (cliff_jump_frames_ > 0u && self.grounded == 0u && dir != 0) {
+            out.stick_x = static_cast<int8_t>(dir > 0 ? 127 : -127);
+            if (self.jumps_remaining > 0u &&
+                air_jump_cooldown_ == 0u &&
+                self.vel.y <= Fixed32::from_ratio(10, 100) &&
+                dy > Fixed32::from_ratio(40, 100) &&
+                !self.prev_input.has_button(InputButton::Jump)) {
+                out.buttons |= InputButton::Jump;
+                air_jump_cooldown_ = 8u;
+            }
+            return;
+        }
+
+        // 2. Grounded horizontal safety & lava-trench/gap jump
+        if (dir != 0) {
+            const Fixed32 probe_x = self.pos.x + Fixed32::from_int(dir) * Fixed32::from_ratio(125, 100);
+            const bool safe_ahead = has_safe_surface_at_x(stage, probe_x, self.pos.y);
+            const bool hazard_ahead = point_in_active_or_warning_hazard(
+                stage, delayed.hazards_enabled, delayed.stage_timer, Vec2{probe_x, self.pos.y});
+
+            if (self.grounded != 0u && (!safe_ahead || hazard_ahead)) {
+                // Check if goal lies across an interior gap (e.g. Caldera lava pit) -> jump across!
+                const bool goal_inside_stage =
+                    (goal.x >= stage.floor_x_min + Fixed32::from_int(1)) &&
+                    (goal.x <= stage.floor_x_max - Fixed32::from_int(1));
+                if (allow_gap_jump && goal_inside_stage && abs(dx) > Fixed32::from_ratio(150, 100)) {
+                    out.stick_x = static_cast<int8_t>(dir > 0 ? 127 : -127);
+                    if (!self.prev_input.has_button(InputButton::Jump)) {
+                        out.buttons |= InputButton::Jump;
+                        jump_hold_frames_ = 6u;
+                    }
+                    return;
+                }
+                // Otherwise stop safely before walking off an outer edge!
+                out.stick_x = 0;
+                return;
+            }
+            out.stick_x = static_cast<int8_t>(dir > 0 ? 127 : -127);
+        }
+
+        // 3. Vertical platform ascent / pass-through drop
+        if (self.grounded != 0u) {
+            if (dy > Fixed32::from_ratio(220, 100) &&
+                abs(dx) < Fixed32::from_ratio(550, 100) &&
+                !self.prev_input.has_button(InputButton::Jump)) {
+                out.buttons |= InputButton::Jump;
+                jump_hold_frames_ = 6u;
+            } else if (dy < -Fixed32::from_ratio(200, 100) &&
+                       drop_through_cooldown_ == 0u &&
+                       is_standing_on_pass_through_platform(stage, self.pos)) {
+                out.stick_y = -127;
+                drop_through_cooldown_ = 16u;
+            }
+        } else if (dy > Fixed32::from_ratio(180, 100) &&
+                   self.jumps_remaining > 0u &&
+                   air_jump_cooldown_ == 0u &&
+                   self.vel.y <= Fixed32::zero() &&
+                   !self.prev_input.has_button(InputButton::Jump)) {
+            out.buttons |= InputButton::Jump;
+            air_jump_cooldown_ = (ch.max_jumps > 2u) ? 11u : 7u;
+        }
+    };
+
+    // =========================================================================
+    // Target Selection with Hysteresis (2-6P Free-For-All Stable Targeting)
+    // =========================================================================
+    {
+        bool keep_current = false;
+        Fixed32 current_dist = Fixed32::from_int(200);
+        if (target_slot_ >= 0 && static_cast<std::size_t>(target_slot_) < kMaxPlayers &&
+            static_cast<std::size_t>(target_slot_) != self_slot &&
+            fighter_is_vulnerable_target(delayed.fighters[static_cast<std::size_t>(target_slot_)])) {
+            const PerceivedFighter& cur = delayed.fighters[static_cast<std::size_t>(target_slot_)];
+            current_dist = abs(cur.pos.x - self.pos.x) + abs(cur.pos.y - self.pos.y);
+            if (target_lock_frames_ > 0u) {
+                keep_current = true;
+            }
+        }
+
+        int8_t best_slot = -1;
+        Fixed32 best_dist = Fixed32::from_int(200);
+        for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+            if (i == self_slot || !fighter_is_vulnerable_target(delayed.fighters[i])) {
+                continue;
+            }
+            const PerceivedFighter& cand = delayed.fighters[i];
+            const Fixed32 d = abs(cand.pos.x - self.pos.x) + abs(cand.pos.y - self.pos.y);
+            if (best_slot < 0 || d < best_dist) {
+                best_slot = static_cast<int8_t>(i);
+                best_dist = d;
+            }
+        }
+
+        const bool close_intruder =
+            (best_slot >= 0 && best_slot != target_slot_ &&
+             best_dist < Fixed32::from_ratio(280, 100) &&
+             best_dist + Fixed32::from_ratio(180, 100) < current_dist);
+        if (!keep_current || close_intruder) {
+            target_slot_ = best_slot;
+            target_lock_frames_ = static_cast<uint16_t>(95u + (rng_.next_u32() % 55u));
+        }
+    }
+
+    const bool has_target =
+        (target_slot_ >= 0 && static_cast<std::size_t>(target_slot_) < kMaxPlayers &&
+         fighter_is_vulnerable_target(delayed.fighters[static_cast<std::size_t>(target_slot_)]));
+    const PerceivedFighter target =
+        has_target ? delayed.fighters[static_cast<std::size_t>(target_slot_)] : PerceivedFighter{};
+
+    // =========================================================================
+    // LAYER 4: Arena Items — Held Weapon Usage & Safe Ground Pickup Pursuit
+    // =========================================================================
+    bool holding_blade = false;
+    if (self.held_item >= 0 && static_cast<std::size_t>(self.held_item) < kMaxItems) {
+        const ItemState& held = state.items[static_cast<std::size_t>(self.held_item)];
+        if (held.phase == ItemPhase::Held && held.owner == static_cast<int8_t>(self_slot)) {
+            if (held.kind == ItemKind::PrismBlade) {
+                holding_blade = true;
+            } else if (has_target) {
+                const Fixed32 dx = target.pos.x - self.pos.x;
+                const Fixed32 dy = target.pos.y - self.pos.y;
+                const Fixed32 adx = abs(dx);
+                const Fixed32 ady = abs(dy);
+                const int8_t toward = sign_stick(dx);
+
+                if (held.kind == ItemKind::ArcBlaster) {
+                    if (held.aux == 0u) {
+                        // Empty blaster -> toss at opponent
+                        if (adx <= Fixed32::from_int(9) && !self.prev_input.has_button(InputButton::Grab)) {
+                            out.stick_x = toward;
+                            out.stick_y = 28;
+                            out.buttons |= InputButton::Grab;
+                            return out;
+                        }
+                    } else if (adx >= Fixed32::from_ratio(180, 100) &&
+                               adx <= Fixed32::from_ratio(1200, 100) &&
+                               ady <= Fixed32::from_ratio(195, 100) &&
+                               decision_cooldown_ == 0u &&
+                               !self.prev_input.has_button(InputButton::Attack)) {
+                        out.stick_x = toward;
+                        out.buttons |= InputButton::Attack;
+                        decision_cooldown_ = static_cast<uint8_t>(6u + prof.action_cooldown_frames / 2u);
+                        return out;
+                    }
+                } else {
+                    // Throwable items: VoidBomb, PulseMine, DataCrate, SingularityCore
+                    if (adx >= Fixed32::from_ratio(160, 100) &&
+                        adx <= Fixed32::from_ratio(920, 100) &&
+                        ady <= Fixed32::from_ratio(300, 100) &&
+                        decision_cooldown_ == 0u &&
+                        !self.prev_input.has_button(InputButton::Grab)) {
+                        out.stick_x = toward;
+                        out.stick_y = (dy > Fixed32::from_ratio(120, 100)) ? static_cast<int8_t>(75)
+                                                                           : static_cast<int8_t>(26);
+                        out.buttons |= InputButton::Grab;
+                        decision_cooldown_ = static_cast<uint8_t>(8u + prof.action_cooldown_frames);
+                        return out;
+                    }
+                }
+            }
+        }
+    } else if (prof.item_interest_pct > 0u) {
+        // Empty-handed: scan delayed items for a safe, valuable pickup
+        int best_item = -1;
+        int64_t best_score = 0;
+        const bool need_heal = (self.damage >= Fixed32::from_int(45));
+        const Fixed32 max_seek = need_heal ? Fixed32::from_int(12) : Fixed32::from_ratio(920, 100);
+
+        for (std::size_t it = 0u; it < kMaxItems; ++it) {
+            const PerceivedItem& pi = delayed.items[it];
+            if (pi.kind == ItemKind::None ||
+                (pi.phase != ItemPhase::Grounded && pi.phase != ItemPhase::Falling)) {
+                continue;
+            }
+            if (point_in_active_or_warning_hazard(stage, delayed.hazards_enabled, delayed.stage_timer, pi.pos)) {
+                continue;
+            }
+            if (!has_safe_surface_at_x(stage, pi.pos.x, pi.pos.y)) {
+                continue;
+            }
+            const Fixed32 d = abs(pi.pos.x - self.pos.x) + abs(pi.pos.y - self.pos.y);
+            if (d > max_seek) {
+                continue;
+            }
+            int64_t score = static_cast<int64_t>(d.raw);
+            if (pi.kind == ItemKind::MendCore && need_heal) {
+                score -= static_cast<int64_t>(Fixed32::from_int(5).raw);
+            } else if (pi.kind == ItemKind::PrismBlade || pi.kind == ItemKind::ArcBlaster ||
+                       pi.kind == ItemKind::OverclockShard) {
+                score -= static_cast<int64_t>(Fixed32::from_int(2).raw);
+            }
+            if (best_item < 0 || score < best_score) {
+                best_item = static_cast<int>(it);
+                best_score = score;
+            }
+        }
+
+        if (best_item >= 0) {
+            const PerceivedItem& pi = delayed.items[static_cast<std::size_t>(best_item)];
+            const Fixed32 idx = abs(pi.pos.x - self.pos.x);
+            const Fixed32 idy = abs(pi.pos.y - self.pos.y);
+            if (idx <= Fixed32::from_ratio(145, 100) &&
+                idy <= Fixed32::from_ratio(160, 100) &&
+                !self.prev_input.has_button(InputButton::Grab)) {
+                out.stick_x = sign_stick(pi.pos.x - self.pos.x);
+                out.buttons |= InputButton::Grab;
+                return out;
+            }
+            // Pursue if within level-scaled pursuit distance (so Lv 1 rarely chases far items, Lv 7+ chases briskly)
+            const Fixed32 lv_seek = Fixed32::from_ratio(
+                320 + static_cast<int32_t>(prof.item_interest_pct) * 7, 100);
+            if (idx <= lv_seek) {
+                navigate_toward(pi.pos, true);
+                return out;
+            }
+        }
+    }
+
+    // =========================================================================
+    // LAYER 5: Neutral Spacing, Terrain Navigation & Data-Driven Combat
+    // =========================================================================
+    if (!has_target) {
+        // Drift calmly toward stage center while waiting for respawns
+        if (abs(self.pos.x - stage_mid_x) > Fixed32::from_int(2)) {
+            navigate_toward(Vec2{stage_mid_x, stage.floor_y}, false);
+        }
+        return out;
+    }
+
+    const Fixed32 dx = target.pos.x - self.pos.x;
+    const Fixed32 dy = target.pos.y - self.pos.y;
+    const Fixed32 adx = abs(dx);
+    const Fixed32 ady = abs(dy);
+    const int8_t toward_x = (dx.raw >= 0) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+    const int8_t toward_dir = (dx.raw >= 0) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+    const bool facing_target = (self.facing == toward_dir);
+
+    const MoveDef& neut_sp = effective_neutral_special_move(self, rules);
+    const MoveDef& side_sp = ch.moves[static_cast<std::size_t>(MoveId::SideSpecial)];
+    const MoveDef& down_sp = ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)];
+    const bool has_projectile_sp =
+        (neut_sp.spawns_projectile != 0u || neut_sp.special_behavior == SpecialBehavior::SeismicWave);
+
+    // Helper to record move selection & enforce cooldown + variety
+    auto commit_move = [&](uint8_t move_tag) {
+        if (move_tag == last_chosen_move_) {
+            if (repeat_count_ < 10u) {
+                ++repeat_count_;
+            }
+        } else {
+            last_chosen_move_ = move_tag;
+            repeat_count_ = 1u;
+        }
+        const uint8_t jitter = static_cast<uint8_t>(rng_.next_u32() % 5u);
+        decision_cooldown_ = static_cast<uint8_t>(prof.action_cooldown_frames + jitter);
+    };
+
+    // Edgeguard check: if target is offstage, Lv 5+ may throw a projectile or jump/edgeguard safely
+    const bool target_offstage = !is_over_safe_solid(stage, target.pos, Fixed32::from_ratio(40, 100));
+    if (target_offstage && self.grounded != 0u) {
+        if (has_projectile_sp && facing_target && decision_cooldown_ == 0u &&
+            adx <= Fixed32::from_int(11) && ady <= Fixed32::from_int(3) &&
+            !self.prev_input.has_button(InputButton::Special) &&
+            roll_pct(prof.special_pct)) {
+            out.buttons |= InputButton::Special;
+            commit_move(10u);
+            return out;
+        }
+        // Titan banks ChargePunch while target recovers far offstage!
+        if (neut_sp.special_behavior == SpecialBehavior::ChargePunch &&
+            self.special_charge < 85u &&
+            adx > Fixed32::from_ratio(550, 100) &&
+            decision_cooldown_ == 0u &&
+            !self.prev_input.has_button(InputButton::Special) &&
+            roll_pct(prof.special_pct)) {
+            out.buttons |= InputButton::Special;
+            commit_move(11u);
+            return out;
+        }
+        // Hold stage control near the edge without jumping blindly offstage at low levels
+        const Fixed32 guard_x = (target.pos.x >= stage_mid_x)
+                                    ? (stage.floor_x_max - Fixed32::from_ratio(220, 100))
+                                    : (stage.floor_x_min + Fixed32::from_ratio(220, 100));
+        if (abs(self.pos.x - guard_x) > Fixed32::from_ratio(160, 100)) {
+            navigate_toward(Vec2{guard_x, self.pos.y}, false);
+            return out;
+        }
+        if (adx <= Fixed32::from_ratio(420, 100) &&
+            self.jumps_remaining >= 1u &&
+            decision_cooldown_ == 0u &&
+            roll_pct(prof.edgeguard_pct) &&
+            !self.prev_input.has_button(InputButton::Jump)) {
+            out.stick_x = toward_x;
+            out.buttons |= InputButton::Jump;
+            jump_hold_frames_ = 4u;
+            decision_cooldown_ = static_cast<uint8_t>(14u + prof.action_cooldown_frames);
+            return out;
+        }
+        out.stick_x = static_cast<int8_t>(toward_dir > 0 ? 30 : -30);
+        return out;
+    }
+
+    // ---- Airborne Combat ----
+    if (self.grounded == 0u && decision_cooldown_ == 0u &&
+        self.action_state != ActionState::Attack) {
+        // Directly above target over safe deck -> DownSpecial plunge or DownAir
+        if (dy < -Fixed32::from_ratio(160, 100) && adx <= Fixed32::from_ratio(220, 100) && over_safe) {
+            if ((down_sp.special_behavior == SpecialBehavior::MonolithDrop ||
+                 down_sp.special_behavior == SpecialBehavior::DrumSlam ||
+                 down_sp.special_behavior == SpecialBehavior::SplitDiveKick) &&
+                !self.prev_input.has_button(InputButton::Special) &&
+                roll_pct(prof.special_pct)) {
+                out.stick_y = -127;
+                out.buttons |= InputButton::Special;
+                commit_move(20u);
+                return out;
+            }
+            if (!self.prev_input.has_button(InputButton::Attack) && roll_pct(prof.aggression_pct)) {
+                out.stick_y = -127;
+                out.buttons |= InputButton::Attack;
+                commit_move(21u);
+                return out;
+            }
+        }
+        // Mid-air melee engagement
+        const Fixed32 air_reach = holding_blade ? Fixed32::from_ratio(300, 100) : Fixed32::from_ratio(235, 100);
+        if (adx <= air_reach && ady <= Fixed32::from_ratio(200, 100) &&
+            !self.prev_input.has_button(InputButton::Attack) &&
+            roll_pct(prof.aggression_pct)) {
+            out.buttons |= InputButton::Attack;
+            if (dy > Fixed32::from_ratio(95, 100)) {
+                out.stick_y = 127;  // UpAir
+                commit_move(22u);
+            } else if (dy < -Fixed32::from_ratio(95, 100)) {
+                out.stick_y = -127;  // DownAir
+                commit_move(21u);
+            } else if (!facing_target && adx > Fixed32::from_ratio(40, 100)) {
+                out.stick_x = toward_x;  // BackAir
+                commit_move(23u);
+            } else if (adx > Fixed32::from_ratio(55, 100)) {
+                out.stick_x = toward_x;  // ForwardAir
+                commit_move(24u);
+            } else {
+                commit_move(25u);  // NeutralAir
+            }
+            return out;
+        }
+        // Drift toward target while airborne over safe ground
+        navigate_toward(target.pos, false);
+        return out;
+    }
+
+    // ---- Grounded Combat ----
+    if (self.grounded != 0u && decision_cooldown_ == 0u &&
+        self.action_state != ActionState::Attack) {
+        const Fixed32 melee_reach = holding_blade ? Fixed32::from_ratio(315, 100) : Fixed32::from_ratio(235, 100);
+        const bool target_killable = (target.damage >= Fixed32::from_int(85));
+
+        // 1. Close-Range Combat (Melee / Grab / Close Specials / Kill Confirms)
+        if (adx <= melee_reach && ady <= Fixed32::from_ratio(210, 100)) {
+            if (!facing_target && adx > Fixed32::from_ratio(45, 100)) {
+                // Turn cleanly toward target first (or UpTilt if above)
+                if (dy > Fixed32::from_ratio(95, 100) && !self.prev_input.has_button(InputButton::Attack)) {
+                    out.stick_y = 127;
+                    out.buttons |= InputButton::Attack;
+                    commit_move(3u);
+                    return out;
+                }
+                out.stick_x = static_cast<int8_t>(toward_dir > 0 ? 75 : -75);
+                return out;
+            }
+
+            if (roll_pct(prof.aggression_pct)) {
+                // Shielding opponent -> Grab or CitadelAnchor shield-breaker!
+                if (target.action_state == ActionState::Shield && level >= 4u) {
+                    if (down_sp.special_behavior == SpecialBehavior::CitadelAnchor &&
+                        !self.prev_input.has_button(InputButton::Special) &&
+                        roll_pct(prof.special_pct)) {
+                        out.stick_y = -127;
+                        out.buttons |= InputButton::Special;
+                        commit_move(14u);
+                        return out;
+                    }
+                    if (adx <= Fixed32::from_ratio(175, 100) &&
+                        !self.prev_input.has_button(InputButton::Grab)) {
+                        out.stick_x = toward_x;
+                        out.buttons |= InputButton::Grab;
+                        commit_move(9u);
+                        return out;
+                    }
+                }
+
+                // Target overhead -> UpStrong (if killable) or UpTilt
+                if (dy > Fixed32::from_ratio(105, 100) && !self.prev_input.has_button(InputButton::Attack)) {
+                    out.stick_y = 127;
+                    out.buttons |= InputButton::Attack;
+                    commit_move(3u);
+                    return out;
+                }
+
+                // Kill confirms at high target damage
+                if (target_killable && roll_pct(prof.kill_confirm_pct)) {
+                    if (neut_sp.special_behavior == SpecialBehavior::ChargePunch &&
+                        self.special_charge >= 45u &&
+                        !self.prev_input.has_button(InputButton::Special)) {
+                        out.buttons |= InputButton::Special;
+                        commit_move(11u);
+                        return out;
+                    }
+                    if (side_sp.boost_mode == MoveBoostMode::None &&
+                        side_sp.hitbox_count > 0u &&
+                        !self.prev_input.has_button(InputButton::Special) &&
+                        roll_pct(prof.special_pct)) {
+                        out.stick_x = toward_x;
+                        out.buttons |= InputButton::Special;
+                        commit_move(13u);
+                        return out;
+                    }
+                    if (!self.prev_input.has_button(InputButton::Attack)) {
+                        out.stick_x = toward_x;
+                        out.buttons |= InputButton::Attack;
+                        commit_move(4u);
+                        return out;
+                    }
+                }
+
+                // Character-specific close specials (InhaleCopy, DrumSlam, CitadelAnchor, Reflector mixup)
+                if (!self.prev_input.has_button(InputButton::Special) &&
+                    repeat_count_ < 2u &&
+                    roll_pct(static_cast<uint8_t>(prof.special_pct / 2u + 8u))) {
+                    if (neut_sp.special_behavior == SpecialBehavior::InhaleCopy &&
+                        self.copied_character < 0 &&
+                        adx >= Fixed32::from_ratio(110, 100)) {
+                        out.buttons |= InputButton::Special;
+                        commit_move(12u);
+                        return out;
+                    }
+                    if ((down_sp.special_behavior == SpecialBehavior::DrumSlam ||
+                         down_sp.special_behavior == SpecialBehavior::CitadelAnchor ||
+                         (down_sp.special_behavior == SpecialBehavior::Reflector &&
+                          adx <= Fixed32::from_ratio(155, 100)))) {
+                        out.stick_y = -127;
+                        out.buttons |= InputButton::Special;
+                        commit_move(14u);
+                        return out;
+                    }
+                    // Heavy NeutralSpecial melee burst (e.g. Striker Power Punch) as occasional bold read
+                    if (neut_sp.spawns_projectile == 0u &&
+                        neut_sp.special_behavior == SpecialBehavior::Standard &&
+                        neut_sp.total_frames >= 48u &&
+                        target_killable &&
+                        roll_pct(22u)) {
+                        out.buttons |= InputButton::Special;
+                        commit_move(15u);
+                        return out;
+                    }
+                }
+
+                // Standard varied melee mix (anti-spam: avoid repeating same tag 3x in a row)
+                const uint32_t roll = rng_.next_u32() % 100u;
+                if (roll < 16u && adx <= Fixed32::from_ratio(160, 100) &&
+                    !self.prev_input.has_button(InputButton::Grab) && last_chosen_move_ != 9u) {
+                    out.buttons |= InputButton::Grab;
+                    commit_move(9u);
+                    return out;
+                }
+                if (!self.prev_input.has_button(InputButton::Attack)) {
+                    if (roll < 36u && !(last_chosen_move_ == 1u && repeat_count_ >= 2u)) {
+                        // Jab (neutral stick)
+                        out.buttons |= InputButton::Attack;
+                        commit_move(1u);
+                        return out;
+                    }
+                    if (roll < 62u && !(last_chosen_move_ == 2u && repeat_count_ >= 2u)) {
+                        // ForwardTilt / ForwardStrong
+                        out.stick_x = (roll < 48u) ? static_cast<int8_t>(toward_dir > 0 ? 75 : -75) : toward_x;
+                        out.buttons |= InputButton::Attack;
+                        commit_move(2u);
+                        return out;
+                    }
+                    if (roll < 82u && !(last_chosen_move_ == 5u && repeat_count_ >= 2u)) {
+                        // DownTilt
+                        out.stick_y = -127;
+                        out.buttons |= InputButton::Attack;
+                        commit_move(5u);
+                        return out;
+                    }
+                    // Short-hop aerial approach or UpTilt
+                    if (!self.prev_input.has_button(InputButton::Jump)) {
+                        out.stick_x = toward_x;
+                        out.buttons |= InputButton::Jump;
+                        jump_hold_frames_ = 0u;  // Short-hop!
+                        commit_move(6u);
+                        return out;
+                    }
+                }
+            } else {
+                // Brief neutral pause at lower levels so bots leave openings
+                decision_cooldown_ = static_cast<uint8_t>(prof.action_cooldown_frames);
+            }
+        }
+
+        // 2. Mid-to-Far Range Specials (Projectiles, SeismicWave, Gap-Closers, ChargePunch)
+        if (adx >= Fixed32::from_ratio(320, 100) && adx <= Fixed32::from_ratio(1150, 100) &&
+            ady <= Fixed32::from_ratio(240, 100) &&
+            !self.prev_input.has_button(InputButton::Special)) {
+            // Projectile / SeismicWave zoning
+            if (has_projectile_sp && adx >= Fixed32::from_ratio(400, 100) &&
+                !(last_chosen_move_ == 10u && repeat_count_ >= 2u) &&
+                roll_pct(prof.special_pct)) {
+                if (!facing_target) {
+                    out.stick_x = static_cast<int8_t>(toward_dir > 0 ? 75 : -75);
+                    return out;
+                }
+                out.buttons |= InputButton::Special;
+                commit_move(10u);
+                return out;
+            }
+
+            // Titan ChargePunch banking when opponent is far away
+            if (neut_sp.special_behavior == SpecialBehavior::ChargePunch &&
+                self.special_charge < 90u &&
+                adx >= Fixed32::from_ratio(720, 100) &&
+                roll_pct(prof.special_pct)) {
+                out.buttons |= InputButton::Special;
+                commit_move(11u);
+                return out;
+            }
+
+            // Edge-safe gap-closing lunge specials (SideSpecial LungeNoHelpless or Striker SplitDiveKick)
+            const Fixed32 lunge_end_x = self.pos.x + Fixed32::from_int(toward_dir) * Fixed32::from_ratio(420, 100);
+            const bool safe_lunge =
+                has_safe_surface_at_x(stage, lunge_end_x, self.pos.y) &&
+                !point_in_active_or_warning_hazard(stage, delayed.hazards_enabled, delayed.stage_timer,
+                                                   Vec2{lunge_end_x, self.pos.y});
+            if (safe_lunge && adx >= Fixed32::from_ratio(330, 100) && adx <= Fixed32::from_ratio(660, 100) &&
+                ady <= Fixed32::from_ratio(160, 100) &&
+                !(last_chosen_move_ == 13u && repeat_count_ >= 2u) &&
+                roll_pct(static_cast<uint8_t>(prof.special_pct / 2u + 10u))) {
+                if (side_sp.boost_mode == MoveBoostMode::LungeNoHelpless && side_sp.hitbox_count > 0u) {
+                    out.stick_x = toward_x;
+                    out.buttons |= InputButton::Special;
+                    commit_move(13u);
+                    return out;
+                }
+                if (down_sp.special_behavior == SpecialBehavior::SplitDiveKick) {
+                    if (!facing_target) {
+                        out.stick_x = static_cast<int8_t>(toward_dir > 0 ? 75 : -75);
+                        return out;
+                    }
+                    out.stick_y = -127;
+                    out.buttons |= InputButton::Special;
+                    commit_move(13u);
+                    return out;
+                }
+            }
+        }
+    }
+
+    // ---- Neutral Movement, Footsies & Terrain Navigation ----
+    // Lower-level bots pause briefly or walk occasionally rather than hyper-dashing 100% of frames
+    if (level <= 3u && strafe_timer_ == 0u && adx < Fixed32::from_ratio(500, 100)) {
+        if (!roll_pct(prof.aggression_pct)) {
+            strafe_timer_ = static_cast<uint8_t>(10u + (rng_.next_u32() % 14u));
+            strafe_bias_ = (rng_.next_u32() & 1u) != 0u ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+        }
+    }
+    if (level <= 3u && strafe_timer_ > 0u && adx < Fixed32::from_ratio(420, 100) && self.grounded != 0u) {
+        const Fixed32 probe_x = self.pos.x + Fixed32::from_int(strafe_bias_) * Fixed32::from_ratio(140, 100);
+        if (has_safe_surface_at_x(stage, probe_x, self.pos.y)) {
+            out.stick_x = static_cast<int8_t>(strafe_bias_ > 0 ? 55 : -55);
+        }
+        return out;
+    }
+
+    navigate_toward(target.pos, true);
     return out;
 }
 

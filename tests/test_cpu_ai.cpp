@@ -330,6 +330,289 @@ EDGECASE_TEST(test_cpu_hazard_and_projectile_defense) {
     }
 }
 
+EDGECASE_TEST(test_cpu_starship_cruiser_climbs_dorsal_fin_cliff) {
+    const SimRules rules = SimRules::defaults();
+    const auto roster = make_roster(CharacterId::Base, CharacterId::Titan);
+    GameState gs = init_game_state(0x6101u, 2u, roster, 3u, StageId::StarshipCruiser, rules, false);
+    const StageDef& st = rules.stage(StageId::StarshipCruiser);
+
+    // P0 (CPU Lv 6) on forward bow deck right of the 4.8u sheer dorsal fin cliff (x = +3.2)
+    const Fixed32 start_x = Fixed32::from_ratio(320, 100);
+    gs.fighters[0].pos = Vec2{start_x, sample_solid_top_y(st.solids[2], start_x)};
+    gs.fighters[0].grounded = 1u;
+    gs.fighters[0].facing = -1;
+    gs.fighters[0].action_state = ActionState::Idle;
+
+    // P1 (stationary target) up on the dorsal fin slope (x = -1.6)
+    const Fixed32 target_x = Fixed32::from_ratio(-160, 100);
+    gs.fighters[1].pos = Vec2{target_x, sample_solid_top_y(st.solids[1], target_x)};
+    gs.fighters[1].grounded = 1u;
+    gs.fighters[1].facing = 1;
+    gs.fighters[1].action_state = ActionState::Idle;
+
+    CpuBrain cpu0{};
+    cpu0.reset(0x6102u);
+
+    bool cleared_fin_cliff = false;
+    for (int f = 0; f < 180; ++f) {
+        FrameInputs in{};
+        in.players[0] = cpu0.compute_input(gs, 0u, 6u, rules);
+        step_frame(gs, in, rules);
+        if (gs.fighters[0].pos.x < Fixed32::from_ratio(115, 100) &&
+            gs.fighters[0].pos.y > Fixed32::from_ratio(150, 100)) {
+            cleared_fin_cliff = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(cleared_fin_cliff);
+    EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+}
+
+EDGECASE_TEST(test_cpu_picks_up_and_uses_arena_items) {
+    const SimRules rules = SimRules::defaults();
+
+    // 1. Pursues, picks up, and fires ArcBlaster
+    {
+        const auto roster = make_roster(CharacterId::Base, CharacterId::Titan);
+        GameState gs = init_game_state(0x6201u, 2u, roster, 3u, StageId::Arena, rules, false, ItemsMode::Med);
+        const StageDef& st = rules.stage(StageId::Arena);
+        gs.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+        gs.fighters[0].facing = 1;
+        gs.fighters[1].pos = Vec2{Fixed32::from_int(5), Fixed32::zero()};
+        gs.fighters[1].facing = -1;
+
+        const int8_t slot = spawn_item(gs, ItemKind::ArcBlaster, Vec2{Fixed32::from_ratio(-180, 100), Fixed32::zero()}, st, false);
+        EXPECT_TRUE(slot >= 0);
+        gs.items[static_cast<std::size_t>(slot)].phase = ItemPhase::Grounded;
+        gs.items[static_cast<std::size_t>(slot)].pos = Vec2{Fixed32::from_ratio(-180, 100), Fixed32::zero()};
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x6202u);
+        bool picked_up = false;
+        bool fired_bolt = false;
+        for (int f = 0; f < 180; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].held_item >= 0) {
+                picked_up = true;
+            }
+            for (const ProjectileState& pr : gs.projectiles) {
+                if (pr.active != 0u && pr.owner == 0 && pr.move_id == kProjMoveIdArcBolt) {
+                    fired_bolt = true;
+                }
+            }
+        }
+        EXPECT_TRUE(picked_up);
+        EXPECT_TRUE(fired_bolt);
+    }
+
+    // 2. High-damage CPU pursues MendCore and heals
+    {
+        const auto roster = make_roster(CharacterId::Striker, CharacterId::Base);
+        GameState gs = init_game_state(0x6203u, 2u, roster, 3u, StageId::Arena, rules, false, ItemsMode::Med);
+        const StageDef& st = rules.stage(StageId::Arena);
+        gs.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+        gs.fighters[0].damage = Fixed32::from_int(80);
+        gs.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+
+        const int8_t slot = spawn_item(gs, ItemKind::MendCore, Vec2{Fixed32::from_ratio(-150, 100), Fixed32::zero()}, st, false);
+        EXPECT_TRUE(slot >= 0);
+        gs.items[static_cast<std::size_t>(slot)].phase = ItemPhase::Grounded;
+        gs.items[static_cast<std::size_t>(slot)].pos = Vec2{Fixed32::from_ratio(-150, 100), Fixed32::zero()};
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x6204u);
+        for (int f = 0; f < 140; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            step_frame(gs, in, rules);
+        }
+        EXPECT_TRUE(gs.fighters[0].damage < Fixed32::from_int(75));
+    }
+}
+
+EDGECASE_TEST(test_cpu_data_driven_specials_and_stance_release) {
+    const SimRules rules = SimRules::defaults();
+
+    // 1. Zephyr cancels grounded MonolithDrop stance cleanly instead of sitting frozen
+    {
+        const auto roster = make_roster(CharacterId::Zephyr, CharacterId::Base);
+        GameState gs = init_game_state(0x6301u, 2u, roster, 3u, StageId::Arena, rules, false);
+        gs.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        gs.fighters[0].grounded = 1u;
+        gs.fighters[0].action_state = ActionState::Attack;
+        gs.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::DownSpecial);
+        gs.fighters[0].special_phase = 2u;
+        gs.fighters[0].state_frame = 20u;
+        gs.fighters[1].pos = Vec2{Fixed32::from_int(5), Fixed32::zero()};
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x6302u);
+        const PlayerInput inp = cpu0.compute_input(gs, 0u, 5u, rules);
+        EXPECT_TRUE(inp.has_button(InputButton::Special) || inp.has_button(InputButton::Jump));
+    }
+
+    // 2. Titan aborts/releases SpecialCharge when opponent closes inside 4.5u
+    {
+        const auto roster = make_roster(CharacterId::Titan, CharacterId::Striker);
+        GameState gs = init_game_state(0x6303u, 2u, roster, 3u, StageId::Arena, rules, false);
+        gs.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        gs.fighters[0].facing = 1;
+        gs.fighters[0].action_state = ActionState::SpecialCharge;
+        gs.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        gs.fighters[0].state_frame = 10u;
+        gs.fighters[0].special_charge = 35u;
+        gs.fighters[1].pos = Vec2{Fixed32::from_ratio(220, 100), Fixed32::zero()};
+        gs.fighters[1].facing = -1;
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x6304u);
+        bool exited_charge = false;
+        for (int f = 0; f < 25; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].action_state != ActionState::SpecialCharge) {
+                exited_charge = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(exited_charge);
+    }
+
+    // 3. Quake fires terrain-hugging SeismicWave at mid-range
+    {
+        const auto roster = make_roster(CharacterId::Quake, CharacterId::Base);
+        GameState gs = init_game_state(0x6305u, 2u, roster, 3u, StageId::Arena, rules, false);
+        gs.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+        gs.fighters[0].facing = 1;
+        gs.fighters[1].pos = Vec2{Fixed32::from_ratio(260, 100), Fixed32::zero()};
+        gs.fighters[1].facing = -1;
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x6306u);
+        bool fired_seismic = false;
+        for (int f = 0; f < 180; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            step_frame(gs, in, rules);
+            for (const ProjectileState& pr : gs.projectiles) {
+                if (pr.active != 0u && pr.owner == 0 && (pr.flags & kProjFlagSeismicWave) != 0u) {
+                    fired_seismic = true;
+                }
+            }
+            if (fired_seismic) {
+                break;
+            }
+        }
+        EXPECT_TRUE(fired_seismic);
+    }
+}
+
+EDGECASE_TEST(test_cpu_multiplayer_target_hysteresis_4p) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Blitz, CharacterId::Zephyr,
+        CharacterId::Titan, CharacterId::Quake,
+    };
+    GameState gs = init_game_state(0x6401u, 4u, roster, 3u, StageId::Arena, rules, true, ItemsMode::Low);
+    std::array<CpuBrain, 4> brains{};
+    for (std::size_t i = 0u; i < 4u; ++i) {
+        brains[i].reset(0x6410u + static_cast<uint32_t>(i * 97u));
+    }
+
+    Fixed32 total_damage = Fixed32::zero();
+    for (int f = 0; f < 300; ++f) {
+        FrameInputs in{};
+        for (std::size_t i = 0u; i < 4u; ++i) {
+            in.players[i] = brains[i].compute_input(gs, i, 5u, rules);
+        }
+        step_frame(gs, in, rules);
+    }
+    int alive_count = 0;
+    for (std::size_t i = 0u; i < 4u; ++i) {
+        total_damage = total_damage + gs.fighters[i].damage;
+        if (gs.fighters[i].stocks > 0u) {
+            ++alive_count;
+        }
+    }
+    EXPECT_TRUE(alive_count >= 3);
+    EXPECT_TRUE(total_damage > Fixed32::from_int(10));
+}
+
+EDGECASE_TEST(test_cpu_difficulty_progression_lv9_beats_lv1) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<StageId, 3> stages = {StageId::Arena, StageId::StarshipCruiser, StageId::CalderaForge};
+    int lv9_score = 0;
+    int lv1_score = 0;
+    Fixed32 lv1_damage_dealt = Fixed32::zero();
+
+    for (std::size_t s = 0u; s < stages.size(); ++s) {
+        const auto roster = make_roster(CharacterId::Base, CharacterId::Base);
+        GameState gs = init_game_state(0x6500u + static_cast<uint32_t>(s), 2u, roster, 3u, stages[s], rules, true);
+        CpuBrain cpu9{};
+        CpuBrain cpu1{};
+        cpu9.reset(0x6510u + static_cast<uint32_t>(s * 31u));
+        cpu1.reset(0x6590u + static_cast<uint32_t>(s * 47u));
+
+        for (int f = 0; f < 3000; ++f) {
+            if (gs.fighters[0].stocks == 0u || gs.fighters[1].stocks == 0u) {
+                break;
+            }
+            FrameInputs in{};
+            in.players[0] = cpu9.compute_input(gs, 0u, 9u, rules);
+            in.players[1] = cpu1.compute_input(gs, 1u, 1u, rules);
+            step_frame(gs, in, rules);
+        }
+        lv1_damage_dealt = lv1_damage_dealt + gs.fighters[0].damage +
+                           Fixed32::from_int(static_cast<int>(3u - gs.fighters[0].stocks) * 100);
+        const int p0_val = static_cast<int>(gs.fighters[0].stocks) * 200 - static_cast<int>(gs.fighters[0].damage.raw >> 16);
+        const int p1_val = static_cast<int>(gs.fighters[1].stocks) * 200 - static_cast<int>(gs.fighters[1].damage.raw >> 16);
+        if (p0_val > p1_val) {
+            ++lv9_score;
+        } else if (p1_val > p0_val) {
+            ++lv1_score;
+        }
+    }
+
+    EXPECT_TRUE(lv9_score >= 2);
+    EXPECT_TRUE(lv9_score > lv1_score);
+    EXPECT_TRUE(lv1_damage_dealt > Fixed32::zero());
+}
+
+EDGECASE_TEST(test_cpu_custom_slot_adapts_dynamically) {
+    SimRules rules = SimRules::defaults();
+    // Give Custom1 Quake's SeismicWave NeutralSpecial dynamically
+    rules.characters[static_cast<std::size_t>(CharacterId::Custom1)] =
+        rules.character(CharacterId::Quake);
+
+    const auto roster = make_roster(CharacterId::Custom1, CharacterId::Base);
+    GameState gs = init_game_state(0x6601u, 2u, roster, 3u, StageId::Arena, rules, false);
+    gs.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+    gs.fighters[0].facing = 1;
+    gs.fighters[1].pos = Vec2{Fixed32::from_ratio(260, 100), Fixed32::zero()};
+    gs.fighters[1].facing = -1;
+
+    CpuBrain cpu0{};
+    cpu0.reset(0x6602u);
+    bool fired_seismic = false;
+    for (int f = 0; f < 180; ++f) {
+        FrameInputs in{};
+        in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+        step_frame(gs, in, rules);
+        for (const ProjectileState& pr : gs.projectiles) {
+            if (pr.active != 0u && pr.owner == 0 && (pr.flags & kProjFlagSeismicWave) != 0u) {
+                fired_seismic = true;
+            }
+        }
+        if (fired_seismic) {
+            break;
+        }
+    }
+    EXPECT_TRUE(fired_seismic);
+}
+
 int main() {
     return edgecase::test::run_all();
 }
