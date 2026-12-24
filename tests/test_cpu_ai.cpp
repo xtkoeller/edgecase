@@ -1,0 +1,335 @@
+#include "sim/cpu_ai.hpp"
+
+#include "sim/character.hpp"
+#include "sim/items.hpp"
+#include "sim/rules.hpp"
+#include "sim/sim.hpp"
+#include "sim/stage.hpp"
+#include "sim/state.hpp"
+#include "tests/test_harness.hpp"
+
+#include <array>
+#include <cstdint>
+
+using namespace edgecase::sim;
+
+namespace {
+
+std::array<CharacterId, kMaxPlayers> make_roster(CharacterId p0, CharacterId p1) {
+    return {p0, p1, CharacterId::Base, CharacterId::Base, CharacterId::Base, CharacterId::Base};
+}
+
+}  // namespace
+
+EDGECASE_TEST(test_cpu_profiles_monotonic_and_human_reaction_floor) {
+    const CpuLevelProfile p0 = cpu_level_profile(0u);
+    const CpuLevelProfile p1 = cpu_level_profile(1u);
+    const CpuLevelProfile p9 = cpu_level_profile(9u);
+    const CpuLevelProfile p99 = cpu_level_profile(99u);
+
+    EXPECT_EQ(p0.reaction_delay_frames, p1.reaction_delay_frames);
+    EXPECT_EQ(p99.reaction_delay_frames, p9.reaction_delay_frames);
+    EXPECT_EQ(p1.reaction_delay_frames, static_cast<uint8_t>(22u));
+    EXPECT_EQ(p9.reaction_delay_frames, static_cast<uint8_t>(6u));
+    EXPECT_TRUE(p9.reaction_delay_frames >= 6u);
+
+    for (uint8_t lv = kMinCpuLevel; lv < kMaxCpuLevel; ++lv) {
+        const CpuLevelProfile lo = cpu_level_profile(lv);
+        const CpuLevelProfile hi = cpu_level_profile(static_cast<uint8_t>(lv + 1u));
+        EXPECT_TRUE(hi.reaction_delay_frames <= lo.reaction_delay_frames);
+        EXPECT_TRUE(hi.action_cooldown_frames <= lo.action_cooldown_frames);
+        EXPECT_TRUE(hi.aggression_pct >= lo.aggression_pct);
+        EXPECT_TRUE(hi.defense_pct >= lo.defense_pct);
+        EXPECT_TRUE(hi.di_accuracy_pct >= lo.di_accuracy_pct);
+        EXPECT_TRUE(hi.recovery_skill_pct >= lo.recovery_skill_pct);
+        EXPECT_TRUE(hi.special_pct >= lo.special_pct);
+        EXPECT_TRUE(hi.item_interest_pct >= lo.item_interest_pct);
+        EXPECT_TRUE(hi.edgeguard_pct >= lo.edgeguard_pct);
+        EXPECT_TRUE(hi.kill_confirm_pct >= lo.kill_confirm_pct);
+    }
+}
+
+EDGECASE_TEST(test_cpu_determinism_bit_identical) {
+    const SimRules rules = SimRules::defaults();
+    const auto roster = make_roster(CharacterId::Base, CharacterId::Blitz);
+
+    auto run_once = [&]() -> uint64_t {
+        GameState gs = init_game_state(0x12345678u, 2u, roster, 3u, StageId::Arena, rules, true);
+        CpuBrain b0{};
+        CpuBrain b1{};
+        b0.reset(0x12345678u ^ 0x9E3779B9u);
+        b1.reset(0x12345678u ^ (0x9E3779B9u * 2u));
+
+        for (int f = 0; f < 300; ++f) {
+            FrameInputs in{};
+            in.players[0] = b0.compute_input(gs, 0u, 5u, rules);
+            in.players[1] = b1.compute_input(gs, 1u, 5u, rules);
+            step_frame(gs, in, rules);
+        }
+        return checksum_state(gs);
+    };
+
+    const uint64_t chk_a = run_once();
+    const uint64_t chk_b = run_once();
+    EXPECT_EQ(chk_a, chk_b);
+}
+
+EDGECASE_TEST(test_cpu_reaction_delay_prevents_frame1_input_reading) {
+    const SimRules rules = SimRules::defaults();
+    const auto roster = make_roster(CharacterId::Base, CharacterId::Striker);
+    GameState gs = init_game_state(0x55AA1122u, 2u, roster, 3u, StageId::Arena, rules, false);
+    gs.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+    gs.fighters[0].facing = 1;
+    gs.fighters[1].pos = Vec2{Fixed32::from_ratio(160, 100), Fixed32::zero()};
+    gs.fighters[1].facing = -1;
+
+    CpuBrain cpu0{};
+    cpu0.reset(0x7777u);
+    const uint8_t delay = cpu_level_profile(9u).reaction_delay_frames;
+    EXPECT_EQ(delay, static_cast<uint8_t>(6u));
+
+    // Fill 30 neutral frames of perception history while holding P0 calm in place
+    for (int f = 0; f < 30; ++f) {
+        (void)cpu0.compute_input(gs, 0u, 9u, rules);
+        FrameInputs in{};
+        step_frame(gs, in, rules);
+        gs.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        gs.fighters[0].vel = Vec2::zero();
+        gs.fighters[0].facing = 1;
+        gs.fighters[1].pos = Vec2{Fixed32::from_ratio(160, 100), Fixed32::zero()};
+        gs.fighters[1].vel = Vec2::zero();
+        gs.fighters[1].facing = -1;
+    }
+
+    // Striker starts ForwardStrong right in Vanguard's face on frame 30.
+    // During the first `delay` (6) ticks, delayed perception still sees Striker Idle,
+    // so Vanguard MUST NOT reactively raise Shield or CounterRiposte early!
+    bool premature_defensive_read = false;
+    bool delayed_defensive_react = false;
+    for (int t = 0; t < 16; ++t) {
+        if (t == 0) {
+            gs.fighters[1].action_state = ActionState::Attack;
+            gs.fighters[1].active_move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+            gs.fighters[1].state_frame = 1u;
+        }
+        const PlayerInput inp = cpu0.compute_input(gs, 0u, 9u, rules);
+        const bool is_counter = inp.has_button(InputButton::Special) && inp.stick_y <= -60;
+        const bool is_shield = inp.has_button(InputButton::Shield);
+        if (t < static_cast<int>(delay)) {
+            if (is_shield || is_counter) {
+                premature_defensive_read = true;
+            }
+        } else if (is_shield || is_counter) {
+            delayed_defensive_react = true;
+        }
+        FrameInputs in{};
+        step_frame(gs, in, rules);
+        gs.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        gs.fighters[0].vel = Vec2::zero();
+        gs.fighters[0].action_state = ActionState::Idle;
+        gs.fighters[0].facing = 1;
+        gs.fighters[1].pos = Vec2{Fixed32::from_ratio(160, 100), Fixed32::zero()};
+        gs.fighters[1].vel = Vec2::zero();
+        gs.fighters[1].action_state = ActionState::Attack;
+        gs.fighters[1].active_move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+        gs.fighters[1].state_frame = static_cast<uint16_t>(t + 2);
+        gs.fighters[1].facing = -1;
+    }
+
+    EXPECT_TRUE(!premature_defensive_read);
+    EXPECT_TRUE(delayed_defensive_react);
+}
+
+EDGECASE_TEST(test_cpu_hitstun_survival_di_steers_inward) {
+    const SimRules rules = SimRules::defaults();
+    const auto roster = make_roster(CharacterId::Base, CharacterId::Striker);
+    GameState gs = init_game_state(0x3344u, 2u, roster, 3u, StageId::Arena, rules, false);
+
+    gs.fighters[0].pos = Vec2{Fixed32::from_int(7), Fixed32::from_int(2)};
+    gs.fighters[0].vel = Vec2{Fixed32::from_ratio(45, 100), Fixed32::from_ratio(20, 100)};
+    gs.fighters[0].knockback_vel = Vec2{Fixed32::from_ratio(55, 100), Fixed32::from_ratio(25, 100)};
+    gs.fighters[0].grounded = 0u;
+    gs.fighters[0].action_state = ActionState::Hitlag;
+    gs.fighters[0].hitlag_frames = 4u;
+
+    CpuBrain cpu0{};
+    cpu0.reset(0xABCDu);
+
+    const PlayerInput tick0 = cpu0.compute_input(gs, 0u, 9u, rules);
+    EXPECT_EQ(tick0.stick_x, static_cast<int8_t>(0));
+
+    gs.frame += 1u;
+    const PlayerInput tick1 = cpu0.compute_input(gs, 0u, 9u, rules);
+    EXPECT_TRUE(tick1.stick_x < -60);
+
+    gs.frame += 1u;
+    gs.fighters[0].action_state = ActionState::Hitstun;
+    gs.fighters[0].hitlag_frames = 0u;
+    gs.fighters[0].hitstun_frames = 20u;
+    const PlayerInput tick2 = cpu0.compute_input(gs, 0u, 9u, rules);
+    EXPECT_TRUE(tick2.stick_x < -60);
+}
+
+EDGECASE_TEST(test_cpu_offstage_recovery_all_six_fighters_and_overhangs) {
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, 6> fighters = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
+        CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake,
+    };
+
+    // 1. All 6 fighters recover from offstage right on Arena
+    for (CharacterId cid : fighters) {
+        const auto roster = make_roster(cid, CharacterId::Base);
+        GameState gs = init_game_state(0x9001u, 2u, roster, 3u, StageId::Arena, rules, false);
+        const StageDef& st = rules.stage(StageId::Arena);
+        gs.fighters[0].pos = Vec2{st.floor_x_max + Fixed32::from_ratio(340, 100), Fixed32::from_ratio(-140, 100)};
+        gs.fighters[0].vel = Vec2{Fixed32::from_ratio(8, 100), Fixed32::from_ratio(-14, 100)};
+        gs.fighters[0].grounded = 0u;
+        gs.fighters[0].action_state = ActionState::Fall;
+        gs.fighters[0].jumps_remaining = static_cast<uint8_t>(rules.character(cid).max_jumps - 1u);
+        gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x5050u + static_cast<uint32_t>(cid));
+        bool recovered = false;
+        for (int f = 0; f < 240; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].grounded != 0u || gs.fighters[0].action_state == ActionState::LedgeHang) {
+                recovered = true;
+                break;
+            }
+        }
+        EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+        EXPECT_TRUE(recovered);
+    }
+
+    // 2. Overhang recovery from beneath Spire's underside
+    {
+        const auto roster = make_roster(CharacterId::Base, CharacterId::Titan);
+        GameState gs = init_game_state(0x9002u, 2u, roster, 3u, StageId::Spire, rules, false);
+        const StageDef& st = rules.stage(StageId::Spire);
+        const SolidBlockDef blk0 = effective_solid(st, 0u);
+        gs.fighters[0].pos = Vec2{blk0.x_max + Fixed32::from_ratio(180, 100), blk0.top_y_right - Fixed32::from_ratio(220, 100)};
+        gs.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-10, 100)};
+        gs.fighters[0].grounded = 0u;
+        gs.fighters[0].action_state = ActionState::Fall;
+        gs.fighters[0].jumps_remaining = 1u;
+        gs.fighters[1].pos = Vec2{Fixed32::zero(), Fixed32::from_int(3)};
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x6060u);
+        bool recovered = false;
+        for (int f = 0; f < 240; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].grounded != 0u || gs.fighters[0].action_state == ActionState::LedgeHang) {
+                recovered = true;
+                break;
+            }
+        }
+        EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+        EXPECT_TRUE(recovered);
+    }
+
+    // 3. Recovery from offstage right bow drop on Starship Cruiser
+    {
+        const auto roster = make_roster(CharacterId::Blitz, CharacterId::Base);
+        GameState gs = init_game_state(0x9003u, 2u, roster, 3u, StageId::StarshipCruiser, rules, false);
+        const StageDef& st = rules.stage(StageId::StarshipCruiser);
+        gs.fighters[0].pos = Vec2{st.floor_x_max + Fixed32::from_ratio(300, 100), Fixed32::from_ratio(-260, 100)};
+        gs.fighters[0].vel = Vec2{Fixed32::from_ratio(6, 100), Fixed32::from_ratio(-12, 100)};
+        gs.fighters[0].grounded = 0u;
+        gs.fighters[0].action_state = ActionState::Fall;
+        gs.fighters[0].jumps_remaining = 1u;
+        gs.fighters[1].pos = Vec2{Fixed32::from_int(-8), Fixed32::zero()};
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x7070u);
+        bool recovered = false;
+        for (int f = 0; f < 240; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].grounded != 0u || gs.fighters[0].action_state == ActionState::LedgeHang) {
+                recovered = true;
+                break;
+            }
+        }
+        EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+        EXPECT_TRUE(recovered);
+    }
+}
+
+EDGECASE_TEST(test_cpu_hazard_and_projectile_defense) {
+    const SimRules rules = SimRules::defaults();
+
+    // 1. Caldera Forge MagmaGeyser Warning avoidance:
+    // Geyser period=360, warning=75, active=50, offset=90 -> warning starts when (timer+90)%360 == 235 -> timer == 145!
+    {
+        const auto roster = make_roster(CharacterId::Base, CharacterId::Titan);
+        GameState gs = init_game_state(0x4141u, 2u, roster, 3u, StageId::CalderaForge, rules, true);
+        const StageDef& st = rules.stage(StageId::CalderaForge);
+        gs.stage.stage_timer = 148u;
+        gs.fighters[0].pos = Vec2{Fixed32::from_ratio(20, 100), st.platforms[0].y};
+        gs.fighters[0].grounded = 1u;
+        gs.fighters[0].action_state = ActionState::Idle;
+        gs.fighters[1].pos = Vec2{Fixed32::from_int(11), sample_solid_top_y(st.solids[2], Fixed32::from_int(11))};
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x4242u);
+        for (int f = 0; f < 105; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            step_frame(gs, in, rules);
+        }
+        EXPECT_TRUE(abs(gs.fighters[0].pos.x) > Fixed32::from_int(2));
+        EXPECT_EQ(gs.fighters[0].damage.raw, 0);
+    }
+
+    // 2. Incoming projectile defense by Lv 9 Blitz (Reflector / Shield / Jump)
+    {
+        const auto roster = make_roster(CharacterId::Blitz, CharacterId::Base);
+        GameState gs = init_game_state(0x4343u, 2u, roster, 3u, StageId::Arena, rules, false);
+        gs.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        gs.fighters[0].facing = 1;
+        gs.fighters[1].pos = Vec2{Fixed32::from_int(6), Fixed32::zero()};
+        gs.fighters[1].facing = -1;
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x4444u);
+        for (int f = 0; f < 12; ++f) {
+            (void)cpu0.compute_input(gs, 0u, 9u, rules);
+            FrameInputs in{};
+            step_frame(gs, in, rules);
+        }
+
+        gs.projectiles[0].active = 1u;
+        gs.projectiles[0].owner = 1;
+        gs.projectiles[0].facing = -1;
+        gs.projectiles[0].lifetime_frames = 60u;
+        gs.projectiles[0].move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+        gs.projectiles[0].pos = Vec2{Fixed32::from_ratio(300, 100), Fixed32::from_ratio(95, 100)};
+        gs.projectiles[0].vel = Vec2{Fixed32::from_ratio(-26, 100), Fixed32::zero()};
+
+        bool defended = false;
+        for (int f = 0; f < 22; ++f) {
+            const PlayerInput inp = cpu0.compute_input(gs, 0u, 9u, rules);
+            const bool reflector = inp.has_button(InputButton::Special) && inp.stick_y <= -60;
+            const bool shield_or_jump = inp.has_button(InputButton::Shield) || inp.has_button(InputButton::Jump);
+            if (reflector || shield_or_jump) {
+                defended = true;
+            }
+            FrameInputs in{};
+            in.players[0] = inp;
+            step_frame(gs, in, rules);
+        }
+        EXPECT_TRUE(defended);
+    }
+}
+
+int main() {
+    return edgecase::test::run_all();
+}

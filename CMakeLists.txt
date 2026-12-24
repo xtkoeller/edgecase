@@ -21,6 +21,7 @@ endif()
 # Zero-dependency deterministic simulation static library
 add_library(edgecase_sim STATIC
     sim/combat.cpp
+    sim/cpu_ai.cpp
     sim/items.cpp
     sim/physics.cpp
     sim/sim.cpp
@@ -92,6 +93,12 @@ add_executable(edgecase_rules_and_di_tests
 )
 target_link_libraries(edgecase_rules_and_di_tests PRIVATE edgecase_sim edgecase_warnings)
 add_test(NAME rules_and_di_tests COMMAND edgecase_rules_and_di_tests)
+
+add_executable(edgecase_cpu_ai_tests
+    tests/test_cpu_ai.cpp
+)
+target_link_libraries(edgecase_cpu_ai_tests PRIVATE edgecase_sim edgecase_warnings)
+add_test(NAME cpu_ai_tests COMMAND edgecase_cpu_ai_tests)
 
 add_executable(edgecase_lab_tests
     tests/test_lab_logic.cpp
