@@ -738,6 +738,152 @@ EDGECASE_TEST(test_cpu_overhang_clearance_under_arena_underside) {
     EXPECT_TRUE(recovered);
 }
 
+EDGECASE_TEST(test_cpu_mashes_out_of_swallowed_scaled_by_level) {
+    const SimRules rules = SimRules::defaults();
+    const auto roster = make_roster(CharacterId::Zephyr, CharacterId::Base);
+
+    auto run_escape = [&](uint8_t level, uint32_t seed) -> int {
+        GameState gs = init_game_state(seed, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        gs.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        gs.fighters[0].facing = 1;
+        gs.fighters[0].action_state = ActionState::InhaleCarry;
+        gs.fighters[0].state_frame = 5u;
+        gs.fighters[0].grab_partner = 1;
+        gs.fighters[0].grab_timer = 75u;
+        gs.fighters[1].pos = gs.fighters[0].pos;
+        gs.fighters[1].action_state = ActionState::Swallowed;
+        gs.fighters[1].grab_partner = 0;
+        gs.fighters[1].grounded = 0u;
+
+        CpuBrain victim_cpu{};
+        victim_cpu.reset(seed ^ 0x4321u);
+        for (int f = 0; f < 80; ++f) {
+            FrameInputs in{};
+            in.players[1] = victim_cpu.compute_input(gs, 1u, level, rules);
+            step_frame(gs, in, rules);
+            if (gs.fighters[1].action_state != ActionState::Swallowed) {
+                return f;
+            }
+        }
+        return 80;
+    };
+
+    const int lv1_escape = run_escape(1u, 0x6721u);
+    const int lv9_escape = run_escape(9u, 0x6721u);
+    EXPECT_TRUE(lv1_escape < 70);
+    EXPECT_TRUE(lv9_escape < lv1_escape);
+    EXPECT_TRUE(lv9_escape <= 28);
+}
+
+EDGECASE_TEST(test_cpu_zephyr_in_inhale_carry_copies_or_spits) {
+    const SimRules rules = SimRules::defaults();
+    const auto roster = make_roster(CharacterId::Zephyr, CharacterId::Titan);
+
+    bool saw_copy = false;
+    bool saw_spit = false;
+    for (uint32_t seed = 0u; seed < 24u && !(saw_copy && saw_spit); ++seed) {
+        GameState gs = init_game_state(0x6730u + seed, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        // Positioned on LEFT half (x = -4, facing RIGHT) -> deliberate spit must turn LEFT (-1) toward nearest edge!
+        gs.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+        gs.fighters[0].facing = 1;
+        gs.fighters[0].action_state = ActionState::InhaleCarry;
+        gs.fighters[0].state_frame = 0u;
+        gs.fighters[0].grab_partner = 1;
+        gs.fighters[0].grab_timer = 85u;
+        gs.fighters[1].pos = gs.fighters[0].pos;
+        gs.fighters[1].action_state = ActionState::Swallowed;
+        gs.fighters[1].grab_partner = 0;
+        gs.fighters[1].grounded = 0u;
+
+        CpuBrain zephyr_cpu{};
+        zephyr_cpu.reset(0x7730u + seed * 53u);
+        for (int f = 0; f < 40; ++f) {
+            FrameInputs in{};
+            in.players[0] = zephyr_cpu.compute_input(gs, 0u, 7u, rules);
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].copied_character == static_cast<int8_t>(CharacterId::Titan)) {
+                saw_copy = true;
+                break;
+            }
+            if (gs.fighters[1].action_state == ActionState::SpitStar) {
+                saw_spit = true;
+                EXPECT_EQ(gs.fighters[1].facing, static_cast<int8_t>(-1));
+                break;
+            }
+        }
+    }
+    EXPECT_TRUE(saw_copy);
+    EXPECT_TRUE(saw_spit);
+
+    // When Zephyr already has a copied ability, CPU prefers spitting toward nearest edge (-1) instead of re-swallowing
+    {
+        GameState gs = init_game_state(0x6739u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        gs.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+        gs.fighters[0].facing = 1;
+        gs.fighters[0].copied_character = static_cast<int8_t>(CharacterId::Blitz);
+        gs.fighters[0].action_state = ActionState::InhaleCarry;
+        gs.fighters[0].state_frame = 0u;
+        gs.fighters[0].grab_partner = 1;
+        gs.fighters[0].grab_timer = 85u;
+        gs.fighters[1].pos = gs.fighters[0].pos;
+        gs.fighters[1].action_state = ActionState::Swallowed;
+        gs.fighters[1].grab_partner = 0;
+        gs.fighters[1].grounded = 0u;
+
+        CpuBrain zephyr_cpu{};
+        zephyr_cpu.reset(0x7739u);
+        bool spat_left = false;
+        for (int f = 0; f < 40; ++f) {
+            FrameInputs in{};
+            in.players[0] = zephyr_cpu.compute_input(gs, 0u, 7u, rules);
+            step_frame(gs, in, rules);
+            if (gs.fighters[1].action_state == ActionState::SpitStar) {
+                spat_left = (gs.fighters[1].facing == static_cast<int8_t>(-1));
+                break;
+            }
+        }
+        EXPECT_TRUE(spat_left);
+        EXPECT_EQ(gs.fighters[0].copied_character, static_cast<int8_t>(CharacterId::Blitz));
+    }
+}
+
+EDGECASE_TEST(test_cpu_zephyr_sustains_inhale_vortex_to_capture) {
+    const SimRules rules = SimRules::defaults();
+    const auto roster = make_roster(CharacterId::Zephyr, CharacterId::Base);
+    GameState gs = init_game_state(0x6740u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+    gs.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+    gs.fighters[0].facing = 1;
+    gs.fighters[0].action_state = ActionState::Attack;
+    gs.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+    gs.fighters[0].state_frame = 3u;
+    gs.fighters[0].special_phase = 0u;
+    // Place opponent at 2.95u holding slow walk away so a non-held tap ends at f18 without capturing!
+    gs.fighters[1].pos = Vec2{Fixed32::from_ratio(95, 100), Fixed32::zero()};
+    gs.fighters[1].facing = 1;
+
+    CpuBrain zephyr_cpu{};
+    zephyr_cpu.reset(0x6741u);
+    bool held_past_18 = false;
+    bool captured = false;
+    for (int f = 0; f < 36; ++f) {
+        FrameInputs in{};
+        in.players[0] = zephyr_cpu.compute_input(gs, 0u, 7u, rules);
+        in.players[1].stick_x = 80;  // Slow walk away resisting suction
+        if (gs.fighters[0].action_state == ActionState::Attack &&
+            gs.fighters[0].state_frame >= 18u &&
+            in.players[0].has_button(InputButton::Special)) {
+            held_past_18 = true;
+        }
+        step_frame(gs, in, rules);
+        if (gs.fighters[0].action_state == ActionState::InhaleCarry) {
+            captured = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(held_past_18);
+    EXPECT_TRUE(captured);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

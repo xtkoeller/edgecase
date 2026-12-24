@@ -233,7 +233,8 @@ void scale_vector_to_stick(Fixed32 dx, Fixed32 dy, int8_t& out_x, int8_t& out_y)
 [[nodiscard]] bool fighter_is_vulnerable_target(const PerceivedFighter& f) noexcept {
     return f.active != 0u &&
            f.action_state != ActionState::Inactive &&
-           f.action_state != ActionState::Respawn;
+           f.action_state != ActionState::Respawn &&
+           f.action_state != ActionState::Swallowed;
 }
 
 [[nodiscard]] bool point_in_active_or_warning_hazard(
@@ -307,6 +308,9 @@ void CpuBrain::reset(uint32_t seed) noexcept {
     drop_through_cooldown_ = 0u;
     cliff_jump_frames_ = 0u;
     charge_hold_frames_ = 0u;
+    inhale_hold_frames_ = 0u;
+    carry_wait_frames_ = 0u;
+    carry_decision_ = 0u;
     last_chosen_move_ = 0u;
     repeat_count_ = 0u;
     strafe_bias_ = 1;
@@ -407,6 +411,9 @@ PlayerInput CpuBrain::compute_input(
         ledge_wait_frames_ = 0u;
         jump_hold_frames_ = 0u;
         cliff_jump_frames_ = 0u;
+        inhale_hold_frames_ = 0u;
+        carry_wait_frames_ = 0u;
+        carry_decision_ = 0u;
         last_seen_frame_ = state.frame;
         record_snapshot(state);
         return out;
@@ -430,6 +437,9 @@ PlayerInput CpuBrain::compute_input(
         drop_through_cooldown_ = 0u;
         cliff_jump_frames_ = 0u;
         charge_hold_frames_ = 0u;
+        inhale_hold_frames_ = 0u;
+        carry_wait_frames_ = 0u;
+        carry_decision_ = 0u;
     }
     last_seen_frame_ = state.frame;
 
@@ -464,8 +474,126 @@ PlayerInput CpuBrain::compute_input(
     const Fixed32 stage_mid_x = (stage.floor_x_min + stage.floor_x_max) / Fixed32::from_int(2);
 
     // =========================================================================
-    // LAYER 0: Hitlag / Hitstun Survival DI, Tech, & Grabbed (physics untouched)
+    // LAYER 0: Hitlag / Hitstun Survival DI, Tech, Grabbed, Swallowed, SpitStar & InhaleCarry
     // =========================================================================
+    const uint8_t eff_level = (level < kMinCpuLevel)
+                                  ? kMinCpuLevel
+                                  : ((level > kMaxCpuLevel) ? kMaxCpuLevel : level);
+
+    if (self.action_state == ActionState::Swallowed) {
+        was_in_hitlag_ = false;
+        di_latched_ = false;
+        shield_hold_frames_ = 0u;
+        pending_dodge_kind_ = 0u;
+        pending_dodge_dir_ = 0;
+        jump_hold_frames_ = 0u;
+        inhale_hold_frames_ = 0u;
+        carry_wait_frames_ = 0u;
+        carry_decision_ = 0u;
+        const uint8_t period = (eff_level >= 9u) ? static_cast<uint8_t>(2u)
+                                                 : static_cast<uint8_t>(11u - eff_level);
+        if ((self.state_frame % period) == 0u) {
+            const bool use_attack = ((self.state_frame / period) & 1u) == 0u;
+            if (use_attack && !self.prev_input.has_button(InputButton::Attack)) {
+                out.buttons |= InputButton::Attack;
+            } else if (!self.prev_input.has_button(InputButton::Jump)) {
+                out.buttons |= InputButton::Jump;
+            } else {
+                out.buttons |= InputButton::Special;
+            }
+            out.stick_x = use_attack ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+        }
+        return out;
+    }
+
+    if (self.action_state == ActionState::SpitStar) {
+        was_in_hitlag_ = false;
+        shield_hold_frames_ = 0u;
+        pending_dodge_kind_ = 0u;
+        pending_dodge_dir_ = 0;
+        jump_hold_frames_ = 0u;
+        inhale_hold_frames_ = 0u;
+        carry_wait_frames_ = 0u;
+        carry_decision_ = 0u;
+        if (roll_pct(prof.di_accuracy_pct)) {
+            out.stick_x = (self.pos.x >= stage_mid_x) ? static_cast<int8_t>(-127)
+                                                      : static_cast<int8_t>(127);
+            out.stick_y = 64;
+        }
+        return out;
+    }
+
+    if (self.action_state == ActionState::InhaleCarry) {
+        was_in_hitlag_ = false;
+        di_latched_ = false;
+        shield_hold_frames_ = 0u;
+        pending_dodge_kind_ = 0u;
+        pending_dodge_dir_ = 0;
+        jump_hold_frames_ = 0u;
+        inhale_hold_frames_ = 0u;
+        if (self.special_phase == 0u) {
+            if (carry_decision_ == 0u) {
+                carry_wait_frames_ = static_cast<uint8_t>(
+                    12u + (10u - eff_level) + static_cast<uint8_t>(rng_.next_u32() % 4u));
+                bool can_copy = false;
+                uint8_t copy_pct = 55u;
+                if (self.copied_character < 0 &&
+                    self.grab_partner >= 0 &&
+                    static_cast<std::size_t>(self.grab_partner) < kMaxPlayers) {
+                    const FighterState& vic = state.fighters[static_cast<std::size_t>(self.grab_partner)];
+                    const MoveDef& v_neut = rules.move(vic.character_id, MoveId::NeutralSpecial);
+                    if (v_neut.special_behavior != SpecialBehavior::InhaleCopy) {
+                        can_copy = true;
+                        if (v_neut.spawns_projectile != 0u ||
+                            v_neut.special_behavior == SpecialBehavior::SeismicWave ||
+                            v_neut.special_behavior == SpecialBehavior::ChargePunch) {
+                            copy_pct = 65u;
+                        }
+                    }
+                }
+                carry_decision_ = (can_copy && roll_pct(copy_pct)) ? 1u : 2u;
+            }
+
+            if (self.state_frame >= carry_wait_frames_ && self.state_frame >= 10u) {
+                if (carry_decision_ == 1u) {
+                    out.stick_y = -127;  // Swallow & Copy
+                } else {
+                    // Aim SpitStar toward a 3-6P bystander to bowl them, else toward nearest outer blast zone
+                    int8_t spit_dir = (self.pos.x >= stage_mid_x) ? static_cast<int8_t>(127)
+                                                                  : static_cast<int8_t>(-127);
+                    Fixed32 best_bystander_dx = Fixed32::from_int(12);
+                    for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+                        if (i == self_slot || static_cast<int8_t>(i) == self.grab_partner ||
+                            !fighter_is_vulnerable_target(delayed.fighters[i])) {
+                            continue;
+                        }
+                        const Fixed32 adx_b = abs(delayed.fighters[i].pos.x - self.pos.x);
+                        const Fixed32 ady_b = abs(delayed.fighters[i].pos.y - self.pos.y);
+                        if (adx_b < best_bystander_dx && ady_b <= Fixed32::from_ratio(320, 100)) {
+                            best_bystander_dx = adx_b;
+                            spit_dir = sign_stick(delayed.fighters[i].pos.x - self.pos.x);
+                        }
+                    }
+                    out.stick_x = (spit_dir != 0) ? spit_dir : static_cast<int8_t>(127);
+                    if (!self.prev_input.has_button(InputButton::Attack)) {
+                        out.buttons |= InputButton::Attack;
+                    }
+                }
+                return out;
+            }
+
+            if (self.grounded == 0u) {
+                out.stick_x = sign_stick(stage_mid_x - self.pos.x);
+            }
+            return out;
+        }
+        carry_wait_frames_ = 0u;
+        carry_decision_ = 0u;
+    } else {
+        carry_wait_frames_ = 0u;
+        carry_decision_ = 0u;
+    }
+
     if (self.action_state == ActionState::Grabbed) {
         was_in_hitlag_ = false;
         di_latched_ = false;
@@ -541,6 +669,37 @@ PlayerInput CpuBrain::compute_input(
     }
 
     const bool over_safe = is_over_safe_solid(stage, self.pos, Fixed32::from_ratio(30, 100));
+
+    // Holdable InhaleCopy vortex sustain while a vulnerable target is inside the suction cone!
+    if (self.action_state == ActionState::Attack &&
+        self.active_move_id == static_cast<uint16_t>(MoveId::NeutralSpecial) &&
+        (self.special_flags & kSpecialFlagUsingCopy) == 0u &&
+        self.special_phase == 0u &&
+        ch.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior ==
+            SpecialBehavior::InhaleCopy) {
+        bool target_in_cone = false;
+        for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+            if (i == self_slot || !fighter_is_vulnerable_target(delayed.fighters[i])) {
+                continue;
+            }
+            const Fixed32 dx_fwd =
+                (delayed.fighters[i].pos.x - self.pos.x) * Fixed32::from_int(self.facing);
+            const Fixed32 dy_t = delayed.fighters[i].pos.y - self.pos.y;
+            if (dx_fwd >= Fixed32::from_ratio(-20, 100) &&
+                dx_fwd <= Fixed32::from_ratio(360, 100) &&
+                dy_t >= Fixed32::from_ratio(-120, 100) &&
+                dy_t <= Fixed32::from_ratio(220, 100)) {
+                target_in_cone = true;
+                break;
+            }
+        }
+        if (target_in_cone && inhale_hold_frames_ < 26u) {
+            ++inhale_hold_frames_;
+            out.buttons |= InputButton::Special;
+        }
+        return out;
+    }
+    inhale_hold_frames_ = 0u;
 
     // MonolithDrop (Zephyr DownSpecial) safe cancel: never sit frozen on ground or plummet offstage!
     if (self.action_state == ActionState::Attack &&

@@ -146,6 +146,9 @@ private:
     uint8_t drop_through_cooldown_{0u};
     uint8_t cliff_jump_frames_{0u};
     uint8_t charge_hold_frames_{0u};
+    uint8_t inhale_hold_frames_{0u};
+    uint8_t carry_wait_frames_{0u};
+    uint8_t carry_decision_{0u};  // 0 = undecided, 1 = swallow-copy, 2 = spit-star
     uint8_t last_chosen_move_{0u};
     uint8_t repeat_count_{0u};
     int8_t strafe_bias_{1};
