@@ -1927,7 +1927,7 @@ EDGECASE_TEST(test_protocol_mismatch_hello_handshake) {
 }
 
 EDGECASE_TEST(test_protocol_v3_hazards_enabled_roundtrip_lobby_sync_and_v2_rejection) {
-    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(6u));
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(7u));
 
     // 1. Wire round-trip for hazards_enabled = 0u and 1u across all 5 room/match messages
     for (uint8_t hz = 0u; hz <= 1u; ++hz) {
