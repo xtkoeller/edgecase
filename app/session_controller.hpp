@@ -5,6 +5,7 @@
 #include "net/rollback.hpp"
 #include "net/transport.hpp"
 #include "sim/anim_bank.hpp"
+#include "sim/cpu_ai.hpp"
 #include "sim/fixed.hpp"
 #include "sim/input.hpp"
 #include "sim/rules.hpp"
@@ -95,6 +96,10 @@ public:
         return active_roster_;
     }
 
+    // Per-slot Local Versus CPU level (0 = human, 1..9 = deterministic sim::CpuBrain)
+    void set_cpu_level(std::size_t slot, uint8_t level) noexcept;
+    [[nodiscard]] uint8_t cpu_level(std::size_t slot) const noexcept;
+
     void begin_move_preview(sim::CharacterId ch, sim::MoveId move, uint16_t frame) noexcept;
     void update_move_preview(sim::CharacterId ch, sim::MoveId move, uint16_t frame) noexcept;
     void begin_anim_preview(
@@ -146,7 +151,8 @@ public:
     bool step_one_frame(
         const sim::FrameInputs& live_inputs,
         const DummyConfig& dummy_cfg,
-        std::size_t dummy_slot = 1u);
+        std::size_t dummy_slot = 1u,
+        bool suppress_cpu = false);
 
     bool step_back_one_frame() noexcept;
     bool scrub_to_offset(std::size_t offset_from_oldest) noexcept;
@@ -154,7 +160,8 @@ public:
     void advance_live_tick(
         const sim::FrameInputs& live_inputs,
         const DummyConfig& dummy_cfg,
-        std::size_t dummy_slot = 1u);
+        std::size_t dummy_slot = 1u,
+        bool suppress_cpu = false);
 
     [[nodiscard]] const sim::GameState& state() const noexcept { return current_state_; }
     [[nodiscard]] const sim::GameState& latest_confirmed_state() const noexcept;
@@ -184,7 +191,8 @@ private:
     void step_forward_internal(
         const sim::FrameInputs& live_inputs,
         const DummyConfig& dummy_cfg,
-        std::size_t dummy_slot);
+        std::size_t dummy_slot,
+        bool suppress_cpu);
 
     std::unique_ptr<sim::AnimBank> anim_bank_{std::make_unique<sim::AnimBank>()};
     sim::SimRules rules_{sim::SimRules::defaults()};
@@ -220,6 +228,9 @@ private:
 
     DummyDriver dummy_driver_{};
     uint32_t dummy_calm_frames_{0};
+    std::array<sim::CpuBrain, sim::kMaxPlayers> cpu_brains_{};
+    std::array<uint8_t, sim::kMaxPlayers> local_cpu_levels_{};
+    bool lab_cpu_was_in_hitlag_{false};
 
     RollbackSimConfig rollback_cfg_{};
     uint32_t rollback_seed_counter_{1};

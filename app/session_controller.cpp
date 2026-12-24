@@ -69,6 +69,10 @@ void SessionController::reset_match(
 
     dummy_driver_.reset();
     dummy_calm_frames_ = 0u;
+    lab_cpu_was_in_hitlag_ = false;
+    for (std::size_t i = 0u; i < sim::kMaxPlayers; ++i) {
+        cpu_brains_[i].reset(match_seed_ ^ (0x9E3779B9u * static_cast<uint32_t>(i + 1u)));
+    }
     accumulated_stats_ = net::RollbackStats{};
     destroy_rollback_peers();
     if (rollback_cfg_.enabled) {
@@ -215,6 +219,27 @@ void SessionController::set_player_character(std::size_t slot, sim::CharacterId 
     if (slot < sim::kMaxPlayers && static_cast<std::size_t>(ch) < sim::kCharacterCount) {
         active_roster_[slot] = ch;
     }
+}
+
+void SessionController::set_cpu_level(std::size_t slot, uint8_t level) noexcept {
+    if (slot >= sim::kMaxPlayers) {
+        return;
+    }
+    const uint8_t prev = local_cpu_levels_[slot];
+    const uint8_t next = (level == 0u)
+                             ? 0u
+                             : static_cast<uint8_t>(std::clamp<int>(
+                                   static_cast<int>(level),
+                                   static_cast<int>(sim::kMinCpuLevel),
+                                   static_cast<int>(sim::kMaxCpuLevel)));
+    local_cpu_levels_[slot] = next;
+    if (prev == 0u && next > 0u) {
+        cpu_brains_[slot].reset(match_seed_ ^ (0x9E3779B9u * static_cast<uint32_t>(slot + 1u)));
+    }
+}
+
+uint8_t SessionController::cpu_level(std::size_t slot) const noexcept {
+    return (slot < sim::kMaxPlayers) ? local_cpu_levels_[slot] : 0u;
 }
 
 namespace {
@@ -886,7 +911,8 @@ void SessionController::rebuild_rollback_peers() {
 void SessionController::step_forward_internal(
     const sim::FrameInputs& live_inputs,
     const DummyConfig& dummy_cfg,
-    std::size_t dummy_slot) {
+    std::size_t dummy_slot,
+    bool suppress_cpu) {
     if (scrubbed_since_step_) {
         truncate_history_if_scrubbed();
         if (rollback_cfg_.enabled) {
@@ -897,10 +923,53 @@ void SessionController::step_forward_internal(
 
     sim::FrameInputs inputs = live_inputs;
 
+    auto compute_lab_dummy_input = [&](const sim::GameState& st) -> sim::PlayerInput {
+        if (dummy_cfg.behavior != DummyBehavior::CpuFight) {
+            lab_cpu_was_in_hitlag_ = false;
+            return dummy_driver_.compute_input(st, dummy_slot, dummy_cfg, rules_);
+        }
+        if (suppress_cpu) {
+            lab_cpu_was_in_hitlag_ = false;
+            return sim::PlayerInput{};
+        }
+        const uint8_t lv = static_cast<uint8_t>(std::clamp(
+            dummy_cfg.cpu_level,
+            static_cast<int>(sim::kMinCpuLevel),
+            static_cast<int>(sim::kMaxCpuLevel)));
+        sim::PlayerInput ci = cpu_brains_[dummy_slot].compute_input(st, dummy_slot, lv, rules_);
+        const sim::FighterState& df = st.fighters[dummy_slot];
+        if (df.action_state == sim::ActionState::Hitlag) {
+            const bool first_hl = !lab_cpu_was_in_hitlag_;
+            lab_cpu_was_in_hitlag_ = true;
+            if (dummy_cfg.di_mode != DummyDIMode::Neutral) {
+                if (first_hl) {
+                    ci.stick_x = 0;
+                    ci.stick_y = 0;
+                } else {
+                    apply_dummy_di_stick(ci, df, dummy_cfg.di_mode);
+                }
+            }
+        } else {
+            lab_cpu_was_in_hitlag_ = false;
+            if (df.action_state == sim::ActionState::Hitstun &&
+                dummy_cfg.di_mode != DummyDIMode::Neutral) {
+                apply_dummy_di_stick(ci, df, dummy_cfg.di_mode);
+            }
+        }
+        return ci;
+    };
+
     if (!rollback_cfg_.enabled) {
         if (mode_ == SessionMode::TrainingLab && dummy_slot < static_cast<std::size_t>(player_count_)) {
-            inputs.players[dummy_slot] =
-                dummy_driver_.compute_input(current_state_, dummy_slot, dummy_cfg, rules_);
+            inputs.players[dummy_slot] = compute_lab_dummy_input(current_state_);
+        } else if (mode_ == SessionMode::LocalVersus) {
+            for (std::size_t p = 0u; p < static_cast<std::size_t>(player_count_) && p < sim::kMaxPlayers; ++p) {
+                if (local_cpu_levels_[p] > 0u) {
+                    inputs.players[p] = suppress_cpu
+                                            ? sim::PlayerInput{}
+                                            : cpu_brains_[p].compute_input(current_state_, p, local_cpu_levels_[p], rules_);
+                }
+            }
         }
         sim::step_frame(current_state_, inputs, rules_);
 
@@ -949,8 +1018,15 @@ void SessionController::step_forward_internal(
     if (mode_ == SessionMode::TrainingLab &&
         dummy_slot < static_cast<std::size_t>(player_count_) &&
         peers_[dummy_slot] != nullptr) {
-        inputs.players[dummy_slot] =
-            dummy_driver_.compute_input(peers_[dummy_slot]->state(), dummy_slot, dummy_cfg, rules_);
+        inputs.players[dummy_slot] = compute_lab_dummy_input(peers_[dummy_slot]->state());
+    } else if (mode_ == SessionMode::LocalVersus) {
+        for (std::size_t p = 0u; p < static_cast<std::size_t>(player_count_) && p < sim::kMaxPlayers; ++p) {
+            if (local_cpu_levels_[p] > 0u && peers_[p] != nullptr) {
+                inputs.players[p] = suppress_cpu
+                                        ? sim::PlayerInput{}
+                                        : cpu_brains_[p].compute_input(peers_[p]->state(), p, local_cpu_levels_[p], rules_);
+            }
+        }
     }
 
     for (uint8_t p = 0u; p < player_count_; ++p) {
@@ -978,7 +1054,8 @@ void SessionController::step_forward_internal(
 bool SessionController::step_one_frame(
     const sim::FrameInputs& live_inputs,
     const DummyConfig& dummy_cfg,
-    std::size_t dummy_slot) {
+    std::size_t dummy_slot,
+    bool suppress_cpu) {
     if (move_preview_active_ || mode_ == SessionMode::OnlineMatch) {
         return false;
     }
@@ -990,7 +1067,7 @@ bool SessionController::step_one_frame(
         scrubbed_since_step_ = (history_cursor_ + 1u < history_count_);
         return true;
     }
-    step_forward_internal(live_inputs, dummy_cfg, dummy_slot);
+    step_forward_internal(live_inputs, dummy_cfg, dummy_slot, suppress_cpu);
     return true;
 }
 
@@ -1017,11 +1094,12 @@ bool SessionController::scrub_to_offset(std::size_t offset_from_oldest) noexcept
 void SessionController::advance_live_tick(
     const sim::FrameInputs& live_inputs,
     const DummyConfig& dummy_cfg,
-    std::size_t dummy_slot) {
+    std::size_t dummy_slot,
+    bool suppress_cpu) {
     if (paused_ || move_preview_active_) {
         return;
     }
-    step_forward_internal(live_inputs, dummy_cfg, dummy_slot);
+    step_forward_internal(live_inputs, dummy_cfg, dummy_slot, suppress_cpu);
 }
 
 }  // namespace edgecase::app

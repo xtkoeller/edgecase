@@ -182,6 +182,7 @@ void draw_title_screen(
                 static_cast<uint8_t>(ui.local_player_count),
                 static_cast<uint8_t>(ui.local_stocks));
             input.configure_defaults_for_local(static_cast<uint8_t>(ui.local_player_count), true);
+            sync_input_slots_to_session_cpu(input.slots(), session);
             sync_local_presentation_colors(session, ui);
             ui.frontend.pause_menu_open = false;
             ui.show_lab_drawer = false;
@@ -347,6 +348,7 @@ void draw_local_setup_screen(
                         static_cast<uint8_t>(ui.local_player_count),
                         static_cast<uint8_t>(ui.local_stocks));
                     input.configure_defaults_for_local(static_cast<uint8_t>(ui.local_player_count), true);
+                    sync_input_slots_to_session_cpu(input.slots(), session);
                     sync_local_presentation_colors(session, ui);
                 }
             }
@@ -561,6 +563,7 @@ void draw_local_setup_screen(
             exit_move_preview(session, ui);
             sync_local_presentation_colors(session, ui);
             input.configure_defaults_for_local(static_cast<uint8_t>(pcount), true);
+            sync_input_slots_to_session_cpu(input.slots(), session);
             session.set_hazards_enabled(ui.local_hazards_enabled);
             session.set_items_mode(ui.local_items_mode);
             session.reset_match(

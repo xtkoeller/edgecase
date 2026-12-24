@@ -1072,7 +1072,7 @@ int main(int argc, char** argv) {
                 int ticks = 0;
                 while (sim_accum >= kFixedDt && ticks < 4) {
                     prev_render_state = session.state();
-                    session.advance_live_tick(live_inputs, active_dummy_cfg, 1u);
+                    session.advance_live_tick(live_inputs, active_dummy_cfg, 1u, attract_backdrop);
                     if (!attract_backdrop) {
                         audio.on_state_step(prev_render_state, session.state(), session.rules());
                         vfx.on_state_step(

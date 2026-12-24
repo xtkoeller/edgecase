@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace edgecase::app {
 
@@ -708,6 +709,26 @@ std::string fighter_special_summary(const sim::CharacterDef& ch) {
     out += " | ";
     out += special_kit_tag(db, sim::MoveId::DownSpecial);
     return out;
+}
+
+std::string format_local_slot_label(
+    std::size_t slot,
+    uint8_t cpu_level,
+    bool is_dummy) {
+    char buf[32]{};
+    const unsigned pnum = static_cast<unsigned>(slot + 1u);
+    if (is_dummy) {
+        std::snprintf(buf, sizeof(buf), "P%u DUMMY", pnum);
+    } else if (cpu_level > 0u) {
+        const unsigned clamped = static_cast<unsigned>(std::clamp<int>(
+            static_cast<int>(cpu_level),
+            static_cast<int>(sim::kMinCpuLevel),
+            static_cast<int>(sim::kMaxCpuLevel)));
+        std::snprintf(buf, sizeof(buf), "P%u CPU-%u", pnum, clamped);
+    } else {
+        std::snprintf(buf, sizeof(buf), "P%u", pnum);
+    }
+    return std::string(buf);
 }
 
 }  // namespace edgecase::app

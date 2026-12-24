@@ -5,9 +5,7 @@
 
 namespace edgecase::app {
 
-namespace {
-
-void apply_di_stick(
+void apply_dummy_di_stick(
     sim::PlayerInput& out,
     const sim::FighterState& f,
     DummyDIMode mode) noexcept {
@@ -31,8 +29,6 @@ void apply_di_stick(
             break;
     }
 }
-
-}  // namespace
 
 sim::PlayerInput DummyDriver::compute_input(
     const sim::GameState& state,
@@ -62,7 +58,7 @@ sim::PlayerInput DummyDriver::compute_input(
         const bool first_hitlag_tick = !was_in_hitlag_;
         was_in_hitlag_ = true;
         if (!first_hitlag_tick && cfg.di_mode != DummyDIMode::Neutral) {
-            apply_di_stick(out, f, cfg.di_mode);
+            apply_dummy_di_stick(out, f, cfg.di_mode);
         }
         return out;
     }
@@ -70,7 +66,7 @@ sim::PlayerInput DummyDriver::compute_input(
 
     if (f.action_state == sim::ActionState::Hitstun) {
         if (cfg.di_mode != DummyDIMode::Neutral) {
-            apply_di_stick(out, f, cfg.di_mode);
+            apply_dummy_di_stick(out, f, cfg.di_mode);
         }
         return out;
     }
@@ -156,6 +152,9 @@ sim::PlayerInput DummyDriver::compute_input(
             }
             break;
         }
+
+        case DummyBehavior::CpuFight:
+            break;
     }
 
     return out;

@@ -6618,6 +6618,145 @@ EDGECASE_TEST(test_pass65_review_fixes_online_drawer_exclusivity_popup_guard_men
     }
 }
 
+EDGECASE_TEST(test_input_driver_local_defaults_assign_cpu_to_open_slots) {
+    InputDriver drv{};
+    // With 0 connected gamepads: P1 = KeyboardP1, P2 = CPU Lv 5
+    drv.configure_defaults_for_local(2u, false);
+    EXPECT_EQ(drv.slots()[0].kind, InputSourceKind::KeyboardP1);
+    EXPECT_EQ(drv.slots()[1].kind, InputSourceKind::Cpu);
+    EXPECT_EQ(drv.slots()[1].cpu_level, kDefaultCpuLevel);
+    EXPECT_EQ(drv.slots()[2].kind, InputSourceKind::None);
+
+    // Expanding to 4P defaults P2..P4 to CPU Lv 5
+    drv.configure_defaults_for_local(4u, false);
+    EXPECT_EQ(drv.slots()[0].kind, InputSourceKind::KeyboardP1);
+    for (std::size_t i = 1u; i < 4u; ++i) {
+        EXPECT_EQ(drv.slots()[i].kind, InputSourceKind::Cpu);
+        EXPECT_EQ(drv.slots()[i].cpu_level, kDefaultCpuLevel);
+    }
+
+    // Manual override on P2 (KeyboardP2) preserved while P3..P4 stay CPU
+    drv.slots()[1] = PlayerInputSlot{InputSourceKind::KeyboardP2, 0, false, 5u};
+    drv.mark_slot_manually_edited(1u);
+    drv.configure_defaults_for_local(4u, true);
+    EXPECT_EQ(drv.slots()[1].kind, InputSourceKind::KeyboardP2);
+    EXPECT_EQ(drv.slots()[2].kind, InputSourceKind::Cpu);
+    EXPECT_EQ(drv.slots()[3].kind, InputSourceKind::Cpu);
+}
+
+EDGECASE_TEST(test_session_controller_cpu_suppression_and_live_execution) {
+    SessionController sess{};
+    sess.set_stage(StageId::Arena);
+    sess.set_hazards_enabled(false);
+    sess.set_items_mode(ItemsMode::Off);
+    sess.reset_match(SessionMode::LocalVersus, 2u, 3u, 0xCAFE1234u);
+    sess.set_cpu_level(0u, 0u);
+    sess.set_cpu_level(1u, 6u);
+    EXPECT_EQ(sess.cpu_level(0u), static_cast<uint8_t>(0u));
+    EXPECT_EQ(sess.cpu_level(1u), static_cast<uint8_t>(6u));
+
+    const Vec2 start_p1 = sess.state().fighters[1].pos;
+    const FrameInputs neutral{};
+    const DummyConfig dummy{};
+
+    // Calm backdrop behind Local Setup: suppress_cpu = true keeps P2 completely idle!
+    for (int f = 0; f < 30; ++f) {
+        sess.advance_live_tick(neutral, dummy, 1u, true);
+    }
+    EXPECT_EQ(sess.state().fighters[1].pos.x.raw, start_p1.x.raw);
+    EXPECT_EQ(sess.state().fighters[1].action_state, ActionState::Idle);
+
+    // Entering InMatch (suppress_cpu = false): P2 wakes and actively approaches/attacks P1!
+    for (int f = 0; f < 90; ++f) {
+        sess.advance_live_tick(neutral, dummy, 1u, false);
+    }
+    EXPECT_TRUE(sess.state().fighters[1].pos.x != start_p1.x);
+
+    // Live human<->CPU hot-swap off: clearing cpu_level(1) to 0 stops CPU inputs cleanly
+    sess.set_cpu_level(1u, 0u);
+    EXPECT_EQ(sess.cpu_level(1u), static_cast<uint8_t>(0u));
+    for (int f = 0; f < 40; ++f) {
+        sess.advance_live_tick(neutral, dummy, 1u, false);
+    }
+    EXPECT_EQ(sess.state().fighters[1].prev_input, PlayerInput{});
+}
+
+EDGECASE_TEST(test_training_lab_cpu_fight_and_di_override) {
+    SessionController sess{};
+    sess.set_stage(StageId::Arena);
+    sess.set_hazards_enabled(false);
+    sess.reset_match(SessionMode::TrainingLab, 2u, 0u, 0xBEEF0001u);
+
+    DummyConfig dcfg{};
+    dcfg.behavior = DummyBehavior::CpuFight;
+    dcfg.cpu_level = 6;
+    dcfg.di_mode = DummyDIMode::Neutral;
+
+    const Vec2 start_p1 = sess.state().fighters[1].pos;
+    const FrameInputs neutral{};
+    for (int f = 0; f < 80; ++f) {
+        sess.advance_live_tick(neutral, dcfg, 1u, false);
+    }
+    EXPECT_TRUE(sess.state().fighters[1].pos.x != start_p1.x);
+
+    // Explicit DI override during Hitstun overrides CpuBrain's own survival DI
+    dcfg.di_mode = DummyDIMode::AwayFromCenter;
+    // Launch P2 in Training Lab with a strong hit so P2 enters Hitlag/Hitstun on right side
+    sess.reset_match(SessionMode::TrainingLab, 2u, 0u, 0xBEEF0002u);
+    FrameInputs attack_in{};
+    attack_in.players[0].stick_x = 127;
+    // Walk P1 close to P2 and strike
+    bool saw_overridden_di = false;
+    for (int f = 0; f < 160; ++f) {
+        FrameInputs in{};
+        const Fixed32 dx = sess.state().fighters[1].pos.x - sess.state().fighters[0].pos.x;
+        if (abs(dx) > Fixed32::from_ratio(160, 100)) {
+            in.players[0].stick_x = (dx.raw >= 0) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+        } else {
+            in.players[0].stick_x = (dx.raw >= 0) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+            if ((f & 1) == 0) {
+                in.players[0].buttons = InputButton::Attack;
+            }
+        }
+        sess.advance_live_tick(in, dcfg, 1u, false);
+        const FighterState& p2 = sess.state().fighters[1];
+        if (p2.action_state == ActionState::Hitstun) {
+            const int8_t expected_away = (p2.pos.x >= Fixed32::zero()) ? static_cast<int8_t>(127)
+                                                                       : static_cast<int8_t>(-127);
+            if (p2.prev_input.stick_x == expected_away) {
+                saw_overridden_di = true;
+                break;
+            }
+        }
+    }
+    EXPECT_TRUE(saw_overridden_di);
+}
+
+EDGECASE_TEST(test_local_slot_label_and_cpu_sync_helper) {
+    EXPECT_EQ(format_local_slot_label(0u, 0u, false), std::string("P1"));
+    EXPECT_EQ(format_local_slot_label(1u, 5u, false), std::string("P2 CPU-5"));
+    EXPECT_EQ(format_local_slot_label(1u, 0u, true), std::string("P2 DUMMY"));
+    EXPECT_EQ(format_local_slot_label(3u, 9u, false), std::string("P4 CPU-9"));
+
+    InputDriver drv{};
+    drv.configure_defaults_for_local(3u, false);
+    drv.slots()[1].cpu_level = 7u;
+    drv.slots()[2].kind = InputSourceKind::Cpu;
+    drv.slots()[2].cpu_level = 3u;
+
+    SessionController sess{};
+    sess.reset_match(SessionMode::LocalVersus, 3u, 3u, 0x4242u);
+    sync_input_slots_to_session_cpu(drv.slots(), sess);
+    EXPECT_EQ(sess.cpu_level(0u), static_cast<uint8_t>(0u));
+    EXPECT_EQ(sess.cpu_level(1u), static_cast<uint8_t>(7u));
+    EXPECT_EQ(sess.cpu_level(2u), static_cast<uint8_t>(3u));
+
+    // Flipping slot 1 back to Keyboard clears session cpu_level to 0
+    drv.slots()[1].kind = InputSourceKind::KeyboardP2;
+    sync_input_slots_to_session_cpu(drv.slots(), sess);
+    EXPECT_EQ(sess.cpu_level(1u), static_cast<uint8_t>(0u));
+}
+
 int main() {
     return edgecase::test::run_all();
 }

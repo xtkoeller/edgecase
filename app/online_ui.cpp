@@ -257,7 +257,11 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
                 !ui.online.presentation.player_names[mr.winner_slot].empty()) {
                 headline = ui.online.presentation.player_names[mr.winner_slot] + " WINS!";
             } else {
-                headline = "PLAYER " + std::to_string(static_cast<unsigned>(mr.winner_slot + 1u)) + " WINS!";
+                const uint8_t win_cpu =
+                    (session.mode() == SessionMode::LocalVersus) ? session.cpu_level(mr.winner_slot) : 0u;
+                headline = (win_cpu > 0u)
+                               ? (format_local_slot_label(mr.winner_slot, win_cpu, false) + " WINS!")
+                               : ("PLAYER " + std::to_string(static_cast<unsigned>(mr.winner_slot + 1u)) + " WINS!");
             }
         }
         {
@@ -307,7 +311,10 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
                         !ui.online.presentation.player_names[slot].empty()) {
                         ImGui::TextColored(acc_v4, "%s", ui.online.presentation.player_names[slot].c_str());
                     } else {
-                        ImGui::TextColored(acc_v4, "P%u", static_cast<unsigned>(slot + 1u));
+                        const uint8_t sl_cpu =
+                            (session.mode() == SessionMode::LocalVersus) ? session.cpu_level(slot) : 0u;
+                        const std::string sl_lbl = format_local_slot_label(slot, sl_cpu, false);
+                        ImGui::TextColored(acc_v4, "%s", sl_lbl.c_str());
                     }
 
                     ImGui::TableSetColumnIndex(2);

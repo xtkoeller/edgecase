@@ -275,4 +275,9 @@ struct HudCopyBadgeRect {
 
 [[nodiscard]] std::string fighter_special_summary(const sim::CharacterDef& ch);
 
+[[nodiscard]] std::string format_local_slot_label(
+    std::size_t slot,
+    uint8_t cpu_level,
+    bool is_dummy);
+
 }  // namespace edgecase::app

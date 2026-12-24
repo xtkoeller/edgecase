@@ -2,6 +2,8 @@
 
 #include "app/controls_config.hpp"
 #include "app/rumble.hpp"
+#include "app/session_controller.hpp"
+#include "sim/cpu_ai.hpp"
 #include "sim/input.hpp"
 #include "sim/input_map.hpp"
 
@@ -21,13 +23,20 @@ enum class InputSourceKind : uint8_t {
     KeyboardP2 = 2,
     Gamepad = 3,
     Dummy = 4,
+    Cpu = 5,
 };
 
 struct PlayerInputSlot {
     InputSourceKind kind{InputSourceKind::None};
     int gamepad_slot{0};
     bool tap_jump_enabled{false};
+    uint8_t cpu_level{sim::kDefaultCpuLevel};
 };
+
+// Synchronizes per-slot InputSourceKind::Cpu + cpu_level into SessionController's local CPU state.
+void sync_input_slots_to_session_cpu(
+    const std::array<PlayerInputSlot, sim::kMaxPlayers>& slots,
+    SessionController& session) noexcept;
 
 // Fixed 6-slot non-compacting device table so hot-unplugging GP0 never shifts GP1..GP5.
 class GamepadSlotTable {

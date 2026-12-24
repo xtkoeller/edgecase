@@ -922,6 +922,8 @@ bool draw_match_hud_and_lab_ui(
                     ui::to_col32(acc_col.with_alpha(0.0f)));
 
                 const bool is_dummy = (session.mode() == SessionMode::TrainingLab && i == 1u);
+                const uint8_t slot_cpu_lv =
+                    (session.mode() == SessionMode::LocalVersus) ? session.cpu_level(i) : 0u;
                 const float dmg = fx_to_f(f.damage);
                 char dmg_buf[16]{};
                 std::snprintf(dmg_buf, sizeof(dmg_buf), "%.0f%%", static_cast<double>(dmg));
@@ -932,14 +934,18 @@ bool draw_match_hud_and_lab_ui(
                     const bool show_online_name =
                         ui.online.presentation.use_player_names &&
                         !ui.online.presentation.player_names[i].empty();
-                    ui::ScopedFont name_f((hud.compact || is_dummy || show_online_name) ? ui.fonts.body : ui.fonts.heading);
+                    ui::ScopedFont name_f(
+                        (hud.compact || is_dummy || slot_cpu_lv > 0u || show_online_name)
+                            ? ui.fonts.body
+                            : ui.fonts.heading);
                     if (show_online_name) {
                         ImGui::TextColored(
                             ui::to_imvec4(acc_col),
                             hud.compact ? "%.10s" : "%.13s",
                             ui.online.presentation.player_names[i].c_str());
-                    } else if (is_dummy) {
-                        ImGui::TextColored(ui::to_imvec4(acc_col), "P%u DUMMY", static_cast<unsigned>(i + 1u));
+                    } else if (is_dummy || slot_cpu_lv > 0u) {
+                        const std::string slot_lbl = format_local_slot_label(i, slot_cpu_lv, is_dummy);
+                        ImGui::TextColored(ui::to_imvec4(acc_col), "%s", slot_lbl.c_str());
                     } else if (hud.compact) {
                         ImGui::TextColored(
                             ui::to_imvec4(acc_col), "P%u %.6s",
@@ -1230,6 +1236,7 @@ bool draw_match_hud_and_lab_ui(
                         static_cast<uint8_t>(ui.local_player_count),
                         static_cast<uint8_t>(ui.local_stocks));
                     input.configure_defaults_for_local(static_cast<uint8_t>(ui.local_player_count));
+                    sync_input_slots_to_session_cpu(input.slots(), session);
                 }
 
                 if (session.mode() == SessionMode::LocalVersus) {
@@ -1240,6 +1247,7 @@ bool draw_match_hud_and_lab_ui(
                             static_cast<uint8_t>(ui.local_player_count),
                             static_cast<uint8_t>(ui.local_stocks));
                         input.configure_defaults_for_local(static_cast<uint8_t>(ui.local_player_count));
+                    sync_input_slots_to_session_cpu(input.slots(), session);
                     }
                     if (ImGui::SliderInt("Stocks (0=Inf)", &ui.local_stocks, 0, 9)) {
                         exit_move_preview(session, ui);
@@ -1325,7 +1333,7 @@ bool draw_match_hud_and_lab_ui(
                         ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "P2 Input: Training Dummy AI");
                     } else {
                         const char* src_names[] = {
-                            "None", "Keyboard",
+                            "None", "Keyboard", "CPU",
                             "Gamepad 0", "Gamepad 1", "Gamepad 2",
                             "Gamepad 3", "Gamepad 4", "Gamepad 5",
                         };
@@ -1333,37 +1341,55 @@ bool draw_match_hud_and_lab_ui(
                         if (slots[p].kind == InputSourceKind::KeyboardP1 ||
                             slots[p].kind == InputSourceKind::KeyboardP2) {
                             cur_idx = 1;
+                        } else if (slots[p].kind == InputSourceKind::Cpu) {
+                            cur_idx = 2;
                         } else if (slots[p].kind == InputSourceKind::Gamepad) {
-                            cur_idx = 2 + std::clamp(slots[p].gamepad_slot, 0, 5);
+                            cur_idx = 3 + std::clamp(slots[p].gamepad_slot, 0, 5);
                         }
 
                         char combo_lbl[24]{};
                         std::snprintf(combo_lbl, sizeof(combo_lbl), "P%u Input", static_cast<unsigned>(p + 1u));
-                        ImGui::SetNextItemWidth(135.0f);
+                        ImGui::SetNextItemWidth(120.0f);
                         if (ImGui::Combo(combo_lbl, &cur_idx, src_names, IM_ARRAYSIZE(src_names))) {
                             input.mark_slot_manually_edited(p);
                             if (cur_idx == 0) {
                                 slots[p].kind = InputSourceKind::None;
                             } else if (cur_idx == 1) {
                                 slots[p].kind = InputSourceKind::KeyboardP1;
+                            } else if (cur_idx == 2) {
+                                slots[p].kind = InputSourceKind::Cpu;
+                                if (slots[p].cpu_level < sim::kMinCpuLevel || slots[p].cpu_level > sim::kMaxCpuLevel) {
+                                    slots[p].cpu_level = sim::kDefaultCpuLevel;
+                                }
                             } else {
                                 slots[p].kind = InputSourceKind::Gamepad;
-                                slots[p].gamepad_slot = cur_idx - 2;
+                                slots[p].gamepad_slot = cur_idx - 3;
                             }
                             input.sync_slot_tap_jump(p);
+                            sync_input_slots_to_session_cpu(slots, session);
                         }
                         ImGui::SameLine();
-                        input.sync_slot_tap_jump(p);
-                        if (ImGui::Checkbox("TapJmp", &slots[p].tap_jump_enabled)) {
-                            if (slots[p].kind == InputSourceKind::Gamepad) {
-                                input.controls_mut().profiles[p].gamepad.tap_jump =
-                                    slots[p].tap_jump_enabled ? 1u : 0u;
-                                input.mark_controls_dirty();
-                            } else if (slots[p].kind == InputSourceKind::KeyboardP1 ||
-                                       slots[p].kind == InputSourceKind::KeyboardP2) {
-                                input.controls_mut().profiles[p].keyboard.tap_jump =
-                                    slots[p].tap_jump_enabled ? 1u : 0u;
-                                input.mark_controls_dirty();
+                        if (slots[p].kind == InputSourceKind::Cpu) {
+                            int lv = static_cast<int>(std::clamp<uint8_t>(
+                                slots[p].cpu_level, sim::kMinCpuLevel, sim::kMaxCpuLevel));
+                            ImGui::SetNextItemWidth(76.0f);
+                            if (ImGui::SliderInt("##CpuLv", &lv, 1, 9, "Lv %d")) {
+                                slots[p].cpu_level = static_cast<uint8_t>(lv);
+                                sync_input_slots_to_session_cpu(slots, session);
+                            }
+                        } else {
+                            input.sync_slot_tap_jump(p);
+                            if (ImGui::Checkbox("TapJmp", &slots[p].tap_jump_enabled)) {
+                                if (slots[p].kind == InputSourceKind::Gamepad) {
+                                    input.controls_mut().profiles[p].gamepad.tap_jump =
+                                        slots[p].tap_jump_enabled ? 1u : 0u;
+                                    input.mark_controls_dirty();
+                                } else if (slots[p].kind == InputSourceKind::KeyboardP1 ||
+                                           slots[p].kind == InputSourceKind::KeyboardP2) {
+                                    input.controls_mut().profiles[p].keyboard.tap_jump =
+                                        slots[p].tap_jump_enabled ? 1u : 0u;
+                                    input.mark_controls_dirty();
+                                }
                             }
                         }
                     }
@@ -2184,16 +2210,28 @@ bool draw_match_hud_and_lab_ui(
         if (session.mode() == SessionMode::TrainingLab &&
             ImGui::CollapsingHeader("Training Dummy", ImGuiTreeNodeFlags_DefaultOpen)) {
             if (ui::begin_card("##DummyCard", nullptr, &ui.fonts)) {
-                const char* beh_names[] = {"Stand", "Crouch", "Full Hop", "Short Hop", "Shield", "Jab Spam", "Up-B Recover"};
+                const char* beh_names[] = {
+                    "Stand", "Crouch", "Full Hop", "Short Hop", "Shield", "Jab Spam", "Up-B Recover", "CPU Fight"
+                };
                 int beh = static_cast<int>(ui.dummy_cfg.behavior);
                 if (ImGui::Combo("Behavior", &beh, beh_names, IM_ARRAYSIZE(beh_names))) {
                     ui.dummy_cfg.behavior = static_cast<DummyBehavior>(beh);
+                }
+                if (ui.dummy_cfg.behavior == DummyBehavior::CpuFight) {
+                    ui.dummy_cfg.cpu_level = std::clamp(
+                        ui.dummy_cfg.cpu_level,
+                        static_cast<int>(sim::kMinCpuLevel),
+                        static_cast<int>(sim::kMaxCpuLevel));
+                    ImGui::SliderInt("CPU Level", &ui.dummy_cfg.cpu_level, 1, 9, "Lv %d");
                 }
 
                 const char* di_names[] = {"Neutral", "Toward Center", "Away From Center", "Up", "Down"};
                 int di = static_cast<int>(ui.dummy_cfg.di_mode);
                 if (ImGui::Combo("DI / SDI Mode", &di, di_names, IM_ARRAYSIZE(di_names))) {
                     ui.dummy_cfg.di_mode = static_cast<DummyDIMode>(di);
+                }
+                if (ui.dummy_cfg.behavior == DummyBehavior::CpuFight && ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Neutral lets the CPU use its own level-scaled DI; other directions override DI for combo labbing.");
                 }
 
                 const char* dmg_names[] = {"Normal", "Auto-Reset (45f)", "Locked %"};

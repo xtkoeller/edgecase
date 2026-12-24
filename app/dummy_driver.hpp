@@ -17,6 +17,7 @@ enum class DummyBehavior : uint8_t {
     Shield = 4,
     JabSpam = 5,
     UpSpecialRecover = 6,
+    CpuFight = 7,
 };
 
 enum class DummyDIMode : uint8_t {
@@ -38,7 +39,13 @@ struct DummyConfig {
     DummyDIMode di_mode{DummyDIMode::Neutral};
     DummyDamageMode damage_mode{DummyDamageMode::Normal};
     int reset_damage_percent{0};
+    int cpu_level{5};
 };
+
+void apply_dummy_di_stick(
+    sim::PlayerInput& out,
+    const sim::FighterState& f,
+    DummyDIMode mode) noexcept;
 
 class DummyDriver {
 public:

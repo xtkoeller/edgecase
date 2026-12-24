@@ -293,7 +293,7 @@ void InputDriver::configure_defaults_for_local(uint8_t player_count, bool preser
 
     std::array<bool, GamepadSlotTable::kMaxSlots> used_gp{};
     bool assigned_kb1 = false;
-    bool assigned_kb2 = false;
+    bool assigned_any_human = false;
 
     if (preserve_manual) {
         for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
@@ -304,10 +304,12 @@ void InputDriver::configure_defaults_for_local(uint8_t player_count, bool preser
                 slots_[i].gamepad_slot >= 0 &&
                 static_cast<std::size_t>(slots_[i].gamepad_slot) < GamepadSlotTable::kMaxSlots) {
                 used_gp[static_cast<std::size_t>(slots_[i].gamepad_slot)] = true;
+                assigned_any_human = true;
             } else if (slots_[i].kind == InputSourceKind::KeyboardP1) {
                 assigned_kb1 = true;
+                assigned_any_human = true;
             } else if (slots_[i].kind == InputSourceKind::KeyboardP2) {
-                assigned_kb2 = true;
+                assigned_any_human = true;
             }
         }
     }
@@ -315,7 +317,7 @@ void InputDriver::configure_defaults_for_local(uint8_t player_count, bool preser
     std::size_t next_gp_search = 0u;
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         if (i >= static_cast<std::size_t>(player_count)) {
-            slots_[i] = PlayerInputSlot{InputSourceKind::None, 0, false};
+            slots_[i] = PlayerInputSlot{InputSourceKind::None, 0, false, sim::kDefaultCpuLevel};
             continue;
         }
         if (preserve_manual && slot_manual_[i]) {
@@ -331,18 +333,33 @@ void InputDriver::configure_defaults_for_local(uint8_t player_count, bool preser
             }
         }
         if (found_gp >= 0) {
-            slots_[i] = PlayerInputSlot{InputSourceKind::Gamepad, found_gp, true};
-        } else if (!assigned_kb1) {
-            slots_[i] = PlayerInputSlot{InputSourceKind::KeyboardP1, 0, false};
+            slots_[i] = PlayerInputSlot{InputSourceKind::Gamepad, found_gp, true, sim::kDefaultCpuLevel};
+            assigned_any_human = true;
+        } else if (!assigned_any_human && !assigned_kb1) {
+            slots_[i] = PlayerInputSlot{InputSourceKind::KeyboardP1, 0, false, sim::kDefaultCpuLevel};
             assigned_kb1 = true;
-        } else if (!assigned_kb2) {
-            slots_[i] = PlayerInputSlot{InputSourceKind::KeyboardP2, 0, false};
-            assigned_kb2 = true;
+            assigned_any_human = true;
         } else {
-            slots_[i] = PlayerInputSlot{InputSourceKind::None, 0, false};
+            slots_[i] = PlayerInputSlot{InputSourceKind::Cpu, 0, false, sim::kDefaultCpuLevel};
         }
     }
     sync_all_slot_tap_jumps();
+}
+
+void sync_input_slots_to_session_cpu(
+    const std::array<PlayerInputSlot, sim::kMaxPlayers>& slots,
+    SessionController& session) noexcept {
+    for (std::size_t i = 0u; i < sim::kMaxPlayers; ++i) {
+        if (slots[i].kind == InputSourceKind::Cpu) {
+            const uint8_t lv = static_cast<uint8_t>(std::clamp<int>(
+                static_cast<int>(slots[i].cpu_level),
+                static_cast<int>(sim::kMinCpuLevel),
+                static_cast<int>(sim::kMaxCpuLevel)));
+            session.set_cpu_level(i, lv);
+        } else {
+            session.set_cpu_level(i, 0u);
+        }
+    }
 }
 
 void InputDriver::set_controls(const ControlsConfig& cfg) noexcept {
