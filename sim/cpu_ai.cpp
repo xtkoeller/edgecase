@@ -298,6 +298,8 @@ void CpuBrain::reset(uint32_t seed) noexcept {
     up_special_delay_ = 0u;
     shield_hold_frames_ = 0u;
     dodge_cooldown_ = 0u;
+    pending_dodge_kind_ = 0u;
+    pending_dodge_dir_ = 0;
     target_slot_ = -1;
     target_lock_frames_ = 0u;
     decision_cooldown_ = 0u;
@@ -400,6 +402,8 @@ PlayerInput CpuBrain::compute_input(
         was_in_hitlag_ = false;
         di_latched_ = false;
         shield_hold_frames_ = 0u;
+        pending_dodge_kind_ = 0u;
+        pending_dodge_dir_ = 0;
         ledge_wait_frames_ = 0u;
         jump_hold_frames_ = 0u;
         cliff_jump_frames_ = 0u;
@@ -419,6 +423,8 @@ PlayerInput CpuBrain::compute_input(
         up_special_delay_ = 0u;
         shield_hold_frames_ = 0u;
         dodge_cooldown_ = 0u;
+        pending_dodge_kind_ = 0u;
+        pending_dodge_dir_ = 0;
         decision_cooldown_ = 0u;
         jump_hold_frames_ = 0u;
         drop_through_cooldown_ = 0u;
@@ -464,12 +470,16 @@ PlayerInput CpuBrain::compute_input(
         was_in_hitlag_ = false;
         di_latched_ = false;
         shield_hold_frames_ = 0u;
+        pending_dodge_kind_ = 0u;
+        pending_dodge_dir_ = 0;
         jump_hold_frames_ = 0u;
         return out;
     }
 
     if (self.action_state == ActionState::Hitlag || self.action_state == ActionState::Hitstun) {
         shield_hold_frames_ = 0u;
+        pending_dodge_kind_ = 0u;
+        pending_dodge_dir_ = 0;
         jump_hold_frames_ = 0u;
         if (!di_latched_) {
             di_latched_ = true;
@@ -626,8 +636,16 @@ PlayerInput CpuBrain::compute_input(
     }
     ledge_wait_frames_ = 0u;
 
-    if (self.grounded == 0u && !over_safe) {
+    const bool in_interior_gap_arc =
+        (self.pos.x >= stage.floor_x_min + Fixed32::from_int(1)) &&
+        (self.pos.x <= stage.floor_x_max - Fixed32::from_int(1)) &&
+        (self.pos.y >= stage.floor_y - Fixed32::from_ratio(50, 100)) &&
+        (self.jumps_remaining > 0u || self.vel.y > -Fixed32::from_ratio(10, 100));
+
+    if (self.grounded == 0u && !over_safe && !in_interior_gap_arc) {
         shield_hold_frames_ = 0u;
+        pending_dodge_kind_ = 0u;
+        pending_dodge_dir_ = 0;
         jump_hold_frames_ = 0u;
         const Vec2 rec_target = nearest_recovery_target(stage, self.pos);
 
@@ -795,6 +813,22 @@ PlayerInput CpuBrain::compute_input(
     // =========================================================================
     // LAYER 3: Close-Range Delayed Defense, CounterRiposte & Shield Safety
     // =========================================================================
+    if (pending_dodge_kind_ != 0u) {
+        const uint8_t dkind = pending_dodge_kind_;
+        const int8_t ddir = pending_dodge_dir_;
+        pending_dodge_kind_ = 0u;
+        pending_dodge_dir_ = 0;
+        if (self.action_state == ActionState::Shield) {
+            out.buttons |= InputButton::Shield;
+            if (dkind == 1u) {
+                out.stick_x = (ddir != 0) ? ddir : static_cast<int8_t>(127);
+            } else {
+                out.stick_y = -127;
+            }
+            return out;
+        }
+    }
+
     if (shield_hold_frames_ > 0u) {
         --shield_hold_frames_;
         if (self.shield_hp < Fixed32::from_int(14)) {
@@ -840,12 +874,26 @@ PlayerInput CpuBrain::compute_input(
                             return out;
                         }
                         if (pick < 82u) {
+                            const int8_t roll_dir =
+                                (dx.raw >= 0) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
                             out.buttons |= InputButton::Shield;
-                            out.stick_x = (dx.raw >= 0) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+                            if (self.action_state == ActionState::Shield) {
+                                out.stick_x = roll_dir;
+                            } else {
+                                // Frame T enters Shield with neutral stick; frame T+1 flicks to trigger Roll.
+                                pending_dodge_kind_ = 1u;
+                                pending_dodge_dir_ = roll_dir;
+                            }
                             return out;
                         }
                         out.buttons |= InputButton::Shield;
-                        out.stick_y = -127;
+                        if (self.action_state == ActionState::Shield) {
+                            out.stick_y = -127;
+                        } else {
+                            // Frame T enters Shield with neutral stick; frame T+1 flicks down for SpotDodge.
+                            pending_dodge_kind_ = 2u;
+                            pending_dodge_dir_ = 0;
+                        }
                         return out;
                     }
                     if (self.grounded != 0u && !self.prev_input.has_button(InputButton::Jump)) {
@@ -968,7 +1016,8 @@ PlayerInput CpuBrain::compute_input(
                 out.stick_y = -127;
                 drop_through_cooldown_ = 16u;
             }
-        } else if (dy > Fixed32::from_ratio(180, 100) &&
+        } else if (((!over_safe && self.pos.y < stage.floor_y + Fixed32::from_ratio(90, 100)) ||
+                    dy > Fixed32::from_ratio(180, 100)) &&
                    self.jumps_remaining > 0u &&
                    air_jump_cooldown_ == 0u &&
                    self.vel.y <= Fixed32::zero() &&

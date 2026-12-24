@@ -613,6 +613,131 @@ EDGECASE_TEST(test_cpu_custom_slot_adapts_dynamically) {
     EXPECT_TRUE(fired_seismic);
 }
 
+EDGECASE_TEST(test_cpu_layer3_executes_real_roll_or_spotdodge) {
+    const SimRules rules = SimRules::defaults();
+    // Striker has no CounterRiposte on DownSpecial, so close-range grounded defense uses Shield / Roll / SpotDodge.
+    const auto roster = make_roster(CharacterId::Striker, CharacterId::Base);
+    bool observed_dodge = false;
+
+    for (uint32_t seed = 0u; seed < 24u && !observed_dodge; ++seed) {
+        GameState gs = init_game_state(0x7700u + seed, 2u, roster, 3u, StageId::Arena, rules, false);
+        gs.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        gs.fighters[0].facing = 1;
+        gs.fighters[1].pos = Vec2{Fixed32::from_ratio(185, 100), Fixed32::zero()};
+        gs.fighters[1].facing = -1;
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x8800u + seed * 37u);
+
+        // Warm perception ring with calm neutral frames
+        for (int f = 0; f < 24; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 9u, rules);
+            gs.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+            gs.fighters[0].vel = Vec2{};
+            gs.fighters[0].grounded = 1u;
+            gs.fighters[0].action_state = ActionState::Idle;
+            gs.fighters[1].pos = Vec2{Fixed32::from_ratio(185, 100), Fixed32::zero()};
+            gs.fighters[1].vel = Vec2{};
+            gs.fighters[1].grounded = 1u;
+            gs.fighters[1].action_state = ActionState::Idle;
+            step_frame(gs, in, rules);
+        }
+
+        // Launch a close-range ForwardStrong from P1 toward P0
+        for (int f = 0; f < 30; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 9u, rules);
+            if (f == 0) {
+                in.players[1].stick_x = -127;
+                in.players[1].buttons = InputButton::Attack;
+            }
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].action_state == ActionState::Roll ||
+                gs.fighters[0].action_state == ActionState::SpotDodge) {
+                observed_dodge = true;
+                break;
+            }
+        }
+    }
+    EXPECT_TRUE(observed_dodge);
+}
+
+EDGECASE_TEST(test_cpu_caldera_forge_crosses_center_lava_pit_toward_opponent) {
+    const SimRules rules = SimRules::defaults();
+    const auto roster = make_roster(CharacterId::Base, CharacterId::Titan);
+    GameState gs = init_game_state(0x7801u, 2u, roster, 3u, StageId::CalderaForge, rules, false);
+    const StageDef& st = rules.stage(StageId::CalderaForge);
+    const SolidBlockDef right_isl = effective_solid(st, 2u);
+    // Airborne mid-jump directly over Caldera Forge's central lava trench heading toward right island
+    gs.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::from_ratio(110, 100)};
+    gs.fighters[0].vel = Vec2{Fixed32::from_ratio(15, 100), Fixed32::from_ratio(10, 100)};
+    gs.fighters[0].facing = 1;
+    gs.fighters[0].grounded = 0u;
+    gs.fighters[0].action_state = ActionState::Jump;
+    gs.fighters[0].jumps_remaining = 1u;
+    gs.fighters[1].pos = Vec2{Fixed32::from_int(8), sample_solid_top_y(right_isl, Fixed32::from_int(8))};
+    gs.fighters[1].facing = -1;
+    gs.fighters[1].grounded = 1u;
+
+    CpuBrain cpu0{};
+    cpu0.reset(0x7802u);
+    const PlayerInput first_air_in = cpu0.compute_input(gs, 0u, 6u, rules);
+    // Must keep steering forward right (+127) across the center pit instead of pulling back to outer ledge -17
+    EXPECT_TRUE(first_air_in.stick_x > 0);
+
+    bool crossed_to_right_island = false;
+    for (int f = 0; f < 180; ++f) {
+        FrameInputs in{};
+        in.players[0] = (f == 0) ? first_air_in : cpu0.compute_input(gs, 0u, 6u, rules);
+        step_frame(gs, in, rules);
+        if (gs.fighters[0].pos.x > Fixed32::from_ratio(350, 100) && gs.fighters[0].grounded != 0u) {
+            crossed_to_right_island = true;
+            break;
+        }
+    }
+    EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+    EXPECT_TRUE(crossed_to_right_island);
+}
+
+EDGECASE_TEST(test_cpu_overhang_clearance_under_arena_underside) {
+    const SimRules rules = SimRules::defaults();
+    const auto roster = make_roster(CharacterId::Base, CharacterId::Titan);
+    GameState gs = init_game_state(0x7901u, 2u, roster, 3u, StageId::Arena, rules, false);
+    const StageDef& st = rules.stage(StageId::Arena);
+    // Directly beneath Arena's solid underside with void below (bottom_y = -6.0, floor_x_max = +14.0)
+    gs.fighters[0].pos = Vec2{st.floor_x_max - Fixed32::from_ratio(260, 100), st.bottom_y - Fixed32::from_ratio(35, 100)};
+    gs.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-8, 100)};
+    gs.fighters[0].grounded = 0u;
+    gs.fighters[0].action_state = ActionState::Fall;
+    gs.fighters[0].jumps_remaining = 1u;
+    gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+
+    CpuBrain cpu0{};
+    cpu0.reset(0x7902u);
+    bool steered_out_past_overhang = false;
+    bool recovered = false;
+    for (int f = 0; f < 240; ++f) {
+        FrameInputs in{};
+        in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+        if (f == 0) {
+            // Must steer outward right (+127) toward clear edge, NOT inward into ceiling
+            EXPECT_TRUE(in.players[0].stick_x > 0);
+        }
+        step_frame(gs, in, rules);
+        if (gs.fighters[0].pos.x > st.floor_x_max) {
+            steered_out_past_overhang = true;
+        }
+        if (gs.fighters[0].grounded != 0u || gs.fighters[0].action_state == ActionState::LedgeHang) {
+            recovered = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(steered_out_past_overhang);
+    EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+    EXPECT_TRUE(recovered);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

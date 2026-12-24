@@ -767,4 +767,22 @@ UiPlayfieldRect resolve_playfield_rect(
     };
 }
 
+SplitPaneWidths compute_split_pane_widths(
+    float body_w,
+    float left_ratio,
+    float gap,
+    float min_right_w) noexcept {
+    const float bw = std::max(0.0f, sanitize_finite(body_w));
+    const float g = std::max(0.0f, sanitize_finite(gap));
+    const float usable = std::max(0.0f, bw - g);
+    const float mr = std::min(usable, std::max(0.0f, sanitize_finite(min_right_w)));
+    const float ratio = std::clamp(sanitize_finite(left_ratio, 0.5f), 0.1f, 0.9f);
+    float lw = std::floor(usable * ratio);
+    if (usable - lw < mr) {
+        lw = std::max(0.0f, std::floor(usable - mr));
+    }
+    const float rw = std::max(0.0f, usable - lw);
+    return SplitPaneWidths{lw, rw};
+}
+
 }  // namespace edgecase::app

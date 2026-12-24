@@ -6792,6 +6792,19 @@ EDGECASE_TEST(test_resolve_playfield_rect_handles_standard_and_ultrawide) {
     EXPECT_TRUE(std::fabs(r_fb.h - 720.0f) < 0.01f);
 }
 
+EDGECASE_TEST(test_compute_split_pane_widths_never_overflows) {
+    // 720p Lobby body_w = 1044px, 62% split, 12px gap, 200px min right
+    const SplitPaneWidths lob = compute_split_pane_widths(1044.0f, 0.62f, 12.0f, 200.0f);
+    EXPECT_TRUE(lob.left_w + 12.0f + lob.right_w <= 1044.0f + 0.01f);
+    EXPECT_TRUE(lob.right_w >= 200.0f);
+    EXPECT_TRUE(lob.left_w > 0.0f);
+
+    // Narrow 680px modal body_w = 644px, 62% split, 12px gap, 260px min right
+    const SplitPaneWidths narrow = compute_split_pane_widths(644.0f, 0.62f, 12.0f, 260.0f);
+    EXPECT_TRUE(narrow.left_w + 12.0f + narrow.right_w <= 644.0f + 0.01f);
+    EXPECT_TRUE(narrow.right_w >= 260.0f - 0.01f);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

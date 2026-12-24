@@ -304,4 +304,15 @@ struct UiPlayfieldRect {
     float disp_w,
     float disp_h) noexcept;
 
+struct SplitPaneWidths {
+    float left_w{0.0f};
+    float right_w{0.0f};
+};
+
+[[nodiscard]] SplitPaneWidths compute_split_pane_widths(
+    float body_w,
+    float left_ratio,
+    float gap,
+    float min_right_w) noexcept;
+
 }  // namespace edgecase::app

@@ -1567,8 +1567,9 @@ void draw_online_overlay_and_results(
 
             const float body_h = std::max(200.0f, ImGui::GetContentRegionAvail().y - 58.0f);
             const float body_w = ImGui::GetContentRegionAvail().x;
-            const float left_w = std::floor(body_w * 0.62f);
-            const float right_w = std::max(200.0f, body_w - left_w - 10.0f);
+            const SplitPaneWidths lob_split = compute_split_pane_widths(body_w, 0.62f, 12.0f, 200.0f);
+            const float left_w = lob_split.left_w;
+            const float right_w = lob_split.right_w;
 
             const net::LobbyMemberInfo* my_member = nullptr;
             for (const auto& m : room.members) {

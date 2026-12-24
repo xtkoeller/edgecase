@@ -135,6 +135,8 @@ private:
     // Defense timers
     uint8_t shield_hold_frames_{0u};
     uint8_t dodge_cooldown_{0u};
+    uint8_t pending_dodge_kind_{0u};  // 0 = none, 1 = roll, 2 = spotdodge
+    int8_t pending_dodge_dir_{0};
 
     // Neutral / combat / navigation timers
     int8_t target_slot_{-1};
