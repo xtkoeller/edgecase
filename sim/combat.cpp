@@ -884,7 +884,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             if (static_cast<int8_t>(d) == proj.owner || !vulnerable[d] || pending[d].valid) {
                 continue;
             }
-            // Anti-double-hit guard: unreflected move-spawned shockwaves (CitadelAnchor/ArcPlungeWave)
+            // Anti-repeat-hit guard: unreflected move-spawned shockwaves (CitadelAnchor/ArcPlungeWave)
             // skip targets already struck/shielded by the spawning move on ANY slot (including Custom/remapped).
             if (!proj_is_arc_bolt(proj) && !proj_is_reflected(proj) &&
                 proj.owner >= 0 && static_cast<std::size_t>(proj.owner) < kMaxPlayers) {

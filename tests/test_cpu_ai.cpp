@@ -884,6 +884,193 @@ EDGECASE_TEST(test_cpu_zephyr_sustains_inhale_vortex_to_capture) {
     EXPECT_TRUE(captured);
 }
 
+EDGECASE_TEST(test_cpu_obsidian_citadel_multitier_climb_and_drop) {
+    const SimRules rules = SimRules::defaults();
+    const StageDef& spire = rules.stage(StageId::Spire);
+
+    // 1. Cavern -> Upper Battlements for ALL 6 fighters (target gently strafes across x=+-1.5 to verify no oscillation)
+    const std::array<CharacterId, 6> all_fighters = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
+        CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake,
+    };
+    for (CharacterId cid : all_fighters) {
+        const auto roster = make_roster(cid, CharacterId::Base);
+        GameState gs = init_game_state(0x6901u + static_cast<uint32_t>(cid), 2u, roster, 3u, StageId::Spire, rules, false);
+        const Fixed32 start_x = Fixed32::from_int(-1);
+        gs.fighters[0].pos = Vec2{start_x, sample_solid_top_y(spire.solids[3], start_x)};
+        gs.fighters[0].grounded = 1u;
+        gs.fighters[0].action_state = ActionState::Idle;
+        gs.fighters[0].facing = 1;
+
+        gs.fighters[1].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        gs.fighters[1].grounded = 1u;
+        gs.fighters[1].action_state = ActionState::Idle;
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x6910u + static_cast<uint32_t>(cid) * 17u);
+        bool reached_upper = false;
+        for (int f = 0; f < 360; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 6u, rules);
+            // Gently shift P1 across x = +-1.5 while staying on upper deck to stress exit-side commitment
+            const int32_t osc_x = ((f / 30) % 2 == 0) ? 150 : -150;
+            gs.fighters[1].pos = Vec2{Fixed32::from_ratio(osc_x, 100), Fixed32::zero()};
+            gs.fighters[1].vel = Vec2::zero();
+            gs.fighters[1].grounded = 1u;
+            gs.fighters[1].action_state = ActionState::Idle;
+
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].pos.y >= Fixed32::from_ratio(-25, 100) &&
+                abs(gs.fighters[0].pos.x) <= Fixed32::from_int(15)) {
+                reached_upper = true;
+                break;
+            }
+        }
+        EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+        EXPECT_TRUE(reached_upper);
+    }
+
+    // 2. Upper Battlements -> Cavern for Vanguard & Titan
+    for (CharacterId cid : {CharacterId::Base, CharacterId::Titan}) {
+        const auto roster = make_roster(cid, CharacterId::Base);
+        GameState gs = init_game_state(0x6920u + static_cast<uint32_t>(cid), 2u, roster, 3u, StageId::Spire, rules, false);
+        gs.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        gs.fighters[0].grounded = 1u;
+        gs.fighters[0].action_state = ActionState::Idle;
+
+        gs.fighters[1].pos = Vec2{Fixed32::zero(), sample_solid_top_y(spire.solids[3], Fixed32::zero())};
+        gs.fighters[1].grounded = 1u;
+        gs.fighters[1].action_state = ActionState::Idle;
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x6930u + static_cast<uint32_t>(cid) * 19u);
+        bool reached_cavern = false;
+        for (int f = 0; f < 300; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 6u, rules);
+            gs.fighters[1].pos = Vec2{Fixed32::zero(), sample_solid_top_y(spire.solids[3], Fixed32::zero())};
+            gs.fighters[1].vel = Vec2::zero();
+            gs.fighters[1].grounded = 1u;
+            gs.fighters[1].action_state = ActionState::Idle;
+
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].pos.y <= Fixed32::from_ratio(-480, 100) &&
+                abs(gs.fighters[0].pos.x) <= Fixed32::from_int(6)) {
+                reached_cavern = true;
+                break;
+            }
+        }
+        EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+        EXPECT_TRUE(reached_cavern);
+    }
+
+    // 3. Open-Air Right Lower Terrace -> Upper Battlements without back-tracking deep into cavern
+    {
+        const auto roster = make_roster(CharacterId::Base, CharacterId::Base);
+        GameState gs = init_game_state(0x6940u, 2u, roster, 3u, StageId::Spire, rules, false);
+        const Fixed32 tx = Fixed32::from_ratio(1640, 100);
+        gs.fighters[0].pos = Vec2{tx, sample_solid_top_y(spire.solids[4], tx)};
+        gs.fighters[0].grounded = 1u;
+        gs.fighters[0].facing = -1;
+        gs.fighters[0].action_state = ActionState::Idle;
+
+        gs.fighters[1].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+        gs.fighters[1].grounded = 1u;
+        gs.fighters[1].action_state = ActionState::Idle;
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x6941u);
+        Fixed32 min_x_below_ceiling = Fixed32::from_int(100);
+        bool reached_upper = false;
+        for (int f = 0; f < 240; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 6u, rules);
+            gs.fighters[1].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+            gs.fighters[1].vel = Vec2::zero();
+            gs.fighters[1].grounded = 1u;
+            gs.fighters[1].action_state = ActionState::Idle;
+
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].pos.y < Fixed32::from_ratio(-180, 100) &&
+                gs.fighters[0].pos.x < min_x_below_ceiling) {
+                min_x_below_ceiling = gs.fighters[0].pos.x;
+            }
+            if (gs.fighters[0].pos.y >= Fixed32::from_ratio(-25, 100) &&
+                gs.fighters[0].pos.x <= Fixed32::from_int(15)) {
+                reached_upper = true;
+                break;
+            }
+        }
+        EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+        EXPECT_TRUE(min_x_below_ceiling >= Fixed32::from_int(13));
+        EXPECT_TRUE(reached_upper);
+    }
+
+    // 4. Single-tier stage safety: FinalGrid bot NEVER walks offstage chasing a target beneath the deck
+    {
+        const StageDef& fg = rules.stage(StageId::FinalGrid);
+        const auto roster = make_roster(CharacterId::Base, CharacterId::Base);
+        GameState gs = init_game_state(0x6950u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        gs.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        gs.fighters[0].grounded = 1u;
+        gs.fighters[0].action_state = ActionState::Idle;
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x6951u);
+        for (int f = 0; f < 120; ++f) {
+            gs.fighters[1].pos = Vec2{Fixed32::zero(), Fixed32::from_int(-7)};
+            gs.fighters[1].vel = Vec2::zero();
+            gs.fighters[1].grounded = 0u;
+            gs.fighters[1].action_state = ActionState::Fall;
+
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 6u, rules);
+            step_frame(gs, in, rules);
+            EXPECT_TRUE(abs(gs.fighters[0].pos.x) <= fg.floor_x_max);
+        }
+        EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+    }
+
+    // 5. Starship Cruiser Lower Aft Hull -> Upper Aft Bridge (routes out past solid ceiling instead of bonking)
+    {
+        const StageDef& sc = rules.stage(StageId::StarshipCruiser);
+        const auto roster = make_roster(CharacterId::Base, CharacterId::Base);
+        GameState gs = init_game_state(0x6960u, 2u, roster, 3u, StageId::StarshipCruiser, rules, false);
+        const Fixed32 hx = Fixed32::from_int(-9);
+        gs.fighters[0].pos = Vec2{hx, sample_solid_top_y(sc.solids[0], hx)};
+        gs.fighters[0].grounded = 1u;
+        gs.fighters[0].action_state = ActionState::Idle;
+
+        const Fixed32 bx = Fixed32::from_int(-9);
+        const Fixed32 by = sample_solid_top_y(sc.solids[3], bx);
+        gs.fighters[1].pos = Vec2{bx, by};
+        gs.fighters[1].grounded = 1u;
+        gs.fighters[1].action_state = ActionState::Idle;
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x6961u);
+        bool reached_bridge = false;
+        for (int f = 0; f < 300; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 6u, rules);
+            gs.fighters[1].pos = Vec2{bx, by};
+            gs.fighters[1].vel = Vec2::zero();
+            gs.fighters[1].grounded = 1u;
+            gs.fighters[1].action_state = ActionState::Idle;
+
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].pos.y >= Fixed32::from_ratio(450, 100) &&
+                gs.fighters[0].pos.x >= Fixed32::from_ratio(-1450, 100) &&
+                gs.fighters[0].pos.x <= Fixed32::from_int(-4)) {
+                reached_bridge = true;
+                break;
+            }
+        }
+        EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+        EXPECT_TRUE(reached_bridge);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

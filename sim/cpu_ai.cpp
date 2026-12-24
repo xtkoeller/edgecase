@@ -45,6 +45,84 @@ void scale_vector_to_stick(Fixed32 dx, Fixed32 dy, int8_t& out_x, int8_t& out_y)
     out_y = clamp_stick_i32(static_cast<int32_t>((static_cast<int64_t>(dy.raw) * 127) / m));
 }
 
+struct SolidDeckSpan {
+    Fixed32 x_min{};
+    Fixed32 x_max{};
+    Fixed32 bottom_y{};
+    Fixed32 top_y_max{};
+};
+
+[[nodiscard]] SolidDeckSpan find_contiguous_solid_deck_span(
+    const StageDef& stage,
+    uint8_t seed_idx) noexcept {
+    const uint8_t sc = effective_solid_count(stage);
+    std::array<bool, kMaxSolidBlocks> in_span{};
+    const uint8_t safe_seed = (seed_idx < sc) ? seed_idx : 0u;
+    in_span[safe_seed] = true;
+
+    const Fixed32 x_tol = Fixed32::from_ratio(15, 100);
+    const Fixed32 y_tol = Fixed32::from_ratio(25, 100);
+    for (uint8_t pass = 0u; pass < sc; ++pass) {
+        bool expanded = false;
+        for (uint8_t j = 0u; j < sc; ++j) {
+            if (in_span[j]) {
+                continue;
+            }
+            const SolidBlockDef b = effective_solid(stage, j);
+            for (uint8_t k = 0u; k < sc; ++k) {
+                if (!in_span[k]) {
+                    continue;
+                }
+                const SolidBlockDef a = effective_solid(stage, k);
+                if (b.x_min > a.x_max + x_tol || b.x_max < a.x_min - x_tol) {
+                    continue;
+                }
+                const Fixed32 ov_min = max(a.x_min, b.x_min);
+                const Fixed32 ov_max = min(a.x_max, b.x_max);
+                const Fixed32 seam_x = (ov_min + ov_max) / Fixed32::from_int(2);
+                const Fixed32 a_top = sample_solid_top_y(a, clamp(seam_x, a.x_min, a.x_max));
+                const Fixed32 b_top = sample_solid_top_y(b, clamp(seam_x, b.x_min, b.x_max));
+                if (b.bottom_y <= a_top + y_tol && b_top >= a.bottom_y - y_tol) {
+                    in_span[j] = true;
+                    expanded = true;
+                    break;
+                }
+            }
+        }
+        if (!expanded) {
+            break;
+        }
+    }
+
+    const SolidBlockDef seed = effective_solid(stage, safe_seed);
+    SolidDeckSpan span{
+        seed.x_min,
+        seed.x_max,
+        seed.bottom_y,
+        max(seed.top_y_left, seed.top_y_right),
+    };
+    for (uint8_t j = 0u; j < sc; ++j) {
+        if (!in_span[j]) {
+            continue;
+        }
+        const SolidBlockDef b = effective_solid(stage, j);
+        const Fixed32 b_top = max(b.top_y_left, b.top_y_right);
+        if (b.x_min < span.x_min) {
+            span.x_min = b.x_min;
+        }
+        if (b.x_max > span.x_max) {
+            span.x_max = b.x_max;
+        }
+        if (b.bottom_y < span.bottom_y) {
+            span.bottom_y = b.bottom_y;
+        }
+        if (b_top > span.top_y_max) {
+            span.top_y_max = b_top;
+        }
+    }
+    return span;
+}
+
 [[nodiscard]] bool is_over_safe_solid(const StageDef& stage, Vec2 pos, Fixed32 y_tol) noexcept {
     if (is_point_inside_lava(stage, pos.x, pos.y)) {
         return false;
@@ -57,6 +135,13 @@ void scale_vector_to_stick(Fixed32 dx, Fixed32 dy, int8_t& out_x, int8_t& out_y)
             if (pos.y >= surf_y - y_tol && !is_point_inside_lava(stage, pos.x, surf_y)) {
                 return true;
             }
+        }
+    }
+    for (uint8_t p = 0u; p < stage.platform_count && p < kMaxPlatforms; ++p) {
+        const PlatformDef& plat = stage.platforms[p];
+        if (pos.x >= plat.x_min && pos.x <= plat.x_max &&
+            pos.y >= plat.y - y_tol && !is_point_inside_lava(stage, pos.x, plat.y)) {
+            return true;
         }
     }
     return false;
@@ -95,6 +180,127 @@ void scale_vector_to_stick(Fixed32 dx, Fixed32 dy, int8_t& out_x, int8_t& out_y)
     return false;
 }
 
+[[nodiscard]] bool has_safe_solid_below_tier(
+    const StageDef& stage,
+    Fixed32 x,
+    Fixed32 ceiling_bottom_y) noexcept {
+    const uint8_t sc = effective_solid_count(stage);
+    const Fixed32 pad = Fixed32::from_ratio(35, 100);
+    for (uint8_t s = 0u; s < sc; ++s) {
+        const SolidBlockDef blk = effective_solid(stage, s);
+        if (x >= blk.x_min + pad && x <= blk.x_max - pad) {
+            const Fixed32 sy = sample_solid_top_y(blk, x);
+            if (sy < ceiling_bottom_y - Fixed32::from_ratio(50, 100) &&
+                !is_point_inside_lava(stage, x, sy)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+[[nodiscard]] bool find_exit_stepping_platform(
+    const StageDef& stage,
+    Fixed32 exit_x,
+    int8_t exit_dir,
+    Fixed32 self_y,
+    Fixed32 target_top_y,
+    PlatformDef& out_plat) noexcept {
+    bool found = false;
+    Fixed32 best_y = Fixed32::zero();
+    for (uint8_t p = 0u; p < stage.platform_count && p < kMaxPlatforms; ++p) {
+        const PlatformDef& plat = stage.platforms[p];
+        if (plat.y <= self_y + Fixed32::from_ratio(30, 100) ||
+            plat.y >= target_top_y - Fixed32::from_ratio(30, 100)) {
+            continue;
+        }
+        const bool near_exit =
+            (exit_dir > 0)
+                ? (plat.x_max >= exit_x + Fixed32::from_ratio(60, 100) &&
+                   plat.x_min <= exit_x + Fixed32::from_ratio(360, 100))
+                : (plat.x_min <= exit_x - Fixed32::from_ratio(60, 100) &&
+                   plat.x_max >= exit_x - Fixed32::from_ratio(360, 100));
+        if (!near_exit) {
+            continue;
+        }
+        if (!found || plat.y < best_y) {
+            found = true;
+            best_y = plat.y;
+            out_plat = plat;
+        }
+    }
+    return found;
+}
+
+[[nodiscard]] bool find_standing_solid_deck_span(
+    const StageDef& stage,
+    Vec2 pos,
+    SolidDeckSpan& out_span) noexcept {
+    const uint8_t sc = effective_solid_count(stage);
+    const Fixed32 tol = Fixed32::from_ratio(50, 100);
+    for (uint8_t s = 0u; s < sc; ++s) {
+        const SolidBlockDef blk = effective_solid(stage, s);
+        if (pos.x >= blk.x_min - Fixed32::from_ratio(15, 100) &&
+            pos.x <= blk.x_max + Fixed32::from_ratio(15, 100)) {
+            const Fixed32 sy = sample_solid_top_y(blk, pos.x);
+            if (abs(pos.y - sy) <= tol) {
+                out_span = find_contiguous_solid_deck_span(stage, s);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+[[nodiscard]] bool find_tier_separator(
+    const StageDef& stage,
+    Vec2 self_pos,
+    Vec2 goal_pos,
+    SolidDeckSpan& out_span,
+    bool& out_climbing_up) noexcept {
+    const uint8_t sc = effective_solid_count(stage);
+    for (uint8_t s = 0u; s < sc; ++s) {
+        const SolidDeckSpan span = find_contiguous_solid_deck_span(stage, s);
+
+        // Case 1: Climbing UP from beneath or beside the outer rim of an elevated solid deck
+        const bool goal_on_or_above_deck =
+            (goal_pos.y >= span.bottom_y - Fixed32::from_ratio(15, 100)) &&
+            (goal_pos.x >= span.x_min - Fixed32::from_ratio(50, 100)) &&
+            (goal_pos.x <= span.x_max + Fixed32::from_ratio(50, 100));
+        const bool self_under_ceiling =
+            (self_pos.y < span.bottom_y + Fixed32::from_ratio(15, 100));
+        const bool self_climbing_outer_rim =
+            (self_pos.y < span.top_y_max - Fixed32::from_ratio(30, 100)) &&
+            (self_pos.x < span.x_min - Fixed32::from_ratio(10, 100) ||
+             self_pos.x > span.x_max + Fixed32::from_ratio(10, 100));
+        if (goal_on_or_above_deck && (self_under_ceiling || self_climbing_outer_rim)) {
+            out_span = span;
+            out_climbing_up = true;
+            return true;
+        }
+
+        // Case 2: Dropping DOWN from a solid upper deck (or mid-drop just outside its rim) to a lower solid tier
+        const bool self_on_upper_deck =
+            (self_pos.y >= span.bottom_y - Fixed32::from_ratio(15, 100)) &&
+            (self_pos.x >= span.x_min - Fixed32::from_ratio(450, 100)) &&
+            (self_pos.x <= span.x_max + Fixed32::from_ratio(450, 100));
+        const bool goal_below_ceiling =
+            (goal_pos.y < span.bottom_y - Fixed32::from_ratio(40, 100));
+        if (self_on_upper_deck && goal_below_ceiling) {
+            const bool left_safe = has_safe_solid_below_tier(
+                stage, span.x_min - Fixed32::from_ratio(135, 100), span.bottom_y);
+            const bool right_safe = has_safe_solid_below_tier(
+                stage, span.x_max + Fixed32::from_ratio(135, 100), span.bottom_y);
+            if (left_safe || right_safe) {
+                out_span = span;
+                out_climbing_up = false;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 [[nodiscard]] bool find_blocking_overhang(
     const StageDef& stage,
     Vec2 pos,
@@ -110,9 +316,10 @@ void scale_vector_to_stick(Fixed32 dx, Fixed32 dy, int8_t& out_x, int8_t& out_y)
             const Fixed32 top_y = sample_solid_top_y(blk, pos.x);
             if (pos.y < blk.bottom_y + Fixed32::from_ratio(40, 100) &&
                 head_y < top_y) {
-                const Fixed32 dist_left = abs(pos.x - blk.x_min);
-                const Fixed32 dist_right = abs(blk.x_max - pos.x);
-                out_escape_x = (dist_left <= dist_right) ? (blk.x_min - margin) : (blk.x_max + margin);
+                const SolidDeckSpan span = find_contiguous_solid_deck_span(stage, s);
+                const Fixed32 dist_left = abs(pos.x - span.x_min);
+                const Fixed32 dist_right = abs(span.x_max - pos.x);
+                out_escape_x = (dist_left <= dist_right) ? (span.x_min - margin) : (span.x_max + margin);
                 return true;
             }
         }
@@ -121,7 +328,7 @@ void scale_vector_to_stick(Fixed32 dx, Fixed32 dy, int8_t& out_x, int8_t& out_y)
 }
 
 // Detects a step-up wall/cliff ahead (such as Starship Cruiser's 4.8u dorsal fin sheer drop cliff)
-// so the CPU climbs over it with full-hop + double-jump instead of running against the wall.
+// so the CPU climbs over it with full-hop + midair-jump instead of running against the wall.
 [[nodiscard]] bool detect_cliff_wall_ahead(
     const StageDef& stage,
     Vec2 pos,
@@ -315,6 +522,7 @@ void CpuBrain::reset(uint32_t seed) noexcept {
     repeat_count_ = 0u;
     strafe_bias_ = 1;
     strafe_timer_ = 0u;
+    tier_exit_dir_ = 0;
 }
 
 void CpuBrain::record_snapshot(const GameState& state) noexcept {
@@ -414,6 +622,7 @@ PlayerInput CpuBrain::compute_input(
         inhale_hold_frames_ = 0u;
         carry_wait_frames_ = 0u;
         carry_decision_ = 0u;
+        tier_exit_dir_ = 0;
         last_seen_frame_ = state.frame;
         record_snapshot(state);
         return out;
@@ -440,6 +649,7 @@ PlayerInput CpuBrain::compute_input(
         inhale_hold_frames_ = 0u;
         carry_wait_frames_ = 0u;
         carry_decision_ = 0u;
+        tier_exit_dir_ = 0;
     }
     last_seen_frame_ = state.frame;
 
@@ -1075,8 +1285,164 @@ PlayerInput CpuBrain::compute_input(
         }
     }
 
-    // Shared terrain/cliff/platform navigation helper (pure fixed-point)
+    // Shared terrain/cliff/platform/multi-tier navigation helper (pure fixed-point)
     auto navigate_toward = [&](Vec2 goal, bool allow_gap_jump) {
+        // 0. General multi-tier solid ceiling / deck separator routing (Obsidian Citadel, Starship Cruiser, etc.)
+        SolidDeckSpan sep_span{};
+        bool climbing_up = false;
+        if (find_tier_separator(stage, self.pos, goal, sep_span, climbing_up)) {
+            const Fixed32 left_probe_x = sep_span.x_min - Fixed32::from_ratio(135, 100);
+            const Fixed32 right_probe_x = sep_span.x_max + Fixed32::from_ratio(135, 100);
+
+            PlatformDef left_plat{};
+            PlatformDef right_plat{};
+            const bool left_has_plat = find_exit_stepping_platform(
+                stage, sep_span.x_min, -1, self.pos.y, sep_span.top_y_max, left_plat);
+            const bool right_has_plat = find_exit_stepping_platform(
+                stage, sep_span.x_max, 1, self.pos.y, sep_span.top_y_max, right_plat);
+            const bool left_has_lower = has_safe_solid_below_tier(stage, left_probe_x, sep_span.bottom_y);
+            const bool right_has_lower = has_safe_solid_below_tier(stage, right_probe_x, sep_span.bottom_y);
+
+            const bool left_ok = climbing_up ? (left_has_lower || left_has_plat) : left_has_lower;
+            const bool right_ok = climbing_up ? (right_has_lower || right_has_plat) : right_has_lower;
+
+            int8_t exit_dir = tier_exit_dir_;
+            if (exit_dir == -1 && !left_ok) {
+                exit_dir = 0;
+            } else if (exit_dir == 1 && !right_ok) {
+                exit_dir = 0;
+            }
+            if (exit_dir == 0) {
+                if (left_ok && !right_ok) {
+                    exit_dir = -1;
+                } else if (right_ok && !left_ok) {
+                    exit_dir = 1;
+                } else if (left_ok && right_ok) {
+                    auto score_exit = [&](Fixed32 ex, int8_t ed) -> int64_t {
+                        int64_t sc_val =
+                            static_cast<int64_t>(abs(self.pos.x - ex).raw) +
+                            (static_cast<int64_t>(abs(goal.x - ex).raw) / 4);
+                        // Prefer interior exits that have wider safe floor beyond them (e.g., Starship dorsal fin vs aft edge)
+                        const Fixed32 deep_x = ex + Fixed32::from_int(ed) * Fixed32::from_ratio(300, 100);
+                        if (has_safe_solid_below_tier(stage, deep_x, sep_span.bottom_y)) {
+                            sc_val -= static_cast<int64_t>(Fixed32::from_int(3).raw);
+                        }
+                        return sc_val;
+                    };
+                    const int64_t sl = score_exit(sep_span.x_min, -1);
+                    const int64_t sr = score_exit(sep_span.x_max, 1);
+                    exit_dir = (sl <= sr) ? static_cast<int8_t>(-1) : static_cast<int8_t>(1);
+                } else {
+                    const Fixed32 dl = abs(self.pos.x - sep_span.x_min);
+                    const Fixed32 dr = abs(sep_span.x_max - self.pos.x);
+                    exit_dir = (dl <= dr) ? static_cast<int8_t>(-1) : static_cast<int8_t>(1);
+                }
+                tier_exit_dir_ = exit_dir;
+            }
+
+            const Fixed32 exit_x = (exit_dir > 0) ? sep_span.x_max : sep_span.x_min;
+            if (climbing_up) {
+                const bool under_ceiling =
+                    (self.pos.y < sep_span.bottom_y + Fixed32::from_ratio(15, 100)) &&
+                    ((exit_dir > 0) ? (self.pos.x < exit_x + Fixed32::from_ratio(85, 100))
+                                    : (self.pos.x > exit_x - Fixed32::from_ratio(85, 100)));
+                if (under_ceiling) {
+                    // Run straight out from underneath the solid ceiling without bonking overhead
+                    out.stick_x = (exit_dir > 0) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+                    return;
+                }
+
+                // Clear of the ceiling overhang: use any adjacent stepping platform first, then clear the upper rim
+                PlatformDef step_plat{};
+                if (find_exit_stepping_platform(stage, exit_x, exit_dir, self.pos.y, sep_span.top_y_max, step_plat)) {
+                    const Fixed32 inner_x = (exit_dir > 0)
+                                                ? max(step_plat.x_min + Fixed32::from_ratio(65, 100),
+                                                      exit_x + Fixed32::from_ratio(115, 100))
+                                                : min(step_plat.x_max - Fixed32::from_ratio(65, 100),
+                                                      exit_x - Fixed32::from_ratio(115, 100));
+                    const Fixed32 dx_step = inner_x - self.pos.x;
+                    if (abs(dx_step) > Fixed32::from_ratio(35, 100)) {
+                        out.stick_x = sign_stick(dx_step);
+                    }
+                    if (abs(dx_step) <= Fixed32::from_ratio(140, 100)) {
+                        if (self.grounded != 0u && !self.prev_input.has_button(InputButton::Jump)) {
+                            out.buttons |= InputButton::Jump;
+                            jump_hold_frames_ = 7u;
+                        } else if (self.grounded == 0u &&
+                                   self.jumps_remaining > 0u &&
+                                   air_jump_cooldown_ == 0u &&
+                                   self.vel.y <= Fixed32::from_ratio(8, 100) &&
+                                   self.pos.y < step_plat.y + Fixed32::from_ratio(30, 100) &&
+                                   !self.prev_input.has_button(InputButton::Jump)) {
+                            out.buttons |= InputButton::Jump;
+                            air_jump_cooldown_ = (ch.max_jumps > 2u) ? 9u : 7u;
+                        }
+                    }
+                    return;
+                }
+
+                // Ready to hop directly up onto the upper deck (from stepping platform or open ramp)
+                const Fixed32 launch_x = exit_x + Fixed32::from_int(exit_dir) * Fixed32::from_ratio(135, 100);
+                if (self.grounded != 0u) {
+                    const Fixed32 dx_launch = launch_x - self.pos.x;
+                    if (abs(dx_launch) > Fixed32::from_ratio(110, 100)) {
+                        out.stick_x = sign_stick(dx_launch);
+                    } else {
+                        out.stick_x = (abs(dx_launch) > Fixed32::from_ratio(30, 100))
+                                          ? static_cast<int8_t>(dx_launch.raw > 0 ? 60 : -60)
+                                          : static_cast<int8_t>(0);
+                        if (!self.prev_input.has_button(InputButton::Jump)) {
+                            out.buttons |= InputButton::Jump;
+                            jump_hold_frames_ = 7u;
+                        }
+                    }
+                    return;
+                }
+
+                // Airborne clearing the upper deck lip
+                if (self.pos.y >= sep_span.top_y_max - Fixed32::from_ratio(25, 100)) {
+                    out.stick_x = (exit_dir > 0) ? static_cast<int8_t>(-127) : static_cast<int8_t>(127);
+                } else {
+                    const Fixed32 clear_x = exit_x + Fixed32::from_int(exit_dir) * Fixed32::from_ratio(115, 100);
+                    const Fixed32 dx_clear = clear_x - self.pos.x;
+                    out.stick_x = (abs(dx_clear) > Fixed32::from_ratio(30, 100))
+                                      ? sign_stick(dx_clear)
+                                      : static_cast<int8_t>(0);
+                    if (self.jumps_remaining > 0u &&
+                        air_jump_cooldown_ == 0u &&
+                        self.vel.y <= Fixed32::from_ratio(12, 100) &&
+                        !self.prev_input.has_button(InputButton::Jump)) {
+                        out.buttons |= InputButton::Jump;
+                        air_jump_cooldown_ = (ch.max_jumps > 2u) ? 9u : 7u;
+                    }
+                }
+                return;
+            }
+
+            // Dropping DOWN cleanly off the upper rim onto a verified lower solid deck
+            const Fixed32 drop_x = exit_x + Fixed32::from_int(exit_dir) * Fixed32::from_ratio(145, 100);
+            const Fixed32 dx_drop = drop_x - self.pos.x;
+            if (self.grounded != 0u && is_standing_on_pass_through_platform(stage, self.pos) &&
+                drop_through_cooldown_ == 0u) {
+                out.stick_x = 0;
+                out.stick_y = -127;
+                drop_through_cooldown_ = 16u;
+                return;
+            }
+            if (abs(dx_drop) > Fixed32::from_ratio(25, 100)) {
+                out.stick_x = sign_stick(dx_drop);
+            }
+            const bool past_rim =
+                (exit_dir > 0) ? (self.pos.x >= exit_x - Fixed32::from_ratio(10, 100))
+                               : (self.pos.x <= exit_x + Fixed32::from_ratio(10, 100));
+            if (self.grounded == 0u && past_rim) {
+                // Suppress upper rim ledge-grab and fall cleanly below the deck underside
+                out.stick_y = -127;
+            }
+            return;
+        }
+        tier_exit_dir_ = 0;
+
         const Fixed32 dx = goal.x - self.pos.x;
         const Fixed32 dy = goal.y - self.pos.y;
         const int8_t dir = (dx.raw > Fixed32::from_ratio(22, 100).raw)
@@ -1172,6 +1538,7 @@ PlayerInput CpuBrain::compute_input(
             } else if (dy < -Fixed32::from_ratio(200, 100) &&
                        drop_through_cooldown_ == 0u &&
                        is_standing_on_pass_through_platform(stage, self.pos)) {
+                out.stick_x = 0;
                 out.stick_y = -127;
                 drop_through_cooldown_ = 16u;
             }
@@ -1380,6 +1747,16 @@ PlayerInput CpuBrain::compute_input(
         decision_cooldown_ = static_cast<uint8_t>(prof.action_cooldown_frames + jitter);
     };
 
+    // Cross-tier solid separator guard: route around solid ceilings/floors instead of throwing blind hits into stone
+    {
+        SolidDeckSpan combat_sep{};
+        bool combat_climbing = false;
+        if (find_tier_separator(stage, self.pos, target.pos, combat_sep, combat_climbing)) {
+            navigate_toward(target.pos, true);
+            return out;
+        }
+    }
+
     // Edgeguard check: if target is offstage, Lv 5+ may throw a projectile or jump/edgeguard safely
     const bool target_offstage = !is_over_safe_solid(stage, target.pos, Fixed32::from_ratio(40, 100));
     if (target_offstage && self.grounded != 0u) {
@@ -1402,10 +1779,17 @@ PlayerInput CpuBrain::compute_input(
             commit_move(11u);
             return out;
         }
-        // Hold stage control near the edge without jumping blindly offstage at low levels
+        // Hold stage control near the edge of the bot's current solid deck without jumping blindly offstage
+        Fixed32 deck_min_x = stage.floor_x_min;
+        Fixed32 deck_max_x = stage.floor_x_max;
+        SolidDeckSpan cur_deck{};
+        if (find_standing_solid_deck_span(stage, self.pos, cur_deck)) {
+            deck_min_x = cur_deck.x_min;
+            deck_max_x = cur_deck.x_max;
+        }
         const Fixed32 guard_x = (target.pos.x >= stage_mid_x)
-                                    ? (stage.floor_x_max - Fixed32::from_ratio(220, 100))
-                                    : (stage.floor_x_min + Fixed32::from_ratio(220, 100));
+                                    ? (deck_max_x - Fixed32::from_ratio(220, 100))
+                                    : (deck_min_x + Fixed32::from_ratio(220, 100));
         if (abs(self.pos.x - guard_x) > Fixed32::from_ratio(160, 100)) {
             navigate_toward(Vec2{guard_x, self.pos.y}, false);
             return out;

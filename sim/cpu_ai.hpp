@@ -153,6 +153,7 @@ private:
     uint8_t repeat_count_{0u};
     int8_t strafe_bias_{1};
     uint8_t strafe_timer_{0u};
+    int8_t tier_exit_dir_{0};
 };
 
 }  // namespace edgecase::sim
