@@ -6875,6 +6875,68 @@ EDGECASE_TEST(test_format_combo_slot_label_disambiguates_duplicate_names) {
     }
 }
 
+EDGECASE_TEST(test_training_lab_autoreset_preserves_damage_while_swallowed_and_spitstar) {
+    SessionController sess{};
+    sess.set_stage(StageId::FinalGrid);
+    sess.set_hazards_enabled(false);
+    sess.set_items_mode(ItemsMode::Off);
+    sess.set_player_character(0u, CharacterId::Zephyr);
+    sess.set_player_character(1u, CharacterId::Base);
+    sess.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x6755u);
+
+    // Put P1 at 50% damage and capture P1 into InhaleCarry via live NeutralSpecial!
+    DummyConfig dcfg{};
+    dcfg.behavior = DummyBehavior::Stand;
+    dcfg.damage_mode = DummyDamageMode::AutoReset;
+    dcfg.reset_damage_percent = 0;
+
+    // Walk P0 Zephyr up to P1 Base, deal damage, wait for idle, and inhale into InhaleCarry!
+    for (int f = 0; f < 160; ++f) {
+        FrameInputs in{};
+        const Fixed32 dx = sess.state().fighters[1].pos.x - sess.state().fighters[0].pos.x;
+        if (abs(dx) > Fixed32::from_ratio(115, 100)) {
+            in.players[0].stick_x = (dx.raw >= 0) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+        } else if (sess.state().fighters[1].damage < Fixed32::from_int(3)) {
+            if ((f & 1) == 0) {
+                in.players[0].buttons = InputButton::Attack;
+            }
+        } else if (sess.state().fighters[0].action_state == ActionState::Attack &&
+                   sess.state().fighters[0].active_move_id == static_cast<uint16_t>(MoveId::NeutralSpecial)) {
+            in.players[0].buttons = InputButton::Special;
+        } else if (sess.state().fighters[0].action_state != ActionState::InhaleCarry &&
+                   sess.state().fighters[0].action_state != ActionState::Attack) {
+            in.players[0].buttons = InputButton::Special;
+        }
+        sess.advance_live_tick(in, dcfg, 1u, false);
+        if (sess.state().fighters[0].action_state == ActionState::InhaleCarry) {
+            break;
+        }
+    }
+    EXPECT_EQ(sess.state().fighters[0].action_state, ActionState::InhaleCarry);
+    EXPECT_EQ(sess.state().fighters[1].action_state, ActionState::Swallowed);
+    const Fixed32 dmg_on_capture = sess.state().fighters[1].damage;
+    EXPECT_TRUE(dmg_on_capture > Fixed32::zero());
+
+    // Hold calmly for 55 ticks (> 45f AutoReset calm window) — AutoReset MUST NOT clear damage while Swallowed!
+    for (int f = 0; f < 55; ++f) {
+        sess.advance_live_tick(FrameInputs{}, dcfg, 1u, false);
+    }
+    EXPECT_EQ(sess.state().fighters[1].action_state, ActionState::Swallowed);
+    EXPECT_EQ(sess.state().fighters[1].damage.raw, dmg_on_capture.raw);
+
+    // Spit P1 into SpitStar (+10% damage) and hold 20 ticks — AutoReset MUST NOT clear damage in SpitStar!
+    FrameInputs spit{};
+    spit.players[0].buttons = InputButton::Attack;
+    sess.advance_live_tick(spit, dcfg, 1u, false);
+    EXPECT_EQ(sess.state().fighters[1].action_state, ActionState::SpitStar);
+    const Fixed32 dmg_on_spit = sess.state().fighters[1].damage;
+    EXPECT_EQ(dmg_on_spit.raw, (dmg_on_capture + Fixed32::from_int(10)).raw);
+    for (int f = 0; f < 18; ++f) {
+        sess.advance_live_tick(FrameInputs{}, dcfg, 1u, false);
+        EXPECT_EQ(sess.state().fighters[1].damage.raw, dmg_on_spit.raw);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

@@ -445,6 +445,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             vic.knockback_vel = Vec2::zero();
             vic.grounded = 0u;
             vic.fast_falling = 0u;
+            vic.helpless = 0u;
             vic.hitlag_frames = 0u;
             vic.hitstun_frames = 0u;
             vic.release_charge = 0u;

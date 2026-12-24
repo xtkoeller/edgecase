@@ -5070,7 +5070,7 @@ EDGECASE_TEST(test_zephyr_inhale_carry_grace_and_swallow_copy) {
         }
     }
     EXPECT_TRUE(entered_carry);
-    EXPECT_TRUE(carry_ticks_under_grace >= 8);
+    EXPECT_EQ(carry_ticks_under_grace, 10);
     EXPECT_EQ(st.fighters[0].copied_character, static_cast<int8_t>(CharacterId::Striker));
     EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(5));
     EXPECT_EQ(st.fighters[1].action_state, ActionState::Fall);
@@ -5327,6 +5327,167 @@ EDGECASE_TEST(test_zephyr_offstage_carry_drop_tiebreak_and_symmetric_clash) {
             EXPECT_TRUE(st.fighters[0].action_state != ActionState::InhaleCarry);
             EXPECT_TRUE(st.fighters[1].action_state != ActionState::InhaleCarry);
         }
+    }
+}
+
+EDGECASE_TEST(test_pass67_review_fixes_singularity_helpless_slot_symmetry_and_platform) {
+    const SimRules rules = default_rules();
+
+    // 1. Important #1: Active SingularityCore must NOT pull Swallowed victim out of InhaleCarry holder
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(6751u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Med);
+        const StageDef& fg = rules.stage(StageId::FinalGrid);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[0].action_state = ActionState::InhaleCarry;
+        st.fighters[0].state_frame = 5u;
+        st.fighters[0].grab_partner = 1;
+        st.fighters[0].grab_timer = 90u;
+        st.fighters[1].pos = st.fighters[0].pos;
+        st.fighters[1].action_state = ActionState::Swallowed;
+        st.fighters[1].grab_partner = 0;
+        st.fighters[1].grounded = 0u;
+
+        const int8_t slot = spawn_item(
+            st, ItemKind::SingularityCore,
+            Vec2{Fixed32::from_ratio(50, 100), Fixed32::from_ratio(60, 100)}, fg, false);
+        EXPECT_TRUE(slot >= 0);
+        st.items[static_cast<std::size_t>(slot)].phase = ItemPhase::Armed;
+        st.items[static_cast<std::size_t>(slot)].timer = 120u;
+        st.items[static_cast<std::size_t>(slot)].owner = 1;
+
+        for (int f = 0; f < 15; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            EXPECT_EQ(st.fighters[1].pos.x.raw, st.fighters[0].pos.x.raw);
+            EXPECT_EQ(st.fighters[1].pos.y.raw, st.fighters[0].pos.y.raw);
+            EXPECT_EQ(st.fighters[0].pos.x.raw, Fixed32::from_int(-2).raw);
+        }
+    }
+
+    // 2. Important #2: Capturing/releasing a helpless==1u fighter clears helpless so granted jump works
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(6752u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(3)};
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::Attack;
+        st.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        st.fighters[0].state_frame = 8u;
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(80, 100), Fixed32::from_int(3)};
+        st.fighters[1].grounded = 0u;
+        st.fighters[1].action_state = ActionState::Fall;
+        st.fighters[1].helpless = 1u;
+        st.fighters[1].jumps_remaining = 0u;
+
+        FrameInputs hold_sp{};
+        hold_sp.players[0].buttons = InputButton::Special;
+        step_frame(st, hold_sp, rules);
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::InhaleCarry);
+        EXPECT_EQ(st.fighters[1].action_state, ActionState::Swallowed);
+        EXPECT_EQ(st.fighters[1].helpless, static_cast<uint8_t>(0u));
+
+        // Now swallow-release P1 overhead and verify P1 can use the granted recovery jump!
+        st.fighters[0].state_frame = 12u;
+        FrameInputs down_in{};
+        down_in.players[0].stick_y = -127;
+        step_frame(st, down_in, rules);
+        EXPECT_EQ(st.fighters[1].action_state, ActionState::Fall);
+        EXPECT_EQ(st.fighters[1].helpless, static_cast<uint8_t>(0u));
+        EXPECT_TRUE(st.fighters[1].jumps_remaining >= 1u);
+
+        FrameInputs jmp{};
+        jmp.players[1].buttons = InputButton::Jump;
+        step_frame(st, jmp, rules);
+        EXPECT_EQ(st.fighters[1].action_state, ActionState::Jump);
+    }
+
+    // 3. Important #3: P0=Zephyr/P1=Victim vs P0=Victim/P1=Zephyr release symmetry (timers & shield_hp bit-identical)
+    {
+        auto run_swallow_release = [&](bool zephyr_is_p0, bool do_spit) -> FighterState {
+            const std::array<CharacterId, kMaxPlayers> roster = {
+                zephyr_is_p0 ? CharacterId::Zephyr : CharacterId::Base,
+                zephyr_is_p0 ? CharacterId::Base : CharacterId::Zephyr,
+                CharacterId::Base, CharacterId::Base, CharacterId::Base, CharacterId::Base,
+            };
+            const std::size_t z = zephyr_is_p0 ? 0u : 1u;
+            const std::size_t v = zephyr_is_p0 ? 1u : 0u;
+            GameState st = init_game_state(6753u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+            st.fighters[z].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+            st.fighters[z].facing = 1;
+            st.fighters[z].action_state = ActionState::InhaleCarry;
+            st.fighters[z].state_frame = 12u;
+            st.fighters[z].grab_partner = static_cast<int8_t>(v);
+            st.fighters[z].grab_timer = 70u;
+
+            st.fighters[v].pos = st.fighters[z].pos;
+            st.fighters[v].action_state = ActionState::Swallowed;
+            st.fighters[v].grab_partner = static_cast<int8_t>(z);
+            st.fighters[v].grounded = 0u;
+            st.fighters[v].overclock_frames = 30u;
+            st.fighters[v].shield_hp = Fixed32::from_int(20);
+            st.fighters[v].ledge_cooldown = 10u;
+
+            FrameInputs fi{};
+            if (do_spit) {
+                fi.players[z].buttons = InputButton::Attack;
+            } else {
+                fi.players[z].stick_y = -127;
+            }
+            step_frame(st, fi, rules);
+            return st.fighters[v];
+        };
+
+        for (bool do_spit : {false, true}) {
+            const FighterState vic_when_z0 = run_swallow_release(true, do_spit);
+            const FighterState vic_when_z1 = run_swallow_release(false, do_spit);
+            EXPECT_EQ(vic_when_z0.action_state, vic_when_z1.action_state);
+            EXPECT_EQ(vic_when_z0.overclock_frames, vic_when_z1.overclock_frames);
+            EXPECT_EQ(vic_when_z0.shield_hp.raw, vic_when_z1.shield_hp.raw);
+            EXPECT_EQ(vic_when_z0.ledge_cooldown, vic_when_z1.ledge_cooldown);
+            EXPECT_EQ(vic_when_z0.invuln_frames, vic_when_z1.invuln_frames);
+            EXPECT_EQ(vic_when_z0.pos.x.raw, vic_when_z1.pos.x.raw);
+            EXPECT_EQ(vic_when_z0.pos.y.raw, vic_when_z1.pos.y.raw);
+            EXPECT_EQ(vic_when_z0.vel.x.raw, vic_when_z1.vel.x.raw);
+            EXPECT_EQ(vic_when_z0.vel.y.raw, vic_when_z1.vel.y.raw);
+        }
+    }
+
+    // 4. Important #5: SpitStar genuinely crosses an Arena pass-through platform vertically without popping
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(6754u, 2u, roster, 3u, StageId::Arena, rules, false);
+        const StageDef& arena = rules.stage(StageId::Arena);
+        const PlatformDef& plat = arena.platforms[0];  // Left side pass-through platform
+        st.fighters[1].pos = Vec2{plat.x_min + Fixed32::from_ratio(50, 100), plat.y + Fixed32::from_ratio(10, 100)};
+        st.fighters[1].vel = Vec2{Fixed32::from_ratio(40, 100), Fixed32::from_ratio(-12, 100)};
+        st.fighters[1].facing = 1;
+        st.fighters[1].grounded = 0u;
+        st.fighters[1].action_state = ActionState::SpitStar;
+        st.fighters[1].grab_timer = 18u;
+        st.fighters[1].special_aux = 0u;
+
+        bool crossed_below_plat_still_star = false;
+        for (int f = 0; f < 6; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.fighters[1].pos.x >= plat.x_min && st.fighters[1].pos.x <= plat.x_max &&
+                st.fighters[1].pos.y < plat.y &&
+                st.fighters[1].action_state == ActionState::SpitStar) {
+                crossed_below_plat_still_star = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(crossed_below_plat_still_star);
     }
 }
 

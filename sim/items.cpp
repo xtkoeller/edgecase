@@ -39,6 +39,8 @@ namespace {
         case ActionState::ShieldBreak:
         case ActionState::Grabbed:
         case ActionState::GrabHold:
+        case ActionState::InhaleCarry:
+        case ActionState::Swallowed:
         case ActionState::LedgeHang:
         case ActionState::LedgeClimb:
         case ActionState::LedgeAttack:

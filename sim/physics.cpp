@@ -1291,6 +1291,7 @@ void release_grab_pair(GameState& state, std::size_t player_idx, const SimRules&
                 other.knockback_vel = Vec2::zero();
                 other.grounded = 0u;
                 other.fast_falling = 0u;
+                other.helpless = 0u;
                 if (other.invuln_frames < 14u) {
                     other.invuln_frames = 14u;
                 }
@@ -1389,8 +1390,35 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             continue;
         }
         if (skip_physics_this_tick[i]) {
+            // Run the exact same pre-state per-tick timers/flags/shield regen that ran for
+            // Swallowed slots with index < holder, preserving bit-identical P0/P1 slot symmetry
+            // without decrementing the freshly granted release invuln_frames.
+            f.special_flags = static_cast<uint8_t>(
+                f.special_flags &
+                static_cast<uint8_t>(~(kSpecialFlagCopyBurst | kSpecialFlagReflectBurst |
+                                       kSpecialFlagArmorHit | kSpecialFlagSpecialBurst)));
+            f.item_flags = static_cast<uint8_t>(
+                f.item_flags & static_cast<uint8_t>(~kFighterItemPulseMask));
+            if (f.overclock_frames > 0u) {
+                --f.overclock_frames;
+            }
+            shatter_spent_prism_blade(state, f);
             const PlayerInput& in = inputs.players[i];
             update_flick_taps(f, in.stick_x_fixed(), in.stick_y_fixed());
+            if (f.ledge_cooldown > 0u) {
+                --f.ledge_cooldown;
+            }
+            if (f.drop_through_timer > 0u) {
+                --f.drop_through_timer;
+            }
+            const uint8_t tw_t = static_cast<uint8_t>(f.tech_window & kTechTimerMask);
+            if (tw_t > 0u) {
+                f.tech_window = static_cast<uint8_t>(
+                    (f.tech_window & static_cast<uint8_t>(~kTechTimerMask)) | (tw_t - 1u));
+            }
+            if (f.shield_hp < kShieldMaxHp) {
+                f.shield_hp = min(kShieldMaxHp, f.shield_hp + phys.shield_regen_per_frame);
+            }
             continue;
         }
 
@@ -2696,6 +2724,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                         vic.knockback_vel = Vec2::zero();
                         vic.grounded = 0u;
                         vic.fast_falling = 0u;
+                        vic.helpless = 0u;
                         if (vic.invuln_frames < 14u) {
                             vic.invuln_frames = 14u;
                         }
@@ -2742,6 +2771,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                             vic.knockback_vel = Vec2::zero();
                             vic.grounded = 0u;
                             vic.fast_falling = 0u;
+                            vic.helpless = 0u;
                             if (vic.invuln_frames < 12u) {
                                 vic.invuln_frames = 12u;
                             }
@@ -2780,6 +2810,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                             vic.knockback_vel = Vec2::zero();
                             vic.grounded = 0u;
                             vic.fast_falling = 0u;
+                            vic.helpless = 0u;
                             vic.invuln_frames = 0u;
                             vic.hit_targets_mask = 0u;
                             set_state(vic, ActionState::SpitStar);
