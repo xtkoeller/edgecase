@@ -385,23 +385,26 @@ EDGECASE_TEST(test_single_occupant_ledges_and_four_options) {
                     d.fighters[0].action_state == ActionState::Fall);
     }
 
-    // 2) LedgeClimb
+    // 2) LedgeClimb (classic style: holds ledge occupancy until climb finishes)
     {
         GameState c = s;
         FrameInputs in{};
         in.players[0].stick_x = 127;
         step_frame(c, in);
         EXPECT_EQ(c.fighters[0].action_state, ActionState::LedgeClimb);
-        EXPECT_EQ(c.stage.ledge_occupant[0], static_cast<int8_t>(-1));
+        EXPECT_EQ(c.stage.ledge_occupant[0], static_cast<int8_t>(0));
+        EXPECT_EQ(c.fighters[0].grabbed_ledge, static_cast<int8_t>(0));
         for (int f = 0; f < 25; ++f) {
             step_frame(c, FrameInputs{});
         }
         EXPECT_EQ(c.fighters[0].action_state, ActionState::Idle);
         EXPECT_EQ(c.fighters[0].grounded, static_cast<uint8_t>(1));
+        EXPECT_EQ(c.stage.ledge_occupant[0], static_cast<int8_t>(-1));
+        EXPECT_EQ(c.fighters[0].grabbed_ledge, static_cast<int8_t>(-1));
         EXPECT_TRUE(c.fighters[0].pos.x >= Fixed32::from_int(-13));
     }
 
-    // 3) LedgeAttack
+    // 3) LedgeAttack (classic style: holds ledge occupancy until attack finishes)
     {
         GameState a = s;
         FrameInputs in{};
@@ -409,21 +412,31 @@ EDGECASE_TEST(test_single_occupant_ledges_and_four_options) {
         step_frame(a, in);
         EXPECT_EQ(a.fighters[0].action_state, ActionState::LedgeAttack);
         EXPECT_EQ(a.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::LedgeAttack));
+        EXPECT_EQ(a.stage.ledge_occupant[0], static_cast<int8_t>(0));
+        EXPECT_EQ(a.fighters[0].grabbed_ledge, static_cast<int8_t>(0));
+        for (int f = 0; f < 40; ++f) {
+            step_frame(a, FrameInputs{});
+        }
+        EXPECT_EQ(a.fighters[0].action_state, ActionState::Idle);
         EXPECT_EQ(a.stage.ledge_occupant[0], static_cast<int8_t>(-1));
+        EXPECT_EQ(a.fighters[0].grabbed_ledge, static_cast<int8_t>(-1));
     }
 
-    // 4) LedgeRoll
+    // 4) LedgeRoll (classic style: holds ledge occupancy until roll finishes)
     {
         GameState r = s;
         FrameInputs in{};
         in.players[0].buttons = InputButton::Shield;
         step_frame(r, in);
         EXPECT_EQ(r.fighters[0].action_state, ActionState::LedgeRoll);
-        EXPECT_EQ(r.stage.ledge_occupant[0], static_cast<int8_t>(-1));
+        EXPECT_EQ(r.stage.ledge_occupant[0], static_cast<int8_t>(0));
+        EXPECT_EQ(r.fighters[0].grabbed_ledge, static_cast<int8_t>(0));
         for (int f = 0; f < 35; ++f) {
             step_frame(r, FrameInputs{});
         }
         EXPECT_EQ(r.fighters[0].action_state, ActionState::Idle);
+        EXPECT_EQ(r.stage.ledge_occupant[0], static_cast<int8_t>(-1));
+        EXPECT_EQ(r.fighters[0].grabbed_ledge, static_cast<int8_t>(-1));
         EXPECT_TRUE(r.fighters[0].pos.x >= Fixed32::from_int(-10));
     }
 }
@@ -5619,6 +5632,154 @@ EDGECASE_TEST(test_pass68_gravity_calibration_and_citadel_climb) {
         EXPECT_EQ(st.fighters[0].grounded, static_cast<uint8_t>(1u));
         EXPECT_TRUE(st.fighters[0].pos.x > Fixed32::zero());
         EXPECT_TRUE(st.fighters[0].pos.y < ceil_y - titan_h);
+    }
+}
+
+EDGECASE_TEST(test_pass68_classic_ledge_hog_and_hand_alignment) {
+    const SimRules rules = default_rules();
+    const StageDef& arena = rules.stage(StageId::Arena);
+
+    // 1. Classic ledge-hogging: rival P1 cannot grab ledge 0 while P0 is in LedgeRoll, LedgeClimb, or LedgeAttack,
+    //    and once P0 finishes (or is interrupted by hitstun / Zephyr inhale), ledge 0 frees immediately for P1!
+    for (int mode = 0; mode < 3; ++mode) {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Base, CharacterId::Striker, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(6810u + static_cast<uint32_t>(mode), 2u, roster, 3u, StageId::Arena, rules, false);
+        st.fighters[0].pos = arena.ledges[0].grab_pos;
+        st.fighters[0].facing = arena.ledges[0].facing;
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::LedgeHang;
+        st.fighters[0].state_frame = 6u;
+        st.fighters[0].grabbed_ledge = 0;
+        st.stage.ledge_occupant[0] = 0;
+
+        // Keep P1 out of the way initially, then drop P1 directly onto ledge 0 mid-getup
+        st.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        FrameInputs trig{};
+        if (mode == 0) {
+            trig.players[0].buttons = InputButton::Shield;  // LedgeRoll
+        } else if (mode == 1) {
+            trig.players[0].stick_x = 127;                  // LedgeClimb
+        } else {
+            trig.players[0].buttons = InputButton::Attack;  // LedgeAttack
+        }
+        step_frame(st, trig, rules);
+        EXPECT_EQ(st.stage.ledge_occupant[0], static_cast<int8_t>(0));
+        EXPECT_EQ(st.fighters[0].grabbed_ledge, static_cast<int8_t>(0));
+
+        // Now drop P1 straight onto ledge 0 while P0 is mid-getup -> MUST BE BLOCKED!
+        st.fighters[1].pos = Vec2{arena.ledges[0].grab_pos.x - Fixed32::from_ratio(40, 100),
+                                  arena.ledges[0].grab_pos.y - Fixed32::from_int(1)};
+        st.fighters[1].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-10, 100)};
+        st.fighters[1].facing = 1;
+        st.fighters[1].grounded = 0u;
+        st.fighters[1].action_state = ActionState::Fall;
+        step_frame(st, FrameInputs{}, rules);
+        EXPECT_TRUE(st.fighters[1].action_state != ActionState::LedgeHang);
+        EXPECT_EQ(st.fighters[1].grabbed_ledge, static_cast<int8_t>(-1));
+        EXPECT_EQ(st.stage.ledge_occupant[0], static_cast<int8_t>(0));
+
+        // Finish P0's getup -> ledge 0 frees immediately
+        for (int f = 0; f < 40 && st.stage.ledge_occupant[0] != -1; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.stage.ledge_occupant[0], static_cast<int8_t>(-1));
+        EXPECT_EQ(st.fighters[0].grabbed_ledge, static_cast<int8_t>(-1));
+
+        // Now P1 dropping onto ledge 0 grabs it immediately!
+        st.fighters[1].pos = Vec2{arena.ledges[0].grab_pos.x - Fixed32::from_ratio(40, 100),
+                                  arena.ledges[0].grab_pos.y - Fixed32::from_int(1)};
+        st.fighters[1].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-10, 100)};
+        st.fighters[1].facing = 1;
+        st.fighters[1].grounded = 0u;
+        st.fighters[1].ledge_cooldown = 0u;
+        st.fighters[1].action_state = ActionState::Fall;
+        step_frame(st, FrameInputs{}, rules);
+        EXPECT_EQ(st.fighters[1].action_state, ActionState::LedgeHang);
+        EXPECT_EQ(st.stage.ledge_occupant[0], static_cast<int8_t>(1));
+    }
+
+    // 2. Interrupting a fighter mid-LedgeRoll via strike OR Zephyr inhale frees ledge_occupant immediately (no leak!)
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Base, CharacterId::Zephyr, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(6814u, 2u, roster, 3u, StageId::Arena, rules, false);
+        st.fighters[0].pos = arena.ledges[0].stand_pos;
+        st.fighters[0].facing = 1;
+        st.fighters[0].grounded = 1u;
+        st.fighters[0].action_state = ActionState::LedgeRoll;
+        st.fighters[0].state_frame = 18u;
+        st.fighters[0].invuln_frames = 0u;
+        st.fighters[0].grabbed_ledge = 0;
+        st.stage.ledge_occupant[0] = 0;
+
+        // Zephyr inhales vulnerable rolling P0 directly in front
+        st.fighters[1].pos = Vec2{st.fighters[0].pos.x + Fixed32::from_ratio(95, 100), Fixed32::zero()};
+        st.fighters[1].facing = -1;
+        st.fighters[1].grounded = 1u;
+        FrameInputs inh{};
+        inh.players[1].buttons = InputButton::Special;
+        for (int f = 0; f < 16 && st.fighters[0].action_state != ActionState::Swallowed; ++f) {
+            step_frame(st, inh, rules);
+        }
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Swallowed);
+        EXPECT_EQ(st.stage.ledge_occupant[0], static_cast<int8_t>(-1));
+        EXPECT_EQ(st.fighters[0].grabbed_ledge, static_cast<int8_t>(-1));
+    }
+
+    // 3. Universal bone-anchored LedgeHang alignment across all 6 fighters on BOTH left (+1) and right (-1) ledges
+    static constexpr std::array<CharacterId, 6> kAllChars = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
+        CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake,
+    };
+    for (CharacterId cid : kAllChars) {
+        for (std::size_t li : {static_cast<std::size_t>(0u), static_cast<std::size_t>(1u)}) {
+            const LedgeDef& ld = arena.ledges[li];
+            FighterState f{};
+            f.active = 1u;
+            f.character_id = cid;
+            f.pos = ld.grab_pos;
+            f.facing = ld.facing;
+            f.grounded = 0u;
+            f.action_state = ActionState::LedgeHang;
+            f.state_frame = 0u;
+
+            const SkeletonWorldPose pose = sample_fighter_pose(f, rules, 0u);
+            const Vec3 hand_l = pose.bones[static_cast<std::size_t>(BoneId::HandL)].pos;
+            const Vec3 hand_r = pose.bones[static_cast<std::size_t>(BoneId::HandR)].pos;
+            const Vec3 chest = pose.bones[static_cast<std::size_t>(BoneId::Chest)].pos;
+            const Fixed32 hand_mid_x = (hand_l.x + hand_r.x) / Fixed32::from_int(2);
+            const Fixed32 hand_mid_y = (hand_l.y + hand_r.y) / Fixed32::from_int(2);
+
+            // Hands must grip right at the ledge lip (never floating 0.5u-1.0u above!)
+            EXPECT_TRUE(abs(hand_mid_y - ld.grab_pos.y) <= Fixed32::from_ratio(10, 100));
+            EXPECT_TRUE(abs(hand_mid_x - ld.grab_pos.x) <= Fixed32::from_ratio(12, 100));
+            // Chest must hang cleanly BELOW the ledge (never grabbing from chest!)
+            EXPECT_TRUE(chest.y < ld.grab_pos.y - Fixed32::from_ratio(30, 100));
+            // Chest must hang on the offstage side of the ledge wall
+            EXPECT_TRUE((chest.x - ld.grab_pos.x) * Fixed32::from_int(ld.facing) < Fixed32::from_ratio(-8, 100));
+
+            // LedgeClimb continuity: frame 0 matches LedgeHang closely, frame 16 blends offset cleanly to 0
+            FighterState fc = f;
+            fc.action_state = ActionState::LedgeClimb;
+            fc.state_frame = 0u;
+            const SkeletonWorldPose p_climb0 = sample_fighter_pose(fc, rules, 0u);
+            const Fixed32 c0_hand_y =
+                (p_climb0.bones[static_cast<std::size_t>(BoneId::HandL)].pos.y +
+                 p_climb0.bones[static_cast<std::size_t>(BoneId::HandR)].pos.y) /
+                Fixed32::from_int(2);
+            EXPECT_TRUE(abs(c0_hand_y - hand_mid_y) <= Fixed32::from_ratio(22, 100));
+
+            fc.state_frame = 16u;
+            fc.pos = ld.stand_pos;
+            const SkeletonWorldPose p_climb16 = sample_fighter_pose(fc, rules, 0u);
+            const Fixed32 foot_y = p_climb16.bones[static_cast<std::size_t>(BoneId::FootL)].pos.y;
+            EXPECT_TRUE(abs(foot_y - ld.stand_pos.y) <= Fixed32::from_ratio(12, 100));
+        }
     }
 }
 

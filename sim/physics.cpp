@@ -1437,6 +1437,15 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
         if (f.action_state != ActionState::Attack && f.action_state != ActionState::LedgeAttack) {
             shatter_spent_prism_blade(state, f);
         }
+        // Leak-proof classic ledge occupancy invariant: only LedgeHang and its three getup states
+        // (LedgeClimb, LedgeRoll, LedgeAttack) may hold stage.ledge_occupant.
+        if (f.grabbed_ledge >= 0 &&
+            f.action_state != ActionState::LedgeHang &&
+            f.action_state != ActionState::LedgeClimb &&
+            f.action_state != ActionState::LedgeRoll &&
+            f.action_state != ActionState::LedgeAttack) {
+            release_ledge(state, i);
+        }
         const Fixed32 spd_mult = fighter_move_speed_mult(state, f);
         const Fixed32 jmp_mult = fighter_jump_mult(state, f);
 
@@ -1892,21 +1901,21 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     const Fixed32 toward = sx * Fixed32::from_int(f.facing);
 
                     if (attack_pressed || special_pressed) {
-                        release_ledge(state, i);
+                        // Classic style: keep ledge_occupant held through LedgeAttack until completion or interrupt
                         f.pos = ledge.stand_pos;
                         f.grounded = 1u;
                         f.invuln_frames = 10u;
                         start_move(f, ActionState::LedgeAttack, MoveId::LedgeAttack);
                         consume_prism_blade_swing(state, f, MoveId::LedgeAttack);
                     } else if (shield_pressed || grab_pressed) {
-                        release_ledge(state, i);
+                        // Classic style: keep ledge_occupant held through LedgeRoll until completion or interrupt
                         f.pos = ledge.stand_pos;
                         f.grounded = 1u;
                         f.invuln_frames = 16u;
                         set_state(f, ActionState::LedgeRoll);
                     } else if (toward >= phys.stick_deadzone || jump_pressed) {
+                        // Classic style: keep ledge_occupant held through LedgeClimb until completion or interrupt
                         const uint16_t climb_ledge_idx = static_cast<uint16_t>(f.grabbed_ledge);
-                        release_ledge(state, i);
                         f.invuln_frames = 12u;
                         set_state(f, ActionState::LedgeClimb);
                         f.active_move_id = climb_ledge_idx;
@@ -1933,6 +1942,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                         ? kMaxLedges
                         : static_cast<std::size_t>(stage.ledge_count);
                 if (ledge_n == 0u) {
+                    release_ledge(state, i);
                     f.vel = Vec2::zero();
                     f.grounded = 1u;
                     set_state(f, ActionState::Idle);
@@ -1947,6 +1957,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 f.pos.y = lerp(ledge.grab_pos.y, ledge.stand_pos.y, t);
                 f.vel = Vec2::zero();
                 if (f.state_frame >= kLedgeClimbFrames) {
+                    release_ledge(state, i);
                     f.pos = ledge.stand_pos;
                     f.grounded = 1u;
                     set_state(f, ActionState::Idle);
@@ -1960,6 +1971,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     Fixed32::from_ratio(35, 10) / Fixed32::from_int(kLedgeRollFrames);
                 f.vel = Vec2{step_x * Fixed32::from_int(f.facing), Fixed32::zero()};
                 if (f.state_frame >= kLedgeRollFrames) {
+                    release_ledge(state, i);
                     f.vel = Vec2::zero();
                     f.grounded = 1u;
                     set_state(f, ActionState::Idle);
@@ -2681,6 +2693,9 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                         release_grab_pair(state, i, rules);
                     }
                     shatter_spent_prism_blade(state, f);
+                    if (f.action_state == ActionState::LedgeAttack) {
+                        release_ledge(state, i);
+                    }
                     set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
                 }
                 break;
@@ -3021,6 +3036,9 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                f.action_state == ActionState::Jumpsquat ||
                                f.action_state == ActionState::Grab ||
                                f.action_state == ActionState::LedgeRoll) {
+                        if (f.action_state == ActionState::LedgeRoll) {
+                            release_ledge(state, i);
+                        }
                         set_state(f, ActionState::Fall);
                     }
                 }

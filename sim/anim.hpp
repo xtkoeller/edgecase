@@ -2936,17 +2936,17 @@ namespace detail {
             break;
 
         case ActionState::LedgeHang:
-            // Gently swaying ledge hang with asynchronously dangling legs
+            // Gently swaying athletic ledge hang with forearms gripping up onto the ledge lip
             c.loop = 1;
             c.keyframe_count = 3;
             c.keyframes[0] = AnimKeyframe{0, {
                 bk(BoneId::Pelvis, -4, -140, 0, 0, -8, -5),
                 bk(BoneId::Spine, 0, 0, 0, 0, 0, 6),
                 bk(BoneId::Head, 0, 0, 0, 0, 8, 12),
-                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 166),
-                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 16),
-                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 166),
-                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 16),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 115),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 58),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 115),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 58),
                 bk(BoneId::HipL, 0, 0, 0, 0, 0, -12),
                 bk(BoneId::KneeL, 0, 0, 0, 0, 0, -28),
                 bk(BoneId::HipR, 0, 0, 0, 0, 0, 8),
@@ -2956,10 +2956,10 @@ namespace detail {
                 bk(BoneId::Pelvis, 4, -138, 0, 0, 8, 5),
                 bk(BoneId::Spine, 0, 0, 0, 0, 0, -4),
                 bk(BoneId::Head, 0, 0, 0, 0, -8, 8),
-                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 162),
-                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 22),
-                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 162),
-                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 22),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 112),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 62),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 112),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 62),
                 bk(BoneId::HipL, 0, 0, 0, 0, 0, 10),
                 bk(BoneId::KneeL, 0, 0, 0, 0, 0, -36),
                 bk(BoneId::HipR, 0, 0, 0, 0, 0, -10),
@@ -2973,10 +2973,13 @@ namespace detail {
         case ActionState::LedgeClimb:
             c.keyframe_count = 3;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::Pelvis, 0, -135, 0, 0, 0, 0),
-                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 160),
-                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 160),
-            }, 3};
+                bk(BoneId::Pelvis, -4, -140, 0, 0, 0, -5),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, 6),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 115),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 58),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 115),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 58),
+            }, 6};
             c.keyframes[1] = AnimKeyframe{8, {
                 bk(BoneId::Pelvis, 0, -55, 0, 0, 0, 0),
                 bk(BoneId::Spine, 0, 0, 0, 0, 0, -25),
@@ -4160,11 +4163,47 @@ namespace detail {
         local.bones[static_cast<std::size_t>(BoneId::Pelvis)].rz =
             static_cast<Angle16>(static_cast<int32_t>(local_ang) - static_cast<int32_t>(kAngle90));
     }
-    return evaluate_skeleton(
+    SkeletonWorldPose pose = evaluate_skeleton(
         Vec3{fighter.pos.x, fighter.pos.y, Fixed32::zero()},
         fighter.facing,
         def.rest_offsets,
         local);
+
+    // Universal bone-anchored LedgeHang & smooth LedgeClimb hand alignment:
+    // Shifts the evaluated skeleton so HandL/HandR midpoint grips squarely on the ledge lip
+    // for every archetype height (from compact Zephyr to towering Titan/Quake) and custom slot!
+    if (fighter.action_state == ActionState::LedgeHang ||
+        (fighter.action_state == ActionState::LedgeClimb && fighter.state_frame < 16u)) {
+        const SkeletonWorldPose ref_pose =
+            (fighter.action_state == ActionState::LedgeHang)
+                ? pose
+                : evaluate_skeleton(
+                      Vec3{fighter.pos.x, fighter.pos.y, Fixed32::zero()},
+                      fighter.facing,
+                      def.rest_offsets,
+                      detail::eval_clip(
+                          resolve_fighter_clip(clip_cid, ActionState::LedgeHang, MoveId::None, rules), 0u));
+        const Vec3 hl = ref_pose.bones[static_cast<std::size_t>(BoneId::HandL)].pos;
+        const Vec3 hr = ref_pose.bones[static_cast<std::size_t>(BoneId::HandR)].pos;
+        const Fixed32 hand_mid_x = (hl.x + hr.x) / Fixed32::from_int(2);
+        const Fixed32 hand_mid_y = (hl.y + hr.y) / Fixed32::from_int(2);
+        const Fixed32 target_x =
+            fighter.pos.x + (Fixed32::from_ratio(4, 100) * Fixed32::from_int(fighter.facing));
+        const Fixed32 target_y = fighter.pos.y - Fixed32::from_ratio(2, 100);
+        Fixed32 shift_x = target_x - hand_mid_x;
+        Fixed32 shift_y = target_y - hand_mid_y;
+        if (fighter.action_state == ActionState::LedgeClimb) {
+            const Fixed32 blend = Fixed32::from_ratio(
+                static_cast<int32_t>(16u - fighter.state_frame), 16);
+            shift_x = shift_x * blend;
+            shift_y = shift_y * blend;
+        }
+        for (std::size_t b = 0; b < kBoneCount; ++b) {
+            pose.bones[b].pos.x += shift_x;
+            pose.bones[b].pos.y += shift_y;
+        }
+    }
+    return pose;
 }
 
 [[nodiscard]] constexpr SkeletonWorldPose sample_fighter_pose(const FighterState& fighter) noexcept {
