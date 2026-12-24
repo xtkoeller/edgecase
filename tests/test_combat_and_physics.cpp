@@ -2088,7 +2088,7 @@ EDGECASE_TEST(test_sloped_multi_solid_terrain_seams_cavern_4ledges_and_sanitizer
         StageDef cit = rules.stage(StageId::Spire);
         EXPECT_TRUE(!stage_has_hazards(cit));
         EXPECT_EQ(cit.ledge_count, static_cast<uint8_t>(4));
-        EXPECT_EQ(cit.platform_count, static_cast<uint8_t>(4));
+        EXPECT_EQ(cit.platform_count, static_cast<uint8_t>(6));
 
         // Cavern platform below y = 0 survives sanitize_stage_def untouched
         const Fixed32 orig_cav_plat_y = cit.platforms[3].y;
@@ -5488,6 +5488,137 @@ EDGECASE_TEST(test_pass67_review_fixes_singularity_helpless_slot_symmetry_and_pl
             }
         }
         EXPECT_TRUE(crossed_below_plat_still_star);
+    }
+}
+
+EDGECASE_TEST(test_pass68_gravity_calibration_and_citadel_climb) {
+    const SimRules rules = default_rules();
+
+    // 1. Calibrated calmer gravity & terminal fall speed across all 6 fighters
+    struct GravExpect {
+        CharacterId id;
+        int grav_milli;
+        int max_fall_centi;
+        int min_apex_frames;
+    };
+    static constexpr std::array<GravExpect, 6> kExpect = {{
+        {CharacterId::Base,    23, 36, 22},
+        {CharacterId::Striker, 31, 45, 18},
+        {CharacterId::Blitz,   34, 47, 17},
+        {CharacterId::Zephyr,  15, 28, 28},
+        {CharacterId::Titan,   24, 39, 21},
+        {CharacterId::Quake,   25, 40, 20},
+    }};
+
+    for (const GravExpect& ge : kExpect) {
+        const CharacterDef& cdef = rules.character(ge.id);
+        EXPECT_EQ(cdef.gravity.raw, Fixed32::from_ratio(ge.grav_milli, 1000).raw);
+        EXPECT_EQ(cdef.max_fall_speed.raw, Fixed32::from_ratio(ge.max_fall_centi, 100).raw);
+
+        // Simulate a real full-hop on FinalGrid: verify preserved height >= 4.85u and calmer apex
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            ge.id, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(6801u, 1u, roster, 3u, StageId::FinalGrid, rules, false);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].grounded = 1u;
+
+        FrameInputs hold_jump{};
+        hold_jump.players[0].buttons = InputButton::Jump;
+
+        Fixed32 max_y = Fixed32::zero();
+        int air_frames_to_apex = 0;
+        bool left_ground = false;
+        for (int f = 0; f < 60; ++f) {
+            step_frame(st, (f < 10) ? hold_jump : FrameInputs{}, rules);
+            if (!left_ground && st.fighters[0].grounded == 0u) {
+                left_ground = true;
+            }
+            if (left_ground && st.fighters[0].pos.y > max_y) {
+                max_y = st.fighters[0].pos.y;
+                ++air_frames_to_apex;
+            }
+        }
+        EXPECT_TRUE(max_y >= Fixed32::from_ratio(485, 100));
+        EXPECT_TRUE(air_frames_to_apex >= ge.min_apex_frames);
+    }
+
+    // 2. Obsidian Citadel (Spire): 6 platforms (2 side stepping platforms at y = -2.4),
+    //    lowest hopper Blitz reaches side step -> upper battlement cleanly, and Titan fits cavern cleanly.
+    const StageDef& spire = rules.stage(StageId::Spire);
+    EXPECT_EQ(spire.platform_count, static_cast<uint8_t>(6u));
+    EXPECT_EQ(spire.platforms[4].y.raw, Fixed32::from_ratio(-24, 10).raw);
+    EXPECT_EQ(spire.platforms[5].y.raw, Fixed32::from_ratio(-24, 10).raw);
+
+    // 2a. Blitz climbs lower outer stone terrace -> right side stepping platform (platforms[5]) in ONE full hop
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Blitz, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(6802u, 1u, roster, 3u, StageId::Spire, rules, false);
+        const Fixed32 start_x = Fixed32::from_ratio(162, 10);
+        st.fighters[0].pos = Vec2{start_x, sample_solid_top_y(spire.solids[4], start_x)};
+        st.fighters[0].grounded = 1u;
+        st.fighters[0].facing = 1;
+
+        bool landed_on_step = false;
+        for (int f = 0; f < 55; ++f) {
+            FrameInputs fi{};
+            fi.players[0].stick_x = (f < 18) ? static_cast<int8_t>(64) : static_cast<int8_t>(0);
+            if (f < 8) {
+                fi.players[0].buttons = InputButton::Jump;
+            }
+            step_frame(st, fi, rules);
+            if (st.fighters[0].grounded != 0u &&
+                abs(st.fighters[0].pos.y - spire.platforms[5].y) < Fixed32::from_ratio(15, 100)) {
+                landed_on_step = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(landed_on_step);
+
+        // 2b. From side stepping platform, Blitz climbs onto upper battlement deck in ONE full hop
+        bool landed_on_upper = false;
+        for (int f = 0; f < 60; ++f) {
+            FrameInputs fi{};
+            fi.players[0].stick_x = (f >= 6) ? static_cast<int8_t>(-127) : static_cast<int8_t>(0);
+            if (f < 8) {
+                fi.players[0].buttons = InputButton::Jump;
+            }
+            step_frame(st, fi, rules);
+            if (st.fighters[0].grounded != 0u && st.fighters[0].pos.y >= Fixed32::zero()) {
+                landed_on_upper = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(landed_on_upper);
+    }
+
+    // 2c. Tallest fighter Titan (ecb_height = 2.08u) stands & runs across cavern center cleanly below y = -1.8 ceiling
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Titan, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(6803u, 1u, roster, 3u, StageId::Spire, rules, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-3), sample_solid_top_y(spire.solids[3], Fixed32::from_int(-3))};
+        st.fighters[0].grounded = 1u;
+        st.fighters[0].facing = 1;
+
+        const Fixed32 ceil_y = spire.solids[1].bottom_y;  // -1.8
+        const Fixed32 titan_h = rules.character(CharacterId::Titan).ecb_height;
+        EXPECT_TRUE(ceil_y - (st.fighters[0].pos.y + titan_h) >= Fixed32::from_ratio(200, 100));
+
+        for (int f = 0; f < 25; ++f) {
+            FrameInputs fi{};
+            fi.players[0].stick_x = 127;
+            step_frame(st, fi, rules);
+        }
+        EXPECT_EQ(st.fighters[0].grounded, static_cast<uint8_t>(1u));
+        EXPECT_TRUE(st.fighters[0].pos.x > Fixed32::zero());
+        EXPECT_TRUE(st.fighters[0].pos.y < ceil_y - titan_h);
     }
 }
 

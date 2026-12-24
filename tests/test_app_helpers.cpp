@@ -680,7 +680,7 @@ EDGECASE_TEST(test_content_io_stage_and_character_json_roundtrip_sanitization_an
     EXPECT_TRUE(deserialize_stage_json(st_json, rt_st_name, rt_st, rt_st_slot));
     EXPECT_EQ(rt_st_name, std::string("Sky Fortress"));
     EXPECT_EQ(rt_st_slot, 5);
-    EXPECT_EQ(rt_st.platform_count, static_cast<uint8_t>(4));
+    EXPECT_EQ(rt_st.platform_count, static_cast<uint8_t>(6));
     EXPECT_NEAR_RAW(rt_st.floor_y.raw, orig_st.floor_y.raw, 64);
     EXPECT_NEAR_RAW(rt_st.platforms[3].y.raw, orig_st.platforms[3].y.raw, 64);
     EXPECT_NEAR_RAW(rt_st.blast_x_max.raw, orig_st.blast_x_max.raw, 64);

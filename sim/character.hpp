@@ -95,9 +95,9 @@ namespace detail {
 
     // Balanced cyber-martial all-rounder (baseline defaults).
     def.weight_factor = F::from_ratio(100, 100);
-    def.gravity = F::from_ratio(28, 1000);
-    def.max_fall_speed = F::from_ratio(45, 100);
-    def.fast_fall_speed = F::from_ratio(72, 100);
+    def.gravity = F::from_ratio(23, 1000);
+    def.max_fall_speed = F::from_ratio(36, 100);
+    def.fast_fall_speed = F::from_ratio(60, 100);
 
     def.walk_speed = F::from_ratio(16, 100);
     def.run_speed = F::from_ratio(30, 100);
@@ -108,9 +108,9 @@ namespace detail {
     def.air_accel = F::from_ratio(2, 100);
     def.air_friction = F::from_ratio(5, 1000);
 
-    def.full_hop_vel = F::from_ratio(58, 100);
-    def.short_hop_vel = F::from_ratio(38, 100);
-    def.double_jump_vel = F::from_ratio(54, 100);
+    def.full_hop_vel = F::from_ratio(53, 100);
+    def.short_hop_vel = F::from_ratio(35, 100);
+    def.double_jump_vel = F::from_ratio(49, 100);
 
     def.ecb_half_width = F::from_ratio(40, 100);
     def.ecb_height = F::from_ratio(175, 100);
@@ -191,9 +191,9 @@ namespace detail {
 
     // Tall high-velocity fastfaller rushdown archetype
     def.weight_factor = F::from_ratio(94, 100);
-    def.gravity = F::from_ratio(38, 1000);
-    def.max_fall_speed = F::from_ratio(56, 100);
-    def.fast_fall_speed = F::from_ratio(88, 100);
+    def.gravity = F::from_ratio(31, 1000);
+    def.max_fall_speed = F::from_ratio(45, 100);
+    def.fast_fall_speed = F::from_ratio(74, 100);
 
     def.walk_speed = F::from_ratio(18, 100);
     def.run_speed = F::from_ratio(40, 100);
@@ -204,9 +204,9 @@ namespace detail {
     def.air_accel = F::from_ratio(24, 1000);
     def.air_friction = F::from_ratio(4, 1000);
 
-    def.full_hop_vel = F::from_ratio(64, 100);
-    def.short_hop_vel = F::from_ratio(42, 100);
-    def.double_jump_vel = F::from_ratio(58, 100);
+    def.full_hop_vel = F::from_ratio(58, 100);
+    def.short_hop_vel = F::from_ratio(38, 100);
+    def.double_jump_vel = F::from_ratio(53, 100);
 
     def.ecb_half_width = F::from_ratio(42, 100);
     def.ecb_height = F::from_ratio(192, 100);
@@ -373,9 +373,9 @@ namespace detail {
 
     // Agile 3f-jumpsquat glass-cannon striker archetype
     def.weight_factor = F::from_ratio(118, 100);
-    def.gravity = F::from_ratio(42, 1000);
-    def.max_fall_speed = F::from_ratio(58, 100);
-    def.fast_fall_speed = F::from_ratio(92, 100);
+    def.gravity = F::from_ratio(34, 1000);
+    def.max_fall_speed = F::from_ratio(47, 100);
+    def.fast_fall_speed = F::from_ratio(78, 100);
 
     def.walk_speed = F::from_ratio(17, 100);
     def.run_speed = F::from_ratio(37, 100);
@@ -386,9 +386,9 @@ namespace detail {
     def.air_accel = F::from_ratio(22, 1000);
     def.air_friction = F::from_ratio(5, 1000);
 
-    def.full_hop_vel = F::from_ratio(66, 100);
-    def.short_hop_vel = F::from_ratio(40, 100);
-    def.double_jump_vel = F::from_ratio(60, 100);
+    def.full_hop_vel = F::from_ratio(60, 100);
+    def.short_hop_vel = F::from_ratio(37, 100);
+    def.double_jump_vel = F::from_ratio(54, 100);
 
     def.ecb_half_width = F::from_ratio(38, 100);
     def.ecb_height = F::from_ratio(158, 100);
@@ -518,9 +518,9 @@ namespace detail {
 
     // Compact 5-jump aerial acrobat archetype
     def.weight_factor = F::from_ratio(114, 100);
-    def.gravity = F::from_ratio(18, 1000);
-    def.max_fall_speed = F::from_ratio(34, 100);
-    def.fast_fall_speed = F::from_ratio(56, 100);
+    def.gravity = F::from_ratio(15, 1000);
+    def.max_fall_speed = F::from_ratio(28, 100);
+    def.fast_fall_speed = F::from_ratio(48, 100);
 
     def.walk_speed = F::from_ratio(15, 100);
     def.run_speed = F::from_ratio(25, 100);
@@ -531,9 +531,9 @@ namespace detail {
     def.air_accel = F::from_ratio(28, 1000);
     def.air_friction = F::from_ratio(4, 1000);
 
-    def.full_hop_vel = F::from_ratio(48, 100);
-    def.short_hop_vel = F::from_ratio(32, 100);
-    def.double_jump_vel = F::from_ratio(44, 100);
+    def.full_hop_vel = F::from_ratio(44, 100);
+    def.short_hop_vel = F::from_ratio(29, 100);
+    def.double_jump_vel = F::from_ratio(40, 100);
 
     def.ecb_half_width = F::from_ratio(36, 100);
     def.ecb_height = F::from_ratio(136, 100);
@@ -651,9 +651,9 @@ namespace detail {
 
     // Towering heavyweight juggernaut bruiser archetype
     def.weight_factor = F::from_ratio(76, 100);
-    def.gravity = F::from_ratio(30, 1000);
-    def.max_fall_speed = F::from_ratio(49, 100);
-    def.fast_fall_speed = F::from_ratio(78, 100);
+    def.gravity = F::from_ratio(24, 1000);
+    def.max_fall_speed = F::from_ratio(39, 100);
+    def.fast_fall_speed = F::from_ratio(65, 100);
 
     def.walk_speed = F::from_ratio(15, 100);
     def.run_speed = F::from_ratio(28, 100);
@@ -664,9 +664,9 @@ namespace detail {
     def.air_accel = F::from_ratio(18, 1000);
     def.air_friction = F::from_ratio(5, 1000);
 
-    def.full_hop_vel = F::from_ratio(59, 100);
-    def.short_hop_vel = F::from_ratio(39, 100);
-    def.double_jump_vel = F::from_ratio(52, 100);
+    def.full_hop_vel = F::from_ratio(53, 100);
+    def.short_hop_vel = F::from_ratio(35, 100);
+    def.double_jump_vel = F::from_ratio(47, 100);
 
     def.ecb_half_width = F::from_ratio(54, 100);
     def.ecb_height = F::from_ratio(208, 100);
@@ -815,9 +815,9 @@ namespace detail {
 
     // Heavy armored siege sentinel archetype (stockier & heavier than Titan)
     def.weight_factor = F::from_ratio(74, 100);
-    def.gravity = F::from_ratio(31, 1000);
-    def.max_fall_speed = F::from_ratio(50, 100);
-    def.fast_fall_speed = F::from_ratio(80, 100);
+    def.gravity = F::from_ratio(25, 1000);
+    def.max_fall_speed = F::from_ratio(40, 100);
+    def.fast_fall_speed = F::from_ratio(66, 100);
 
     def.walk_speed = F::from_ratio(14, 100);
     def.run_speed = F::from_ratio(26, 100);
@@ -828,9 +828,9 @@ namespace detail {
     def.air_accel = F::from_ratio(17, 1000);
     def.air_friction = F::from_ratio(5, 1000);
 
-    def.full_hop_vel = F::from_ratio(57, 100);
-    def.short_hop_vel = F::from_ratio(38, 100);
-    def.double_jump_vel = F::from_ratio(51, 100);
+    def.full_hop_vel = F::from_ratio(52, 100);
+    def.short_hop_vel = F::from_ratio(34, 100);
+    def.double_jump_vel = F::from_ratio(46, 100);
 
     def.ecb_half_width = F::from_ratio(52, 100);
     def.ecb_height = F::from_ratio(194, 100);

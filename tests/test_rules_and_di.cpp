@@ -479,7 +479,7 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     EXPECT_TRUE(dream.floor_x_max > arena.floor_x_max);
     EXPECT_TRUE(dream.platforms[2].y > arena.platforms[2].y);
     EXPECT_EQ(final_g.platform_count, static_cast<uint8_t>(0));
-    EXPECT_EQ(spire.platform_count, static_cast<uint8_t>(4));
+    EXPECT_EQ(spire.platform_count, static_cast<uint8_t>(6));
 
     // 4. Per-character projectile & move lookup independence (Review Focus #5)
     {
