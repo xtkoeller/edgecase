@@ -13,7 +13,7 @@ endif()
 
 add_library(edgecase_warnings INTERFACE)
 if(MSVC)
-    target_compile_options(edgecase_warnings INTERFACE /W4 /permissive- /utf-8 /MP)
+    target_compile_options(edgecase_warnings INTERFACE /W4 /permissive- /utf-8)
 else()
     target_compile_options(edgecase_warnings INTERFACE -Wall -Wextra -Wpedantic)
 endif()
@@ -167,9 +167,6 @@ if(EDGECASE_BUILD_APP)
         ${imgui_SOURCE_DIR}/backends
     )
     target_link_libraries(edgecase_imgui PUBLIC SDL3::SDL3-static OpenGL::GL)
-    if(MSVC)
-        target_compile_options(edgecase_imgui PRIVATE /MP)
-    endif()
 
     add_library(edgecase_app_core STATIC
         app/gl_loader.cpp
