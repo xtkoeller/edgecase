@@ -538,22 +538,37 @@ int main(int argc, char** argv) {
         }};
         static constexpr std::array<int, 6> kShowcaseX100 = {{-650, -390, -130, 130, 390, 650}};
 
+        const bool ledgehang_shot = (capture_angle == "ledgehang");
         const bool single_slot = (capture_slot >= 0 && capture_slot < 6);
+        const StageDef& cap_arena = cap_rules.stage(StageId::Arena);
         for (std::size_t idx = 0u; idx < 6u; ++idx) {
             if (single_slot && static_cast<int>(idx) != capture_slot) {
                 continue;
             }
+            if (!single_slot && ledgehang_shot && idx != 4u) {
+                continue;
+            }
             FighterState& f = cap_state.fighters[idx];
             f.active = 1u;
-            f.grounded = 1u;
-            f.facing = 1;
             f.stocks = 3u;
             f.character_id = kShowcaseChars[idx];
-            f.action_state = ActionState::Idle;
-            f.pos = Vec2{
-                single_slot ? Fixed32::zero() : Fixed32::from_ratio(kShowcaseX100[idx], 100),
-                Fixed32::zero(),
-            };
+            if (ledgehang_shot) {
+                f.grounded = 0u;
+                f.facing = cap_arena.ledges[0].facing;
+                f.action_state = ActionState::LedgeHang;
+                f.state_frame = 0u;
+                f.grabbed_ledge = 0;
+                f.pos = cap_arena.ledges[0].grab_pos;
+                cap_state.stage.ledge_occupant[0] = static_cast<int8_t>(idx);
+            } else {
+                f.grounded = 1u;
+                f.facing = 1;
+                f.action_state = ActionState::Idle;
+                f.pos = Vec2{
+                    single_slot ? Fixed32::zero() : Fixed32::from_ratio(kShowcaseX100[idx], 100),
+                    Fixed32::zero(),
+                };
+            }
         }
 
         EditorVisualHighlights cap_hi{};
@@ -563,7 +578,16 @@ int main(int argc, char** argv) {
         cap_cam_cfg.orbit_mode = true;
         cap_cam_cfg.orbit_target = Vec3f{0.0f, 1.05f, 0.0f};
         cap_cam_cfg.orbit_pitch_rad = 0.09f;
-        if (capture_angle == "side") {
+        if (ledgehang_shot) {
+            cap_cam_cfg.orbit_target = Vec3f{
+                static_cast<float>(cap_arena.ledges[0].grab_pos.x.raw) / 65536.0f - 0.35f,
+                static_cast<float>(cap_arena.ledges[0].grab_pos.y.raw) / 65536.0f - 0.65f,
+                0.0f,
+            };
+            cap_cam_cfg.orbit_yaw_rad = -0.18f;
+            cap_cam_cfg.orbit_pitch_rad = 0.06f;
+            cap_cam_cfg.orbit_distance = 5.6f;
+        } else if (capture_angle == "side") {
             cap_cam_cfg.orbit_yaw_rad = 0.0f;
             cap_cam_cfg.orbit_distance = single_slot ? 4.2f : 14.5f;
         } else if (capture_angle == "front") {

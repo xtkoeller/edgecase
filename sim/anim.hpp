@@ -2936,33 +2936,33 @@ namespace detail {
             break;
 
         case ActionState::LedgeHang:
-            // Gently swaying athletic ledge hang with forearms gripping up onto the ledge lip
+            // Gently swaying athletic ledge hang: hands grip outer ledge lip while body hangs cleanly offstage
             c.loop = 1;
             c.keyframe_count = 3;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::Pelvis, -4, -140, 0, 0, -8, -5),
-                bk(BoneId::Spine, 0, 0, 0, 0, 0, 6),
+                bk(BoneId::Pelvis, -4, -140, 0, 0, -8, -6),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, 8),
                 bk(BoneId::Head, 0, 0, 0, 0, 8, 12),
-                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 115),
-                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 58),
-                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 115),
-                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 58),
-                bk(BoneId::HipL, 0, 0, 0, 0, 0, -12),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 128),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 38),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 128),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 38),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, -14),
                 bk(BoneId::KneeL, 0, 0, 0, 0, 0, -28),
-                bk(BoneId::HipR, 0, 0, 0, 0, 0, 8),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 6),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -38),
             }, 11, kEaseBreath};
             c.keyframes[1] = AnimKeyframe{24, {
-                bk(BoneId::Pelvis, 4, -138, 0, 0, 8, 5),
-                bk(BoneId::Spine, 0, 0, 0, 0, 0, -4),
+                bk(BoneId::Pelvis, 4, -138, 0, 0, 8, 4),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -2),
                 bk(BoneId::Head, 0, 0, 0, 0, -8, 8),
-                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 112),
-                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 62),
-                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 112),
-                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 62),
-                bk(BoneId::HipL, 0, 0, 0, 0, 0, 10),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 124),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 44),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 124),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 44),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 8),
                 bk(BoneId::KneeL, 0, 0, 0, 0, 0, -36),
-                bk(BoneId::HipR, 0, 0, 0, 0, 0, -10),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, -12),
                 bk(BoneId::KneeR, 0, 0, 0, 0, 0, -24),
             }, 11, kEaseBreath};
             c.keyframes[2] = c.keyframes[0];
@@ -2973,12 +2973,12 @@ namespace detail {
         case ActionState::LedgeClimb:
             c.keyframe_count = 3;
             c.keyframes[0] = AnimKeyframe{0, {
-                bk(BoneId::Pelvis, -4, -140, 0, 0, 0, -5),
-                bk(BoneId::Spine, 0, 0, 0, 0, 0, 6),
-                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 115),
-                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 58),
-                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 115),
-                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 58),
+                bk(BoneId::Pelvis, -4, -140, 0, 0, 0, -6),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, 8),
+                bk(BoneId::ShoulderL, 0, 0, 0, 0, 0, 128),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 38),
+                bk(BoneId::ShoulderR, 0, 0, 0, 0, 0, 128),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 38),
             }, 6};
             c.keyframes[1] = AnimKeyframe{8, {
                 bk(BoneId::Pelvis, 0, -55, 0, 0, 0, 0),
@@ -4187,9 +4187,13 @@ namespace detail {
         const Vec3 hr = ref_pose.bones[static_cast<std::size_t>(BoneId::HandR)].pos;
         const Fixed32 hand_mid_x = (hl.x + hr.x) / Fixed32::from_int(2);
         const Fixed32 hand_mid_y = (hl.y + hr.y) / Fixed32::from_int(2);
+        const Fixed32 offstage_extra =
+            (def.anim_style == AnimStyle::Floaty)
+                ? Fixed32::from_ratio(-32, 100)
+                : Fixed32::from_ratio(-18, 100);
         const Fixed32 target_x =
-            fighter.pos.x + (Fixed32::from_ratio(4, 100) * Fixed32::from_int(fighter.facing));
-        const Fixed32 target_y = fighter.pos.y - Fixed32::from_ratio(2, 100);
+            fighter.pos.x + (offstage_extra * Fixed32::from_int(fighter.facing));
+        const Fixed32 target_y = fighter.pos.y - Fixed32::from_ratio(6, 100);
         Fixed32 shift_x = target_x - hand_mid_x;
         Fixed32 shift_y = target_y - hand_mid_y;
         if (fighter.action_state == ActionState::LedgeClimb) {

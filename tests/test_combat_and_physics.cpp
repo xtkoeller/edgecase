@@ -5755,13 +5755,13 @@ EDGECASE_TEST(test_pass68_classic_ledge_hog_and_hand_alignment) {
             const Fixed32 hand_mid_x = (hand_l.x + hand_r.x) / Fixed32::from_int(2);
             const Fixed32 hand_mid_y = (hand_l.y + hand_r.y) / Fixed32::from_int(2);
 
-            // Hands must grip right at the ledge lip (never floating 0.5u-1.0u above!)
-            EXPECT_TRUE(abs(hand_mid_y - ld.grab_pos.y) <= Fixed32::from_ratio(10, 100));
-            EXPECT_TRUE(abs(hand_mid_x - ld.grab_pos.x) <= Fixed32::from_ratio(12, 100));
+            // Hands must grip right at the outer ledge lip (never floating 0.5u-1.0u above!)
+            EXPECT_TRUE(abs(hand_mid_y - ld.grab_pos.y) <= Fixed32::from_ratio(12, 100));
+            EXPECT_TRUE(abs(hand_mid_x - ld.grab_pos.x) <= Fixed32::from_ratio(36, 100));
             // Chest must hang cleanly BELOW the ledge (never grabbing from chest!)
             EXPECT_TRUE(chest.y < ld.grab_pos.y - Fixed32::from_ratio(30, 100));
-            // Chest must hang on the offstage side of the ledge wall
-            EXPECT_TRUE((chest.x - ld.grab_pos.x) * Fixed32::from_int(ld.facing) < Fixed32::from_ratio(-8, 100));
+            // Chest must hang cleanly offstage outside the solid stage wall
+            EXPECT_TRUE((chest.x - ld.grab_pos.x) * Fixed32::from_int(ld.facing) < Fixed32::from_ratio(-28, 100));
 
             // LedgeClimb continuity: frame 0 matches LedgeHang closely, frame 16 blends offset cleanly to 0
             FighterState fc = f;
