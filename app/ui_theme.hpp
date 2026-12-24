@@ -80,10 +80,18 @@ bool ghost_button(const char* label, ImVec2 size = ImVec2(0.0f, 0.0f), bool smal
 bool toggle_pill(const char* label, bool active, bool small = true);
 
 // Inline rounded status badge pill drawn directly via ImDrawList.
+// When align_to_frame is true, vertically centers the pill inside ImGui::GetFrameHeight().
 void badge_pill(
     const char* text,
     UiColor bg,
     UiColor fg,
+    const UiThemeFonts* fonts = nullptr,
+    bool mono = false,
+    bool align_to_frame = false);
+
+// Computes exact horizontal pixel width of badge_pill() for layout alignment.
+[[nodiscard]] float calc_badge_pill_width(
+    const char* text,
     const UiThemeFonts* fonts = nullptr,
     bool mono = false);
 

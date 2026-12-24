@@ -233,16 +233,23 @@ void sync_local_presentation_colors(SessionController& session, LabUiState& ui) 
 
 void draw_audio_controls_block(FeelAudio& audio, LabUiState& ui) {
     bool changed = false;
+    const float avail_w = ImGui::GetContentRegionAvail().x;
+    const float col_off = std::min(126.0f, std::max(98.0f, avail_w * 0.34f));
+    const float slider_col_x = ImGui::GetCursorPosX() + col_off;
+    const float slider_w = std::clamp(avail_w - col_off - 82.0f, 104.0f, 210.0f);
     if (ImGui::Checkbox("Mute All", &ui.audio_settings.master_muted)) {
         changed = true;
     }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(130.0f);
+    ImGui::SameLine(slider_col_x);
+    ImGui::SetNextItemWidth(slider_w);
     if (ImGui::SliderFloat("Master", &ui.audio_settings.master_volume, 0.0f, 1.0f, "%.2f")) {
         changed = true;
     }
 
-    ImGui::SetNextItemWidth(130.0f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "Effects");
+    ImGui::SameLine(slider_col_x);
+    ImGui::SetNextItemWidth(slider_w);
     if (ImGui::SliderFloat("SFX Vol", &ui.audio_settings.sfx_volume, 0.0f, 1.0f, "%.2f")) {
         changed = true;
     }
@@ -250,8 +257,8 @@ void draw_audio_controls_block(FeelAudio& audio, LabUiState& ui) {
     if (ImGui::Checkbox("Music", &ui.audio_settings.music_enabled)) {
         changed = true;
     }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(130.0f);
+    ImGui::SameLine(slider_col_x);
+    ImGui::SetNextItemWidth(slider_w);
     ImGui::BeginDisabled(!ui.audio_settings.music_enabled);
     if (ImGui::SliderFloat("Music Vol", &ui.audio_settings.music_volume, 0.0f, 1.0f, "%.2f")) {
         changed = true;
@@ -261,8 +268,8 @@ void draw_audio_controls_block(FeelAudio& audio, LabUiState& ui) {
     if (ImGui::Checkbox("Announcer", &ui.audio_settings.announcer_enabled)) {
         changed = true;
     }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(118.0f);
+    ImGui::SameLine(slider_col_x);
+    ImGui::SetNextItemWidth(slider_w);
     ImGui::BeginDisabled(!ui.audio_settings.announcer_enabled);
     if (ImGui::SliderFloat("Voice Vol", &ui.audio_settings.announcer_volume, 0.0f, 1.0f, "%.2f")) {
         changed = true;
@@ -311,7 +318,7 @@ void draw_version_update_block(SessionController& session, LabUiState& ui, const
     char chk_lbl[48]{};
     std::snprintf(chk_lbl, sizeof(chk_lbl), "Check for Updates##%s", id_suffix);
     ImGui::BeginDisabled(busy);
-    if (ui::ghost_button(chk_lbl, ImVec2(0.0f, 0.0f), true)) {
+    if (ui::ghost_button(chk_lbl, ImVec2(0.0f, 0.0f), false)) {
         ui.updater.start_check(true);
     }
     ImGui::EndDisabled();
@@ -372,6 +379,7 @@ void draw_display_and_version_block(
     LabUiState& ui,
     bool& vsync_changed) {
     {
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(9.0f, 4.0f));
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "Display Mode");
         ImGui::SameLine(0.0f, 10.0f);
@@ -389,7 +397,7 @@ void draw_display_and_version_block(
             if (mi > 0u) {
                 ImGui::SameLine(0.0f, 6.0f);
             }
-            if (ui::toggle_pill(kLabels[mi], ui.display_config.mode == kModes[mi], true)) {
+            if (ui::toggle_pill(kLabels[mi], ui.display_config.mode == kModes[mi], false)) {
                 ui.display_config.mode = kModes[mi];
                 if (kModes[mi] != DisplayMode::Windowed) {
                     ui.display_config.last_fullscreen_mode = kModes[mi];
@@ -399,25 +407,27 @@ void draw_display_and_version_block(
             }
         }
         ImGui::SameLine(0.0f, 10.0f);
+        ImGui::AlignTextToFramePadding();
         ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "(Alt+Enter)");
+        ImGui::PopStyleVar();
     }
     ImGui::Spacing();
     if (ImGui::Checkbox("VSync", &ui.vsync_enabled)) {
         vsync_changed = true;
     }
-    ImGui::SameLine(0.0f, 14.0f);
+    ImGui::SameLine(0.0f, 18.0f);
     ImGui::Checkbox("Smooth Interp (120Hz+)", &ui.render_interpolation);
     ImGui::Checkbox("Visual FX (Particles & Trails)", &ui.vfx_enabled);
-    ImGui::SameLine(0.0f, 14.0f);
+    ImGui::SameLine(0.0f, 18.0f);
     if (ImGui::Checkbox("Controller Rumble", &input.controls_mut().rumble_enabled)) {
         input.mark_controls_dirty();
         if (!input.controls().rumble_enabled) {
             input.stop_all_rumble();
         }
     }
-    ImGui::SameLine(0.0f, 8.0f);
+    ImGui::SameLine(0.0f, 10.0f);
     ImGui::BeginDisabled(!input.controls().rumble_enabled || input.connected_gamepad_count() == 0u);
-    if (ui::ghost_button("TEST RUMBLE##TestRumbleBtn", ImVec2(0.0f, 0.0f), true)) {
+    if (ui::ghost_button("TEST RUMBLE##TestRumbleBtn", ImVec2(0.0f, 0.0f), false)) {
         (void)input.trigger_test_rumble();
     }
     ImGui::EndDisabled();
@@ -427,14 +437,14 @@ void draw_display_and_version_block(
     draw_online_disp_audio_separator();
     draw_version_update_block(session, ui, "SetUpd");
     ImGui::Dummy(ImVec2(0.0f, 6.0f));
-    if (ui::ghost_button("REPORT BUG / FEEDBACK##SettingsFeedback", ImVec2(0.0f, 0.0f), true)) {
+    if (ui::ghost_button("REPORT BUG / FEEDBACK##SettingsFeedback", ImVec2(0.0f, 0.0f), false)) {
         const std::string url = build_github_feedback_url(
             current_app_version(), current_platform_key(), "Settings");
         (void)SDL_OpenURL(url.c_str());
     }
     if (!ui.user_config_dir.empty()) {
         ImGui::SameLine(0.0f, 8.0f);
-        if (ui::ghost_button("OPEN LOGS FOLDER##SettingsLogsDir", ImVec2(0.0f, 0.0f), true)) {
+        if (ui::ghost_button("OPEN LOGS FOLDER##SettingsLogsDir", ImVec2(0.0f, 0.0f), false)) {
             const std::string folder_url = build_file_folder_url(ui.user_config_dir);
             if (!folder_url.empty()) {
                 (void)SDL_OpenURL(folder_url.c_str());

@@ -323,23 +323,37 @@ bool toggle_pill(const char* label, bool active, bool small) {
     return pressed;
 }
 
+float calc_badge_pill_width(
+    const char* text,
+    const UiThemeFonts* fonts,
+    bool mono) {
+    ScopedFont f(fonts != nullptr ? (mono ? fonts->mono : fonts->body) : nullptr);
+    const ImVec2 txt_sz = ImGui::CalcTextSize(text != nullptr ? text : "");
+    return txt_sz.x + 14.0f;
+}
+
 void badge_pill(
     const char* text,
     UiColor bg,
     UiColor fg,
     const UiThemeFonts* fonts,
-    bool mono) {
+    bool mono,
+    bool align_to_frame) {
     ScopedFont f(fonts != nullptr ? (mono ? fonts->mono : fonts->body) : nullptr);
-    const ImVec2 txt_sz = ImGui::CalcTextSize(text);
+    const ImVec2 txt_sz = ImGui::CalcTextSize(text != nullptr ? text : "");
     const float pad_x = 7.0f;
     const float pad_y = 2.0f;
     const ImVec2 pill_sz(txt_sz.x + pad_x * 2.0f, txt_sz.y + pad_y * 2.0f);
+    const float frame_h = align_to_frame ? ImGui::GetFrameHeight() : pill_sz.y;
+    const float row_h = std::max(frame_h, pill_sz.y);
+    const float y_off = align_to_frame ? std::floor((row_h - pill_sz.y) * 0.5f) : 0.0f;
     const ImVec2 pos = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(pill_sz);
+    ImGui::Dummy(ImVec2(pill_sz.x, row_h));
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(pos, ImVec2(pos.x + pill_sz.x, pos.y + pill_sz.y), to_col32(bg), 4.0f);
-    dl->AddText(ImVec2(pos.x + pad_x, pos.y + pad_y), to_col32(fg), text);
+    const ImVec2 p0(pos.x, pos.y + y_off);
+    dl->AddRectFilled(p0, ImVec2(p0.x + pill_sz.x, p0.y + pill_sz.y), to_col32(bg), 4.0f);
+    dl->AddText(ImVec2(p0.x + pad_x, p0.y + pad_y), to_col32(fg), text != nullptr ? text : "");
 }
 
 void status_banner(const std::string& msg) {
@@ -481,9 +495,9 @@ bool begin_cyber_panel(
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 12.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 12.0f));
 
-    ImGuiChildFlags cflags = ImGuiChildFlags_None;
+    ImGuiChildFlags cflags = ImGuiChildFlags_AlwaysUseWindowPadding;
     if (size.y == 0.0f) {
         cflags |= ImGuiChildFlags_AutoResizeY;
     }

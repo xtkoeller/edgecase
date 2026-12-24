@@ -731,4 +731,40 @@ std::string format_local_slot_label(
     return std::string(buf);
 }
 
+OnlineHeaderLayout compute_online_header_layout(
+    float content_w,
+    float left_group_w,
+    float right_group_w,
+    float min_gap) noexcept {
+    const float cw = std::max(0.0f, sanitize_finite(content_w));
+    const float lw = std::max(0.0f, sanitize_finite(left_group_w));
+    const float rw = std::max(0.0f, sanitize_finite(right_group_w));
+    const float gap = std::max(0.0f, sanitize_finite(min_gap));
+    if (lw + gap + rw <= cw + 1e-3f) {
+        const float rx = std::max(lw + gap, cw - rw);
+        return OnlineHeaderLayout{false, rx};
+    }
+    return OnlineHeaderLayout{true, 0.0f};
+}
+
+UiPlayfieldRect resolve_playfield_rect(
+    const PresentationViewport& vp,
+    float disp_w,
+    float disp_h) noexcept {
+    if (vp.w > 0 && vp.h > 0) {
+        return UiPlayfieldRect{
+            static_cast<float>(vp.x),
+            static_cast<float>(vp.y),
+            static_cast<float>(vp.w),
+            static_cast<float>(vp.h),
+        };
+    }
+    return UiPlayfieldRect{
+        0.0f,
+        0.0f,
+        std::max(0.0f, sanitize_finite(disp_w)),
+        std::max(0.0f, sanitize_finite(disp_h)),
+    };
+}
+
 }  // namespace edgecase::app

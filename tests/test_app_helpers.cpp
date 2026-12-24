@@ -6757,6 +6757,41 @@ EDGECASE_TEST(test_local_slot_label_and_cpu_sync_helper) {
     EXPECT_EQ(sess.cpu_level(1u), static_cast<uint8_t>(0u));
 }
 
+EDGECASE_TEST(test_compute_online_header_layout_prevents_overlap) {
+    // Wide modal: single row, right group flush to right edge with >= min_gap clearance
+    const OnlineHeaderLayout wide = compute_online_header_layout(980.0f, 410.0f, 430.0f, 16.0f);
+    EXPECT_TRUE(!wide.two_row);
+    EXPECT_TRUE(std::fabs(wide.right_group_x - 550.0f) < 0.01f);
+    EXPECT_TRUE(wide.right_group_x >= 410.0f + 16.0f);
+    EXPECT_TRUE(wide.right_group_x + 430.0f <= 980.0f + 0.01f);
+
+    // Narrow modal: left + gap + right exceeds content_w -> cleanly wraps to row 2
+    const OnlineHeaderLayout narrow = compute_online_header_layout(660.0f, 390.0f, 340.0f, 16.0f);
+    EXPECT_TRUE(narrow.two_row);
+    EXPECT_TRUE(std::fabs(narrow.right_group_x) < 0.01f);
+
+    // Boundary exact fit: left(400) + gap(16) + right(384) == 800
+    const OnlineHeaderLayout exact = compute_online_header_layout(800.0f, 400.0f, 384.0f, 16.0f);
+    EXPECT_TRUE(!exact.two_row);
+    EXPECT_TRUE(std::fabs(exact.right_group_x - 416.0f) < 0.01f);
+}
+
+EDGECASE_TEST(test_resolve_playfield_rect_handles_standard_and_ultrawide) {
+    const PresentationViewport uw{320, 0, 1920, 1080};
+    const UiPlayfieldRect r_uw = resolve_playfield_rect(uw, 2560.0f, 1080.0f);
+    EXPECT_TRUE(std::fabs(r_uw.x - 320.0f) < 0.01f);
+    EXPECT_TRUE(std::fabs(r_uw.y - 0.0f) < 0.01f);
+    EXPECT_TRUE(std::fabs(r_uw.w - 1920.0f) < 0.01f);
+    EXPECT_TRUE(std::fabs(r_uw.h - 1080.0f) < 0.01f);
+
+    const PresentationViewport uninit{0, 0, 0, 0};
+    const UiPlayfieldRect r_fb = resolve_playfield_rect(uninit, 1280.0f, 720.0f);
+    EXPECT_TRUE(std::fabs(r_fb.x - 0.0f) < 0.01f);
+    EXPECT_TRUE(std::fabs(r_fb.y - 0.0f) < 0.01f);
+    EXPECT_TRUE(std::fabs(r_fb.w - 1280.0f) < 0.01f);
+    EXPECT_TRUE(std::fabs(r_fb.h - 720.0f) < 0.01f);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

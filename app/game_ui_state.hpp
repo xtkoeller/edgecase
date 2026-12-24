@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/display_config.hpp"
 #include "app/session_controller.hpp"
 #include "app/ui_theme_tokens.hpp"
 #include "app/updater.hpp"
@@ -279,5 +280,28 @@ struct HudCopyBadgeRect {
     std::size_t slot,
     uint8_t cpu_level,
     bool is_dummy);
+
+struct OnlineHeaderLayout {
+    bool two_row{false};
+    float right_group_x{0.0f};
+};
+
+[[nodiscard]] OnlineHeaderLayout compute_online_header_layout(
+    float content_w,
+    float left_group_w,
+    float right_group_w,
+    float min_gap = 16.0f) noexcept;
+
+struct UiPlayfieldRect {
+    float x{0.0f};
+    float y{0.0f};
+    float w{0.0f};
+    float h{0.0f};
+};
+
+[[nodiscard]] UiPlayfieldRect resolve_playfield_rect(
+    const PresentationViewport& vp,
+    float disp_w,
+    float disp_h) noexcept;
 
 }  // namespace edgecase::app
