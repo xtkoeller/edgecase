@@ -997,40 +997,51 @@ void FeelAudio::on_state_step(
             ++last_triggered_count_;
         }
         if ((c.special_flags & sim::kSpecialFlagSpecialBurst) != 0u) {
-            const sim::MoveId sp_mid = static_cast<sim::MoveId>(c.active_move_id);
-            const sim::SpecialBehavior sp_b =
-                (c.action_state == sim::ActionState::Attack)
-                    ? rules.move(sim::effective_move_character(c, sp_mid, rules), sp_mid).special_behavior
-                    : sim::SpecialBehavior::Standard;
-            SoundCue burst_cue = SoundCue::Hit;
-            switch (sp_b) {
-                case sim::SpecialBehavior::CounterRiposte:
-                    burst_cue = SoundCue::CounterTrigger;
-                    break;
-                case sim::SpecialBehavior::CommandGrabRise:
-                    burst_cue = SoundCue::GrappleBlast;
-                    break;
-                case sim::SpecialBehavior::AimableDashRise:
-                case sim::SpecialBehavior::ArmoredRise:
-                    burst_cue = SoundCue::ThrusterIgnite;
-                    break;
-                case sim::SpecialBehavior::MonolithDrop:
-                case sim::SpecialBehavior::DrumSlam:
-                    burst_cue = SoundCue::MonolithSlam;
-                    break;
-                case sim::SpecialBehavior::CitadelAnchor:
-                    burst_cue = SoundCue::CitadelShock;
-                    break;
-                case sim::SpecialBehavior::SplitDiveKick:
-                case sim::SpecialBehavior::ArcPlungeWave:
-                    burst_cue = SoundCue::SeismicSlam;
-                    break;
-                default:
-                    burst_cue = SoundCue::GrappleBlast;
-                    break;
+            if (c.action_state == sim::ActionState::InhaleCarry) {
+                if (c.special_phase == 0u) {
+                    trigger_cue(SoundCue::Grab, 1.05f, pan);
+                } else if (c.special_phase == 2u) {
+                    trigger_cue(SoundCue::Projectile, 1.15f, pan);
+                } else if (c.special_phase == 3u) {
+                    trigger_cue(SoundCue::Hit, 0.78f, pan);
+                }
+                ++last_triggered_count_;
+            } else {
+                const sim::MoveId sp_mid = static_cast<sim::MoveId>(c.active_move_id);
+                const sim::SpecialBehavior sp_b =
+                    (c.action_state == sim::ActionState::Attack)
+                        ? rules.move(sim::effective_move_character(c, sp_mid, rules), sp_mid).special_behavior
+                        : sim::SpecialBehavior::Standard;
+                SoundCue burst_cue = SoundCue::Hit;
+                switch (sp_b) {
+                    case sim::SpecialBehavior::CounterRiposte:
+                        burst_cue = SoundCue::CounterTrigger;
+                        break;
+                    case sim::SpecialBehavior::CommandGrabRise:
+                        burst_cue = SoundCue::GrappleBlast;
+                        break;
+                    case sim::SpecialBehavior::AimableDashRise:
+                    case sim::SpecialBehavior::ArmoredRise:
+                        burst_cue = SoundCue::ThrusterIgnite;
+                        break;
+                    case sim::SpecialBehavior::MonolithDrop:
+                    case sim::SpecialBehavior::DrumSlam:
+                        burst_cue = SoundCue::MonolithSlam;
+                        break;
+                    case sim::SpecialBehavior::CitadelAnchor:
+                        burst_cue = SoundCue::CitadelShock;
+                        break;
+                    case sim::SpecialBehavior::SplitDiveKick:
+                    case sim::SpecialBehavior::ArcPlungeWave:
+                        burst_cue = SoundCue::SeismicSlam;
+                        break;
+                    default:
+                        burst_cue = SoundCue::GrappleBlast;
+                        break;
+                }
+                trigger_cue(burst_cue, 1.0f, pan);
+                ++last_triggered_count_;
             }
-            trigger_cue(burst_cue, 1.0f, pan);
-            ++last_triggered_count_;
         }
 
         // Pass 6.3 item fighter presentation pulses

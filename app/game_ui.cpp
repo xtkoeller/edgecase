@@ -1093,7 +1093,8 @@ void draw_offscreen_indicators_overlay(
         const sim::FighterState& f = st.fighters[i];
         if (f.active == 0u ||
             f.action_state == sim::ActionState::Inactive ||
-            f.action_state == sim::ActionState::Respawn) {
+            f.action_state == sim::ActionState::Respawn ||
+            f.action_state == sim::ActionState::Swallowed) {
             continue;
         }
 

@@ -6805,6 +6805,51 @@ EDGECASE_TEST(test_compute_split_pane_widths_never_overflows) {
     EXPECT_TRUE(narrow.right_w >= 260.0f - 0.01f);
 }
 
+EDGECASE_TEST(test_clamp_round_core_floating_hand_clears_normal_and_puffed_orb) {
+    const Vec3f chest{1.0f, 2.0f, 0.0f};
+    const Vec3f side_axis{0.0f, 0.0f, 1.0f};
+
+    // 1. Hand inside normal orb (orb_r = 0.45, pad = 0.16 -> min_r = 0.61)
+    {
+        const Vec3f raw{1.10f, 2.05f, 0.0f};
+        const Vec3f out = clamp_round_core_floating_hand(chest, raw, side_axis, 1.0f, 0.45f, 0.16f);
+        const float dx = out.x - chest.x;
+        const float dy = out.y - chest.y;
+        const float dz = out.z - chest.z;
+        const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        EXPECT_TRUE(dist >= 0.609f);
+        EXPECT_TRUE(dx > 0.0f && dy > 0.0f && std::fabs(dx - 2.0f * dy) < 0.01f);
+    }
+
+    // 2. Degenerate zero-offset hand at exact orb center -> pushed cleanly along side_axis * side_sign
+    {
+        const Vec3f out = clamp_round_core_floating_hand(chest, chest, side_axis, -1.0f, 0.45f, 0.16f);
+        EXPECT_TRUE(std::fabs(out.x - chest.x) < 1e-4f);
+        EXPECT_TRUE(std::fabs(out.y - chest.y) < 1e-4f);
+        EXPECT_TRUE(std::fabs((out.z - chest.z) - (-0.61f)) < 1e-3f);
+    }
+
+    // 3. Hand inside puffed InhaleCarry orb (orb_r = 0.45 * 1.26 = 0.567, pad = 0.16 -> min_r = 0.727)
+    {
+        const Vec3f raw{1.40f, 2.20f, 0.15f};
+        const Vec3f out = clamp_round_core_floating_hand(chest, raw, side_axis, 1.0f, 0.45f * 1.26f, 0.16f);
+        const float dx = out.x - chest.x;
+        const float dy = out.y - chest.y;
+        const float dz = out.z - chest.z;
+        const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        EXPECT_TRUE(dist >= 0.726f);
+    }
+
+    // 4. Hand already safely outside orb -> returned unchanged
+    {
+        const Vec3f raw{1.95f, 2.10f, 0.20f};
+        const Vec3f out = clamp_round_core_floating_hand(chest, raw, side_axis, 1.0f, 0.45f, 0.16f);
+        EXPECT_TRUE(std::fabs(out.x - raw.x) < 1e-5f);
+        EXPECT_TRUE(std::fabs(out.y - raw.y) < 1e-5f);
+        EXPECT_TRUE(std::fabs(out.z - raw.z) < 1e-5f);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

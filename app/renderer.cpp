@@ -1667,6 +1667,7 @@ bool is_two_foot_planted_state(sim::ActionState st) noexcept {
         case sim::ActionState::Shield:
         case sim::ActionState::ShieldBreak:
         case sim::ActionState::GrabHold:
+        case sim::ActionState::InhaleCarry:
         case sim::ActionState::SpotDodge:
         case sim::ActionState::SpecialCharge:
             return true;
@@ -2206,6 +2207,34 @@ RoundCoreLayout compute_round_core_layout(const FighterSilhouetteSpec& sil, floa
     // Front face clears radius_x by ~0.04*mod while back face stays embedded even at outer corners.
     out.visor_center_x = out.radius_x * 0.97f;
     return out;
+}
+
+Vec3f clamp_round_core_floating_hand(
+    Vec3f chest_pos,
+    Vec3f raw_hand_pos,
+    Vec3f side_axis,
+    float side_sign,
+    float orb_radius,
+    float clearance_pad) noexcept {
+    const float min_r = std::max(0.0f, orb_radius) + std::max(0.0f, clearance_pad);
+    const Vec3f v = sub(raw_hand_pos, chest_pos);
+    const float d = len_v(v);
+    if (d >= min_r) {
+        return raw_hand_pos;
+    }
+    Vec3f dir{};
+    if (d >= 1e-3f) {
+        dir = scale_v(v, 1.0f / d);
+    } else {
+        const float s_len = len_v(side_axis);
+        const float sgn = (side_sign < 0.0f) ? -1.0f : 1.0f;
+        if (s_len >= 1e-4f) {
+            dir = scale_v(side_axis, sgn / s_len);
+        } else {
+            dir = Vec3f{0.0f, 0.0f, sgn};
+        }
+    }
+    return add(chest_pos, scale_v(dir, min_r));
 }
 
 std::array<float, 3> fighter_hand_draw_scale(const FighterSilhouetteSpec& sil, float mod) noexcept {
@@ -3839,7 +3868,8 @@ void TelemetryRenderer::render(
     // 4. Active 19-bone Archetype-Distinct Procedural 3D Fighters
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         const sim::FighterState& f = state.fighters[i];
-        if (f.active == 0u || f.action_state == sim::ActionState::Inactive) {
+        if (f.active == 0u || f.action_state == sim::ActionState::Inactive ||
+            f.action_state == sim::ActionState::Swallowed) {
             continue;
         }
 
@@ -4006,10 +4036,47 @@ void TelemetryRenderer::render(
             return Vec3f{bt.rot[0], bt.rot[3], bt.rot[6]};
         };
 
+        const bool is_carrying = (f.action_state == sim::ActionState::InhaleCarry && f.special_phase == 0u);
+        const float carry_inflate = is_carrying ? 1.26f : 1.0f;
+        const float mash_pulse = is_carrying
+                                     ? std::clamp(static_cast<float>(f.special_aux >> 1u) / 5.0f, 0.0f, 1.0f)
+                                     : 0.0f;
+        const float carry_wobble =
+            is_carrying
+                ? ((0.018f + 0.055f * mash_pulse) *
+                   std::sin(anim_t * (mash_pulse > 0.01f ? 48.0f : 14.0f) + static_cast<float>(i)))
+                : 0.0f;
+        std::array<float, 3> vic_acc = {acc[0], acc[1], acc[2]};
+        bool has_swallowed_vic = false;
+        if (is_carrying && f.grab_partner >= 0 &&
+            static_cast<std::size_t>(f.grab_partner) < sim::kMaxPlayers) {
+            const auto va = player_accent_color(
+                highlights.player_color_slots[static_cast<std::size_t>(f.grab_partner)]);
+            vic_acc = {va[0], va[1], va[2]};
+            has_swallowed_vic = true;
+            body_rim = {
+                body_rim[0] * 0.58f + vic_acc[0] * 0.42f,
+                body_rim[1] * 0.58f + vic_acc[1] * 0.42f,
+                body_rim[2] * 0.58f + vic_acc[2] * 0.42f,
+            };
+            accent_rim = {
+                accent_rim[0] * 0.62f + vic_acc[0] * 0.38f,
+                accent_rim[1] * 0.62f + vic_acc[1] * 0.38f,
+                accent_rim[2] * 0.62f + vic_acc[2] * 0.38f,
+            };
+        }
+
+        const Vec3f orb_scale{
+            mod * (carry_inflate + carry_wobble),
+            mod * (carry_inflate - carry_wobble * 0.70f),
+            mod * (is_carrying ? (1.22f + carry_wobble * 0.45f) : 1.0f),
+        };
+        const Mat4 orb_chest_m = make_bone_mat(chest_bt, jitter, Vec3f{}, orb_scale);
+
         if (sil.round_core) {
             // Zephyr (Floaty): 80-triangle geodesic icosphere + slanted glowing eyes + rear hover-vent
-            push_sculpted(kit.chest, chest_m);
-            push_sculpted(kit.back_gear, chest_m);
+            push_sculpted(kit.chest, orb_chest_m);
+            push_sculpted(kit.back_gear, orb_chest_m);
         } else {
             // Slim dark matte obsidian inner joint connectors (including Neck -> Head so helmets never float!)
             add_inner_joint(sim::BoneId::Pelvis, sim::BoneId::Spine, sil.torso_rx * 0.40f * mod, sil.torso_rz * 0.40f * mod);
@@ -4022,13 +4089,13 @@ void TelemetryRenderer::render(
 
             push_sculpted(kit.pelvis, pelvis_m);
             push_sculpted(kit.tail, pelvis_m);
-            push_sculpted(kit.chest, chest_m);
-            push_sculpted(kit.back_gear, chest_m);
+            push_sculpted(kit.chest, is_carrying ? orb_chest_m : chest_m);
+            push_sculpted(kit.back_gear, is_carrying ? orb_chest_m : chest_m);
             push_sculpted(kit.head, head_m);
             push_sculpted(kit.head_accessory, head_m);
         }
 
-        // Copied Ability Sculpted Headgear (clears Zephyr's geodesic orb crown cleanly!)
+        // Copied Ability Sculpted Headgear (clears Zephyr's geodesic orb crown cleanly even when puffed!)
         if (f.copied_character >= 0 &&
             static_cast<std::size_t>(f.copied_character) < sim::kCharacterCount) {
             const sim::AnimStyle copied_style =
@@ -4039,11 +4106,48 @@ void TelemetryRenderer::render(
                     : 0u;
             const std::array<float, 3> copy_rim{0.98f, 0.90f, 0.30f};
             if (sil.round_core) {
-                const Mat4 crown_m = make_bone_mat(chest_bt, jitter, Vec3f{0.0f, 0.38f * mod, 0.0f}, mod_scale);
+                const Mat4 crown_m = make_bone_mat(
+                    chest_bt, jitter, Vec3f{0.0f, 0.38f * mod * carry_inflate, 0.0f}, mod_scale);
                 push_sculpted(copied_gear_round_[c_idx], crown_m, &copy_rim);
             } else {
                 const Mat4 copy_m = make_bone_mat(head_bt, jitter, Vec3f{0.0f, 0.05f * mod, 0.0f}, mod_scale);
                 push_sculpted(copied_gear_std_[c_idx], copy_m, &copy_rim);
+            }
+        }
+
+        // Puffed InhaleCarry inner victim-tinted energy core & compact overhead mash/hold arc
+        if (is_carrying) {
+            const Vec3f carry_c = bone_pos(sim::BoneId::Chest);
+            const float core_r = (0.28f + 0.04f * std::sin(anim_t * 18.0f) + 0.06f * mash_pulse) * mod;
+            additive_solids_.push_back(SolidDraw{
+                &unit_sphere_,
+                make_trs(carry_c, Vec3f{core_r, core_r, core_r}),
+                has_swallowed_vic ? vic_acc : std::array<float, 3>{1.0f, 0.92f, 0.45f},
+                {1.0f, 1.0f, 1.0f},
+                0.55f + 0.25f * mash_pulse,
+                0.96f,
+                1.0f,
+            });
+            const float halo_r = (0.58f + 0.04f * mash_pulse) * mod;
+            push_circle_xy(
+                additive_lines_, carry_c.x, carry_c.y, 0.14f, halo_r, 20,
+                vic_acc[0], vic_acc[1], vic_acc[2], 0.50f + 0.38f * mash_pulse);
+            // Compact overhead escape gauge ring showing remaining swallow hold
+            const float hold_frac = std::clamp(static_cast<float>(f.grab_timer) / 100.0f, 0.08f, 1.0f);
+            const Vec3f gauge_c{carry_c.x, carry_c.y + (0.86f * mod * carry_inflate), 0.16f};
+            const int segs = std::max(3, static_cast<int>(std::round(hold_frac * 18.0f)));
+            const float gr = 0.24f + 0.04f * mash_pulse;
+            for (int s = 0; s < segs; ++s) {
+                const float a0 = kPi * 0.5f - (static_cast<float>(s) / 18.0f) * kTwoPi;
+                const float a1 = kPi * 0.5f - (static_cast<float>(s + 1) / 18.0f) * kTwoPi;
+                push_line(
+                    additive_lines_,
+                    Vec3f{gauge_c.x + std::cos(a0) * gr, gauge_c.y + std::sin(a0) * gr, gauge_c.z},
+                    Vec3f{gauge_c.x + std::cos(a1) * gr, gauge_c.y + std::sin(a1) * gr, gauge_c.z},
+                    mash_pulse > 0.1f ? 1.0f : vic_acc[0],
+                    mash_pulse > 0.1f ? 0.94f : vic_acc[1],
+                    mash_pulse > 0.1f ? 0.42f : vic_acc[2],
+                    0.92f);
             }
         }
 
@@ -4069,36 +4173,57 @@ void TelemetryRenderer::render(
         const auto& el_r_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::ElbowR)];
 
         const Vec3f chest_right{chest_bt.rot[2], chest_bt.rot[5], chest_bt.rot[8]};
-        // Outward cosmetic arm clearance: aligns Zephyr's arms onto orb side sockets (+-0.24) and keeps
-        // Heavy/Siege (Titan & Quake) brawler guard forearms/fists cleanly outside their armored breastplates!
+        // Outward cosmetic arm clearance: Heavy/Siege (Titan & Quake) guard forearms clear breastplates;
+        // round_core Zephyr omits upper_arm/forearm tubes completely in favor of sphere-clamped detached floating hands!
         const bool is_heavy_rig =
             (def.anim_style == sim::AnimStyle::Heavy || def.anim_style == sim::AnimStyle::Siege);
         const float arm_out_dist = sil.round_core ? (0.24f * mod) : (is_heavy_rig ? (0.09f * mod) : 0.0f);
         const Vec3f arm_off_r = scale_v(chest_right, arm_out_dist);
         const Vec3f arm_off_l = scale_v(chest_right, -arm_out_dist);
 
-        push_sculpted(kit.upper_arm, make_oriented_segment_mat(
-            add(bone_pos(sim::BoneId::ShoulderL), arm_off_l),
-            add(bone_pos(sim::BoneId::ElbowL), arm_off_l),
-            bone_fwd(sh_l_bt), mod, mod));
-        push_sculpted(kit.forearm, make_oriented_segment_mat(
-            add(bone_pos(sim::BoneId::ElbowL), arm_off_l),
-            add(bone_pos(sim::BoneId::HandL), arm_off_l),
-            bone_fwd(el_l_bt), mod, mod));
-        push_sculpted(kit.upper_arm, make_oriented_segment_mat(
-            add(bone_pos(sim::BoneId::ShoulderR), arm_off_r),
-            add(bone_pos(sim::BoneId::ElbowR), arm_off_r),
-            bone_fwd(sh_r_bt), mod, mod));
-        push_sculpted(kit.forearm, make_oriented_segment_mat(
-            add(bone_pos(sim::BoneId::ElbowR), arm_off_r),
-            add(bone_pos(sim::BoneId::HandR), arm_off_r),
-            bone_fwd(el_r_bt), mod, mod));
+        Vec3f resolved_hand_l_pos = add(bone_pos(sim::BoneId::HandL), arm_off_l);
+        Vec3f resolved_hand_r_pos = add(bone_pos(sim::BoneId::HandR), arm_off_r);
 
-        // Armored Fists / Mitts
-        for (sim::BoneId hand_id : {sim::BoneId::HandL, sim::BoneId::HandR}) {
-            const auto& hbt = pose.bones[static_cast<std::size_t>(hand_id)];
-            const Vec3f h_off = (hand_id == sim::BoneId::HandR) ? arm_off_r : arm_off_l;
-            push_sculpted(kit.hand, make_bone_mat(hbt, add(jitter, h_off), Vec3f{}, mod_scale));
+        if (sil.round_core) {
+            // Detached floating gauntlet hands clamped cleanly outside normal & puffed geodesic orb!
+            const Vec3f chest_world = bone_pos(sim::BoneId::Chest);
+            const float eff_orb_r = 0.45f * mod * carry_inflate;
+            resolved_hand_l_pos = clamp_round_core_floating_hand(
+                chest_world, resolved_hand_l_pos, chest_right, -1.0f, eff_orb_r, 0.16f * mod);
+            resolved_hand_r_pos = clamp_round_core_floating_hand(
+                chest_world, resolved_hand_r_pos, chest_right, 1.0f, eff_orb_r, 0.16f * mod);
+
+            RenderBoneTransform fl_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::HandL)];
+            fl_bt.pos = resolved_hand_l_pos;
+            push_sculpted(kit.hand, make_bone_mat(fl_bt, Vec3f{}, Vec3f{}, mod_scale));
+
+            RenderBoneTransform fr_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::HandR)];
+            fr_bt.pos = resolved_hand_r_pos;
+            push_sculpted(kit.hand, make_bone_mat(fr_bt, Vec3f{}, Vec3f{}, mod_scale));
+        } else {
+            push_sculpted(kit.upper_arm, make_oriented_segment_mat(
+                add(bone_pos(sim::BoneId::ShoulderL), arm_off_l),
+                add(bone_pos(sim::BoneId::ElbowL), arm_off_l),
+                bone_fwd(sh_l_bt), mod, mod));
+            push_sculpted(kit.forearm, make_oriented_segment_mat(
+                add(bone_pos(sim::BoneId::ElbowL), arm_off_l),
+                resolved_hand_l_pos,
+                bone_fwd(el_l_bt), mod, mod));
+            push_sculpted(kit.upper_arm, make_oriented_segment_mat(
+                add(bone_pos(sim::BoneId::ShoulderR), arm_off_r),
+                add(bone_pos(sim::BoneId::ElbowR), arm_off_r),
+                bone_fwd(sh_r_bt), mod, mod));
+            push_sculpted(kit.forearm, make_oriented_segment_mat(
+                add(bone_pos(sim::BoneId::ElbowR), arm_off_r),
+                resolved_hand_r_pos,
+                bone_fwd(el_r_bt), mod, mod));
+
+            // Armored Fists / Mitts
+            for (sim::BoneId hand_id : {sim::BoneId::HandL, sim::BoneId::HandR}) {
+                const auto& hbt = pose.bones[static_cast<std::size_t>(hand_id)];
+                const Vec3f h_off = (hand_id == sim::BoneId::HandR) ? arm_off_r : arm_off_l;
+                push_sculpted(kit.hand, make_bone_mat(hbt, add(jitter, h_off), Vec3f{}, mod_scale));
+            }
         }
 
         // Held Arena Item attached cleanly to HandR (or hoisted in front of Chest for DataCrate)
@@ -4109,15 +4234,14 @@ void TelemetryRenderer::render(
                 hit.phase == sim::ItemPhase::Held &&
                 kind_idx < item_kits_.size()) {
                 const GpuItemKit& ik = item_kits_[kind_idx];
-                const auto& hand_r_bt = pose.bones[static_cast<std::size_t>(sim::BoneId::HandR)];
-                const Vec3f hand_r_pos = add(add(hand_r_bt.pos, jitter), arm_off_r);
+                const Vec3f hand_r_pos = resolved_hand_r_pos;
                 const float face_x = (f.facing < 0) ? -1.0f : 1.0f;
                 const float face_yaw = (f.facing < 0) ? kPi : 0.0f;
 
                 if (hit.kind == sim::ItemKind::DataCrate) {
                     const Vec3f chest_p = add(chest_bt.pos, jitter);
                     const Mat4 crate_m = make_euler_trs(
-                        Vec3f{chest_p.x + face_x * (0.58f * mod), chest_p.y - 0.16f * mod, chest_p.z},
+                        Vec3f{chest_p.x + face_x * (0.58f * mod * carry_inflate), chest_p.y - 0.16f * mod, chest_p.z},
                         Vec3f{0.0f, face_yaw + 0.16f * face_x, 0.0f},
                         Vec3f{0.92f, 0.92f, 0.92f});
                     const bool is_vol = (hit.flags & sim::kItemFlagVolatileCrate) != 0u;
@@ -4234,10 +4358,40 @@ void TelemetryRenderer::render(
                            0.78f * mod, 6, 1.0f, 0.86f, 0.16f, 0.78f * oc_pulse);
         }
 
-        // Signature Special 3D Visuals: ChargePunch aura, Reflector hex shell, InhaleCopy vortex rings
+        // Signature Special 3D Visuals: ChargePunch aura, Reflector hex shell, InhaleCopy vortex rings, SpitStar shell
+        if (f.action_state == sim::ActionState::SpitStar) {
+            const Vec3f sc = bone_pos(sim::BoneId::Chest);
+            const float star_spin = anim_t * 18.0f * (f.facing < 0 ? 1.0f : -1.0f);
+            for (float off : {0.0f, kPi * 0.5f, kPi * 0.25f}) {
+                alpha_solids_.push_back(SolidDraw{
+                    &chamfer_box_,
+                    make_euler_trs(sc, Vec3f{0.25f, 0.18f, star_spin + off}, Vec3f{1.22f, 0.22f, 0.24f}),
+                    {1.0f, 0.84f, 0.26f},
+                    {1.0f, 0.98f, 0.88f},
+                    0.68f,
+                    0.96f,
+                    0.96f,
+                    0.0f,
+                    0.18f,
+                    1.15f,
+                });
+            }
+            additive_solids_.push_back(SolidDraw{
+                &unit_sphere_,
+                make_trs(sc, Vec3f{0.62f, 0.62f, 0.62f}),
+                {1.0f, 0.42f, 0.86f},
+                {1.0f, 0.96f, 0.72f},
+                0.42f,
+                0.98f,
+                1.0f,
+            });
+            push_circle_xy(additive_lines_, sc.x, sc.y, 0.18f, 0.84f, 20, 1.0f, 0.88f, 0.30f, 0.96f);
+            push_circle_xy(additive_lines_, sc.x, sc.y, 0.20f, 0.64f, 16, 1.0f, 0.42f, 0.90f, 0.92f);
+        }
+
         if (f.action_state == sim::ActionState::SpecialCharge || f.special_charge >= 100u) {
             const float chg_t = std::clamp(static_cast<float>(f.special_charge) / 100.0f, 0.0f, 1.0f);
-            const Vec3f hand_p = add(bone_pos(sim::BoneId::HandR), jitter);
+            const Vec3f hand_p = sil.round_core ? resolved_hand_r_pos : add(bone_pos(sim::BoneId::HandR), jitter);
             const float pulse = 1.0f + 0.12f * std::sin(anim_t * 18.0f + static_cast<float>(i));
             const float aura_r = (f.action_state == sim::ActionState::SpecialCharge)
                                      ? ((0.16f + 0.32f * chg_t) * pulse)
@@ -4359,6 +4513,7 @@ void TelemetryRenderer::render(
         if (f.action_state == sim::ActionState::Attack &&
             f.active_move_id == static_cast<uint16_t>(sim::MoveId::NeutralSpecial) &&
             (f.special_flags & sim::kSpecialFlagUsingCopy) == 0u &&
+            f.special_phase == 0u &&
             f.state_frame >= 6u && f.state_frame <= 28u &&
             rules.move(f.character_id, sim::MoveId::NeutralSpecial).special_behavior ==
                 sim::SpecialBehavior::InhaleCopy) {

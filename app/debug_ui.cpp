@@ -77,6 +77,9 @@ namespace {
         case sim::ActionState::AirDodge: return "AirDodge";
         case sim::ActionState::SpotDodge: return "SpotDodge";
         case sim::ActionState::SpecialCharge: return "SpecialCharge";
+        case sim::ActionState::InhaleCarry: return "InhaleCarry";
+        case sim::ActionState::Swallowed: return "Swallowed";
+        case sim::ActionState::SpitStar: return "SpitStar";
     }
     return "Unknown";
 }

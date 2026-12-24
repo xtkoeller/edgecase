@@ -1230,10 +1230,26 @@ ArchetypeMeshKitData build_zephyr_kit() {
         append_submesh(kit.back_gear, std::move(vent_glow), ArmorMaterialRole::Emissive, 0.94f, 0.78f);
     }
 
-    // Slim dark cyber-joint stalks flaring into chunky faceted pink mitts & signature skate hover-boots!
+    // Detached floating gauntlets with glowing wrist emitter cuffs (zero arm tubes on round_core!)
     add_standard_upper_arm(kit.upper_arm, 0.048f);
     add_flared_gauntlet_forearm(kit.forearm, 0.088f, 1.26f, true, false);
     add_armored_fist(kit.hand, 0.22f, true);
+    {
+        // Sculpted dark obsidian cuff bezel + glowing floating wrist emitter ring at wrist base (-Y)
+        std::vector<MeshVertex> cuff_rim;
+        append_lofted_prism(cuff_rim, {
+            make_sym_oct_ring(-0.118f, 0.0f, 0.0f, 0.072f, 0.076f, 0.26f),
+            make_sym_oct_ring(-0.088f, 0.0f, 0.0f, 0.096f, 0.098f, 0.24f),
+        });
+        append_submesh(kit.hand, std::move(cuff_rim), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
+
+        std::vector<MeshVertex> cuff_glow;
+        append_lofted_prism(cuff_glow, {
+            make_sym_oct_ring(-0.132f, 0.0f, 0.0f, 0.056f, 0.060f, 0.28f),
+            make_sym_oct_ring(-0.112f, 0.0f, 0.0f, 0.080f, 0.084f, 0.26f),
+        });
+        append_submesh(kit.hand, std::move(cuff_glow), ArmorMaterialRole::Emissive, 0.96f, 0.90f);
+    }
     add_tapered_thigh(kit.thigh, 0.052f);
     add_knee_shield(kit.knee_guard, 0.058f, 0.080f, 0.068f, false);
     add_flared_shin_greave(kit.shin, 0.054f, 1.10f, 0.06f, false);
