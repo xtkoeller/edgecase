@@ -96,6 +96,9 @@ enum class ActionState : uint8_t {
     AirDodge = 24,
     SpotDodge = 25,
     SpecialCharge = 26,
+    InhaleCarry = 27,
+    Swallowed = 28,
+    SpitStar = 29,
 };
 
 inline constexpr uint8_t kSpecialFlagReflector = 0x01u;

@@ -3050,6 +3050,48 @@ namespace detail {
             }, 7};
             break;
 
+        case ActionState::InhaleCarry:
+            // Puffed heavy-carry waddle: low knees, arms held wide clear of inflated core
+            c.loop = 1;
+            c.keyframe_count = 2;
+            c.keyframes[0] = AnimKeyframe{0, {
+                bk(BoneId::Pelvis, 0, -8, 0, 0, 0, -4),
+                bk(BoneId::ShoulderL, 0, 0, 0, -35, 0, 26),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 28),
+                bk(BoneId::ShoulderR, 0, 0, 0, 35, 0, 26),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 28),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, 14),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, -14),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -28),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -28),
+            }, 9};
+            c.keyframes[1] = AnimKeyframe{12, {
+                bk(BoneId::Pelvis, 0, -4, 0, 0, 0, 4),
+                bk(BoneId::ShoulderL, 0, 0, 0, -35, 0, 18),
+                bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 22),
+                bk(BoneId::ShoulderR, 0, 0, 0, 35, 0, 18),
+                bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 22),
+                bk(BoneId::HipL, 0, 0, 0, 0, 0, -14),
+                bk(BoneId::HipR, 0, 0, 0, 0, 0, 14),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -28),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -28),
+            }, 9};
+            break;
+
+        case ActionState::Swallowed:
+        case ActionState::SpitStar:
+            // Compact tucked orb/star curl
+            c.keyframe_count = 1;
+            c.keyframes[0] = AnimKeyframe{0, {
+                bk(BoneId::Pelvis, 0, -18, 0, 0, 0, -30),
+                bk(BoneId::Spine, 0, 0, 0, 0, 0, -25),
+                bk(BoneId::ShoulderL, 0, 0, 0, 10, 0, 55),
+                bk(BoneId::ShoulderR, 0, 0, 0, -10, 0, 55),
+                bk(BoneId::KneeL, 0, 0, 0, 0, 0, -85),
+                bk(BoneId::KneeR, 0, 0, 0, 0, 0, -85),
+            }, 6};
+            break;
+
         case ActionState::Roll:
         case ActionState::LedgeRoll:
             c.keyframe_count = 1;

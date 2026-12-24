@@ -77,6 +77,9 @@ namespace {
         case sim::ActionState::AirDodge: return "AirDodge";
         case sim::ActionState::SpotDodge: return "SpotDodge";
         case sim::ActionState::SpecialCharge: return "SpecialCharge";
+        case sim::ActionState::InhaleCarry: return "InhaleCarry";
+        case sim::ActionState::Swallowed: return "Swallowed";
+        case sim::ActionState::SpitStar: return "SpitStar";
     }
     return "Unknown";
 }
@@ -152,6 +155,7 @@ bool combo_stage_slot(
     std::snprintf(preview, sizeof(preview), "%d: %s", slot, meta.stage_names[static_cast<std::size_t>(slot)].c_str());
     if (ImGui::BeginCombo(label, preview)) {
         for (int i = 0; i < static_cast<int>(sim::kStageCount); ++i) {
+            ImGui::PushID(i);
             char item[80]{};
             std::snprintf(item, sizeof(item), "%d: %s", i, meta.stage_names[static_cast<std::size_t>(i)].c_str());
             const bool sel = (slot == i);
@@ -162,6 +166,7 @@ bool combo_stage_slot(
             if (sel) {
                 ImGui::SetItemDefaultFocus();
             }
+            ImGui::PopID();
         }
         ImGui::EndCombo();
     }
@@ -178,6 +183,7 @@ bool combo_character_slot(
     std::snprintf(preview, sizeof(preview), "%d: %s", slot, meta.character_names[static_cast<std::size_t>(slot)].c_str());
     if (ImGui::BeginCombo(label, preview)) {
         for (int i = 0; i < static_cast<int>(sim::kCharacterCount); ++i) {
+            ImGui::PushID(i);
             char item[80]{};
             std::snprintf(item, sizeof(item), "%d: %s", i, meta.character_names[static_cast<std::size_t>(i)].c_str());
             const bool sel = (slot == i);
@@ -188,6 +194,7 @@ bool combo_character_slot(
             if (sel) {
                 ImGui::SetItemDefaultFocus();
             }
+            ImGui::PopID();
         }
         ImGui::EndCombo();
     }

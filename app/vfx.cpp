@@ -707,6 +707,7 @@ void VfxSystem::on_state_step(
         if (cf.action_state == sim::ActionState::Attack &&
             cf.active_move_id == static_cast<uint16_t>(sim::MoveId::NeutralSpecial) &&
             (cf.special_flags & sim::kSpecialFlagUsingCopy) == 0u &&
+            cf.special_phase == 0u &&
             cf.state_frame >= 6u && cf.state_frame <= 28u &&
             (curr.frame % 2u == 0u) &&
             rules.move(cf.character_id, sim::MoveId::NeutralSpecial).special_behavior ==
@@ -718,6 +719,45 @@ void VfxSystem::on_state_step(
                 Vec3f{to_f(cf.pos.x) + fdir * dist, to_f(cf.pos.y) + 0.70f + y_off, next_signed() * 0.25f},
                 Vec3f{-fdir * 7.2f, -y_off * 2.2f, 0.0f},
                 {0.82f, 0.98f, 1.0f}, 0.07f, 0.0f, 0.14f, 0.0f, true, true, true});
+        }
+
+        // Pass 6.7 InhaleCarry capture/spit/breakout & SpitStar spinning star trail VFX
+        if (cf.action_state == sim::ActionState::InhaleCarry &&
+            pf.action_state != sim::ActionState::InhaleCarry) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {0.82f, 0.96f, 1.0f}, 0.85f, 0.22f, 0.0f, 0.18f, true, true});
+            for (int k = 0; k < 6; ++k) {
+                const float a = (static_cast<float>(k) / 6.0f) * kTwoPi;
+                spawn_particle(VfxParticle{
+                    Vec3f{c_chest.x + std::cos(a) * 0.75f, c_chest.y + std::sin(a) * 0.75f, 0.0f},
+                    Vec3f{-std::cos(a) * 4.5f, -std::sin(a) * 4.5f, next_signed() * 0.8f},
+                    {1.0f, 0.62f, 0.94f}, 0.085f, 0.0f, 0.16f, 0.0f, true, true, true});
+            }
+        }
+        if (cf.action_state == sim::ActionState::SpitStar &&
+            pf.action_state != sim::ActionState::SpitStar) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.88f, 0.28f}, 0.28f, 1.85f, 0.0f, 0.24f, true, true});
+            for (int k = 0; k < 8; ++k) {
+                const float a = (static_cast<float>(k) / 8.0f) * kTwoPi;
+                spawn_particle(VfxParticle{
+                    c_chest,
+                    Vec3f{std::cos(a) * 5.8f, std::sin(a) * 5.8f, next_signed() * 1.4f},
+                    (k % 2 == 0) ? std::array<float, 3>{1.0f, 0.90f, 0.30f}
+                                 : std::array<float, 3>{1.0f, 0.44f, 0.90f},
+                    0.10f, 0.0f, 0.22f, 0.0f, true, true, true});
+            }
+        }
+        if (cf.action_state == sim::ActionState::SpitStar) {
+            const float fdir = static_cast<float>(cf.facing);
+            spawn_particle(VfxParticle{
+                Vec3f{c_chest.x - fdir * 0.35f, c_chest.y + next_signed() * 0.30f, next_signed() * 0.18f},
+                Vec3f{-fdir * 3.2f, next_signed() * 2.2f, next_signed() * 0.8f},
+                ((curr.frame & 1u) == 0u) ? std::array<float, 3>{1.0f, 0.88f, 0.30f}
+                                          : std::array<float, 3>{1.0f, 0.44f, 0.90f},
+                0.095f, 0.0f, 0.18f, 0.0f, true, true, true});
+        }
+        if (cf.action_state == sim::ActionState::InhaleCarry &&
+            cf.special_phase == 3u && pf.special_phase != 3u) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.78f, 0.28f}, 0.22f, 1.65f, 0.0f, 0.22f, true, true});
         }
 
         // 5c. Pass 6.3 Fighter Item VFX: Pickup, MendCore heal, Overclock burst & trail, PrismBlade slash sparks

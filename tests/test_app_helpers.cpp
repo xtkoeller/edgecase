@@ -6805,6 +6805,138 @@ EDGECASE_TEST(test_compute_split_pane_widths_never_overflows) {
     EXPECT_TRUE(narrow.right_w >= 260.0f - 0.01f);
 }
 
+EDGECASE_TEST(test_clamp_round_core_floating_hand_clears_normal_and_puffed_orb) {
+    const Vec3f chest{1.0f, 2.0f, 0.0f};
+    const Vec3f side_axis{0.0f, 0.0f, 1.0f};
+
+    // 1. Hand inside normal orb (orb_r = 0.45, pad = 0.16 -> min_r = 0.61)
+    {
+        const Vec3f raw{1.10f, 2.05f, 0.0f};
+        const Vec3f out = clamp_round_core_floating_hand(chest, raw, side_axis, 1.0f, 0.45f, 0.16f);
+        const float dx = out.x - chest.x;
+        const float dy = out.y - chest.y;
+        const float dz = out.z - chest.z;
+        const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        EXPECT_TRUE(dist >= 0.609f);
+        EXPECT_TRUE(dx > 0.0f && dy > 0.0f && std::fabs(dx - 2.0f * dy) < 0.01f);
+    }
+
+    // 2. Degenerate zero-offset hand at exact orb center -> pushed cleanly along side_axis * side_sign
+    {
+        const Vec3f out = clamp_round_core_floating_hand(chest, chest, side_axis, -1.0f, 0.45f, 0.16f);
+        EXPECT_TRUE(std::fabs(out.x - chest.x) < 1e-4f);
+        EXPECT_TRUE(std::fabs(out.y - chest.y) < 1e-4f);
+        EXPECT_TRUE(std::fabs((out.z - chest.z) - (-0.61f)) < 1e-3f);
+    }
+
+    // 3. Hand inside puffed InhaleCarry orb (orb_r = 0.45 * 1.26 = 0.567, pad = 0.16 -> min_r = 0.727)
+    {
+        const Vec3f raw{1.40f, 2.20f, 0.15f};
+        const Vec3f out = clamp_round_core_floating_hand(chest, raw, side_axis, 1.0f, 0.45f * 1.26f, 0.16f);
+        const float dx = out.x - chest.x;
+        const float dy = out.y - chest.y;
+        const float dz = out.z - chest.z;
+        const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        EXPECT_TRUE(dist >= 0.726f);
+    }
+
+    // 4. Hand already safely outside orb -> returned unchanged
+    {
+        const Vec3f raw{1.95f, 2.10f, 0.20f};
+        const Vec3f out = clamp_round_core_floating_hand(chest, raw, side_axis, 1.0f, 0.45f, 0.16f);
+        EXPECT_TRUE(std::fabs(out.x - raw.x) < 1e-5f);
+        EXPECT_TRUE(std::fabs(out.y - raw.y) < 1e-5f);
+        EXPECT_TRUE(std::fabs(out.z - raw.z) < 1e-5f);
+    }
+}
+
+EDGECASE_TEST(test_format_combo_slot_label_disambiguates_duplicate_names) {
+    // 1. Unique roster -> returns bare name unchanged
+    {
+        const std::array<std::string, 3> names = {"Vanguard", "Striker", "Custom 1"};
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 0u), std::string("Vanguard"));
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 1u), std::string("Striker"));
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 2u), std::string("Custom 1"));
+    }
+
+    // 2. Duplicate roster -> appends "(Slot #)" ONLY to duplicated names; unique entries unchanged
+    {
+        const std::array<std::string, 4> names = {"Vanguard", "Striker", "Striker", "Zephyr"};
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 0u), std::string("Vanguard"));
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 1u), std::string("Striker (Slot 2)"));
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 2u), std::string("Striker (Slot 3)"));
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 3u), std::string("Zephyr"));
+    }
+
+    // 3. Empty name falls back cleanly to "Slot #"
+    {
+        const std::array<std::string, 3> names = {"Arena", "", "Spire"};
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 1u), std::string("Slot 2"));
+    }
+}
+
+EDGECASE_TEST(test_training_lab_autoreset_preserves_damage_while_swallowed_and_spitstar) {
+    SessionController sess{};
+    sess.set_stage(StageId::FinalGrid);
+    sess.set_hazards_enabled(false);
+    sess.set_items_mode(ItemsMode::Off);
+    sess.set_player_character(0u, CharacterId::Zephyr);
+    sess.set_player_character(1u, CharacterId::Base);
+    sess.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x6755u);
+
+    // Put P1 at 50% damage and capture P1 into InhaleCarry via live NeutralSpecial!
+    DummyConfig dcfg{};
+    dcfg.behavior = DummyBehavior::Stand;
+    dcfg.damage_mode = DummyDamageMode::AutoReset;
+    dcfg.reset_damage_percent = 0;
+
+    // Walk P0 Zephyr up to P1 Base, deal damage, wait for idle, and inhale into InhaleCarry!
+    for (int f = 0; f < 160; ++f) {
+        FrameInputs in{};
+        const Fixed32 dx = sess.state().fighters[1].pos.x - sess.state().fighters[0].pos.x;
+        if (abs(dx) > Fixed32::from_ratio(115, 100)) {
+            in.players[0].stick_x = (dx.raw >= 0) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+        } else if (sess.state().fighters[1].damage < Fixed32::from_int(3)) {
+            if ((f & 1) == 0) {
+                in.players[0].buttons = InputButton::Attack;
+            }
+        } else if (sess.state().fighters[0].action_state == ActionState::Attack &&
+                   sess.state().fighters[0].active_move_id == static_cast<uint16_t>(MoveId::NeutralSpecial)) {
+            in.players[0].buttons = InputButton::Special;
+        } else if (sess.state().fighters[0].action_state != ActionState::InhaleCarry &&
+                   sess.state().fighters[0].action_state != ActionState::Attack) {
+            in.players[0].buttons = InputButton::Special;
+        }
+        sess.advance_live_tick(in, dcfg, 1u, false);
+        if (sess.state().fighters[0].action_state == ActionState::InhaleCarry) {
+            break;
+        }
+    }
+    EXPECT_EQ(sess.state().fighters[0].action_state, ActionState::InhaleCarry);
+    EXPECT_EQ(sess.state().fighters[1].action_state, ActionState::Swallowed);
+    const Fixed32 dmg_on_capture = sess.state().fighters[1].damage;
+    EXPECT_TRUE(dmg_on_capture > Fixed32::zero());
+
+    // Hold calmly for 55 ticks (> 45f AutoReset calm window) — AutoReset MUST NOT clear damage while Swallowed!
+    for (int f = 0; f < 55; ++f) {
+        sess.advance_live_tick(FrameInputs{}, dcfg, 1u, false);
+    }
+    EXPECT_EQ(sess.state().fighters[1].action_state, ActionState::Swallowed);
+    EXPECT_EQ(sess.state().fighters[1].damage.raw, dmg_on_capture.raw);
+
+    // Spit P1 into SpitStar (+10% damage) and hold 20 ticks — AutoReset MUST NOT clear damage in SpitStar!
+    FrameInputs spit{};
+    spit.players[0].buttons = InputButton::Attack;
+    sess.advance_live_tick(spit, dcfg, 1u, false);
+    EXPECT_EQ(sess.state().fighters[1].action_state, ActionState::SpitStar);
+    const Fixed32 dmg_on_spit = sess.state().fighters[1].damage;
+    EXPECT_EQ(dmg_on_spit.raw, (dmg_on_capture + Fixed32::from_int(10)).raw);
+    for (int f = 0; f < 18; ++f) {
+        sess.advance_live_tick(FrameInputs{}, dcfg, 1u, false);
+        EXPECT_EQ(sess.state().fighters[1].damage.raw, dmg_on_spit.raw);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

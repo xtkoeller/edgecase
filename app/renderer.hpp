@@ -286,6 +286,13 @@ struct RoundCoreLayout {
 
 [[nodiscard]] FighterSilhouetteSpec fighter_silhouette_for(sim::AnimStyle style) noexcept;
 [[nodiscard]] RoundCoreLayout compute_round_core_layout(const FighterSilhouetteSpec& sil, float mod) noexcept;
+[[nodiscard]] Vec3f clamp_round_core_floating_hand(
+    Vec3f chest_pos,
+    Vec3f raw_hand_pos,
+    Vec3f side_axis,
+    float side_sign,
+    float orb_radius,
+    float clearance_pad = 0.16f) noexcept;
 [[nodiscard]] std::array<float, 3> fighter_hand_draw_scale(const FighterSilhouetteSpec& sil, float mod) noexcept;
 [[nodiscard]] std::array<float, 3> fighter_foot_draw_scale(const FighterSilhouetteSpec& sil, float mod) noexcept;
 

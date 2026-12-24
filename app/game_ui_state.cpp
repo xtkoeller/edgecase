@@ -785,4 +785,27 @@ SplitPaneWidths compute_split_pane_widths(
     return SplitPaneWidths{lw, rw};
 }
 
+std::string format_combo_slot_label(
+    const std::string* names,
+    std::size_t count,
+    std::size_t idx) {
+    char slot_buf[32]{};
+    std::snprintf(slot_buf, sizeof(slot_buf), "Slot %zu", idx + 1u);
+    if (names == nullptr || idx >= count || names[idx].empty()) {
+        return std::string(slot_buf);
+    }
+    const std::string& cur = names[idx];
+    bool has_duplicate = false;
+    for (std::size_t j = 0u; j < count; ++j) {
+        if (j != idx && names[j] == cur) {
+            has_duplicate = true;
+            break;
+        }
+    }
+    if (!has_duplicate) {
+        return cur;
+    }
+    return cur + " (" + slot_buf + ")";
+}
+
 }  // namespace edgecase::app

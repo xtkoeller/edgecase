@@ -682,13 +682,19 @@ void draw_anim_editor_inspector_tab(SessionController& session, LabUiState& ui) 
         ImGui::SetNextItemWidth(-64.0f);
         if (ImGui::BeginCombo("Fighter##Anim", cpreview)) {
             for (int i = 0; i < static_cast<int>(sim::kCharacterCount); ++i) {
+                ImGui::PushID(i);
                 char item[80]{};
                 std::snprintf(
                     item, sizeof(item), "%d: %s",
                     i, ui.content_meta.character_names[static_cast<std::size_t>(i)].c_str());
-                if (ImGui::Selectable(item, i == ui.studio_char_slot)) {
+                const bool sel = (i == ui.studio_char_slot);
+                if (ImGui::Selectable(item, sel)) {
                     ui.studio_char_slot = i;
                 }
+                if (sel) {
+                    ImGui::SetItemDefaultFocus();
+                }
+                ImGui::PopID();
             }
             ImGui::EndCombo();
         }

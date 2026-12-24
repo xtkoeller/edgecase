@@ -988,7 +988,9 @@ void SessionController::step_forward_internal(
                 const bool in_combo =
                     df.action_state == sim::ActionState::Hitlag ||
                     df.action_state == sim::ActionState::Hitstun ||
-                    df.action_state == sim::ActionState::Grabbed;
+                    df.action_state == sim::ActionState::Grabbed ||
+                    df.action_state == sim::ActionState::Swallowed ||
+                    df.action_state == sim::ActionState::SpitStar;
                 if (in_combo) {
                     dummy_calm_frames_ = 0u;
                 } else {
