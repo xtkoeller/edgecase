@@ -4362,31 +4362,32 @@ void TelemetryRenderer::render(
         if (f.action_state == sim::ActionState::SpitStar) {
             const Vec3f sc = bone_pos(sim::BoneId::Chest);
             const float star_spin = anim_t * 18.0f * (f.facing < 0 ? 1.0f : -1.0f);
-            for (float off : {0.0f, kPi * 0.5f, kPi * 0.25f}) {
+            // Crisp faceted 6-point spinning golden-magenta cyber-star shell around tucked fighter
+            for (float off : {0.0f, kPi / 3.0f, (2.0f * kPi) / 3.0f}) {
                 alpha_solids_.push_back(SolidDraw{
-                    &chamfer_box_,
-                    make_euler_trs(sc, Vec3f{0.25f, 0.18f, star_spin + off}, Vec3f{1.22f, 0.22f, 0.24f}),
-                    {1.0f, 0.84f, 0.26f},
-                    {1.0f, 0.98f, 0.88f},
-                    0.68f,
+                    &unit_octa_,
+                    make_euler_trs(sc, Vec3f{0.18f, 0.14f, star_spin + off}, Vec3f{1.36f, 0.28f, 0.26f}),
+                    {1.0f, 0.74f, 0.14f},
+                    {1.0f, 0.30f, 0.78f},
+                    0.82f,
                     0.96f,
-                    0.96f,
+                    0.62f,
                     0.0f,
-                    0.18f,
-                    1.15f,
+                    0.32f,
+                    0.65f,
                 });
             }
             additive_solids_.push_back(SolidDraw{
                 &unit_sphere_,
-                make_trs(sc, Vec3f{0.62f, 0.62f, 0.62f}),
-                {1.0f, 0.42f, 0.86f},
-                {1.0f, 0.96f, 0.72f},
-                0.42f,
-                0.98f,
-                1.0f,
+                make_trs(sc, Vec3f{0.34f, 0.34f, 0.34f}),
+                {1.0f, 0.38f, 0.84f},
+                {1.0f, 0.94f, 0.62f},
+                0.32f,
+                0.96f,
+                0.78f,
             });
-            push_circle_xy(additive_lines_, sc.x, sc.y, 0.18f, 0.84f, 20, 1.0f, 0.88f, 0.30f, 0.96f);
-            push_circle_xy(additive_lines_, sc.x, sc.y, 0.20f, 0.64f, 16, 1.0f, 0.42f, 0.90f, 0.92f);
+            push_circle_xy(additive_lines_, sc.x, sc.y, 0.18f, 0.86f, 20, 1.0f, 0.84f, 0.22f, 0.94f);
+            push_circle_xy(additive_lines_, sc.x, sc.y, 0.20f, 0.62f, 16, 1.0f, 0.34f, 0.86f, 0.88f);
         }
 
         if (f.action_state == sim::ActionState::SpecialCharge || f.special_charge >= 100u) {
