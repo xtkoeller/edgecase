@@ -2977,23 +2977,32 @@ EDGECASE_TEST(test_pass54_inhale_copy_swallow_recovery_full_pool_and_discard) {
         sp.players[2].buttons = InputButton::Shield;
         step_frame(st, sp, rules);
 
+        bool captured = false;
         bool swallowed = false;
         Fixed32 shield_before_recovery = st.fighters[2].shield_hp;
-        for (int f = 0; f < 25; ++f) {
+        for (int f = 0; f < 45; ++f) {
             FrameInputs hold{};
             hold.players[2].buttons = InputButton::Shield;
+            if (st.fighters[0].action_state == ActionState::InhaleCarry &&
+                st.fighters[0].special_phase == 0u) {
+                captured = true;
+                if (st.fighters[0].state_frame >= 10u) {
+                    hold.players[0].stick_y = -127;  // Down -> Swallow & Copy
+                }
+            }
             step_frame(st, hold, rules);
             if (!swallowed && st.fighters[0].copied_character == static_cast<int8_t>(CharacterId::Striker)) {
                 swallowed = true;
                 EXPECT_EQ(static_cast<uint8_t>(st.fighters[0].special_flags & kSpecialFlagUsingCopy), static_cast<uint8_t>(0u));
                 EXPECT_TRUE((st.fighters[0].special_flags & kSpecialFlagCopyBurst) != 0u);
-                EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(8));
+                EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(5));
                 shield_before_recovery = st.fighters[2].shield_hp;
             }
             if (swallowed) {
                 EXPECT_EQ(static_cast<uint8_t>(st.fighters[0].special_flags & kSpecialFlagUsingCopy), static_cast<uint8_t>(0u));
             }
         }
+        EXPECT_TRUE(captured);
         EXPECT_TRUE(swallowed);
         // Bystander shield must NOT take Striker's 25% Power Punch damage during Zephyr's recovery
         EXPECT_TRUE(st.fighters[2].shield_hp > shield_before_recovery - Fixed32::from_int(5));
@@ -3046,7 +3055,7 @@ EDGECASE_TEST(test_pass54_inhale_copy_swallow_recovery_full_pool_and_discard) {
         }
         EXPECT_TRUE(saw_copied_wave);
 
-        // Inhaling another Zephyr does NOT set copied_character
+        // Inhaling another Zephyr captures into InhaleCarry; swallowing does NOT set copied_character
         GameState zz = init_game_state(5423u, 2u,
             {CharacterId::Zephyr, CharacterId::Zephyr, CharacterId::Base, CharacterId::Base, CharacterId::Base, CharacterId::Base},
             3u, StageId::FinalGrid, rules, false);
@@ -3055,11 +3064,17 @@ EDGECASE_TEST(test_pass54_inhale_copy_swallow_recovery_full_pool_and_discard) {
         zz.fighters[1].pos = Vec2{Fixed32::from_ratio(11, 10), Fixed32::zero()};
         zz.fighters[1].facing = -1;
         step_frame(zz, sp, rules);
-        for (int f = 0; f < 15; ++f) {
-            step_frame(zz, FrameInputs{}, rules);
+        for (int f = 0; f < 35; ++f) {
+            FrameInputs fi{};
+            if (zz.fighters[0].action_state == ActionState::InhaleCarry &&
+                zz.fighters[0].special_phase == 0u &&
+                zz.fighters[0].state_frame >= 10u) {
+                fi.players[0].stick_y = -127;
+            }
+            step_frame(zz, fi, rules);
         }
         EXPECT_EQ(zz.fighters[0].copied_character, static_cast<int8_t>(-1));
-        EXPECT_EQ(zz.fighters[1].damage, Fixed32::from_int(8));
+        EXPECT_EQ(zz.fighters[1].damage, Fixed32::from_int(5));
     }
 
     // 3. Review Focus #3: Swallowing projectile at 16/16 full pool heals 4% & spawns SpitStar in place without frame-0 self-hit
@@ -4956,6 +4971,362 @@ EDGECASE_TEST(test_pass63_review_fixes_thrown_owner_blade_land_cancel_and_air_sp
         const Fixed32 crate_vx = measure_air_vx(false, true);
         EXPECT_TRUE(oc_vx > base_vx * Fixed32::from_ratio(115, 100));
         EXPECT_TRUE(crate_vx < base_vx * Fixed32::from_ratio(85, 100));
+    }
+}
+
+EDGECASE_TEST(test_zephyr_holdable_inhale_vortex_loops_and_caps) {
+    const SimRules rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Zephyr, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Holding Special sustains suction past frame 26 and releases cleanly
+    {
+        GameState st = init_game_state(6701u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-5), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+
+        FrameInputs hold_sp{};
+        hold_sp.players[0].buttons = InputButton::Special;
+        for (int f = 0; f < 45; ++f) {
+            step_frame(st, hold_sp, rules);
+        }
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Attack);
+        EXPECT_EQ(st.fighters[0].special_phase, static_cast<uint8_t>(0u));
+        EXPECT_TRUE(st.fighters[0].state_frame >= 6u && st.fighters[0].state_frame <= 28u);
+
+        // Release Special -> transitions to recovery -> Idle within 14 frames
+        for (int f = 0; f < 16; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Idle);
+    }
+
+    // 2. Continuous Special hold hits 120f cap and exits cleanly
+    {
+        GameState st = init_game_state(6702u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-5), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+
+        FrameInputs hold_sp{};
+        hold_sp.players[0].buttons = InputButton::Special;
+        for (int f = 0; f < 150; ++f) {
+            step_frame(st, hold_sp, rules);
+        }
+        EXPECT_TRUE(st.fighters[0].action_state == ActionState::Idle);
+    }
+}
+
+EDGECASE_TEST(test_zephyr_inhale_carry_grace_and_swallow_copy) {
+    const SimRules rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Zephyr, CharacterId::Striker, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    GameState st = init_game_state(6703u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+    st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+    st.fighters[0].facing = 1;
+    st.fighters[1].pos = Vec2{Fixed32::from_ratio(115, 100), Fixed32::zero()};
+    st.fighters[1].facing = -1;
+
+    // Give Striker a held PrismBlade; capturing must cleanly drop it
+    const StageDef& fg = rules.stage(StageId::FinalGrid);
+    const int8_t item_slot = spawn_item(st, ItemKind::PrismBlade, st.fighters[1].pos, fg);
+    st.items[static_cast<std::size_t>(item_slot)].phase = ItemPhase::Held;
+    st.items[static_cast<std::size_t>(item_slot)].owner = 1;
+    st.fighters[1].held_item = item_slot;
+    st.fighters[1].item_flags = kFighterItemFlagHoldingBlade;
+
+    // Start NeutralSpecial on frame 0, then hold Special + Down across capture and during grace frames 0..9!
+    FrameInputs sp_start{};
+    sp_start.players[0].buttons = InputButton::Special;
+    step_frame(st, sp_start, rules);
+
+    FrameInputs sp_down{};
+    sp_down.players[0].buttons = InputButton::Special;
+    sp_down.players[0].stick_y = -127;
+
+    bool entered_carry = false;
+    int carry_ticks_under_grace = 0;
+    for (int f = 0; f < 30; ++f) {
+        step_frame(st, sp_down, rules);
+        if (st.fighters[0].action_state == ActionState::InhaleCarry &&
+            st.fighters[0].special_phase == 0u) {
+            if (!entered_carry) {
+                entered_carry = true;
+                EXPECT_EQ(st.fighters[1].action_state, ActionState::Swallowed);
+                EXPECT_EQ(st.fighters[1].held_item, static_cast<int8_t>(-1));
+            }
+            if (st.fighters[0].state_frame < 10u) {
+                ++carry_ticks_under_grace;
+                EXPECT_EQ(st.fighters[0].copied_character, static_cast<int8_t>(-1));
+            }
+        }
+        if (st.fighters[0].copied_character == static_cast<int8_t>(CharacterId::Striker)) {
+            break;
+        }
+    }
+    EXPECT_TRUE(entered_carry);
+    EXPECT_TRUE(carry_ticks_under_grace >= 8);
+    EXPECT_EQ(st.fighters[0].copied_character, static_cast<int8_t>(CharacterId::Striker));
+    EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(5));
+    EXPECT_EQ(st.fighters[1].action_state, ActionState::Fall);
+    EXPECT_TRUE(st.fighters[1].invuln_frames >= 10u);
+    EXPECT_EQ(st.fighters[0].grab_partner, static_cast<int8_t>(-1));
+    EXPECT_EQ(st.fighters[1].grab_partner, static_cast<int8_t>(-1));
+}
+
+EDGECASE_TEST(test_zephyr_spit_star_bowling_wall_bounce_and_uniform_range) {
+    const SimRules rules = default_rules();
+
+    // 1. Bowling through a 3rd player, passing through platforms, never hitting spitter, no copy
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, CharacterId::Blitz, CharacterId::Titan,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(6704u, 3u, roster, 3u, StageId::Arena, rules, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[0].action_state = ActionState::InhaleCarry;
+        st.fighters[0].state_frame = 12u;
+        st.fighters[0].grab_partner = 1;
+        st.fighters[0].grab_timer = 70u;
+        st.fighters[1].pos = st.fighters[0].pos;
+        st.fighters[1].action_state = ActionState::Swallowed;
+        st.fighters[1].grab_partner = 0;
+        st.fighters[1].grounded = 0u;
+        // 3rd fighter standing down-range to be bowled over!
+        st.fighters[2].pos = Vec2{Fixed32::from_int(1), Fixed32::zero()};
+        st.fighters[2].facing = -1;
+
+        FrameInputs spit{};
+        spit.players[0].buttons = InputButton::Attack;
+        step_frame(st, spit, rules);
+        EXPECT_EQ(st.fighters[0].copied_character, static_cast<int8_t>(-1));
+        EXPECT_EQ(st.fighters[1].action_state, ActionState::SpitStar);
+        EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(10));
+
+        bool bowled_p2 = false;
+        for (int f = 0; f < 30; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.fighters[2].damage >= Fixed32::from_int(12)) {
+                bowled_p2 = true;
+            }
+        }
+        EXPECT_TRUE(bowled_p2);
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::zero());  // Never hits spitter
+        EXPECT_TRUE(st.fighters[1].action_state != ActionState::SpitStar);
+    }
+
+    // 2. Uniform horizontal SpitStar flight range for fast-faller Blitz vs floaty Zephyr
+    auto measure_spit_travel = [&](CharacterId victim_cid) -> Fixed32 {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, victim_cid, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(6705u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-10), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[0].action_state = ActionState::InhaleCarry;
+        st.fighters[0].state_frame = 12u;
+        st.fighters[0].grab_partner = 1;
+        st.fighters[0].grab_timer = 70u;
+        st.fighters[1].pos = st.fighters[0].pos;
+        st.fighters[1].action_state = ActionState::Swallowed;
+        st.fighters[1].grab_partner = 0;
+        st.fighters[1].grounded = 0u;
+
+        FrameInputs spit{};
+        spit.players[0].buttons = InputButton::Special;
+        step_frame(st, spit, rules);
+        const Fixed32 start_x = st.fighters[1].pos.x;
+        Fixed32 end_x = start_x;
+        for (int f = 0; f < 30; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            end_x = st.fighters[1].pos.x;
+            if (st.fighters[1].action_state != ActionState::SpitStar) {
+                break;
+            }
+        }
+        return end_x - start_x;
+    };
+    const Fixed32 blitz_dist = measure_spit_travel(CharacterId::Blitz);
+    const Fixed32 zephyr_dist = measure_spit_travel(CharacterId::Zephyr);
+    EXPECT_TRUE(blitz_dist > Fixed32::from_int(11));
+    EXPECT_TRUE(abs(blitz_dist - zephyr_dist) < Fixed32::from_ratio(150, 100));
+
+    // 3. Solid wall hit reverses X cleanly into Hitstun (Starship Cruiser dorsal fin wall)
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(6706u, 2u, roster, 3u, StageId::StarshipCruiser, rules, false);
+        // Right of dorsal fin sheer wall facing left into wall
+        st.fighters[0].pos = Vec2{Fixed32::from_int(5), Fixed32::from_ratio(-240, 100)};
+        st.fighters[0].facing = -1;
+        st.fighters[0].grounded = 1u;
+        st.fighters[0].action_state = ActionState::InhaleCarry;
+        st.fighters[0].state_frame = 12u;
+        st.fighters[0].grab_partner = 1;
+        st.fighters[0].grab_timer = 70u;
+        st.fighters[1].pos = st.fighters[0].pos;
+        st.fighters[1].action_state = ActionState::Swallowed;
+        st.fighters[1].grab_partner = 0;
+        st.fighters[1].grounded = 0u;
+
+        FrameInputs spit{};
+        spit.players[0].buttons = InputButton::Attack;
+        step_frame(st, spit, rules);
+        bool bounced_right = false;
+        for (int f = 0; f < 25; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.fighters[1].action_state == ActionState::Hitstun &&
+                st.fighters[1].knockback_vel.x > Fixed32::zero()) {
+                bounced_right = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(bounced_right);
+    }
+}
+
+EDGECASE_TEST(test_zephyr_swallowed_mash_out_and_third_party_interrupt) {
+    const SimRules rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Zephyr, CharacterId::Base, CharacterId::Titan,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Victim mashing shortens grab_timer by 7f/tick and breaks free overhead with invuln
+    {
+        GameState st = init_game_state(6707u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].action_state = ActionState::InhaleCarry;
+        st.fighters[0].state_frame = 5u;
+        st.fighters[0].grab_partner = 1;
+        st.fighters[0].grab_timer = 80u;
+        st.fighters[1].pos = st.fighters[0].pos;
+        st.fighters[1].action_state = ActionState::Swallowed;
+        st.fighters[1].grab_partner = 0;
+        st.fighters[1].grounded = 0u;
+
+        int escape_frame = -1;
+        for (int f = 0; f < 30; ++f) {
+            FrameInputs fi{};
+            fi.players[1].buttons = ((f & 1) == 0) ? InputButton::Attack : InputButton::Jump;
+            step_frame(st, fi, rules);
+            if (st.fighters[1].action_state != ActionState::Swallowed) {
+                escape_frame = f;
+                break;
+            }
+        }
+        EXPECT_TRUE(escape_frame >= 0 && escape_frame <= 15);
+        EXPECT_EQ(st.fighters[1].action_state, ActionState::Fall);
+        EXPECT_TRUE(st.fighters[1].invuln_frames >= 12u);
+        EXPECT_EQ(st.fighters[0].grab_partner, static_cast<int8_t>(-1));
+        EXPECT_EQ(st.fighters[1].grab_partner, static_cast<int8_t>(-1));
+    }
+
+    // 2. Third-party hit on InhaleCarry holder frees Swallowed victim cleanly with 0 damage & invuln
+    {
+        GameState st = init_game_state(6708u, 3u, roster, 3u, StageId::FinalGrid, rules, false);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].action_state = ActionState::InhaleCarry;
+        st.fighters[0].state_frame = 10u;
+        st.fighters[0].grab_partner = 1;
+        st.fighters[0].grab_timer = 90u;
+        st.fighters[1].pos = st.fighters[0].pos;
+        st.fighters[1].action_state = ActionState::Swallowed;
+        st.fighters[1].grab_partner = 0;
+        st.fighters[1].grounded = 0u;
+        st.fighters[2].pos = Vec2{Fixed32::from_ratio(140, 100), Fixed32::zero()};
+        st.fighters[2].facing = -1;
+
+        FrameInputs atk{};
+        atk.players[2].buttons = InputButton::Attack;
+        step_frame(st, atk, rules);
+        for (int f = 0; f < 12; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_TRUE(st.fighters[0].damage > Fixed32::zero());
+        EXPECT_EQ(st.fighters[1].damage, Fixed32::zero());
+        EXPECT_TRUE(st.fighters[1].action_state != ActionState::Swallowed);
+        EXPECT_EQ(st.fighters[0].grab_partner, static_cast<int8_t>(-1));
+        EXPECT_EQ(st.fighters[1].grab_partner, static_cast<int8_t>(-1));
+    }
+}
+
+EDGECASE_TEST(test_zephyr_offstage_carry_drop_tiebreak_and_symmetric_clash) {
+    const SimRules rules = default_rules();
+
+    // 1. Offstage carry-drop: no midair multi-jump; victim KOs on frame T while holder spared on T, KOs T+1
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(6709u, 2u, roster, 1u, StageId::Arena, rules, false);
+        const StageDef& arena = rules.stage(StageId::Arena);
+        st.fighters[0].pos = Vec2{arena.floor_x_max + Fixed32::from_int(3), arena.blast_y_min + Fixed32::from_ratio(50, 100)};
+        st.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-35, 100)};
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::InhaleCarry;
+        st.fighters[0].state_frame = 15u;
+        st.fighters[0].special_aux = 1u;  // Airborne offstage carry
+        st.fighters[0].jumps_remaining = 4u;
+        st.fighters[0].grab_partner = 1;
+        st.fighters[0].grab_timer = 90u;
+        st.fighters[1].pos = st.fighters[0].pos;
+        st.fighters[1].action_state = ActionState::Swallowed;
+        st.fighters[1].grab_partner = 0;
+        st.fighters[1].grounded = 0u;
+
+        // Pressing Jump offstage while carrying must NOT grant a midair jump!
+        FrameInputs try_jmp{};
+        try_jmp.players[0].buttons = InputButton::Jump;
+        step_frame(st, try_jmp, rules);
+        EXPECT_TRUE(st.fighters[0].vel.y < Fixed32::zero());
+
+        // Step until Swallowed victim crosses blast_y_min
+        bool victim_ko_first = false;
+        for (int f = 0; f < 10; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.fighters[1].stocks == 0u && st.fighters[0].stocks == 1u) {
+                victim_ko_first = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(victim_ko_first);
+        // Stepping 1 more frame KOs Zephyr cleanly too if match kept running
+        step_frame(st, FrameInputs{}, rules);
+        EXPECT_EQ(st.fighters[0].stocks, static_cast<uint8_t>(0u));
+    }
+
+    // 2. Symmetric double-Zephyr mutual inhale clash -> neither enters InhaleCarry
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, CharacterId::Zephyr, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(6710u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_ratio(-65, 100), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(65, 100), Fixed32::zero()};
+        st.fighters[1].facing = -1;
+
+        FrameInputs both_sp{};
+        both_sp.players[0].buttons = InputButton::Special;
+        both_sp.players[1].buttons = InputButton::Special;
+        for (int f = 0; f < 18; ++f) {
+            step_frame(st, both_sp, rules);
+            EXPECT_TRUE(st.fighters[0].action_state != ActionState::InhaleCarry);
+            EXPECT_TRUE(st.fighters[1].action_state != ActionState::InhaleCarry);
+        }
     }
 }
 

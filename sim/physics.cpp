@@ -824,6 +824,11 @@ void on_land_surface(
     f.helpless = 0u;
     f.jumps_remaining = def.max_jumps;
 
+    if (f.action_state == ActionState::InhaleCarry) {
+        f.special_aux = static_cast<uint8_t>(f.special_aux & static_cast<uint8_t>(~0x01u));
+        return;
+    }
+
     if (f.action_state == ActionState::AirDodge) {
         // Wavedash: keep horizontal momentum, clear remaining AirDodge invuln, and enter 10f landing lag.
         f.invuln_frames = 0u;
@@ -960,7 +965,7 @@ void resolve_stage_collision(
     const Fixed32 restitution = rules.physics.hitstun_bounce_restitution;
 
     // 1. Pass-through platforms (highest crossed platform wins; interpolated X prevents corner misses)
-    if (f.drop_through_timer == 0u && total_vy <= Fixed32::zero()) {
+    if (f.action_state != ActionState::SpitStar && f.drop_through_timer == 0u && total_vy <= Fixed32::zero()) {
         int best_plat = -1;
         Fixed32 best_y = Fixed32::min_val();
         Fixed32 best_x = f.pos.x;
@@ -1060,6 +1065,19 @@ void resolve_stage_collision(
             const SolidBlockDef blk = effective_solid(stage, static_cast<uint8_t>(best_solid));
             f.pos.x = clamp(best_x, blk.x_min, blk.x_max);
             const Fixed32 land_y = sample_solid_top_y(blk, f.pos.x);
+            if (f.action_state == ActionState::SpitStar) {
+                f.pos.y = land_y;
+                f.vel = Vec2::zero();
+                f.knockback_vel = Vec2{
+                    Fixed32::from_int(f.facing) * Fixed32::from_ratio(24, 100),
+                    Fixed32::from_ratio(26, 100),
+                };
+                f.grounded = 0u;
+                f.grab_timer = 0u;
+                f.hitstun_frames = 18u;
+                set_state(f, ActionState::Hitstun);
+                return;
+            }
             if (try_ground_tech(f, land_y, def, rules.physics, sx)) {
                 return;
             }
@@ -1109,6 +1127,18 @@ void resolve_stage_collision(
             }
             if (prev_pos.y + def.ecb_height <= blk.bottom_y) {
                 f.pos.y = blk.bottom_y - def.ecb_height;
+                if (f.action_state == ActionState::SpitStar) {
+                    f.vel = Vec2::zero();
+                    f.knockback_vel = Vec2{
+                        Fixed32::from_int(f.facing) * Fixed32::from_ratio(24, 100),
+                        Fixed32::from_ratio(-18, 100),
+                    };
+                    f.grounded = 0u;
+                    f.grab_timer = 0u;
+                    f.hitstun_frames = 18u;
+                    set_state(f, ActionState::Hitstun);
+                    return;
+                }
                 if (f.action_state == ActionState::Hitstun && f.knockback_vel.y > bounce_min) {
                     f.knockback_vel.y = -(f.knockback_vel.y * restitution);
                 }
@@ -1122,6 +1152,18 @@ void resolve_stage_collision(
                 const Fixed32 dist_right = right_wall - f.pos.x;
                 if (exp_l && (!exp_r || prev_pos.x <= left_wall || (prev_pos.x < right_wall && dist_left <= dist_right))) {
                     f.pos.x = left_wall;
+                    if (f.action_state == ActionState::SpitStar) {
+                        f.vel = Vec2::zero();
+                        f.knockback_vel = Vec2{
+                            -Fixed32::from_ratio(24, 100),
+                            Fixed32::from_ratio(26, 100),
+                        };
+                        f.grounded = 0u;
+                        f.grab_timer = 0u;
+                        f.hitstun_frames = 18u;
+                        set_state(f, ActionState::Hitstun);
+                        return;
+                    }
                     if (f.action_state == ActionState::Hitstun && f.knockback_vel.x > Fixed32::zero()) {
                         f.knockback_vel.x = -(f.knockback_vel.x * restitution);
                     }
@@ -1130,6 +1172,18 @@ void resolve_stage_collision(
                     }
                 } else if (exp_r) {
                     f.pos.x = right_wall;
+                    if (f.action_state == ActionState::SpitStar) {
+                        f.vel = Vec2::zero();
+                        f.knockback_vel = Vec2{
+                            Fixed32::from_ratio(24, 100),
+                            Fixed32::from_ratio(26, 100),
+                        };
+                        f.grounded = 0u;
+                        f.grab_timer = 0u;
+                        f.hitstun_frames = 18u;
+                        set_state(f, ActionState::Hitstun);
+                        return;
+                    }
                     if (f.action_state == ActionState::Hitstun && f.knockback_vel.x < Fixed32::zero()) {
                         f.knockback_vel.x = -(f.knockback_vel.x * restitution);
                     }
@@ -1229,11 +1283,29 @@ void release_grab_pair(GameState& state, std::size_t player_idx, const SimRules&
             other.grab_partner = -1;
             other.grab_timer = 0u;
             const StageDef& stage = rules.stage(static_cast<StageId>(state.stage.stage_id));
-            const bool supported = snap_grounded_to_stage(other, stage);
-            other.grounded = supported ? static_cast<uint8_t>(1u) : static_cast<uint8_t>(0u);
-            if (other.action_state == ActionState::Grabbed ||
-                other.action_state == ActionState::GrabHold) {
-                set_state(other, supported ? ActionState::Idle : ActionState::Fall);
+            if (other.action_state == ActionState::Swallowed) {
+                const CharacterDef& other_def = rules.character(other.character_id);
+                other.pos = Vec2{f.pos.x, f.pos.y + Fixed32::from_ratio(135, 100)};
+                clamp_fighter_out_of_solids(other, f.pos, other_def, stage);
+                other.vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(38, 100)};
+                other.knockback_vel = Vec2::zero();
+                other.grounded = 0u;
+                other.fast_falling = 0u;
+                if (other.invuln_frames < 14u) {
+                    other.invuln_frames = 14u;
+                }
+                if (other.jumps_remaining < 1u) {
+                    other.jumps_remaining = 1u;
+                }
+                set_state(other, ActionState::Fall);
+            } else {
+                const bool supported = snap_grounded_to_stage(other, stage);
+                other.grounded = supported ? static_cast<uint8_t>(1u) : static_cast<uint8_t>(0u);
+                if (other.action_state == ActionState::Grabbed ||
+                    other.action_state == ActionState::GrabHold ||
+                    other.action_state == ActionState::InhaleCarry) {
+                    set_state(other, supported ? ActionState::Idle : ActionState::Fall);
+                }
             }
         }
     }
@@ -1277,9 +1349,48 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
     const StageDef& stage = rules.stage(static_cast<StageId>(state.stage.stage_id));
     const PhysicsTuning& phys = rules.physics;
 
+    // Pre-pass: deterministic Swallowed victim mash-out (runs symmetrically before InhaleCarry ticks).
+    for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+        const FighterState& vic = state.fighters[i];
+        if (vic.active == 0u || vic.action_state != ActionState::Swallowed) {
+            continue;
+        }
+        if (vic.grab_partner < 0 || static_cast<std::size_t>(vic.grab_partner) >= kMaxPlayers) {
+            continue;
+        }
+        FighterState& holder = state.fighters[static_cast<std::size_t>(vic.grab_partner)];
+        if (holder.active == 0u || holder.action_state != ActionState::InhaleCarry ||
+            holder.special_phase != 0u || holder.grab_partner != static_cast<int8_t>(i)) {
+            continue;
+        }
+        const PlayerInput& vin = inputs.players[i];
+        const uint16_t mash_mask =
+            InputButton::Jump | InputButton::Attack | InputButton::Special |
+            InputButton::Grab | InputButton::Shield;
+        const bool btn_mash =
+            ((static_cast<uint16_t>(vin.buttons & static_cast<uint16_t>(~vic.prev_input.buttons))) & mash_mask) != 0u;
+        const Fixed32 tap_deadzone = Fixed32::from_ratio(25, 100);
+        const bool stick_mash =
+            (abs(vin.stick_x_fixed()) >= tap_deadzone && vic.flick_tap_x == 0u) ||
+            (abs(vin.stick_y_fixed()) >= tap_deadzone && vic.flick_tap_y == 0u);
+        if (btn_mash || stick_mash) {
+            holder.grab_timer = (holder.grab_timer > 7u)
+                                    ? static_cast<uint16_t>(holder.grab_timer - 7u)
+                                    : static_cast<uint16_t>(0u);
+            holder.special_aux = static_cast<uint8_t>((5u << 1u) | (holder.special_aux & 0x01u));
+        }
+    }
+
+    std::array<bool, kMaxPlayers> skip_physics_this_tick{};
+
     for (std::size_t i = 0; i < kMaxPlayers; ++i) {
         FighterState& f = state.fighters[i];
         if (f.active == 0u) {
+            continue;
+        }
+        if (skip_physics_this_tick[i]) {
+            const PlayerInput& in = inputs.players[i];
+            update_flick_taps(f, in.stick_x_fixed(), in.stick_y_fixed());
             continue;
         }
 
@@ -2479,6 +2590,31 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     f.special_flags = static_cast<uint8_t>(f.special_flags & static_cast<uint8_t>(~kSpecialFlagReflector));
                 }
 
+                if (m.special_behavior == SpecialBehavior::InhaleCopy &&
+                    (f.special_flags & kSpecialFlagUsingCopy) == 0u) {
+                    if (f.grounded != 0u) {
+                        apply_ground_friction(f, def);
+                    } else {
+                        apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
+                    }
+                    if (f.special_phase == 0u && f.state_frame >= 6u) {
+                        const bool special_held = in.has_button(InputButton::Special);
+                        if (special_held && f.special_aux < 120u) {
+                            ++f.special_aux;
+                            if (f.state_frame >= 26u) {
+                                f.state_frame = 10u;
+                            }
+                        } else if ((!special_held && f.state_frame >= 18u) || f.special_aux >= 120u) {
+                            f.special_phase = 1u;
+                            f.state_frame = 29u;
+                        }
+                    }
+                    if (m.total_frames == 0u || f.state_frame >= m.total_frames) {
+                        set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                    }
+                    break;
+                }
+
                 if (m.spawns_projectile != 0u && f.state_frame == m.projectile_spawn_frame) {
                     spawn_projectile(state, i, eff_cid, m);
                 }
@@ -2522,6 +2658,253 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 break;
             }
 
+            case ActionState::InhaleCarry: {
+                inc_state_frame(f);
+                if (f.special_phase == 0u) {
+                    const bool partner_valid =
+                        f.grab_partner >= 0 &&
+                        static_cast<std::size_t>(f.grab_partner) < kMaxPlayers &&
+                        state.fighters[static_cast<std::size_t>(f.grab_partner)].active != 0u &&
+                        state.fighters[static_cast<std::size_t>(f.grab_partner)].action_state == ActionState::Swallowed &&
+                        state.fighters[static_cast<std::size_t>(f.grab_partner)].grab_partner == static_cast<int8_t>(i);
+                    if (!partner_valid) {
+                        release_grab_pair(state, i, rules);
+                        set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                        break;
+                    }
+
+                    const std::size_t vic_idx = static_cast<std::size_t>(f.grab_partner);
+                    FighterState& vic = state.fighters[vic_idx];
+
+                    if (f.grab_timer > 0u) {
+                        --f.grab_timer;
+                    }
+                    const uint8_t jitter = static_cast<uint8_t>(f.special_aux >> 1u);
+                    if (jitter > 0u) {
+                        f.special_aux = static_cast<uint8_t>(
+                            (static_cast<uint8_t>(jitter - 1u) << 1u) | (f.special_aux & 0x01u));
+                    }
+
+                    if (f.grab_timer == 0u) {
+                        f.grab_partner = -1;
+                        f.grab_timer = 0u;
+                        vic.grab_partner = -1;
+                        vic.grab_timer = 0u;
+                        vic.pos = Vec2{f.pos.x, f.pos.y + Fixed32::from_ratio(135, 100)};
+                        clamp_fighter_out_of_solids(vic, f.pos, rules.character(vic.character_id), stage);
+                        vic.vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(42, 100)};
+                        vic.knockback_vel = Vec2::zero();
+                        vic.grounded = 0u;
+                        vic.fast_falling = 0u;
+                        if (vic.invuln_frames < 14u) {
+                            vic.invuln_frames = 14u;
+                        }
+                        if (vic.jumps_remaining < 1u) {
+                            vic.jumps_remaining = 1u;
+                        }
+                        set_state(vic, ActionState::Fall);
+                        if (vic_idx > i) {
+                            skip_physics_this_tick[vic_idx] = true;
+                        }
+
+                        f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                        f.special_phase = 3u;
+                        f.state_frame = 0u;
+                        f.vel = Vec2{
+                            -Fixed32::from_int(f.facing) * Fixed32::from_ratio(14, 100),
+                            (f.grounded != 0u) ? Fixed32::from_ratio(18, 100) : Fixed32::from_ratio(8, 100),
+                        };
+                        f.grounded = 0u;
+                        break;
+                    }
+
+                    if (f.state_frame >= 10u) {
+                        if (sy <= -Fixed32::from_ratio(50, 100)) {
+                            if (rules.move(vic.character_id, MoveId::NeutralSpecial).special_behavior !=
+                                SpecialBehavior::InhaleCopy) {
+                                f.copied_character = static_cast<int8_t>(vic.character_id);
+                                f.special_charge = 0u;
+                            }
+                            f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagCopyBurst);
+                            vic.damage = clamp(
+                                vic.damage + Fixed32::from_int(5), Fixed32::zero(), Fixed32::from_int(999));
+
+                            f.grab_partner = -1;
+                            f.grab_timer = 0u;
+                            vic.grab_partner = -1;
+                            vic.grab_timer = 0u;
+                            vic.pos = Vec2{f.pos.x, f.pos.y + Fixed32::from_ratio(135, 100)};
+                            clamp_fighter_out_of_solids(vic, f.pos, rules.character(vic.character_id), stage);
+                            vic.vel = Vec2{
+                                -Fixed32::from_int(f.facing) * Fixed32::from_ratio(8, 100),
+                                Fixed32::from_ratio(38, 100),
+                            };
+                            vic.knockback_vel = Vec2::zero();
+                            vic.grounded = 0u;
+                            vic.fast_falling = 0u;
+                            if (vic.invuln_frames < 12u) {
+                                vic.invuln_frames = 12u;
+                            }
+                            if (vic.jumps_remaining < 1u) {
+                                vic.jumps_remaining = 1u;
+                            }
+                            set_state(vic, ActionState::Fall);
+                            if (vic_idx > i) {
+                                skip_physics_this_tick[vic_idx] = true;
+                            }
+
+                            f.special_phase = 1u;
+                            f.state_frame = 0u;
+                            f.vel.x = Fixed32::zero();
+                            break;
+                        }
+                        if (attack_pressed || special_pressed) {
+                            if (abs(sx) >= phys.stick_deadzone) {
+                                f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+                            }
+                            f.grab_partner = -1;
+                            f.grab_timer = 0u;
+                            vic.grab_partner = -1;
+                            vic.damage = clamp(
+                                vic.damage + Fixed32::from_int(10), Fixed32::zero(), Fixed32::from_int(999));
+                            vic.pos = Vec2{
+                                f.pos.x + (Fixed32::from_ratio(95, 100) * Fixed32::from_int(f.facing)),
+                                f.pos.y + Fixed32::from_ratio(45, 100),
+                            };
+                            clamp_fighter_out_of_solids(vic, f.pos, rules.character(vic.character_id), stage);
+                            vic.facing = f.facing;
+                            vic.vel = Vec2{
+                                Fixed32::from_int(f.facing) * Fixed32::from_ratio(62, 100),
+                                Fixed32::from_ratio(4, 100),
+                            };
+                            vic.knockback_vel = Vec2::zero();
+                            vic.grounded = 0u;
+                            vic.fast_falling = 0u;
+                            vic.invuln_frames = 0u;
+                            vic.hit_targets_mask = 0u;
+                            set_state(vic, ActionState::SpitStar);
+                            vic.special_aux = static_cast<uint8_t>(i);
+                            vic.grab_timer = 26u;
+                            if (vic_idx > i) {
+                                skip_physics_this_tick[vic_idx] = true;
+                            }
+
+                            f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                            f.special_phase = 2u;
+                            f.state_frame = 0u;
+                            f.vel.x = -Fixed32::from_int(f.facing) * Fixed32::from_ratio(14, 100);
+                            break;
+                        }
+                    }
+
+                    if (f.grounded != 0u) {
+                        if ((f.special_aux & 0x01u) == 0u && (jump_pressed || tap_jump)) {
+                            f.vel.y = Fixed32::from_ratio(44, 100);
+                            if (abs(sx) >= phys.stick_deadzone) {
+                                f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+                                f.vel.x = sx * def.air_speed * Fixed32::from_ratio(50, 100) * spd_mult;
+                            }
+                            f.grounded = 0u;
+                            f.fast_falling = 0u;
+                            f.special_aux = static_cast<uint8_t>(f.special_aux | 0x01u);
+                        } else if (abs(sx) >= phys.stick_deadzone) {
+                            f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+                            const Fixed32 max_spd = def.walk_speed * Fixed32::from_ratio(55, 100) * spd_mult;
+                            const Fixed32 eff_accel = def.ground_accel * Fixed32::from_ratio(65, 100) * spd_mult;
+                            const Fixed32 target_vx = sx * max_spd;
+                            if (f.vel.x < target_vx) {
+                                f.vel.x = min(f.vel.x + eff_accel, target_vx);
+                            } else if (f.vel.x > target_vx) {
+                                f.vel.x = max(f.vel.x - eff_accel, target_vx);
+                            }
+                        } else {
+                            apply_ground_friction(f, def);
+                        }
+                    } else {
+                        const Fixed32 carry_air_mult = Fixed32::from_ratio(50, 100) * spd_mult;
+                        if (abs(sx) >= phys.stick_deadzone) {
+                            const Fixed32 target = sx * def.air_speed * carry_air_mult;
+                            const Fixed32 eff_accel = def.air_accel * carry_air_mult;
+                            if (f.vel.x < target) {
+                                f.vel.x = min(f.vel.x + eff_accel, target);
+                            } else if (f.vel.x > target) {
+                                f.vel.x = max(f.vel.x - eff_accel, target);
+                            }
+                        } else {
+                            if (f.vel.x > def.air_friction) {
+                                f.vel.x -= def.air_friction;
+                            } else if (f.vel.x < -def.air_friction) {
+                                f.vel.x += def.air_friction;
+                            } else {
+                                f.vel.x = Fixed32::zero();
+                            }
+                        }
+                        const Fixed32 carry_grav = def.gravity * Fixed32::from_ratio(85, 100);
+                        const Fixed32 carry_max_fall = def.max_fall_speed * Fixed32::from_ratio(85, 100);
+                        f.vel.y -= carry_grav;
+                        if (f.vel.y < -carry_max_fall) {
+                            f.vel.y = -carry_max_fall;
+                        }
+                    }
+                } else {
+                    if (f.grounded != 0u) {
+                        apply_ground_friction(f, def);
+                    } else {
+                        apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
+                    }
+                    const uint16_t rec_len = (f.special_phase == 3u) ? 16u : 14u;
+                    if (f.state_frame >= rec_len) {
+                        set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                    }
+                }
+                break;
+            }
+
+            case ActionState::Swallowed: {
+                inc_state_frame(f);
+                const bool holder_valid =
+                    f.grab_partner >= 0 &&
+                    static_cast<std::size_t>(f.grab_partner) < kMaxPlayers &&
+                    state.fighters[static_cast<std::size_t>(f.grab_partner)].active != 0u &&
+                    state.fighters[static_cast<std::size_t>(f.grab_partner)].action_state == ActionState::InhaleCarry &&
+                    state.fighters[static_cast<std::size_t>(f.grab_partner)].special_phase == 0u &&
+                    state.fighters[static_cast<std::size_t>(f.grab_partner)].grab_partner == static_cast<int8_t>(i);
+                if (!holder_valid) {
+                    release_grab_pair(state, i, rules);
+                    set_state(f, ActionState::Fall);
+                    break;
+                }
+                const FighterState& holder = state.fighters[static_cast<std::size_t>(f.grab_partner)];
+                f.pos = holder.pos;
+                f.vel = Vec2::zero();
+                f.knockback_vel = Vec2::zero();
+                f.grounded = 0u;
+                break;
+            }
+
+            case ActionState::SpitStar: {
+                inc_state_frame(f);
+                f.grounded = 0u;
+                f.fast_falling = 0u;
+                f.vel.y -= Fixed32::from_ratio(4, 1000);
+                if (f.vel.y < Fixed32::from_ratio(-35, 100)) {
+                    f.vel.y = Fixed32::from_ratio(-35, 100);
+                }
+                if (f.grab_timer > 0u) {
+                    --f.grab_timer;
+                }
+                if (f.grab_timer == 0u) {
+                    f.vel = Vec2::zero();
+                    f.knockback_vel = Vec2{
+                        Fixed32::from_int(f.facing) * Fixed32::from_ratio(24, 100),
+                        Fixed32::from_ratio(26, 100),
+                    };
+                    f.hitstun_frames = 18u;
+                    set_state(f, ActionState::Hitstun);
+                }
+                break;
+            }
+
             case ActionState::Hitstun: {
                 inc_state_frame(f);
                 if (f.grounded != 0u) {
@@ -2548,7 +2931,8 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
         if (f.action_state != ActionState::Respawn &&
             f.action_state != ActionState::LedgeHang &&
             f.action_state != ActionState::LedgeClimb &&
-            f.action_state != ActionState::Grabbed) {
+            f.action_state != ActionState::Grabbed &&
+            f.action_state != ActionState::Swallowed) {
             if (state.stage.hazards_enabled != 0u && f.grounded == 0u) {
                 const uint8_t hc = stage.hazard_count > static_cast<uint8_t>(kMaxStageHazards)
                                        ? static_cast<uint8_t>(kMaxStageHazards)
@@ -2588,7 +2972,9 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 clamp_grounded_against_cliff_walls(f, prev_pos, def, stage);
                 if (!snap_grounded_to_stage(f, stage)) {
                     f.grounded = 0u;
-                    if (f.action_state == ActionState::GrabHold) {
+                    if (f.action_state == ActionState::InhaleCarry && f.special_phase == 0u) {
+                        f.special_aux = static_cast<uint8_t>(f.special_aux | 0x01u);
+                    } else if (f.action_state == ActionState::GrabHold) {
                         release_grab_pair(state, i, rules);
                         set_state(f, ActionState::Fall);
                     } else if (f.action_state == ActionState::Shield) {
@@ -2630,6 +3016,8 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 case ActionState::AirDodge:
                 case ActionState::Grabbed:
                 case ActionState::GrabHold:
+                case ActionState::Swallowed:
+                case ActionState::SpitStar:
                 case ActionState::Hitlag:
                 case ActionState::Hitstun:
                     return false;
@@ -2743,6 +3131,27 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
         }
     }
 
+    // Sync Swallowed fighters to their InhaleCarry holder after position integration & pushbox (slot-order invariant).
+    for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+        FighterState& f = state.fighters[i];
+        if (f.active == 0u || f.action_state != ActionState::Swallowed) {
+            continue;
+        }
+        if (f.grab_partner >= 0 && static_cast<std::size_t>(f.grab_partner) < kMaxPlayers) {
+            const FighterState& holder = state.fighters[static_cast<std::size_t>(f.grab_partner)];
+            if (holder.active != 0u && holder.action_state == ActionState::InhaleCarry &&
+                holder.special_phase == 0u && holder.grab_partner == static_cast<int8_t>(i)) {
+                f.pos = holder.pos;
+                f.vel = Vec2::zero();
+                f.knockback_vel = Vec2::zero();
+                f.grounded = 0u;
+                continue;
+            }
+        }
+        release_grab_pair(state, i, rules);
+        set_state(f, ActionState::Fall);
+    }
+
     // Symmetric InhaleCopy fighter vortex pull (applied after pushbox).
     {
         std::array<Fixed32, kMaxPlayers> pull_dx{};
@@ -2760,6 +3169,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 inh.action_state != ActionState::Attack ||
                 inh.active_move_id != static_cast<uint16_t>(MoveId::NeutralSpecial) ||
                 (inh.special_flags & kSpecialFlagUsingCopy) != 0u ||
+                inh.special_phase != 0u ||
                 inh.state_frame < 6u || inh.state_frame > 28u) {
                 continue;
             }
@@ -2778,6 +3188,9 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     tgt.action_state == ActionState::Shield ||
                     tgt.action_state == ActionState::Grabbed ||
                     tgt.action_state == ActionState::GrabHold ||
+                    tgt.action_state == ActionState::InhaleCarry ||
+                    tgt.action_state == ActionState::Swallowed ||
+                    tgt.action_state == ActionState::SpitStar ||
                     tgt.action_state == ActionState::LedgeHang ||
                     tgt.action_state == ActionState::LedgeClimb ||
                     tgt.action_state == ActionState::Respawn ||
@@ -2839,6 +3252,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 inh.action_state != ActionState::Attack ||
                 inh.active_move_id != static_cast<uint16_t>(MoveId::NeutralSpecial) ||
                 (inh.special_flags & kSpecialFlagUsingCopy) != 0u ||
+                inh.special_phase != 0u ||
                 inh.state_frame < 6u || inh.state_frame > 28u) {
                 continue;
             }
@@ -2880,24 +3294,8 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexce
 void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
     const StageDef& stage = rules.stage(static_cast<StageId>(state.stage.stage_id));
 
-    for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+    auto apply_fighter_ko = [&](std::size_t i) noexcept {
         FighterState& f = state.fighters[i];
-        if (f.active == 0u || f.action_state == ActionState::Respawn) {
-            continue;
-        }
-
-        const bool out_side_or_bottom =
-            f.pos.x < stage.blast_x_min ||
-            f.pos.x > stage.blast_x_max ||
-            f.pos.y < stage.blast_y_min;
-        const bool out_top_ko =
-            f.pos.y > stage.blast_y_max &&
-            (f.action_state == ActionState::Hitstun || f.action_state == ActionState::Hitlag);
-
-        if (!out_side_or_bottom && !out_top_ko) {
-            continue;
-        }
-
         release_ledge(state, i);
         release_grab_pair(state, i, rules);
         clear_fighter_held_item_on_ko(state, i);
@@ -2916,7 +3314,7 @@ void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
                 f.copied_character = -1;
                 f.special_flags = 0u;
                 set_state(f, ActionState::Inactive);
-                continue;
+                return;
             }
         }
 
@@ -2942,6 +3340,63 @@ void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
         f.copied_character = -1;
         f.special_flags = 0u;
         set_state(f, ActionState::Respawn);
+    };
+
+    // Pass 1: Swallowed victims KO first on frame T, sparing their InhaleCarry holder for frame T
+    // (clean last-stock 1v1 carry-drop tiebreak; multi-stock/3-6P holders KO cleanly on T+1).
+    std::array<bool, kMaxPlayers> spared_holder{};
+    for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+        FighterState& f = state.fighters[i];
+        if (f.active == 0u || f.action_state != ActionState::Swallowed) {
+            continue;
+        }
+        const bool out_side_or_bottom =
+            f.pos.x < stage.blast_x_min ||
+            f.pos.x > stage.blast_x_max ||
+            f.pos.y < stage.blast_y_min;
+        if (!out_side_or_bottom) {
+            continue;
+        }
+        if (f.grab_partner >= 0 && static_cast<std::size_t>(f.grab_partner) < kMaxPlayers) {
+            const std::size_t h_idx = static_cast<std::size_t>(f.grab_partner);
+            FighterState& holder = state.fighters[h_idx];
+            if (holder.active != 0u && holder.action_state == ActionState::InhaleCarry &&
+                holder.grab_partner == static_cast<int8_t>(i)) {
+                spared_holder[h_idx] = true;
+                holder.grab_partner = -1;
+                holder.grab_timer = 0u;
+                set_state(holder, ActionState::Fall);
+                f.grab_partner = -1;
+                f.grab_timer = 0u;
+            }
+        }
+        apply_fighter_ko(i);
+    }
+
+    // Pass 2: All remaining fighters (skipping spared holders for frame T).
+    for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+        FighterState& f = state.fighters[i];
+        if (spared_holder[i] || f.active == 0u ||
+            f.action_state == ActionState::Respawn ||
+            f.action_state == ActionState::Swallowed) {
+            continue;
+        }
+
+        const bool out_side_or_bottom =
+            f.pos.x < stage.blast_x_min ||
+            f.pos.x > stage.blast_x_max ||
+            f.pos.y < stage.blast_y_min;
+        const bool out_top_ko =
+            f.pos.y > stage.blast_y_max &&
+            (f.action_state == ActionState::Hitstun ||
+             f.action_state == ActionState::Hitlag ||
+             f.action_state == ActionState::SpitStar);
+
+        if (!out_side_or_bottom && !out_top_ko) {
+            continue;
+        }
+
+        apply_fighter_ko(i);
     }
 }
 
