@@ -318,8 +318,12 @@ void draw_local_setup_screen(
                 if (s > 0 && (s % 4) != 0) {
                     ImGui::SameLine(0.0f, stg_gap);
                 }
-                char slbl[64]{};
-                std::snprintf(slbl, sizeof(slbl), "%s##LocStg%d", stage_name_safe(ui.content_meta, s), s);
+                const std::string sname = format_combo_slot_label(
+                    ui.content_meta.stage_names.data(),
+                    ui.content_meta.stage_names.size(),
+                    static_cast<std::size_t>(s));
+                char slbl[96]{};
+                std::snprintf(slbl, sizeof(slbl), "%s##LocStg%d", sname.c_str(), s);
                 bool stg_clicked = false;
                 if (s == cur_stage) {
                     stg_clicked = ui::primary_button(slbl, ImVec2(stg_w, 24.0f), false);
@@ -501,10 +505,19 @@ void draw_local_setup_screen(
                     ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "Fighter");
                     ImGui::SameLine(0.0f, 8.0f);
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::BeginCombo("##LocFighter", character_name_safe(ui.content_meta, char_idx))) {
+                    const std::string cur_fighter_lbl = format_combo_slot_label(
+                        ui.content_meta.character_names.data(),
+                        ui.content_meta.character_names.size(),
+                        static_cast<std::size_t>(std::clamp(char_idx, 0, static_cast<int>(sim::kCharacterCount) - 1)));
+                    if (ImGui::BeginCombo("##LocFighter", cur_fighter_lbl.c_str())) {
                         for (int ci = 0; ci < static_cast<int>(sim::kCharacterCount); ++ci) {
+                            ImGui::PushID(ci);
                             const bool sel = (ci == char_idx);
-                            if (ImGui::Selectable(character_name_safe(ui.content_meta, ci), sel)) {
+                            const std::string item_lbl = format_combo_slot_label(
+                                ui.content_meta.character_names.data(),
+                                ui.content_meta.character_names.size(),
+                                static_cast<std::size_t>(ci));
+                            if (ImGui::Selectable(item_lbl.c_str(), sel)) {
                                 session.set_player_character(ps, static_cast<sim::CharacterId>(ci));
                                 session.reset_match(
                                     SessionMode::LocalVersus,
@@ -515,6 +528,7 @@ void draw_local_setup_screen(
                             if (sel) {
                                 ImGui::SetItemDefaultFocus();
                             }
+                            ImGui::PopID();
                         }
                         ImGui::EndCombo();
                     }

@@ -6850,6 +6850,31 @@ EDGECASE_TEST(test_clamp_round_core_floating_hand_clears_normal_and_puffed_orb) 
     }
 }
 
+EDGECASE_TEST(test_format_combo_slot_label_disambiguates_duplicate_names) {
+    // 1. Unique roster -> returns bare name unchanged
+    {
+        const std::array<std::string, 3> names = {"Vanguard", "Striker", "Custom 1"};
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 0u), std::string("Vanguard"));
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 1u), std::string("Striker"));
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 2u), std::string("Custom 1"));
+    }
+
+    // 2. Duplicate roster -> appends "(Slot #)" ONLY to duplicated names; unique entries unchanged
+    {
+        const std::array<std::string, 4> names = {"Vanguard", "Striker", "Striker", "Zephyr"};
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 0u), std::string("Vanguard"));
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 1u), std::string("Striker (Slot 2)"));
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 2u), std::string("Striker (Slot 3)"));
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 3u), std::string("Zephyr"));
+    }
+
+    // 3. Empty name falls back cleanly to "Slot #"
+    {
+        const std::array<std::string, 3> names = {"Arena", "", "Spire"};
+        EXPECT_EQ(format_combo_slot_label(names.data(), names.size(), 1u), std::string("Slot 2"));
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

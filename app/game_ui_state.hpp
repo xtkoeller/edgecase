@@ -315,4 +315,9 @@ struct SplitPaneWidths {
     float gap,
     float min_right_w) noexcept;
 
+[[nodiscard]] std::string format_combo_slot_label(
+    const std::string* names,
+    std::size_t count,
+    std::size_t idx);
+
 }  // namespace edgecase::app

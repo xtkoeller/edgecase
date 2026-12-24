@@ -155,6 +155,7 @@ bool combo_stage_slot(
     std::snprintf(preview, sizeof(preview), "%d: %s", slot, meta.stage_names[static_cast<std::size_t>(slot)].c_str());
     if (ImGui::BeginCombo(label, preview)) {
         for (int i = 0; i < static_cast<int>(sim::kStageCount); ++i) {
+            ImGui::PushID(i);
             char item[80]{};
             std::snprintf(item, sizeof(item), "%d: %s", i, meta.stage_names[static_cast<std::size_t>(i)].c_str());
             const bool sel = (slot == i);
@@ -165,6 +166,7 @@ bool combo_stage_slot(
             if (sel) {
                 ImGui::SetItemDefaultFocus();
             }
+            ImGui::PopID();
         }
         ImGui::EndCombo();
     }
@@ -181,6 +183,7 @@ bool combo_character_slot(
     std::snprintf(preview, sizeof(preview), "%d: %s", slot, meta.character_names[static_cast<std::size_t>(slot)].c_str());
     if (ImGui::BeginCombo(label, preview)) {
         for (int i = 0; i < static_cast<int>(sim::kCharacterCount); ++i) {
+            ImGui::PushID(i);
             char item[80]{};
             std::snprintf(item, sizeof(item), "%d: %s", i, meta.character_names[static_cast<std::size_t>(i)].c_str());
             const bool sel = (slot == i);
@@ -191,6 +194,7 @@ bool combo_character_slot(
             if (sel) {
                 ImGui::SetItemDefaultFocus();
             }
+            ImGui::PopID();
         }
         ImGui::EndCombo();
     }

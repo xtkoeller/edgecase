@@ -1470,13 +1470,26 @@ void draw_online_overlay_and_results(
                     ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "Stage");
                     ImGui::SameLine(0.0f, 6.0f);
                     ImGui::SetNextItemWidth(190.0f);
-                    if (ImGui::BeginCombo("##LobSt", stage_label(ui.content_meta, static_cast<uint8_t>(st_i)))) {
+                    const std::string cur_lob_st = format_combo_slot_label(
+                        ui.content_meta.stage_names.data(),
+                        ui.content_meta.stage_names.size(),
+                        static_cast<std::size_t>(std::clamp(st_i, 0, static_cast<int>(sim::kStageCount) - 1)));
+                    if (ImGui::BeginCombo("##LobSt", cur_lob_st.c_str())) {
                         for (int s = 0; s < static_cast<int>(sim::kStageCount); ++s) {
+                            ImGui::PushID(s);
                             const bool sel = (s == st_i);
-                            if (ImGui::Selectable(stage_label(ui.content_meta, static_cast<uint8_t>(s)), sel)) {
+                            const std::string s_lbl = format_combo_slot_label(
+                                ui.content_meta.stage_names.data(),
+                                ui.content_meta.stage_names.size(),
+                                static_cast<std::size_t>(s));
+                            if (ImGui::Selectable(s_lbl.c_str(), sel)) {
                                 st_i = s;
                                 settings_dirty = true;
                             }
+                            if (sel) {
+                                ImGui::SetItemDefaultFocus();
+                            }
+                            ImGui::PopID();
                         }
                         ImGui::EndCombo();
                     }
@@ -1670,13 +1683,27 @@ void draw_online_overlay_and_results(
                                 ImGui::SetNextItemWidth(164.0f);
                                 uint8_t new_char = m.character_id;
                                 bool mem_changed = false;
-                                if (ImGui::BeginCombo("##MyChar", character_label(ui.content_meta, m.character_id))) {
+                                const std::string cur_my_char = format_combo_slot_label(
+                                    ui.content_meta.character_names.data(),
+                                    ui.content_meta.character_names.size(),
+                                    static_cast<std::size_t>(std::min<uint8_t>(
+                                        m.character_id, static_cast<uint8_t>(sim::kCharacterCount - 1u))));
+                                if (ImGui::BeginCombo("##MyChar", cur_my_char.c_str())) {
                                     for (uint8_t ci = 0u; ci < static_cast<uint8_t>(sim::kCharacterCount); ++ci) {
+                                        ImGui::PushID(static_cast<int>(ci));
                                         const bool sel = (ci == m.character_id);
-                                        if (ImGui::Selectable(character_label(ui.content_meta, ci), sel)) {
+                                        const std::string c_lbl = format_combo_slot_label(
+                                            ui.content_meta.character_names.data(),
+                                            ui.content_meta.character_names.size(),
+                                            static_cast<std::size_t>(ci));
+                                        if (ImGui::Selectable(c_lbl.c_str(), sel)) {
                                             new_char = ci;
                                             mem_changed = true;
                                         }
+                                        if (sel) {
+                                            ImGui::SetItemDefaultFocus();
+                                        }
+                                        ImGui::PopID();
                                     }
                                     ImGui::EndCombo();
                                 }
@@ -2129,12 +2156,26 @@ void draw_online_overlay_and_results(
                         ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "Stage");
                         ImGui::TableSetColumnIndex(1);
                         ImGui::SetNextItemWidth(-FLT_MIN);
-                        if (ImGui::BeginCombo("##CRSt", stage_label(ui.content_meta, static_cast<uint8_t>(ui.online.create_stage)))) {
+                        const std::string cur_cr_st = format_combo_slot_label(
+                            ui.content_meta.stage_names.data(),
+                            ui.content_meta.stage_names.size(),
+                            static_cast<std::size_t>(std::clamp(
+                                ui.online.create_stage, 0, static_cast<int>(sim::kStageCount) - 1)));
+                        if (ImGui::BeginCombo("##CRSt", cur_cr_st.c_str())) {
                             for (int s = 0; s < static_cast<int>(sim::kStageCount); ++s) {
+                                ImGui::PushID(s);
                                 const bool sel = (s == ui.online.create_stage);
-                                if (ImGui::Selectable(stage_label(ui.content_meta, static_cast<uint8_t>(s)), sel)) {
+                                const std::string s_lbl = format_combo_slot_label(
+                                    ui.content_meta.stage_names.data(),
+                                    ui.content_meta.stage_names.size(),
+                                    static_cast<std::size_t>(s));
+                                if (ImGui::Selectable(s_lbl.c_str(), sel)) {
                                     ui.online.create_stage = s;
                                 }
+                                if (sel) {
+                                    ImGui::SetItemDefaultFocus();
+                                }
+                                ImGui::PopID();
                             }
                             ImGui::EndCombo();
                         }
