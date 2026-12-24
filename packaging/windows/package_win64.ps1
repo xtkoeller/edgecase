@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.6.1",
+    [string]$Version = "0.6.2",
     [string]$DefaultServer = "127.0.0.1:7777",
     [string]$ManifestUrl = "https://github.com/xtkoeller/edgecase/releases/latest/download/manifest.json",
     [string]$BuildDir = "build_win64_pkg",
