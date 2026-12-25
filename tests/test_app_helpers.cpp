@@ -8847,6 +8847,62 @@ EDGECASE_TEST(test_pass71_couch_lobby_auto_join_ready_and_p1_only_back) {
     }
 }
 
+EDGECASE_TEST(test_pass71_couch_lobby_reset_latches_suppresses_held_b_and_a) {
+    InputDriver drv{};
+    const int gp0 = drv.register_virtual_gamepad_for_test(501u, "Return Pad 1");
+    const int gp1 = drv.register_virtual_gamepad_for_test(502u, "Return Pad 2");
+    EXPECT_EQ(gp0, 0);
+    EXPECT_EQ(gp1, 1);
+    drv.assign_slot_gamepad(0u, 0);
+    drv.assign_slot_gamepad(1u, 1);
+
+    // Simulate returning to LocalSetup from Settings while P1 holds B+A and P2 holds B
+    drv.inject_virtual_couch_state_for_test(0, static_cast<uint16_t>(kCouchBtnEast | kCouchBtnSouth), 0);
+    drv.inject_virtual_couch_state_for_test(1, kCouchBtnEast, 0);
+    drv.reset_couch_lobby_latches();
+
+    int local_player_count = 2;
+    std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    std::array<uint8_t, kMaxPlayers> color_slots = {0u, 1u, 2u, 3u, 4u, 5u};
+    FrontEndState fe{};
+    fe.local_player_ready[1] = true;
+    bool show_setup_ml = false;
+    uint8_t ml_owner = 0u;
+    CharacterId ml_char = CharacterId::Base;
+
+    // Immediately polling while B and A remain held must emit ZERO edges (no exit to Title, no P2 unlock)
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_TRUE(!acts[0].back_or_unready);
+        EXPECT_TRUE(!acts[0].confirm_or_join);
+        EXPECT_TRUE(!acts[1].back_or_unready);
+
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, fe.local_player_ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(!r.request_back_to_title);
+        EXPECT_TRUE(fe.local_player_ready[1]);
+    }
+
+    // Releasing B/A clears latches; subsequent fresh B press on P1 exits LocalSetup cleanly
+    drv.inject_virtual_couch_state_for_test(0, 0u, 0);
+    drv.inject_virtual_couch_state_for_test(1, 0u, 0);
+    (void)drv.poll_couch_lobby_actions();
+
+    drv.inject_virtual_couch_state_for_test(0, kCouchBtnEast, 0);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_TRUE(acts[0].back_or_unready);
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, fe.local_player_ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(r.request_back_to_title);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

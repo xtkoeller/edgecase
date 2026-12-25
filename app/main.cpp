@@ -1138,6 +1138,9 @@ int main(int argc, char** argv) {
                 case GamepadCancelAction::CloseSettings:
                     close_settings(ui.frontend);
                     input.swallow_all_held_gamepad_buttons();
+                    if (ui.frontend.screen == FrontEndScreen::LocalSetup) {
+                        input.reset_couch_lobby_latches();
+                    }
                     break;
                 case GamepadCancelAction::BackToTitle:
                     // Handled per-pad inside LocalSetup via apply_couch_lobby_actions() so

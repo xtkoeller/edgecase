@@ -494,7 +494,11 @@ void draw_local_setup_screen(
     }
 
     // 2. Poll all connected pads simultaneously for independent fighter/color/Move List/READY! picking
-    if (!input.is_rebinding() && !input.is_claiming_controller()) {
+    // On any transition frame back into LocalSetup (e.g. closing Settings with B), re-seed latches
+    // and skip couch edge application so held buttons never emit phantom same-frame actions.
+    if (ui.frontend.focus_tracker.reset_local_setup) {
+        input.reset_couch_lobby_latches();
+    } else if (!input.is_rebinding() && !input.is_claiming_controller()) {
         const auto couch_actions = input.poll_couch_lobby_actions();
         std::array<sim::CharacterId, sim::kMaxPlayers> roster_copy = session.active_roster();
         const CouchLobbyApplyResult couch_res = apply_couch_lobby_actions(
@@ -642,6 +646,9 @@ void draw_local_setup_screen(
                 std::snprintf(plbl, sizeof(plbl), "%dP##LocPC%d", pc, pc);
                 if (ui::toggle_pill(plbl, ui.local_player_count == pc, false)) {
                     ui.local_player_count = pc;
+                    for (int rp = pc; rp < static_cast<int>(sim::kMaxPlayers); ++rp) {
+                        ui.frontend.local_player_ready[static_cast<std::size_t>(rp)] = false;
+                    }
                     session.set_hazards_enabled(ui.local_hazards_enabled);
                     session.set_items_mode(ui.local_items_mode);
                     session.set_ultimates_enabled(ui.local_ultimates_enabled);
@@ -754,7 +761,11 @@ void draw_local_setup_screen(
                 ImGui::PushID(700 + p);
 
                 const std::size_t ps = static_cast<std::size_t>(p);
-                const bool is_ready = ui.frontend.local_player_ready[ps];
+                if (slots[ps].kind != InputSourceKind::Gamepad) {
+                    ui.frontend.local_player_ready[ps] = false;
+                }
+                const bool is_ready =
+                    (slots[ps].kind == InputSourceKind::Gamepad) && ui.frontend.local_player_ready[ps];
                 const uint8_t cur_col = static_cast<uint8_t>(ui.frontend.local_color_slots[ps] % sim::kMaxPlayers);
                 const auto acc = player_accent_color(cur_col);
                 const ui::UiColor acc_col{acc[0], acc[1], acc[2], 1.0f};
@@ -848,6 +859,7 @@ void draw_local_setup_screen(
                     std::snprintf(st_id, sizeof(st_id), "LocSrc%d", p);
                     const int src_delta = draw_cyber_stepper(st_id, src_lbl.c_str(), step_w, true);
                     if (src_delta != 0) {
+                        ui.frontend.local_player_ready[ps] = false;
                         apply_stepper_idx_to_slot(input, ps, src_idx + src_delta);
                         sync_input_slots_to_session_cpu(slots, session);
                     }
@@ -1074,6 +1086,9 @@ bool draw_settings_screen(
                 input.cancel_rebind();
             }
             close_settings(ui.frontend);
+            if (ui.frontend.screen == FrontEndScreen::LocalSetup) {
+                input.reset_couch_lobby_latches();
+            }
         }
 
         ImGui::Spacing();
