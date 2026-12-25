@@ -247,6 +247,7 @@ RoomSnapshotMsg OnlineServer::build_room_snapshot(const RoomRecord& room, uint32
     snap.ranked = room.ranked;
     snap.hazards_enabled = room.hazards_enabled;
     snap.items_mode = room.items_mode;
+    snap.ultimates_enabled = room.ultimates_enabled;
     snap.members.reserve(room.members.size());
     for (const RoomMember& rm : room.members) {
         LobbyMemberInfo info{};
@@ -780,6 +781,7 @@ void OnlineServer::handle_packet(
                 rs.ranked = rm.ranked;
                 rs.hazards_enabled = rm.hazards_enabled;
                 rs.items_mode = rm.items_mode;
+                rs.ultimates_enabled = rm.ultimates_enabled;
                 resp.rooms.push_back(std::move(rs));
             }
             send_bytes(src, encode_room_list_resp(resp));
@@ -919,10 +921,11 @@ void OnlineServer::handle_packet(
             room.input_delay = static_cast<uint8_t>(std::clamp<int>(req.input_delay, 1, 4));
             room.rules_checksum = req.rules_checksum;
             room.ranked = (req.ranked != 0u) ? 1u : 0u;
-            room.hazards_enabled = (req.hazards_enabled != 0u) ? 1u : 0u;
+            room.hazards_enabled = (room.ranked != 0u) ? 0u : ((req.hazards_enabled != 0u) ? 1u : 0u);
             room.items_mode = (room.ranked != 0u)
                                   ? 0u
                                   : ((req.items_mode < sim::kItemsModeCount) ? req.items_mode : 2u);
+            room.ultimates_enabled = (room.ranked != 0u) ? 0u : ((req.ultimates_enabled != 0u) ? 1u : 0u);
 
             RoomMember host_member{};
             host_member.client_id = c->client_id;
@@ -1095,10 +1098,11 @@ void OnlineServer::handle_packet(
                 static_cast<int>(sim::kMaxPlayers)));
             room.input_delay = static_cast<uint8_t>(std::clamp<int>(req.input_delay, 1, 4));
             room.ranked = want_ranked;
-            room.hazards_enabled = (req.hazards_enabled != 0u) ? 1u : 0u;
+            room.hazards_enabled = (want_ranked != 0u) ? 0u : ((req.hazards_enabled != 0u) ? 1u : 0u);
             room.items_mode = (want_ranked != 0u)
                                   ? 0u
                                   : ((req.items_mode < sim::kItemsModeCount) ? req.items_mode : 2u);
+            room.ultimates_enabled = (want_ranked != 0u) ? 0u : ((req.ultimates_enabled != 0u) ? 1u : 0u);
             for (RoomMember& rm : room.members) {
                 if (rm.client_id != room.host_client_id) {
                     rm.ready = 0u;
@@ -1221,6 +1225,7 @@ void OnlineServer::handle_packet(
             ms.ranked = room.ranked;
             ms.hazards_enabled = room.hazards_enabled;
             ms.items_mode = room.items_mode;
+            ms.ultimates_enabled = room.ultimates_enabled;
             ms.slots.reserve(room.members.size());
             for (std::size_t i = 0u; i < room.members.size(); ++i) {
                 RoomMember& rm = room.members[i];

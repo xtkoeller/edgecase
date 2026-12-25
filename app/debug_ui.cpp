@@ -80,6 +80,9 @@ namespace {
         case sim::ActionState::InhaleCarry: return "InhaleCarry";
         case sim::ActionState::Swallowed: return "Swallowed";
         case sim::ActionState::SpitStar: return "SpitStar";
+        case sim::ActionState::StrongCharge: return "StrongCharge";
+        case sim::ActionState::Ultimate: return "Ultimate";
+        case sim::ActionState::KoDelay: return "KoDelay";
     }
     return "Unknown";
 }
@@ -1691,7 +1694,7 @@ bool draw_match_hud_and_lab_ui(
                             ui.content_meta.character_names[cidx] = cname_buf;
                         }
 
-                        const char* style_names[] = {"Balanced", "Rushdown", "Spacie", "Floaty", "Heavy", "Siege"};
+                        const char* style_names[] = {"Balanced", "Rushdown", "Spacie", "Floaty", "Heavy", "Siege", "Psychic"};
                         int st_int = static_cast<int>(ch.anim_style);
                         ImGui::SetNextItemWidth(160.0f);
                         if (ImGui::Combo("Anim Style", &st_int, style_names, IM_ARRAYSIZE(style_names))) {
@@ -1998,7 +2001,8 @@ bool draw_match_hud_and_lab_ui(
                             "Standard", "ChargePunch", "SeismicWave", "InhaleCopy", "Reflector",
                             "MultiHitRise", "CounterRiposte", "CommandGrabRise", "SplitDiveKick",
                             "AimableDashRise", "ArcPlungeWave", "MonolithDrop", "HelicopterSpin",
-                            "DrumSlam", "ArmoredRise", "CitadelAnchor"};
+                            "DrumSlam", "ArmoredRise", "CitadelAnchor",
+                            "BlasterChargeOrMelee", "PsiFlash", "PsiBurn", "PsiRocket", "PsiMagnet"};
                         static_assert(IM_ARRAYSIZE(spec_labels) == sim::kSpecialBehaviorCount);
                         int spb = static_cast<int>(mv.special_behavior);
                         ImGui::SetNextItemWidth(195.0f);

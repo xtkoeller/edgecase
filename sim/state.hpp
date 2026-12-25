@@ -65,8 +65,15 @@ inline constexpr uint8_t kFighterItemFlagThrowPulse = 0x08u;
 inline constexpr uint8_t kFighterItemFlagHoldingBlade = 0x10u;
 inline constexpr uint8_t kFighterItemPulseMask = 0x0Fu;
 
-// Sentinel move_id for ArcBlaster bolts inside ProjectileState (keeps ProjectileState == 24 B untouched).
+// Sentinel move_ids inside ProjectileState (keeps ProjectileState == 24 B untouched).
 inline constexpr uint16_t kProjMoveIdArcBolt = 0x8001u;
+inline constexpr uint16_t kProjMoveIdChargedBlast = 0x8002u;
+inline constexpr uint16_t kProjMoveIdPsiFlash = 0x8003u;
+inline constexpr uint16_t kProjMoveIdPsiFire = 0x8004u;
+inline constexpr uint16_t kProjMoveIdPsiThunder = 0x8005u;
+inline constexpr uint16_t kProjMoveIdUltimate = 0x8006u;
+
+inline constexpr std::size_t kMaxKoEvents = 24u;
 
 enum class ActionState : uint8_t {
     Inactive = 0,
@@ -99,6 +106,9 @@ enum class ActionState : uint8_t {
     InhaleCarry = 27,
     Swallowed = 28,
     SpitStar = 29,
+    StrongCharge = 30,
+    Ultimate = 31,
+    KoDelay = 32,
 };
 
 inline constexpr uint8_t kSpecialFlagReflector = 0x01u;
@@ -134,6 +144,13 @@ struct FighterState {
     uint16_t grab_timer{0};
     Angle16 special_angle{0};
     uint16_t overclock_frames{0};
+    uint16_t overdrive_meter{0u};
+    uint16_t ko_respawn_delay{0u};
+    uint16_t last_hit_timer{0u};
+    uint16_t last_hit_move_id{0u};
+    uint16_t damage_dealt_x10{0u};
+    uint16_t damage_taken_x10{0u};
+    uint16_t peak_damage_x10{0u};
     CharacterId character_id{CharacterId::Base};
     ActionState action_state{ActionState::Inactive};
     int8_t facing{1};
@@ -159,11 +176,17 @@ struct FighterState {
     uint8_t special_aux{0};
     int8_t held_item{-1};
     uint8_t item_flags{0};
+    int8_t last_hit_by{-1};
+    uint8_t kos{0u};
+    uint8_t falls{0u};
+    uint8_t self_destructs{0u};
+    uint8_t weapon_holstered{0u};
+    uint8_t strong_charge{0u};
 
     [[nodiscard]] constexpr bool operator==(const FighterState&) const noexcept = default;
 };
 
-static_assert(sizeof(FighterState) == 80);
+static_assert(sizeof(FighterState) == 100);
 static_assert(std::is_trivially_copyable_v<FighterState>);
 static_assert(std::is_standard_layout_v<FighterState>);
 static_assert(std::has_unique_object_representations_v<FighterState>);
@@ -246,7 +269,9 @@ struct StageState {
     uint8_t stage_id{0};
     uint8_t hazards_enabled{1};
     uint8_t items_mode{0};
-    std::array<uint8_t, 3> _pad{0, 0, 0};
+    uint8_t ultimates_enabled{1u};
+    uint8_t countdown_frames{0u};
+    uint8_t super_flash_frames{0u};
     std::array<int8_t, kMaxLedges> ledge_occupant{-1, -1, -1, -1};
 
     [[nodiscard]] constexpr bool operator==(const StageState&) const noexcept = default;
@@ -257,6 +282,24 @@ static_assert(std::is_trivially_copyable_v<StageState>);
 static_assert(std::is_standard_layout_v<StageState>);
 static_assert(std::has_unique_object_representations_v<StageState>);
 
+// blast_zone: 0=Bottom, 1=Left, 2=Right, 3=Top; flags & 0x01u: SD.
+struct KoEvent {
+    uint32_t frame{0};
+    uint16_t move_id{0};
+    uint16_t victim_damage_x10{0};
+    int8_t killer_slot{-1};
+    uint8_t victim_slot{0};
+    uint8_t blast_zone{0};
+    uint8_t flags{0};
+
+    [[nodiscard]] constexpr bool operator==(const KoEvent&) const noexcept = default;
+};
+
+static_assert(sizeof(KoEvent) == 12);
+static_assert(std::is_trivially_copyable_v<KoEvent>);
+static_assert(std::is_standard_layout_v<KoEvent>);
+static_assert(std::has_unique_object_representations_v<KoEvent>);
+
 struct GameState {
     uint32_t frame{0};
     Xorshift32 rng{};
@@ -264,13 +307,15 @@ struct GameState {
     std::array<FighterState, kMaxPlayers> fighters{};
     std::array<ProjectileState, kMaxProjectiles> projectiles{};
     std::array<ItemState, kMaxItems> items{};
+    std::array<KoEvent, kMaxKoEvents> ko_log{};
     uint8_t active_player_count{0};
-    std::array<uint8_t, 3> _pad{0, 0, 0};
+    uint8_t ko_log_count{0u};
+    std::array<uint8_t, 2> _pad{0, 0};
 
     [[nodiscard]] constexpr bool operator==(const GameState&) const noexcept = default;
 };
 
-static_assert(sizeof(GameState) == 1060);
+static_assert(sizeof(GameState) == 1468);
 static_assert(std::is_trivially_copyable_v<GameState>);
 static_assert(std::is_standard_layout_v<GameState>);
 static_assert(std::has_unique_object_representations_v<GameState>);

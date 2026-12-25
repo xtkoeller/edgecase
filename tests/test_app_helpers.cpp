@@ -680,7 +680,7 @@ EDGECASE_TEST(test_content_io_stage_and_character_json_roundtrip_sanitization_an
     EXPECT_TRUE(deserialize_stage_json(st_json, rt_st_name, rt_st, rt_st_slot));
     EXPECT_EQ(rt_st_name, std::string("Sky Fortress"));
     EXPECT_EQ(rt_st_slot, 5);
-    EXPECT_EQ(rt_st.platform_count, static_cast<uint8_t>(6));
+    EXPECT_EQ(rt_st.platform_count, static_cast<uint8_t>(4));
     EXPECT_NEAR_RAW(rt_st.floor_y.raw, orig_st.floor_y.raw, 64);
     EXPECT_NEAR_RAW(rt_st.platforms[3].y.raw, orig_st.platforms[3].y.raw, 64);
     EXPECT_NEAR_RAW(rt_st.blast_x_max.raw, orig_st.blast_x_max.raw, 64);
@@ -762,19 +762,22 @@ EDGECASE_TEST(test_content_io_stage_and_character_json_roundtrip_sanitization_an
         ContentMetadata meta = ContentMetadata::defaults();
         autoload_custom_content(tmp_root, loaded_rules, meta);
 
-        // Explicit preferred_slot = 0 overrides slot 0; unrequested built-in slot 1 remains untouched!
+        // v0.7.0 protects ALL built-in character slots (0..6): preferred_slot=0 remaps to first free custom slot (8),
+        // preferred_slot=7 stays at Custom1 (7), unslotted spills into Custom3 (9); Vanguard & Striker remain untouched!
         EXPECT_EQ(meta.stage_names[0], std::string("TunedArena"));
         EXPECT_EQ(loaded_rules.stage(StageId::Arena).floor_y, Fixed32::from_int(2));
         EXPECT_EQ(meta.stage_names[1], std::string("Dreamscape"));
-        EXPECT_EQ(meta.character_names[0], std::string("TunedVanguard"));
-        EXPECT_EQ(loaded_rules.character(CharacterId::Base).max_jumps, static_cast<uint8_t>(6));
+        EXPECT_EQ(meta.character_names[0], std::string("Vanguard"));
+        EXPECT_EQ(loaded_rules.character(CharacterId::Base).max_jumps, static_cast<uint8_t>(2));
         EXPECT_EQ(meta.character_names[1], std::string("Striker"));
+        EXPECT_EQ(meta.character_names[6], std::string("Esper"));
 
-        // Preferred custom slots & unslotted spillover loaded cleanly into custom range (Custom1 = 6, Custom2 = 7)
+        // Preferred custom slots & unslotted spillover loaded cleanly into custom range (Custom1 = 7, Custom2 = 8, Custom3 = 9)
         EXPECT_EQ(meta.stage_names[6], std::string("PreferredSix"));
         EXPECT_EQ(meta.stage_names[8], std::string("UnslottedStage"));
         EXPECT_EQ(meta.character_names[7], std::string("PreferredSeven"));
-        EXPECT_EQ(meta.character_names[6], std::string("UnslottedChar"));
+        EXPECT_EQ(meta.character_names[8], std::string("TunedVanguard"));
+        EXPECT_EQ(meta.character_names[9], std::string("UnslottedChar"));
         EXPECT_EQ(loaded_rules.character(CharacterId::Custom2).max_jumps, static_cast<uint8_t>(6));
 
         std::filesystem::remove_all(tmp_root, ec);
@@ -816,9 +819,10 @@ EDGECASE_TEST(test_review_fixes_content_io_empty_cross_type_and_canonical_roundt
         ContentMetadata meta = ContentMetadata::defaults();
         autoload_custom_content(tmp_root, r, meta);
         EXPECT_EQ(meta.character_names[5], std::string("Quake"));
-        EXPECT_EQ(meta.character_names[6], std::string("Custom 1"));
-        EXPECT_EQ(meta.character_names[7], std::string("Custom 2"));
-        EXPECT_EQ(meta.character_names[8], std::string("Custom 3"));
+        EXPECT_EQ(meta.character_names[6], std::string("Esper"));
+        EXPECT_EQ(meta.character_names[7], std::string("Custom 1"));
+        EXPECT_EQ(meta.character_names[8], std::string("Custom 2"));
+        EXPECT_EQ(meta.character_names[9], std::string("Custom 3"));
         std::filesystem::remove_all(tmp_root, ec);
     }
 
@@ -969,7 +973,7 @@ EDGECASE_TEST(test_content_io_character_animations_bezier_roundtrip_and_cpp_expo
         EXPECT_EQ(banims->moves[static_cast<std::size_t>(MoveId::ForwardTilt)].clip.keyframes[0].frame, static_cast<uint16_t>(4));
     }
 
-    // 4. Autoload populates AnimBank for both built-in slot 0 and custom slot 5
+    // 4. Autoload protects built-in slots [0..6] and remaps preferred_slot 0 & 5 into custom slots [7..8] with AnimBank intact
     {
         const std::string tmp_root = "edgecase_test_data_anim_autoload";
         std::error_code ec;
@@ -983,10 +987,14 @@ EDGECASE_TEST(test_content_io_character_animations_bezier_roundtrip_and_cpp_expo
         ContentMetadata meta = ContentMetadata::defaults();
         autoload_custom_content(tmp_root, loaded_r, meta, loaded_bank.get());
 
-        EXPECT_EQ(meta.character_names[0], std::string("VanguardTuned"));
-        EXPECT_EQ(loaded_bank->characters[0].moves[static_cast<std::size_t>(MoveId::ForwardStrong)].has_override, static_cast<uint8_t>(1));
-        EXPECT_EQ(meta.character_names[5], std::string("CustomAnim"));
-        EXPECT_EQ(loaded_bank->characters[5].states[static_cast<std::size_t>(EditableAnimState::Run)].has_override, static_cast<uint8_t>(1));
+        // Built-in slots 0 (Vanguard) and 5 (Quake) and 6 (Esper) stay protected; alphabetical Pass 2 places CustomAnim->7, VanguardTuned->8
+        EXPECT_EQ(meta.character_names[0], std::string("Vanguard"));
+        EXPECT_EQ(meta.character_names[5], std::string("Quake"));
+        EXPECT_EQ(meta.character_names[6], std::string("Esper"));
+        EXPECT_EQ(meta.character_names[7], std::string("CustomAnim"));
+        EXPECT_EQ(loaded_bank->characters[7].states[static_cast<std::size_t>(EditableAnimState::Run)].has_override, static_cast<uint8_t>(1));
+        EXPECT_EQ(meta.character_names[8], std::string("VanguardTuned"));
+        EXPECT_EQ(loaded_bank->characters[8].moves[static_cast<std::size_t>(MoveId::ForwardStrong)].has_override, static_cast<uint8_t>(1));
         EXPECT_EQ(std::string(editable_anim_state_name(EditableAnimState::Run)), std::string("Run"));
 
         std::filesystem::remove_all(tmp_root, ec);
@@ -4689,8 +4697,9 @@ EDGECASE_TEST(test_pass54_content_io_siege_special_behavior_and_renderer_vfx_aud
     // 1. 12 default character names & AnimStyle::Siege + all 5 SpecialBehavior JSON round-trip + backward compat
     {
         const ContentMetadata meta = ContentMetadata::defaults();
-        EXPECT_EQ(meta.character_names.size(), static_cast<std::size_t>(12u));
+        EXPECT_EQ(meta.character_names.size(), static_cast<std::size_t>(13u));
         EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Quake)], std::string("Quake"));
+        EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Esper)], std::string("Esper"));
         EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Custom1)], std::string("Custom 1"));
         EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Custom6)], std::string("Custom 6"));
 
@@ -4792,9 +4801,10 @@ EDGECASE_TEST(test_pass54_content_io_siege_special_behavior_and_renderer_vfx_aud
 }
 
 EDGECASE_TEST(test_pass54_custom_slot_copy_guard_and_special_summary) {
-    // 1. Review Focus #5: Custom-slot copy range targets Custom1..Custom6 (6..11) and NEVER overwrites Quake (5)
+    // 1. Review Focus #5: Custom-slot copy range targets Custom1..Custom6 (7..12) and NEVER overwrites Esper (6) or Quake (5)
     EXPECT_EQ(static_cast<int>(CharacterId::Quake), 5);
-    EXPECT_EQ(static_cast<int>(CharacterId::Custom1), 6);
+    EXPECT_EQ(static_cast<int>(CharacterId::Esper), 6);
+    EXPECT_EQ(static_cast<int>(CharacterId::Custom1), 7);
     for (int sl = -2; sl < static_cast<int>(CharacterId::Custom1); ++sl) {
         EXPECT_TRUE(!is_valid_custom_character_copy_target(sl));
     }
@@ -5224,7 +5234,7 @@ EDGECASE_TEST(test_pass61_lethal_hit_zoom_impulse_and_camera_recovery) {
     {
         GameState prev = make_base_state();
         prev.fighters[1].stocks = 1u;
-        prev.fighters[1].pos = Vec2{Fixed32::from_int(12), Fixed32::from_int(2)};
+        prev.fighters[1].pos = Vec2{Fixed32::from_int(18), Fixed32::from_int(2)};
         GameState curr = prev;
         curr.frame = 101u;
         curr.fighters[1].action_state = ActionState::Hitlag;
@@ -5318,7 +5328,7 @@ EDGECASE_TEST(test_pass61_review_fixes_bloom_retry_latch_and_infinite_stock_zoom
     prev.fighters[0].stocks = 0u;
     prev.fighters[1].active = 1u;
     prev.fighters[1].stocks = 0u;  // Infinite stocks!
-    prev.fighters[1].pos = Vec2{Fixed32::from_int(12), Fixed32::from_int(2)};
+    prev.fighters[1].pos = Vec2{Fixed32::from_int(18), Fixed32::from_int(2)};
 
     GameState curr_mod = prev;
     curr_mod.frame = 201u;
@@ -7006,6 +7016,39 @@ EDGECASE_TEST(test_pass68_zephyr_orb_and_boot_mesh_polish) {
         EXPECT_TRUE((foot_max_x - foot_min_x) >= 0.31f);
         EXPECT_TRUE(foot_max_y <= 0.155f);
     }
+}
+
+EDGECASE_TEST(test_pass70_autoload_protects_builtin_esper_slot_and_defaults) {
+    const ContentMetadata meta_def = ContentMetadata::defaults();
+    EXPECT_EQ(meta_def.character_names.size(), static_cast<std::size_t>(13u));
+    EXPECT_EQ(meta_def.character_names[6], std::string("Esper"));
+    EXPECT_EQ(meta_def.character_names[7], std::string("Custom 1"));
+    EXPECT_EQ(meta_def.character_names[12], std::string("Custom 6"));
+    EXPECT_EQ(std::string(anim_style_name(AnimStyle::Psychic)), std::string("Psychic"));
+    EXPECT_EQ(std::string(special_behavior_name(SpecialBehavior::BlasterChargeOrMelee)), std::string("BlasterChargeOrMelee"));
+    EXPECT_EQ(std::string(special_behavior_name(SpecialBehavior::PsiFlash)), std::string("PsiFlash"));
+    EXPECT_EQ(std::string(special_behavior_name(SpecialBehavior::PsiBurn)), std::string("PsiBurn"));
+    EXPECT_EQ(std::string(special_behavior_name(SpecialBehavior::PsiRocket)), std::string("PsiRocket"));
+    EXPECT_EQ(std::string(special_behavior_name(SpecialBehavior::PsiMagnet)), std::string("PsiMagnet"));
+
+    const std::string tmp_root = "edgecase_test_data_pass70_protect";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp_root, ec);
+
+    CharacterDef custom_ch = SimRules::defaults().character(CharacterId::Titan);
+    custom_ch.max_jumps = 6u;
+    EXPECT_TRUE(save_character_file(tmp_root + "/characters", "TriesSlotSix", custom_ch, 6));
+
+    SimRules rules = SimRules::defaults();
+    ContentMetadata meta = ContentMetadata::defaults();
+    autoload_custom_content(tmp_root, rules, meta);
+
+    // Built-in Esper (slot 6) MUST be untouched; custom JSON remaps to Custom1 (slot 7)!
+    EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Esper)], std::string("Esper"));
+    EXPECT_EQ(rules.character(CharacterId::Esper).anim_style, AnimStyle::Psychic);
+    EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Custom1)], std::string("TriesSlotSix"));
+    EXPECT_EQ(rules.character(CharacterId::Custom1).max_jumps, static_cast<uint8_t>(6u));
+    std::filesystem::remove_all(tmp_root, ec);
 }
 
 int main() {

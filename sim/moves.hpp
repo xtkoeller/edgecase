@@ -64,9 +64,14 @@ enum class SpecialBehavior : uint8_t {
     DrumSlam = 13,
     ArmoredRise = 14,
     CitadelAnchor = 15,
+    BlasterChargeOrMelee = 16,
+    PsiFlash = 17,
+    PsiBurn = 18,
+    PsiRocket = 19,
+    PsiMagnet = 20,
 };
 
-inline constexpr std::size_t kSpecialBehaviorCount = 16u;
+inline constexpr std::size_t kSpecialBehaviorCount = 21u;
 
 [[nodiscard]] constexpr bool is_state_machine_special_behavior(SpecialBehavior sb) noexcept {
     const uint8_t v = static_cast<uint8_t>(sb);
@@ -82,6 +87,7 @@ inline constexpr std::size_t kSpecialBehaviorCount = 16u;
         case SpecialBehavior::ArcPlungeWave:
         case SpecialBehavior::HelicopterSpin:
         case SpecialBehavior::ArmoredRise:
+        case SpecialBehavior::PsiRocket:
             return true;
         default:
             return false;

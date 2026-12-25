@@ -446,7 +446,7 @@ EDGECASE_TEST(test_blast_zones_stocks_and_respawn) {
 
     // Side KO decrements stock and enters Respawn at respawn_pos with invuln
     GameState s = make_test_match(1, 3);
-    s.fighters[0].pos = Vec2{Fixed32::from_int(35), Fixed32::zero()};
+    s.fighters[0].pos = Vec2{arena.blast_x_max + Fixed32::from_int(3), Fixed32::zero()};
     s.fighters[0].grounded = 0;
     s.fighters[0].action_state = ActionState::Fall;
     step_frame(s, FrameInputs{});
@@ -457,7 +457,7 @@ EDGECASE_TEST(test_blast_zones_stocks_and_respawn) {
 
     // Top blast zone in Jump/Fall SURVIVES (no star KO without Hitstun/Hitlag)
     GameState top_safe = make_test_match(1, 3);
-    top_safe.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(30)};
+    top_safe.fighters[0].pos = Vec2{Fixed32::zero(), arena.blast_y_max + Fixed32::from_int(2)};
     top_safe.fighters[0].grounded = 0;
     top_safe.fighters[0].action_state = ActionState::Jump;
     step_frame(top_safe, FrameInputs{});
@@ -465,7 +465,7 @@ EDGECASE_TEST(test_blast_zones_stocks_and_respawn) {
 
     // Top blast zone in Hitstun DOES KO
     GameState top_ko = make_test_match(1, 3);
-    top_ko.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(30)};
+    top_ko.fighters[0].pos = Vec2{Fixed32::zero(), arena.blast_y_max + Fixed32::from_int(2)};
     top_ko.fighters[0].grounded = 0;
     top_ko.fighters[0].action_state = ActionState::Hitstun;
     top_ko.fighters[0].hitstun_frames = 30;
@@ -1276,7 +1276,7 @@ EDGECASE_TEST(test_review_fixes_asymmetric_trade_stage_clip_and_edge_cases) {
 
     // KO'ing a fighter in GrabHold clears partner's grab_partner and releases them cleanly.
     GameState ko_grab = make_test_match(2, 3);
-    ko_grab.fighters[0].pos = Vec2{Fixed32::from_int(35), Fixed32::zero()};
+    ko_grab.fighters[0].pos = Vec2{get_stage_def(StageId::Arena).blast_x_max + Fixed32::from_int(3), Fixed32::zero()};
     ko_grab.fighters[0].action_state = ActionState::GrabHold;
     ko_grab.fighters[0].grab_partner = 1;
     ko_grab.fighters[0].grab_timer = 50;
@@ -2101,7 +2101,7 @@ EDGECASE_TEST(test_sloped_multi_solid_terrain_seams_cavern_4ledges_and_sanitizer
         StageDef cit = rules.stage(StageId::Spire);
         EXPECT_TRUE(!stage_has_hazards(cit));
         EXPECT_EQ(cit.ledge_count, static_cast<uint8_t>(4));
-        EXPECT_EQ(cit.platform_count, static_cast<uint8_t>(6));
+        EXPECT_EQ(cit.platform_count, static_cast<uint8_t>(4));
 
         // Cavern platform below y = 0 survives sanitize_stage_def untouched
         const Fixed32 orig_cav_plat_y = cit.platforms[3].y;
@@ -5558,14 +5558,12 @@ EDGECASE_TEST(test_pass68_gravity_calibration_and_citadel_climb) {
         EXPECT_TRUE(air_frames_to_apex >= ge.min_apex_frames);
     }
 
-    // 2. Obsidian Citadel (Spire): 6 platforms (2 side stepping platforms at y = -2.4),
-    //    lowest hopper Blitz reaches side step -> upper battlement cleanly, and Titan fits cavern cleanly.
+    // 2. Obsidian Citadel (Spire): 4 platforms (outer edge stepping platforms[4..5] removed in v0.7.0),
+    //    lowest hopper Blitz climbs from lower outer stone terrace -> upper battlement cleanly with full hop + double jump.
     const StageDef& spire = rules.stage(StageId::Spire);
-    EXPECT_EQ(spire.platform_count, static_cast<uint8_t>(6u));
-    EXPECT_EQ(spire.platforms[4].y.raw, Fixed32::from_ratio(-24, 10).raw);
-    EXPECT_EQ(spire.platforms[5].y.raw, Fixed32::from_ratio(-24, 10).raw);
+    EXPECT_EQ(spire.platform_count, static_cast<uint8_t>(4u));
 
-    // 2a. Blitz climbs lower outer stone terrace -> right side stepping platform (platforms[5]) in ONE full hop
+    // 2a. Blitz climbs lower outer stone terrace -> upper battlement deck via full hop + double jump
     {
         const std::array<CharacterId, kMaxPlayers> roster = {
             CharacterId::Blitz, CharacterId::Base, CharacterId::Base,
@@ -5577,28 +5575,11 @@ EDGECASE_TEST(test_pass68_gravity_calibration_and_citadel_climb) {
         st.fighters[0].grounded = 1u;
         st.fighters[0].facing = 1;
 
-        bool landed_on_step = false;
-        for (int f = 0; f < 55; ++f) {
-            FrameInputs fi{};
-            fi.players[0].stick_x = (f < 18) ? static_cast<int8_t>(64) : static_cast<int8_t>(0);
-            if (f < 8) {
-                fi.players[0].buttons = InputButton::Jump;
-            }
-            step_frame(st, fi, rules);
-            if (st.fighters[0].grounded != 0u &&
-                abs(st.fighters[0].pos.y - spire.platforms[5].y) < Fixed32::from_ratio(15, 100)) {
-                landed_on_step = true;
-                break;
-            }
-        }
-        EXPECT_TRUE(landed_on_step);
-
-        // 2b. From side stepping platform, Blitz climbs onto upper battlement deck in ONE full hop
         bool landed_on_upper = false;
-        for (int f = 0; f < 60; ++f) {
+        for (int f = 0; f < 90; ++f) {
             FrameInputs fi{};
-            fi.players[0].stick_x = (f >= 6) ? static_cast<int8_t>(-127) : static_cast<int8_t>(0);
-            if (f < 8) {
+            fi.players[0].stick_x = (f >= 20) ? static_cast<int8_t>(-127) : static_cast<int8_t>(64);
+            if (f < 8 || (f >= 22 && f < 26)) {
                 fi.players[0].buttons = InputButton::Jump;
             }
             step_frame(st, fi, rules);

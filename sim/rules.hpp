@@ -902,7 +902,7 @@ constexpr void sanitize_character_def(CharacterDef& c) noexcept {
     } else if (c.jumpsquat_frames > 15u) {
         c.jumpsquat_frames = 15u;
     }
-    if (static_cast<uint8_t>(c.anim_style) > static_cast<uint8_t>(AnimStyle::Siege)) {
+    if (static_cast<uint8_t>(c.anim_style) > static_cast<uint8_t>(AnimStyle::Psychic)) {
         c.anim_style = AnimStyle::Balanced;
     }
 
@@ -960,7 +960,7 @@ constexpr void sanitize_character_def(CharacterDef& c) noexcept {
         if (static_cast<uint8_t>(m.boost_mode) > static_cast<uint8_t>(MoveBoostMode::LungeNoHelpless)) {
             m.boost_mode = MoveBoostMode::None;
         }
-        if (static_cast<uint8_t>(m.special_behavior) > static_cast<uint8_t>(SpecialBehavior::CitadelAnchor)) {
+        if (static_cast<uint8_t>(m.special_behavior) >= static_cast<uint8_t>(kSpecialBehaviorCount)) {
             m.special_behavior = SpecialBehavior::Standard;
         }
         if (m.boost_frame < 1u) {

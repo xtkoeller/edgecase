@@ -19,7 +19,9 @@ namespace edgecase::sim {
     StageId stage_id,
     const SimRules& rules = default_rules(),
     bool hazards_enabled = true,
-    ItemsMode items_mode = ItemsMode::Off) noexcept;
+    ItemsMode items_mode = ItemsMode::Off,
+    bool ultimates_enabled = false,
+    uint8_t countdown_frames = 0u) noexcept;
 
 [[nodiscard]] GameState init_game_state(
     uint32_t seed,

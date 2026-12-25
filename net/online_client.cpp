@@ -351,6 +351,7 @@ void OnlineClient::create_room(
     bool ranked,
     bool hazards_enabled,
     uint8_t items_mode,
+    bool ultimates_enabled,
     uint64_t now_ms) {
     if (client_id_ == 0u || state_ != OnlineClientState::InBrowser) {
         return;
@@ -370,6 +371,7 @@ void OnlineClient::create_room(
     req.ranked = ranked ? 1u : 0u;
     req.hazards_enabled = hazards_enabled ? 1u : 0u;
     req.items_mode = items_mode;
+    req.ultimates_enabled = ultimates_enabled ? 1u : 0u;
     send_reliable(req_id, MsgType::CreateRoomReq, encode_create_room_req(req), now_ms);
 }
 
@@ -429,6 +431,7 @@ void OnlineClient::update_room_settings(
     bool ranked,
     bool hazards_enabled,
     uint8_t items_mode,
+    bool ultimates_enabled,
     uint64_t /*now_ms*/) {
     if (!is_host() || state_ != OnlineClientState::InLobby) {
         return;
@@ -443,6 +446,7 @@ void OnlineClient::update_room_settings(
     req.ranked = ranked ? 1u : 0u;
     req.hazards_enabled = hazards_enabled ? 1u : 0u;
     req.items_mode = items_mode;
+    req.ultimates_enabled = ultimates_enabled ? 1u : 0u;
     send_raw(encode_room_settings_req(req));
 }
 

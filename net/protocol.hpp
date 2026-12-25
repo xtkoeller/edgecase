@@ -13,7 +13,7 @@
 
 namespace edgecase::net {
 
-inline constexpr uint8_t kProtocolVersion = 8u;
+inline constexpr uint8_t kProtocolVersion = 9u;
 inline constexpr std::size_t kHeaderBytes = 8u;
 inline constexpr std::size_t kMaxDatagramBytes = 1200u;
 inline constexpr std::size_t kMaxPlayerNameLen = 20u;
@@ -138,6 +138,7 @@ struct RoomSummary {
     uint8_t ranked{0u};
     uint8_t hazards_enabled{1u};
     uint8_t items_mode{2u};
+    uint8_t ultimates_enabled{1u};
 };
 
 struct RoomListRespMsg {
@@ -158,6 +159,7 @@ struct CreateRoomReqMsg {
     uint8_t ranked{0u};
     uint8_t hazards_enabled{1u};
     uint8_t items_mode{2u};
+    uint8_t ultimates_enabled{1u};
 };
 
 struct JoinRoomReqMsg {
@@ -197,6 +199,7 @@ struct RoomSettingsReqMsg {
     uint8_t ranked{0u};
     uint8_t hazards_enabled{1u};
     uint8_t items_mode{2u};
+    uint8_t ultimates_enabled{1u};
 };
 
 struct LobbyChatReqMsg {
@@ -238,6 +241,7 @@ struct MatchStartMsg {
     uint8_t ranked{0u};
     uint8_t hazards_enabled{1u};
     uint8_t items_mode{2u};
+    uint8_t ultimates_enabled{1u};
 };
 
 struct MatchStartAckMsg {
@@ -311,6 +315,7 @@ struct RoomSnapshotMsg {
     uint8_t ranked{0u};
     uint8_t hazards_enabled{1u};
     uint8_t items_mode{2u};
+    uint8_t ultimates_enabled{1u};
 };
 
 struct ErrorRespMsg {
