@@ -214,6 +214,7 @@ int main(int argc, char** argv) {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ui::disable_imgui_nav_windowing_shortcuts(ImGui::GetCurrentContext());
     ImGui::GetIO().IniFilename = (headless_cli || imgui_ini_storage.empty())
                                      ? nullptr
                                      : imgui_ini_storage.c_str();
@@ -1426,6 +1427,7 @@ int main(int argc, char** argv) {
         }
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
+        ui::strip_imgui_nav_windowing_events(ImGui::GetCurrentContext());
         ImGui::NewFrame();
 
         {
@@ -1433,6 +1435,19 @@ int main(int argc, char** argv) {
             ui.ui_viewport = compute_presentation_viewport(
                 static_cast<int>(std::lround(nav_io.DisplaySize.x)),
                 static_cast<int>(std::lround(nav_io.DisplaySize.y)));
+        }
+
+        {
+            const bool results_vis_focus =
+                session.match_result().match_over &&
+                (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed);
+            ui.frontend.focus_tracker.update(
+                ui.frontend.screen,
+                ui.frontend.pause_menu_open,
+                ui.frontend.online_match_menu_open,
+                results_vis_focus,
+                ui.show_setup_move_list,
+                ui.online.show_lobby_move_list);
         }
 
         if (draw_match_hud_and_lab_ui(

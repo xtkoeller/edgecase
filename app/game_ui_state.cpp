@@ -54,6 +54,58 @@ bool is_frontend_blocking_gameplay(
            (fe.pause_menu_open && fe.local_sim_paused);
 }
 
+void ScreenFocusTracker::update(
+    FrontEndScreen screen,
+    bool pause_open,
+    bool online_menu_open,
+    bool results_visible,
+    bool setup_ml_open,
+    bool lobby_ml_open) noexcept {
+    reset_title = false;
+    reset_local_setup = false;
+    reset_settings = false;
+    reset_online = false;
+    reset_start_menu = false;
+    reset_results = false;
+    reset_move_list_modal = false;
+
+    const bool screen_changed = !initialized || (screen != last_screen);
+    if (screen_changed) {
+        switch (screen) {
+            case FrontEndScreen::Title: reset_title = true; break;
+            case FrontEndScreen::LocalSetup: reset_local_setup = true; break;
+            case FrontEndScreen::Settings: reset_settings = true; break;
+            case FrontEndScreen::Online: reset_online = true; break;
+            case FrontEndScreen::InMatch: break;
+        }
+    }
+    if ((pause_open && !last_pause_open) || (online_menu_open && !last_online_menu_open)) {
+        reset_start_menu = true;
+    }
+    if (results_visible && !last_results_visible) {
+        reset_results = true;
+    }
+    if ((setup_ml_open && !last_setup_ml_open) || (lobby_ml_open && !last_lobby_ml_open)) {
+        reset_move_list_modal = true;
+    }
+
+    last_screen = screen;
+    last_pause_open = pause_open;
+    last_online_menu_open = online_menu_open;
+    last_results_visible = results_visible;
+    last_setup_ml_open = setup_ml_open;
+    last_lobby_ml_open = lobby_ml_open;
+    initialized = true;
+}
+
+int cycle_tab_index(int current, int delta, int tab_count) noexcept {
+    if (tab_count <= 0) {
+        return 0;
+    }
+    const int step = delta % tab_count;
+    return (((current % tab_count) + tab_count + step) % tab_count);
+}
+
 bool should_enable_imgui_gamepad_nav(
     const FrontEndState& fe,
     bool online_modal_open,

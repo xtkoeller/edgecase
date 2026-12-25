@@ -32,28 +32,144 @@ namespace {
     return meta.stage_names[clamped].c_str();
 }
 
-[[nodiscard]] const char* move_category_label(MoveListCategory cat) noexcept {
-    switch (cat) {
-        case MoveListCategory::Normals: return "NORMALS";
-        case MoveListCategory::Aerials: return "AERIALS";
-        case MoveListCategory::Strongs: return "STRONGS";
-        case MoveListCategory::Specials: return "SPECIALS";
-        case MoveListCategory::Throws: return "THROWS";
-        case MoveListCategory::Ultimate: return "ULTIMATE";
-    }
-    return "MOVES";
+void draw_controller_prompt_footer(const char* text, const ui::UiThemeFonts& fonts) {
+    ui::ScopedFont mf(fonts.mono);
+    ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "%s", text);
 }
 
-[[nodiscard]] ui::UiColor move_category_color(MoveListCategory cat) noexcept {
-    switch (cat) {
-        case MoveListCategory::Normals: return ui::kTextPrimary;
-        case MoveListCategory::Aerials: return ui::rgba_hex(0x36F0FFu);
-        case MoveListCategory::Strongs: return ui::kAccentOrange;
-        case MoveListCategory::Specials: return ui::kAccentAmber;
-        case MoveListCategory::Throws: return ui::rgba_hex(0xB88CFFu);
-        case MoveListCategory::Ultimate: return ui::rgba_hex(0x22E58Bu);
+void draw_focus_highlight_rect(
+    ImDrawList* dl,
+    ImVec2 p0,
+    ImVec2 p1,
+    float rounding,
+    float outer_thickness) noexcept {
+    if (dl == nullptr) {
+        return;
     }
-    return ui::kTextSecondary;
+    dl->AddRect(
+        ImVec2(p0.x - 1.5f, p0.y - 1.5f),
+        ImVec2(p1.x + 1.5f, p1.y + 1.5f),
+        ui::to_col32(ui::kAccentAmber),
+        rounding + 1.0f, 0, outer_thickness);
+    dl->AddRect(
+        ImVec2(p0.x + 0.5f, p0.y + 0.5f),
+        ImVec2(p1.x - 0.5f, p1.y - 0.5f),
+        ui::to_col32(ui::kTextPrimary.with_alpha(0.92f)),
+        rounding, 0, 1.0f);
+}
+
+void draw_compact_wrapped_text(
+    const char* text,
+    ImFont* font,
+    float px_size,
+    ui::UiColor col,
+    float wrap_w) {
+    const float eff_w = std::max(40.0f, wrap_w);
+    const char* safe_text = (text != nullptr) ? text : "";
+    ImFont* f = (font != nullptr) ? font : ImGui::GetFont();
+    const ImVec2 sz = f->CalcTextSizeA(px_size, FLT_MAX, eff_w, safe_text, nullptr);
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddText(
+        f, px_size, pos, ui::to_col32(col), safe_text, nullptr, eff_w);
+    ImGui::Dummy(ImVec2(eff_w, std::max(px_size, sz.y)));
+}
+
+void draw_move_section_header(
+    const char* title,
+    const char* note,
+    ui::UiColor accent,
+    const ui::UiThemeFonts& fonts,
+    float col_w) {
+    const ImGuiIO& io = ImGui::GetIO();
+    ImFont* mf = (fonts.mono != nullptr) ? fonts.mono : ImGui::GetFont();
+    const float title_px = mf->FontSize * io.FontGlobalScale * 0.92f;
+    const float note_px = mf->FontSize * io.FontGlobalScale * 0.80f;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 tsz = mf->CalcTextSizeA(title_px, FLT_MAX, 0.0f, title, nullptr);
+    dl->AddRectFilled(
+        ImVec2(p.x, p.y + 1.0f),
+        ImVec2(p.x + 3.0f, p.y + tsz.y),
+        ui::to_col32(accent), 1.0f);
+    dl->AddText(mf, title_px, ImVec2(p.x + 7.0f, p.y), ui::to_col32(accent), title);
+    if (note != nullptr && note[0] != '\0') {
+        const ImVec2 nsz = mf->CalcTextSizeA(note_px, FLT_MAX, 0.0f, note, nullptr);
+        const float nx = std::max(p.x + 12.0f + tsz.x, p.x + col_w - nsz.x - 2.0f);
+        if (nx + nsz.x <= p.x + col_w + 4.0f) {
+            dl->AddText(
+                mf, note_px,
+                ImVec2(nx, p.y + (tsz.y - nsz.y) * 0.5f),
+                ui::to_col32(ui::kTextMuted), note);
+        }
+    }
+    const float line_y = p.y + tsz.y + 2.0f;
+    dl->AddLine(
+        ImVec2(p.x, line_y),
+        ImVec2(p.x + col_w, line_y),
+        ui::to_col32(accent.with_alpha(0.32f)), 1.0f);
+    ImGui::Dummy(ImVec2(col_w, tsz.y + 5.0f));
+}
+
+void draw_move_single_line_row(
+    const MoveListEntry& e,
+    const ui::UiThemeFonts& fonts,
+    float col_w) {
+    const ImGuiIO& io = ImGui::GetIO();
+    ImFont* bf = (fonts.body != nullptr) ? fonts.body : ImGui::GetFont();
+    ImFont* mf = (fonts.mono != nullptr) ? fonts.mono : ImGui::GetFont();
+    const float body_px = bf->FontSize * io.FontGlobalScale * 0.88f;
+    const float mono_px = mf->FontSize * io.FontGlobalScale * 0.82f;
+    const std::string combo = "[" + e.input_combo + "]";
+    const ImVec2 nsz = bf->CalcTextSizeA(body_px, FLT_MAX, 0.0f, e.name.c_str(), nullptr);
+    const ImVec2 csz = mf->CalcTextSizeA(mono_px, FLT_MAX, 0.0f, combo.c_str(), nullptr);
+    const float row_h = std::max(nsz.y, csz.y) + 2.0f;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(p, ImVec2(p.x + col_w, p.y + row_h + 1.0f), true);
+    dl->AddText(
+        bf, body_px,
+        ImVec2(p.x + 2.0f, p.y + (row_h - nsz.y) * 0.5f),
+        ui::to_col32(ui::kTextPrimary), e.name.c_str());
+    const float cx = std::max(p.x + nsz.x + 8.0f, p.x + col_w - csz.x - 2.0f);
+    dl->AddText(
+        mf, mono_px,
+        ImVec2(cx, p.y + (row_h - csz.y) * 0.5f),
+        ui::to_col32(ui::kAccentAmber), combo.c_str());
+    dl->PopClipRect();
+    ImGui::Dummy(ImVec2(col_w, row_h));
+}
+
+void draw_move_two_line_block(
+    const MoveListEntry& e,
+    ui::UiColor combo_col,
+    const ui::UiThemeFonts& fonts,
+    float col_w,
+    float tip_scale = 0.82f) {
+    const ImGuiIO& io = ImGui::GetIO();
+    ImFont* bf = (fonts.body != nullptr) ? fonts.body : ImGui::GetFont();
+    ImFont* mf = (fonts.mono != nullptr) ? fonts.mono : ImGui::GetFont();
+    const float body_px = bf->FontSize * io.FontGlobalScale * 0.90f;
+    const float mono_px = mf->FontSize * io.FontGlobalScale * 0.82f;
+    const float tip_px = bf->FontSize * io.FontGlobalScale * tip_scale;
+    const std::string combo = "[" + e.input_combo + "]";
+    const ImVec2 csz = mf->CalcTextSizeA(mono_px, FLT_MAX, 0.0f, combo.c_str(), nullptr);
+    const ImVec2 nsz = bf->CalcTextSizeA(body_px, FLT_MAX, 0.0f, e.name.c_str(), nullptr);
+    const float line1_h = std::max(csz.y, nsz.y);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddText(
+        mf, mono_px,
+        ImVec2(p.x + 2.0f, p.y + (line1_h - csz.y) * 0.5f),
+        ui::to_col32(combo_col), combo.c_str());
+    dl->AddText(
+        bf, body_px,
+        ImVec2(p.x + csz.x + 8.0f, p.y + (line1_h - nsz.y) * 0.5f),
+        ui::to_col32(ui::kTextPrimary), e.name.c_str());
+    ImGui::Dummy(ImVec2(col_w, line1_h));
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 1.0f);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 4.0f);
+    draw_compact_wrapped_text(e.tip.c_str(), bf, tip_px, ui::kTextSecondary, col_w - 6.0f);
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
 }
 
 [[nodiscard]] std::string format_input_source_label(const PlayerInputSlot& slot, const InputDriver& input) {
@@ -176,9 +292,9 @@ void draw_title_screen(
 
     const float col_w = std::min(430.0f, std::max(320.0f, disp_w - 64.0f));
 #if EDGECASE_ENABLE_STUDIO
-    constexpr float kMenuBlockH = 526.0f;
+    constexpr float kMenuBlockH = 550.0f;
 #else
-    constexpr float kMenuBlockH = 466.0f;
+    constexpr float kMenuBlockH = 490.0f;
 #endif
     const float col_x = pf_x + std::min(58.0f, std::max(20.0f, disp_w * 0.045f));
     const float col_y = pf_y + std::max(26.0f, (disp_h - kMenuBlockH) * 0.5f);
@@ -192,6 +308,9 @@ void draw_title_screen(
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
 
+    if (ui.frontend.focus_tracker.reset_title) {
+        ImGui::SetNextWindowFocus();
+    }
     if (ImGui::Begin("##EdgecaseTitleColumn", nullptr, tflags)) {
         const ImVec2 wm_pos = ImGui::GetCursorScreenPos();
         ui::draw_edgecase_wordmark(ImGui::GetWindowDrawList(), wm_pos, ui.fonts, ui.ui_anim_time);
@@ -236,6 +355,9 @@ void draw_title_screen(
                 online_sub.c_str())) {
             exit_move_preview(session, ui);
             enter_online_screen(ui.frontend, ui.online.modal_open);
+        }
+        if (ui.frontend.focus_tracker.reset_title) {
+            ImGui::SetItemDefaultFocus();
         }
 
         ImGui::Dummy(ImVec2(0.0f, 8.0f));
@@ -322,6 +444,8 @@ void draw_title_screen(
                 &ui.fonts)) {
             ui.frontend.request_quit = true;
         }
+        ImGui::Dummy(ImVec2(0.0f, 10.0f));
+        draw_controller_prompt_footer("[D-Pad/Stick] Navigate   [A] Select", ui.fonts);
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -356,6 +480,9 @@ void draw_local_setup_screen(
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
 
+    if (ui.frontend.focus_tracker.reset_local_setup && !ui.show_setup_move_list) {
+        ImGui::SetNextWindowFocus();
+    }
     if (ImGui::Begin("##EdgecaseLocalSetup", nullptr, flags)) {
         const ImVec2 wpos = ImGui::GetWindowPos();
         const ImVec2 wsz = ImGui::GetWindowSize();
@@ -395,7 +522,9 @@ void draw_local_setup_screen(
             int cur_stage = static_cast<int>(session.active_stage());
             const int stage_cols = (win_w >= 960.0f) ? 8 : 4;
             const float stage_thumb_h = (stage_cols == 8) ? 54.0f : 44.0f;
-            if (draw_stage_thumb_card_picker("LocStg", cur_stage, ui, stage_cols, stage_thumb_h, true)) {
+            if (draw_stage_thumb_card_picker(
+                    "LocStg", cur_stage, ui, stage_cols, stage_thumb_h, true,
+                    ui.frontend.focus_tracker.reset_local_setup)) {
                 session.set_stage(static_cast<sim::StageId>(cur_stage));
                 session.set_hazards_enabled(ui.local_hazards_enabled);
                 session.set_items_mode(ui.local_items_mode);
@@ -708,6 +837,17 @@ void draw_local_setup_screen(
             ImGui::TextColored(
                 ui::to_imvec4(ui::kAccentAmber),
                 "Tip: Assign Keyboard, Gamepad, or CPU to at least 2 slots above.");
+        } else {
+            const char* loc_prompt = "[D-Pad/Stick] Navigate   [A] Select   [B] Back";
+            float lp_w = 0.0f;
+            {
+                ui::ScopedFont mf(ui.fonts.mono);
+                lp_w = ImGui::CalcTextSize(loc_prompt).x;
+            }
+            const float lp_x = std::max(ImGui::GetCursorPosX() + 14.0f, ImGui::GetWindowContentRegionMax().x - lp_w - 8.0f);
+            ImGui::SameLine(lp_x);
+            ImGui::SetCursorPosY(ftr_y + std::floor((44.0f - ImGui::GetTextLineHeight()) * 0.5f));
+            draw_controller_prompt_footer(loc_prompt, ui.fonts);
         }
     }
     ImGui::End();
@@ -716,15 +856,18 @@ void draw_local_setup_screen(
 
     // Optional Move List Drawer/Modal triggered from Local Setup "View Moves"
     if (ui.show_setup_move_list) {
-        const float mw = std::min(760.0f, std::max(460.0f, pf.w - 48.0f));
-        const float mh = std::min(560.0f, std::max(380.0f, pf.h - 48.0f));
+        const float mw = std::min(940.0f, std::max(640.0f, pf.w - 36.0f));
+        const float mh = std::min(600.0f, std::max(440.0f, pf.h - 36.0f));
         ImGui::SetNextWindowPos(
             ImVec2(pf.x + pf.w * 0.5f, pf.y + pf.h * 0.5f),
             ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(mw, mh), ImGuiCond_Always);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 14.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 12.0f));
+        if (ui.frontend.focus_tracker.reset_move_list_modal) {
+            ImGui::SetNextWindowFocus();
+        }
         if (ImGui::Begin("##EdgecaseSetupMoveListModal", nullptr, flags)) {
             const ImVec2 wpos = ImGui::GetWindowPos();
             const ImVec2 wsz = ImGui::GetWindowSize();
@@ -746,6 +889,9 @@ void draw_local_setup_screen(
             ImGui::SetCursorPosY(hdr_y);
             if (ui::cyber_button("CLOSE##SetupMLClose", ImVec2(cl_w, 28.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
                 ui.show_setup_move_list = false;
+            }
+            if (ui.frontend.focus_tracker.reset_move_list_modal) {
+                ImGui::SetItemDefaultFocus();
             }
             ImGui::Spacing();
             const bool p1_gp = (input.slots()[0].kind == InputSourceKind::Gamepad);
@@ -789,7 +935,18 @@ bool draw_settings_screen(
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
 
+    if (ui.frontend.focus_tracker.reset_settings) {
+        ImGui::SetNextWindowFocus();
+    }
     if (ImGui::Begin("##EdgecaseSettingsModal", nullptr, flags)) {
+        if (!io.WantTextInput && !input.is_rebinding() && !input.is_claiming_controller()) {
+            const int tab_delta =
+                (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) ? 1 : 0) -
+                (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) ? 1 : 0);
+            if (tab_delta != 0) {
+                settings_tab = cycle_tab_index(settings_tab, tab_delta, 2);
+            }
+        }
         const ImVec2 wpos = ImGui::GetWindowPos();
         const ImVec2 wsz = ImGui::GetWindowSize();
         ui::draw_chamfer_panel(
@@ -817,16 +974,26 @@ bool draw_settings_screen(
         }
 
         ImGui::Spacing();
+        ui::badge_pill("[LB]", ui::kBgInput, ui::kTextMuted, &ui.fonts, true, true);
+        ImGui::SameLine(0.0f, 6.0f);
         if (ui::toggle_pill("DISPLAY & AUDIO", settings_tab == 0, false)) {
             settings_tab = 0;
+        }
+        if (ui.frontend.focus_tracker.reset_settings && settings_tab == 0) {
+            ImGui::SetItemDefaultFocus();
         }
         ImGui::SameLine(0.0f, 8.0f);
         if (ui::toggle_pill("CONTROLS & REBINDING", settings_tab == 1, false)) {
             settings_tab = 1;
         }
+        if (ui.frontend.focus_tracker.reset_settings && settings_tab == 1) {
+            ImGui::SetItemDefaultFocus();
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        ui::badge_pill("[RB]", ui::kBgInput, ui::kTextMuted, &ui.fonts, true, true);
         ImGui::Spacing();
 
-        const float body_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 4.0f);
+        const float body_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 24.0f);
         if (settings_tab == 0) {
             if (ui::begin_cyber_panel("##SettingsDispAudio", "DISPLAY, AUDIO & UPDATES", ImVec2(0.0f, body_h), &ui.fonts, 12.0f)) {
                 draw_display_and_version_block(session, input, audio, ui, vsync_changed);
@@ -838,6 +1005,8 @@ bool draw_settings_screen(
             }
             ui::end_cyber_panel();
         }
+        ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        draw_controller_prompt_footer("[LB/RB] Switch Tab   [B] Back", ui.fonts);
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -862,21 +1031,24 @@ bool draw_shared_start_menu(
         ImVec2(0.0f, 0.0f), ImVec2(disp_w, disp_h),
         ui::to_col32(ui::kBgVoid.with_alpha(is_online ? 0.44f : 0.52f)));
 
-    const float win_w = std::min(780.0f, std::max(500.0f, pf.w - 40.0f));
-    const float win_h = std::min(560.0f, std::max(400.0f, pf.h - 40.0f));
+    const float win_w = std::min(940.0f, std::max(640.0f, pf.w - 36.0f));
+    const float win_h = std::min(620.0f, std::max(440.0f, pf.h - 36.0f));
     ImGui::SetNextWindowPos(
         ImVec2(pf.x + pf.w * 0.5f, pf.y + pf.h * 0.5f),
         ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(win_w, win_h), ImGuiCond_Always);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 12.0f));
 
     const ImGuiWindowFlags flags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
 
     const char* win_id = is_online ? "##EdgecaseOnlineMatchMenu" : "##EdgecasePauseMenu";
+    if (ui.frontend.focus_tracker.reset_start_menu) {
+        ImGui::SetNextWindowFocus();
+    }
     if (ImGui::Begin(win_id, nullptr, flags)) {
         const ImVec2 wpos = ImGui::GetWindowPos();
         const ImVec2 wsz = ImGui::GetWindowSize();
@@ -906,11 +1078,12 @@ bool draw_shared_start_menu(
             s_ml_init = true;
         }
 
-        // Header Row: portrait + P<n> Start Menu + live badge + Close/Resume button
+        // Compact 40px Header Row: portrait + P<n> Start Menu + live badge + mode/stage + Resume
         const float hdr_y = ImGui::GetCursorPosY();
         draw_fighter_portrait_widget(owner_cid, 40.0f, 40.0f, ui, true);
         ImGui::SameLine(0.0f, 10.0f);
         ImGui::SetCursorPosY(hdr_y);
+        ImGui::BeginGroup();
         {
             ui::ScopedFont tf(ui.fonts.heading);
             ImGui::TextColored(
@@ -939,9 +1112,10 @@ bool draw_shared_start_menu(
                 ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "%s  |  %s", mode_lbl, stg_lbl);
             }
         }
+        ImGui::EndGroup();
         const float res_w = 122.0f;
         ImGui::SameLine(std::max(380.0f, wsz.x - 18.0f - res_w));
-        ImGui::SetCursorPosY(hdr_y);
+        ImGui::SetCursorPosY(hdr_y + 3.0f);
         if (ui::cyber_button("RESUME##SMRes", ImVec2(res_w, 34.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
             if (is_online) {
                 ui.frontend.online_match_menu_open = false;
@@ -960,34 +1134,61 @@ bool draw_shared_start_menu(
             }
         }
 
-        ImGui::Spacing();
+        ImGui::Dummy(ImVec2(0.0f, 3.0f));
 
-        // 4 Shared Tabs: Move List | Controller | Settings | Quit / Leave
+        // 4 Shared Tabs with LB/RB switching: Move List | Controller | Settings | Quit / Leave
         int& tab = ui.frontend.start_menu_tab;
         tab = std::clamp(tab, 0, 3);
+        if (!io.WantTextInput && !input.is_rebinding() && !input.is_claiming_controller()) {
+            const int tab_delta =
+                (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) ? 1 : 0) -
+                (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) ? 1 : 0);
+            if (tab_delta != 0) {
+                tab = cycle_tab_index(tab, tab_delta, 4);
+                if (tab == 0) {
+                    s_ml_cid = owner_cid;
+                }
+            }
+        }
         const char* tab3_lbl = is_online ? "LEAVE MATCH##SMTab3" : "MATCH / QUIT##SMTab3";
+        ui::badge_pill("[LB]", ui::kBgInput, ui::kTextMuted, &ui.fonts, true, true);
+        ImGui::SameLine(0.0f, 6.0f);
         if (ui::toggle_pill("MOVE LIST##SMTab0", tab == 0, false)) {
             tab = 0;
             s_ml_cid = owner_cid;
+        }
+        if (ui.frontend.focus_tracker.reset_start_menu && tab == 0) {
+            ImGui::SetItemDefaultFocus();
         }
         ImGui::SameLine(0.0f, 8.0f);
         if (ui::toggle_pill("CONTROLLER##SMTab1", tab == 1, false)) {
             tab = 1;
         }
+        if (ui.frontend.focus_tracker.reset_start_menu && tab == 1) {
+            ImGui::SetItemDefaultFocus();
+        }
         ImGui::SameLine(0.0f, 8.0f);
         if (ui::toggle_pill("SETTINGS##SMTab2", tab == 2, false)) {
             tab = 2;
+        }
+        if (ui.frontend.focus_tracker.reset_start_menu && tab == 2) {
+            ImGui::SetItemDefaultFocus();
         }
         ImGui::SameLine(0.0f, 8.0f);
         if (ui::toggle_pill(tab3_lbl, tab == 3, false)) {
             tab = 3;
         }
-        ImGui::Spacing();
+        if (ui.frontend.focus_tracker.reset_start_menu && tab == 3) {
+            ImGui::SetItemDefaultFocus();
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        ui::badge_pill("[RB]", ui::kBgInput, ui::kTextMuted, &ui.fonts, true, true);
+        ImGui::Dummy(ImVec2(0.0f, 3.0f));
 
-        const float body_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 34.0f);
+        const float body_h = std::max(240.0f, ImGui::GetContentRegionAvail().y - 24.0f);
         const std::size_t input_slot = resolve_effective_input_slot(session.mode(), owner_slot);
         if (tab == 0) {
-            if (ui::begin_cyber_panel("##SMMoveListCard", "MOVE LIST", ImVec2(0.0f, body_h), &ui.fonts, 10.0f, accent)) {
+            if (ui::begin_cyber_panel("##SMMoveListCard", nullptr, ImVec2(0.0f, body_h), &ui.fonts, 10.0f, accent)) {
                 const bool is_gp = (input.slots()[input_slot].kind == InputSourceKind::Gamepad);
                 draw_move_list_panel(s_ml_cid, input.controls(), input_slot, is_gp, ui, true);
             }
@@ -1106,14 +1307,18 @@ bool draw_shared_start_menu(
             ui::end_cyber_panel();
         }
 
-        // Persistent footer status line
+        // Persistent footer controller prompt bar
         {
+            const char* sm_prompt = "[LB/RB] Tabs   [LT/RT] Fighter   [B / Start] Back to Fight";
+            draw_controller_prompt_footer(sm_prompt, ui.fonts);
+            const char* status_hint = sim_paused_now ? "SIM PAUSED" : "LIVE MATCH CONTINUES";
             ui::ScopedFont mf(ui.fonts.mono);
+            const float sw = ImGui::CalcTextSize(status_hint).x;
+            const float sx = std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - sw);
+            ImGui::SameLine(sx);
             ImGui::TextColored(
                 ui::to_imvec4(sim_paused_now ? ui::kAccentAmber : ui::kTextMuted),
-                sim_paused_now
-                    ? "Match paused locally  |  Other menus & controls remain available"
-                    : "LIVE - MATCH CONTINUES  |  Other fighters keep moving  |  Press Start / Esc to resume");
+                "%s", status_hint);
         }
     }
     ImGui::End();
@@ -1238,10 +1443,13 @@ int draw_cyber_stepper(
     if (ui::ghost_button("<##StepPrev", ImVec2(btn_w, frame_h), true)) {
         delta = -1;
     }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (ImGui::IsItemFocused()) {
+        draw_focus_highlight_rect(dl, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), 4.0f, 2.2f);
+    }
     ImGui::SameLine(0.0f, 2.0f);
     const ImVec2 mp0 = ImGui::GetCursorScreenPos();
     const ImVec2 mp1(mp0.x + mid_w, mp0.y + frame_h);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(mp0, mp1, ui::to_col32(ui::kBgInput.with_alpha(enabled ? 0.94f : 0.55f)), 3.0f);
     dl->AddRect(mp0, mp1, ui::to_col32(ui::kBorderSubtle), 3.0f, 0, 1.0f);
     ImFont* mf = ImGui::GetFont();
@@ -1258,6 +1466,9 @@ int draw_cyber_stepper(
     ImGui::SameLine(0.0f, 2.0f);
     if (ui::ghost_button(">##StepNext", ImVec2(btn_w, frame_h), true)) {
         delta = 1;
+    }
+    if (ImGui::IsItemFocused()) {
+        draw_focus_highlight_rect(dl, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), 4.0f, 2.2f);
     }
     ImGui::EndDisabled();
     ImGui::PopID();
@@ -1293,15 +1504,16 @@ bool draw_fighter_portrait_card_picker(
         ImGui::PushID(static_cast<int>(ci));
         const ImVec2 p0 = ImGui::GetCursorScreenPos();
         const ImVec2 p1(p0.x + eff_w, p0.y + full_h);
-        if (ImGui::InvisibleButton("##FPBtn", ImVec2(eff_w, full_h))) {
+        if (ImGui::InvisibleButton("##FPBtn", ImVec2(eff_w, full_h), ImGuiButtonFlags_EnableNav)) {
             selected_cid = cid;
             changed = true;
         }
         const bool hov = ImGui::IsItemHovered();
+        const bool focus = ImGui::IsItemFocused();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddRectFilled(
             p0, p1,
-            ui::to_col32(sel ? ui::rgba_hex(0x232A38u) : (hov ? ui::kBgCardHover : ui::kBgVoid)),
+            ui::to_col32(sel ? ui::rgba_hex(0x232A38u) : ((hov || focus) ? ui::kBgCardHover : ui::kBgVoid)),
             4.0f);
 
         const uint32_t tex = ui.fighter_portrait_tex[ci];
@@ -1337,8 +1549,11 @@ bool draw_fighter_portrait_card_picker(
             ui::to_col32(sel ? ui::kTextPrimary : ui::kTextSecondary),
             short_n.c_str());
 
-        const ui::UiColor rim = sel ? acc : (hov ? acc.with_alpha(0.75f) : ui::kBorderSubtle);
+        const ui::UiColor rim = sel ? acc : ((hov || focus) ? acc.with_alpha(0.75f) : ui::kBorderSubtle);
         dl->AddRect(p0, p1, ui::to_col32(rim), 4.0f, 0, sel ? 2.2f : 1.0f);
+        if (focus) {
+            draw_focus_highlight_rect(dl, p0, p1, 4.0f, 2.6f);
+        }
         ImGui::PopID();
     }
 
@@ -1366,7 +1581,8 @@ bool draw_stage_thumb_card_picker(
     const LabUiState& ui,
     int columns,
     float thumb_h,
-    bool show_custom_pills) {
+    bool show_custom_pills,
+    bool default_focus_first) {
     bool changed = false;
     ImGui::PushID(id_scope);
     const int cols = std::clamp(columns, 1, 8);
@@ -1387,15 +1603,19 @@ bool draw_stage_thumb_card_picker(
         ImGui::PushID(s);
         const ImVec2 p0 = ImGui::GetCursorScreenPos();
         const ImVec2 p1(p0.x + card_w, p0.y + card_h);
-        if (ImGui::InvisibleButton("##STBtn", ImVec2(card_w, card_h))) {
+        if (ImGui::InvisibleButton("##STBtn", ImVec2(card_w, card_h), ImGuiButtonFlags_EnableNav)) {
             selected_stage = s;
             changed = true;
         }
+        if (s == 0 && default_focus_first) {
+            ImGui::SetItemDefaultFocus();
+        }
         const bool hov = ImGui::IsItemHovered();
+        const bool focus = ImGui::IsItemFocused();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddRectFilled(
             p0, p1,
-            ui::to_col32(sel ? ui::rgba_hex(0x28231Au) : (hov ? ui::kBgCardHover : ui::kBgVoid)),
+            ui::to_col32(sel ? ui::rgba_hex(0x28231Au) : ((hov || focus) ? ui::kBgCardHover : ui::kBgVoid)),
             4.0f);
 
         const uint32_t tex = ui.stage_thumb_tex[static_cast<std::size_t>(s)];
@@ -1430,8 +1650,11 @@ bool draw_stage_thumb_card_picker(
             short_hz.c_str());
         dl->PopClipRect();
 
-        const ui::UiColor rim = sel ? ui::kAccentOrange : (hov ? ui::kAccentAmber.with_alpha(0.75f) : ui::kBorderSubtle);
+        const ui::UiColor rim = sel ? ui::kAccentOrange : ((hov || focus) ? ui::kAccentAmber.with_alpha(0.75f) : ui::kBorderSubtle);
         dl->AddRect(p0, p1, ui::to_col32(rim), 4.0f, 0, sel ? 2.2f : 1.0f);
+        if (focus) {
+            draw_focus_highlight_rect(dl, p0, p1, 4.0f, 2.6f);
+        }
         if (hov) {
             ImGui::SetTooltip("%s\n%s", meta.name, meta.blurb);
         }
@@ -1466,13 +1689,25 @@ void draw_move_list_panel(
     bool is_gamepad,
     const LabUiState& ui,
     bool allow_cycle_fighter) {
+    if (allow_cycle_fighter && !ImGui::GetIO().WantTextInput) {
+        const int cur_i = (static_cast<int>(preview_cid) < 7) ? static_cast<int>(preview_cid) : 0;
+        const int trig_d =
+            (ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false) ? 1 : 0) -
+            (ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false) ? 1 : 0);
+        if (trig_d != 0) {
+            preview_cid = static_cast<sim::CharacterId>((cur_i + trig_d + 7) % 7);
+        }
+    }
+
     const FighterProfileMeta& meta = fighter_profile_meta(preview_cid);
     const ui::UiColor acc{meta.accent_rgb[0], meta.accent_rgb[1], meta.accent_rgb[2], 1.0f};
+    const ImGuiIO& io = ImGui::GetIO();
 
-    // Header: Portrait + Name + Archetype + Blurb + optional < Fighter > cycler
+    // Compact Top Bar (~48px): 42x42 portrait + Fighter Name + Archetype + Device + < Fighter >
     const float top_y = ImGui::GetCursorPosY();
-    draw_fighter_portrait_widget(preview_cid, 64.0f, 64.0f, ui, true);
-    ImGui::SameLine(0.0f, 12.0f);
+    draw_fighter_portrait_widget(preview_cid, 42.0f, 42.0f, ui, true);
+    ImGui::SameLine(0.0f, 10.0f);
+    ImGui::SetCursorPosY(top_y + 1.0f);
     ImGui::BeginGroup();
     {
         ui::ScopedFont hf(ui.fonts.heading);
@@ -1480,72 +1715,126 @@ void draw_move_list_panel(
     }
     ImGui::SameLine(0.0f, 8.0f);
     ui::badge_pill(meta.archetype, ui::kBgInput, acc, &ui.fonts, true, false);
-    ImGui::SameLine(0.0f, 8.0f);
+    ImGui::SameLine(0.0f, 6.0f);
     ui::badge_pill(is_gamepad ? "GAMEPAD" : "KEYBOARD", ui::kBgInput, ui::kTextSecondary, &ui.fonts, true, false);
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(220.0f, ImGui::GetContentRegionAvail().x - (allow_cycle_fighter ? 176.0f : 8.0f)));
-    ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "%s", meta.blurb);
-    ImGui::PopTextWrapPos();
+    {
+        ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
+        const float max_blurb_w = std::max(
+            180.0f, ImGui::GetContentRegionAvail().x - (allow_cycle_fighter ? 228.0f : 8.0f));
+        draw_compact_wrapped_text(
+            meta.blurb, mf, mf->FontSize * io.FontGlobalScale * 0.78f, ui::kTextMuted, max_blurb_w);
+    }
     ImGui::EndGroup();
 
     if (allow_cycle_fighter) {
-        const float cyc_w = 160.0f;
-        ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 12.0f, ImGui::GetWindowContentRegionMax().x - cyc_w));
-        ImGui::SetCursorPosY(top_y + 18.0f);
+        const float cyc_w = 170.0f;
+        const float badge_w = 64.0f;
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, ImGui::GetWindowContentRegionMax().x - cyc_w - badge_w - 6.0f));
+        ImGui::SetCursorPosY(top_y + 9.0f);
+        ui::badge_pill("LT/RT", ui::kBgInput, ui::kTextMuted, &ui.fonts, true, true);
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::SetCursorPosY(top_y + 9.0f);
         const int cur_i = (static_cast<int>(preview_cid) < 7) ? static_cast<int>(preview_cid) : 0;
         const int d = draw_cyber_stepper("MLCharCycle", meta.name, cyc_w, true);
         if (d != 0) {
-            const int next_i = (cur_i + d + 7) % 7;
-            preview_cid = static_cast<sim::CharacterId>(next_i);
+            preview_cid = static_cast<sim::CharacterId>((cur_i + d + 7) % 7);
         }
     }
 
-    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), top_y + 70.0f));
+    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), top_y + 46.0f));
     ImGui::Separator();
-    ImGui::Spacing();
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
 
+    // Zero-Scroll 2-Column Reference Sheet
     const std::vector<MoveListEntry> entries = get_fighter_move_list(preview_cid, cfg, slot, is_gamepad);
-    const float tbl_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - 4.0f);
+    const MoveListColumnSplit split = split_move_list_two_columns(entries);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(10.0f, 2.0f));
     if (ImGui::BeginTable(
-            "##MoveListTable", 3,
-            ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY,
-            ImVec2(0.0f, tbl_h))) {
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("MOVE", ImGuiTableColumnFlags_WidthFixed, 178.0f);
-        ImGui::TableSetupColumn("INPUT", ImGuiTableColumnFlags_WidthFixed, 168.0f);
-        ImGui::TableSetupColumn("NOTES", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+            "##MoveList2Col", 2,
+            ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_PadOuterX)) {
+        ImGui::TableNextRow();
 
-        bool has_prev_cat = false;
-        MoveListCategory prev_cat = MoveListCategory::Normals;
-        for (const MoveListEntry& e : entries) {
-            if (!has_prev_cat || e.category != prev_cat) {
-                has_prev_cat = true;
-                prev_cat = e.category;
-                ImGui::TableNextRow();
-                ImGui::TableSetBgColor(
-                    ImGuiTableBgTarget_RowBg0,
-                    ui::to_col32(move_category_color(e.category).with_alpha(0.14f)));
-                ImGui::TableSetColumnIndex(0);
-                {
-                    ui::ScopedFont mf(ui.fonts.mono);
-                    ImGui::TextColored(ui::to_imvec4(move_category_color(e.category)), "%s", move_category_label(e.category));
-                }
+        // Left Column: Specials & Overdrive Ultimate
+        ImGui::TableSetColumnIndex(0);
+        const float left_col_w = std::max(180.0f, ImGui::GetContentRegionAvail().x);
+        draw_move_section_header("SPECIALS", "UNIQUE KIT", ui::kAccentAmber, ui.fonts, left_col_w);
+
+        const MoveListEntry* ult_entry = nullptr;
+        for (const MoveListEntry& e : split.left_specials_and_ult) {
+            if (e.category == MoveListCategory::Ultimate) {
+                ult_entry = &e;
+                continue;
             }
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::TextColored(ui::to_imvec4(ui::kTextPrimary), "%s", e.name.c_str());
-
-            ImGui::TableSetColumnIndex(1);
-            {
-                ui::ScopedFont mf(ui.fonts.mono);
-                ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "%s", e.input_combo.c_str());
-            }
-
-            ImGui::TableSetColumnIndex(2);
-            ImGui::TextWrapped("%s", e.tip.c_str());
+            draw_move_two_line_block(e, ui::kAccentAmber, ui.fonts, left_col_w, 0.80f);
         }
+
+        if (ult_entry != nullptr) {
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            const ui::UiColor ult_col = ui::rgba_hex(0x22E58Bu);
+            const ImVec2 box_p0 = ImGui::GetCursorScreenPos();
+            ImFont* bf = (ui.fonts.body != nullptr) ? ui.fonts.body : ImGui::GetFont();
+            ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
+            const float hdr_px = mf->FontSize * io.FontGlobalScale * 0.82f;
+            const float nm_px = bf->FontSize * io.FontGlobalScale * 0.94f;
+            const float tip_px = bf->FontSize * io.FontGlobalScale * 0.80f;
+            const float inner_w = std::max(120.0f, left_col_w - 18.0f);
+            const ImVec2 hdr_sz = mf->CalcTextSizeA(hdr_px, FLT_MAX, 0.0f, "OVERDRIVE ULTIMATE", nullptr);
+            const ImVec2 tip_sz = bf->CalcTextSizeA(tip_px, FLT_MAX, inner_w, ult_entry->tip.c_str(), nullptr);
+            const float box_h = 8.0f + hdr_sz.y + 3.0f + nm_px + 3.0f + tip_sz.y + 8.0f;
+            const ImVec2 box_p1(box_p0.x + left_col_w, box_p0.y + box_h);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            ui::draw_chamfer_panel(
+                dl, box_p0, box_p1,
+                ui::rgba_hex(0x10241Cu, 0.95f),
+                ult_col.with_alpha(0.75f),
+                8.0f, 0.0f, 8.0f, 0.0f,
+                ult_col, 3.5f);
+            const float tx = box_p0.x + 11.0f;
+            float ty = box_p0.y + 7.0f;
+            dl->AddText(mf, hdr_px, ImVec2(tx, ty), ui::to_col32(ult_col), "OVERDRIVE ULTIMATE");
+            const std::string ult_combo = "[" + ult_entry->input_combo + "]";
+            const ImVec2 ucsz = mf->CalcTextSizeA(hdr_px, FLT_MAX, 0.0f, ult_combo.c_str(), nullptr);
+            dl->AddText(
+                mf, hdr_px,
+                ImVec2(box_p1.x - ucsz.x - 8.0f, ty),
+                ui::to_col32(ui::kAccentAmber), ult_combo.c_str());
+            ty += hdr_sz.y + 3.0f;
+            dl->AddText(bf, nm_px, ImVec2(tx, ty), ui::to_col32(ui::kTextPrimary), ult_entry->name.c_str());
+            ty += nm_px + 3.0f;
+            dl->AddText(bf, tip_px, ImVec2(tx, ty), ui::to_col32(ui::kTextSecondary), ult_entry->tip.c_str(), nullptr, inner_w);
+            ImGui::Dummy(ImVec2(left_col_w, box_h));
+        }
+
+        // Right Column: Normals, Throws, Chargeable Strongs & Directional Aerials
+        ImGui::TableSetColumnIndex(1);
+        const float right_col_w = std::max(180.0f, ImGui::GetContentRegionAvail().x);
+        draw_move_section_header("GROUNDED & THROWS", "~30% DRIFT FLUIDITY", ui::kTextPrimary, ui.fonts, right_col_w);
+        for (const MoveListEntry& e : split.right_normals_strongs_aerials) {
+            if (e.category == MoveListCategory::Normals || e.category == MoveListCategory::Throws) {
+                draw_move_single_line_row(e, ui.fonts, right_col_w);
+            }
+        }
+
+        ImGui::Dummy(ImVec2(0.0f, 5.0f));
+        draw_move_section_header("CHARGEABLE STRONGS", "HOLD UP TO 60f -> 1.4x", ui::kAccentOrange, ui.fonts, right_col_w);
+        for (const MoveListEntry& e : split.right_normals_strongs_aerials) {
+            if (e.category == MoveListCategory::Strongs) {
+                draw_move_single_line_row(e, ui.fonts, right_col_w);
+            }
+        }
+
+        ImGui::Dummy(ImVec2(0.0f, 5.0f));
+        draw_move_section_header("DIRECTIONAL AERIALS", "NAIR / FAIR / BAIR / UAIR / DAIR", ui::rgba_hex(0x36F0FFu), ui.fonts, right_col_w);
+        for (const MoveListEntry& e : split.right_normals_strongs_aerials) {
+            if (e.category == MoveListCategory::Aerials) {
+                draw_move_two_line_block(e, ui::rgba_hex(0x36F0FFu), ui.fonts, right_col_w, 0.78f);
+            }
+        }
+
         ImGui::EndTable();
     }
+    ImGui::PopStyleVar();
 }
 
 void draw_controller_hotswap_panel(

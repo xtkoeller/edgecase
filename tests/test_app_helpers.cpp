@@ -8418,6 +8418,151 @@ EDGECASE_TEST(test_final_fix_wave_non_pausing_start_imgui_isolation) {
     EXPECT_EQ(collected[1], h1);
 }
 
+EDGECASE_TEST(test_pass71_screen_focus_tracker_and_tab_cycling) {
+    FrontEndState fe{};
+    EXPECT_TRUE(fe.focus_tracker.reset_title);
+
+    ScreenFocusTracker ft{};
+    EXPECT_TRUE(ft.reset_title);
+    EXPECT_TRUE(!ft.initialized);
+
+    // First update on Title keeps reset_title true; second frame clears it.
+    ft.update(FrontEndScreen::Title, false, false, false, false, false);
+    EXPECT_TRUE(ft.reset_title);
+    EXPECT_TRUE(ft.initialized);
+    ft.update(FrontEndScreen::Title, false, false, false, false, false);
+    EXPECT_TRUE(!ft.reset_title);
+
+    // Title -> LocalSetup
+    ft.update(FrontEndScreen::LocalSetup, false, false, false, false, false);
+    EXPECT_TRUE(ft.reset_local_setup);
+    ft.update(FrontEndScreen::LocalSetup, false, false, false, false, false);
+    EXPECT_TRUE(!ft.reset_local_setup);
+
+    // Setup move list modal open
+    ft.update(FrontEndScreen::LocalSetup, false, false, false, true, false);
+    EXPECT_TRUE(ft.reset_move_list_modal);
+    ft.update(FrontEndScreen::LocalSetup, false, false, false, true, false);
+    EXPECT_TRUE(!ft.reset_move_list_modal);
+
+    // Settings
+    ft.update(FrontEndScreen::Settings, false, false, false, false, false);
+    EXPECT_TRUE(ft.reset_settings);
+    ft.update(FrontEndScreen::Settings, false, false, false, false, false);
+    EXPECT_TRUE(!ft.reset_settings);
+
+    // Online + lobby move list modal open
+    ft.update(FrontEndScreen::Online, false, false, false, false, false);
+    EXPECT_TRUE(ft.reset_online);
+    ft.update(FrontEndScreen::Online, false, false, false, false, true);
+    EXPECT_TRUE(ft.reset_move_list_modal);
+    ft.update(FrontEndScreen::Online, false, false, false, false, true);
+    EXPECT_TRUE(!ft.reset_move_list_modal);
+
+    // InMatch with pause_open = true
+    ft.update(FrontEndScreen::InMatch, true, false, false, false, false);
+    EXPECT_TRUE(ft.reset_start_menu);
+    ft.update(FrontEndScreen::InMatch, true, false, false, false, false);
+    EXPECT_TRUE(!ft.reset_start_menu);
+
+    // Online match menu open
+    ft.update(FrontEndScreen::InMatch, false, true, false, false, false);
+    EXPECT_TRUE(ft.reset_start_menu);
+    ft.update(FrontEndScreen::InMatch, false, true, false, false, false);
+    EXPECT_TRUE(!ft.reset_start_menu);
+
+    // Results visible
+    ft.update(FrontEndScreen::InMatch, false, false, true, false, false);
+    EXPECT_TRUE(ft.reset_results);
+    ft.update(FrontEndScreen::InMatch, false, false, true, false, false);
+    EXPECT_TRUE(!ft.reset_results);
+
+    // Return to Title
+    ft.update(FrontEndScreen::Title, false, false, false, false, false);
+    EXPECT_TRUE(ft.reset_title);
+
+    // Tab cycling across Settings (2), Start Menu (4), Online Browser (3), and empty (0)
+    EXPECT_EQ(cycle_tab_index(0, -1, 2), 1);
+    EXPECT_EQ(cycle_tab_index(1, +1, 2), 0);
+    EXPECT_EQ(cycle_tab_index(0, -1, 4), 3);
+    EXPECT_EQ(cycle_tab_index(2, +1, 3), 0);
+    EXPECT_EQ(cycle_tab_index(0, 0, 0), 0);
+    EXPECT_EQ(cycle_tab_index(1, -5, 4), 0);
+
+    // Nav windowing key filter predicate
+    EXPECT_TRUE(should_drop_imgui_nav_windowing_key(42, 42));
+    EXPECT_TRUE(!should_drop_imgui_nav_windowing_key(41, 42));
+}
+
+EDGECASE_TEST(test_pass71_two_column_move_list_split_covers_all_fighters) {
+    const ControlsConfig cfg = ControlsConfig::defaults();
+    for (int ci = static_cast<int>(CharacterId::Base); ci <= static_cast<int>(CharacterId::Esper); ++ci) {
+        const auto cid = static_cast<CharacterId>(ci);
+        const std::vector<MoveListEntry> all = get_fighter_move_list(cid, cfg, 0u, true);
+        const MoveListColumnSplit split = split_move_list_two_columns(all);
+
+        EXPECT_EQ(split.left_specials_and_ult.size() + split.right_normals_strongs_aerials.size(), all.size());
+        EXPECT_TRUE(split.left_specials_and_ult.size() >= 5u && split.left_specials_and_ult.size() <= 7u);
+
+        std::size_t expected_left = 0u;
+        std::size_t expected_normals = 0u;
+        std::size_t expected_throws = 0u;
+        std::size_t expected_strongs = 0u;
+        std::size_t expected_aerials = 0u;
+        for (const MoveListEntry& e : all) {
+            switch (e.category) {
+                case MoveListCategory::Specials:
+                case MoveListCategory::Ultimate:
+                    ++expected_left;
+                    break;
+                case MoveListCategory::Normals:
+                    ++expected_normals;
+                    break;
+                case MoveListCategory::Throws:
+                    ++expected_throws;
+                    break;
+                case MoveListCategory::Strongs:
+                    ++expected_strongs;
+                    break;
+                case MoveListCategory::Aerials:
+                    ++expected_aerials;
+                    break;
+            }
+        }
+        EXPECT_EQ(split.left_specials_and_ult.size(), expected_left);
+        EXPECT_EQ(expected_aerials, static_cast<std::size_t>(5u));
+
+        std::size_t got_specials = 0u;
+        std::size_t got_ult = 0u;
+        for (const MoveListEntry& e : split.left_specials_and_ult) {
+            EXPECT_TRUE(e.category == MoveListCategory::Specials || e.category == MoveListCategory::Ultimate);
+            if (e.category == MoveListCategory::Specials) {
+                ++got_specials;
+            } else {
+                ++got_ult;
+            }
+        }
+        EXPECT_TRUE(got_specials >= 4u);
+        EXPECT_EQ(got_ult, static_cast<std::size_t>(1u));
+
+        std::size_t got_normals = 0u;
+        std::size_t got_throws = 0u;
+        std::size_t got_strongs = 0u;
+        std::size_t got_aerials = 0u;
+        for (const MoveListEntry& e : split.right_normals_strongs_aerials) {
+            EXPECT_TRUE(e.category != MoveListCategory::Specials && e.category != MoveListCategory::Ultimate);
+            if (e.category == MoveListCategory::Normals) ++got_normals;
+            else if (e.category == MoveListCategory::Throws) ++got_throws;
+            else if (e.category == MoveListCategory::Strongs) ++got_strongs;
+            else if (e.category == MoveListCategory::Aerials) ++got_aerials;
+        }
+        EXPECT_EQ(got_normals, expected_normals);
+        EXPECT_EQ(got_throws, expected_throws);
+        EXPECT_EQ(got_strongs, expected_strongs);
+        EXPECT_EQ(got_aerials, expected_aerials);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

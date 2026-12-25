@@ -4,6 +4,8 @@
 #include "cousine_regular_font.inl"
 #include "roboto_medium_font.inl"
 
+#include <imgui_internal.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -565,7 +567,7 @@ bool cyber_button(
     const ImVec2 p_min = ImGui::GetCursorScreenPos();
     const ImVec2 p_max(p_min.x + w, p_min.y + h);
 
-    const bool clicked = ImGui::InvisibleButton(id_and_label, ImVec2(w, h));
+    const bool clicked = ImGui::InvisibleButton(id_and_label, ImVec2(w, h), ImGuiButtonFlags_EnableNav);
     const bool focused = ImGui::IsItemFocused();
     const bool hovered = ImGui::IsItemHovered() || focused;
     const bool held = ImGui::IsItemActive();
@@ -635,15 +637,14 @@ bool cyber_button(
                                  ? (4.0f + 3.0f * anim.hover_t)
                                  : (3.0f + 4.5f * anim.hover_t);
 
-    // Subtle outer neon glow halo on hover or gamepad/keyboard nav focus
-    if (anim.hover_t > 0.02f || focused) {
-        const UiColor halo_col = focused ? kAccentAmber.with_alpha(0.75f) : accent.with_alpha(0.32f * anim.hover_t);
+    // Subtle outer neon glow halo on hover, plus unmistakable TV-readable focus ring on nav focus
+    if (anim.hover_t > 0.02f && !focused) {
         draw_chamfer_panel(
             dl,
             ImVec2(p_min.x - 2.0f, p_min.y - 2.0f),
             ImVec2(p_max.x + 2.0f, p_max.y + 2.0f),
             UiColor{0.0f, 0.0f, 0.0f, 0.0f},
-            scale_alpha(halo_col, alpha),
+            scale_alpha(accent.with_alpha(0.32f * anim.hover_t), alpha),
             0.0f, cut + 1.5f, 0.0f, cut + 1.5f);
     }
 
@@ -654,6 +655,26 @@ bool cyber_button(
         scale_alpha(border, alpha),
         0.0f, cut, 0.0f, cut,
         scale_alpha(accent, alpha), left_bar_w);
+
+    if (focused) {
+        const ChamferPoly outer_ring = compute_chamfer_polygon(
+            p_min.x - 2.0f, p_min.y - 2.0f, p_max.x + 2.0f, p_max.y + 2.0f,
+            0.0f, cut + 1.5f, 0.0f, cut + 1.5f);
+        ImVec2 opts[8]{};
+        for (int i = 0; i < outer_ring.count; ++i) {
+            opts[i] = ImVec2(outer_ring.pts[static_cast<std::size_t>(i)].x, outer_ring.pts[static_cast<std::size_t>(i)].y);
+        }
+        dl->AddPolyline(opts, outer_ring.count, to_col32(scale_alpha(kAccentAmber, alpha)), ImDrawFlags_Closed, 2.5f);
+
+        const ChamferPoly inner_ring = compute_chamfer_polygon(
+            p_min.x, p_min.y, p_max.x, p_max.y,
+            0.0f, cut, 0.0f, cut);
+        ImVec2 ipts[8]{};
+        for (int i = 0; i < inner_ring.count; ++i) {
+            ipts[i] = ImVec2(inner_ring.pts[static_cast<std::size_t>(i)].x, inner_ring.pts[static_cast<std::size_t>(i)].y);
+        }
+        dl->AddPolyline(ipts, inner_ring.count, to_col32(scale_alpha(kTextPrimary.with_alpha(0.92f), alpha)), ImDrawFlags_Closed, 1.1f);
+    }
 
     // Text alignment: left-aligned with smooth +4px slide when subtitle present, centered otherwise
     ImFont* main_font = (fonts != nullptr && fonts->heading != nullptr) ? fonts->heading : ImGui::GetFont();
@@ -769,22 +790,30 @@ void draw_color_swatch_row(
         char id_buf[48]{};
         std::snprintf(id_buf, sizeof(id_buf), "##%s_%u", prefix, static_cast<unsigned>(c));
         bool hovered = false;
+        bool focused = false;
         if (editable) {
-            if (ImGui::InvisibleButton(id_buf, ImVec2(kSz, kSz))) {
+            if (ImGui::InvisibleButton(id_buf, ImVec2(kSz, kSz), ImGuiButtonFlags_EnableNav)) {
                 out_color = c;
                 out_changed = true;
             }
             hovered = ImGui::IsItemHovered();
+            focused = ImGui::IsItemFocused();
         } else {
             ImGui::Dummy(ImVec2(kSz, kSz));
         }
         const bool sel = (c == out_color);
         const ImVec2 ctr(p.x + kSz * 0.5f, p.y + kSz * 0.5f);
-        dl->AddCircleFilled(ctr, sel ? 7.4f : (hovered ? 6.6f : 5.8f), to_col32(col), 16);
+        dl->AddCircleFilled(ctr, sel ? 7.4f : ((hovered || focused) ? 6.6f : 5.8f), to_col32(col), 16);
         if (sel) {
             dl->AddCircle(ctr, 8.6f, to_col32(kTextPrimary), 16, 2.0f);
         } else if (hovered) {
             dl->AddCircle(ctr, 8.0f, to_col32(kTextSecondary.with_alpha(0.8f)), 16, 1.3f);
+        }
+        if (focused) {
+            if (!sel) {
+                dl->AddCircle(ctr, 8.0f, to_col32(kTextPrimary.with_alpha(0.92f)), 16, 1.1f);
+            }
+            dl->AddCircle(ctr, 9.4f, to_col32(kAccentAmber), 16, 2.2f);
         }
     }
 }
@@ -842,6 +871,37 @@ void draw_callout_ribbon(
         tpos,
         to_col32(lerp_color(sample.accent, kTextPrimary, 0.35f).with_alpha(sample.alpha)),
         sample.text);
+}
+
+void disable_imgui_nav_windowing_shortcuts(ImGuiContext* ctx) noexcept {
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->ConfigNavWindowingKeyNext = 0;
+    ctx->ConfigNavWindowingKeyPrev = 0;
+}
+
+void strip_imgui_nav_windowing_events(ImGuiContext* ctx) noexcept {
+    if (ctx == nullptr) {
+        return;
+    }
+    int write_idx = 0;
+    for (int read_idx = 0; read_idx < ctx->InputEventsQueue.Size; ++read_idx) {
+        const ImGuiInputEvent& ie = ctx->InputEventsQueue[read_idx];
+        if (ie.Type == ImGuiInputEventType_Key &&
+            should_drop_imgui_nav_windowing_key(
+                static_cast<int>(ie.Key.Key),
+                static_cast<int>(ImGuiKey_GamepadFaceLeft))) {
+            continue;
+        }
+        if (write_idx != read_idx) {
+            ctx->InputEventsQueue[write_idx] = ie;
+        }
+        ++write_idx;
+    }
+    ctx->InputEventsQueue.resize(write_idx);
+    ctx->NavWindowingTarget = nullptr;
+    ctx->NavWindowingTargetAnim = nullptr;
 }
 
 }  // namespace edgecase::app::ui

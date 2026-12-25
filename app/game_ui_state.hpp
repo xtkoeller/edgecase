@@ -31,6 +31,39 @@ enum class OnlineEscapeAction : uint8_t {
     CloseToTitleWipePassword = 3,
 };
 
+struct ScreenFocusTracker {
+    FrontEndScreen last_screen{FrontEndScreen::Title};
+    bool last_pause_open{false};
+    bool last_online_menu_open{false};
+    bool last_results_visible{false};
+    bool last_setup_ml_open{false};
+    bool last_lobby_ml_open{false};
+    bool initialized{false};
+    bool reset_title{true};
+    bool reset_local_setup{false};
+    bool reset_settings{false};
+    bool reset_online{false};
+    bool reset_start_menu{false};
+    bool reset_results{false};
+    bool reset_move_list_modal{false};
+
+    void update(
+        FrontEndScreen screen,
+        bool pause_open,
+        bool online_menu_open,
+        bool results_visible,
+        bool setup_ml_open,
+        bool lobby_ml_open) noexcept;
+};
+
+[[nodiscard]] int cycle_tab_index(int current, int delta, int tab_count) noexcept;
+
+[[nodiscard]] constexpr bool should_drop_imgui_nav_windowing_key(
+    int key_id,
+    int gamepad_face_left_id) noexcept {
+    return key_id == gamepad_face_left_id;
+}
+
 struct FrontEndState {
     FrontEndScreen screen{FrontEndScreen::Title};
     FrontEndScreen settings_return_screen{FrontEndScreen::Title};
@@ -45,6 +78,7 @@ struct FrontEndState {
     bool show_server_editor{false};
     bool request_quit{false};
     std::array<uint8_t, sim::kMaxPlayers> local_color_slots{0u, 1u, 2u, 3u, 4u, 5u};
+    ScreenFocusTracker focus_tracker{};
 };
 
 enum class GamepadCancelAction : uint8_t {

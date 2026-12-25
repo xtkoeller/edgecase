@@ -46,6 +46,27 @@ struct MoveListEntry {
     std::string tip{};
 };
 
+struct MoveListColumnSplit {
+    std::vector<MoveListEntry> left_specials_and_ult{};
+    std::vector<MoveListEntry> right_normals_strongs_aerials{};
+};
+
+[[nodiscard]] inline MoveListColumnSplit split_move_list_two_columns(
+    const std::vector<MoveListEntry>& all) {
+    MoveListColumnSplit split{};
+    split.left_specials_and_ult.reserve(8u);
+    split.right_normals_strongs_aerials.reserve(all.size());
+    for (const MoveListEntry& e : all) {
+        if (e.category == MoveListCategory::Specials ||
+            e.category == MoveListCategory::Ultimate) {
+            split.left_specials_and_ult.push_back(e);
+        } else {
+            split.right_normals_strongs_aerials.push_back(e);
+        }
+    }
+    return split;
+}
+
 [[nodiscard]] inline const FighterProfileMeta& fighter_profile_meta(sim::CharacterId cid) noexcept {
     static const std::array<FighterProfileMeta, 7> kBuiltIn = [] {
         auto make = [](sim::CharacterId id, const char* name, const char* archetype, const char* blurb) {

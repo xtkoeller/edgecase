@@ -82,7 +82,8 @@ bool draw_stage_thumb_card_picker(
     const LabUiState& ui,
     int columns,
     float thumb_h,
-    bool show_custom_pills = true);
+    bool show_custom_pills = true,
+    bool default_focus_first = false);
 
 // Shared < Label > stepper control replacing dropdowns. Returns -1 (prev), 0 (none), or +1 (next).
 int draw_cyber_stepper(
