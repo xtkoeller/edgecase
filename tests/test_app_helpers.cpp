@@ -8002,6 +8002,34 @@ EDGECASE_TEST(test_pass70_move_list_per_player_start_and_controller_hotswap) {
         EXPECT_TRUE(!drv.consume_start_pressed_owner(owner_p, owner_gp));
         EXPECT_EQ(owner_p, -1);
         EXPECT_EQ(owner_gp, -1);
+
+        // Cancel ownership attributes East per gamepad (preventing non-owner Special from closing Start menu)
+        EXPECT_TRUE(!drv.consume_gamepad_cancel_pressed_owner(owner_p, owner_gp));
+        EXPECT_EQ(owner_p, -1);
+        EXPECT_EQ(owner_gp, -1);
+        drv.inject_gamepad_cancel_for_test(0);
+        EXPECT_TRUE(drv.consume_gamepad_cancel_pressed_owner(owner_p, owner_gp));
+        EXPECT_EQ(owner_p, 0);
+        EXPECT_EQ(owner_gp, 0);
+        drv.inject_gamepad_cancel_for_test(1);
+        EXPECT_TRUE(drv.consume_gamepad_cancel_pressed_owner(owner_p, owner_gp));
+        EXPECT_EQ(owner_p, 1);
+        EXPECT_EQ(owner_gp, 1);
+
+        // Per-player menu-exit swallow arms ONLY the owner's gamepad (GP1) and leaves GP0 untouched
+        drv.update_gamepad_swallow(0, 0u);  // Release prior claim button on GP0
+        const uint16_t hold_mask = static_cast<uint16_t>(
+            gamepad_bit(GamepadButton::South) | gamepad_bit(GamepadButton::East));
+        drv.arm_menu_exit_gamepad_swallow_for_player_slot(1u, hold_mask);
+        drv.swallow_held_gamepad_buttons_for_player_slot(1u);
+        GamepadState gp0_state{};
+        gp0_state.buttons = hold_mask;
+        drv.apply_gamepad_swallow(0, gp0_state);
+        EXPECT_EQ(gp0_state.buttons, hold_mask);
+        GamepadState gp1_state{};
+        gp1_state.buttons = hold_mask;
+        drv.apply_gamepad_swallow(1, gp1_state);
+        EXPECT_EQ(gp1_state.buttons, static_cast<uint16_t>(0u));
     }
 
     // 6. HudImpactTracker does not double-flash across KoDelay -> Respawn, and CalloutSplash handles 3-2-1

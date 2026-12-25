@@ -84,6 +84,7 @@ public:
     [[nodiscard]] bool consume_start_pressed() noexcept;
     [[nodiscard]] bool consume_start_pressed_owner(int& out_player_slot, int& out_gp_slot) noexcept;
     [[nodiscard]] bool consume_gamepad_cancel_pressed() noexcept;
+    [[nodiscard]] bool consume_gamepad_cancel_pressed_owner(int& out_player_slot, int& out_gp_slot) noexcept;
 
     void apply_rumble_events(
         const RumbleFrameEvents& events,
@@ -110,6 +111,7 @@ public:
     // Deterministic virtual-device hooks for unit tests without physical gamepads.
     int register_virtual_gamepad_for_test(uint32_t instance_id, const std::string& name);
     void inject_gamepad_button_for_claim_test(int gp_slot, uint16_t button_mask) noexcept;
+    void inject_gamepad_cancel_for_test(int gp_slot) noexcept;
 
     [[nodiscard]] std::size_t connected_gamepad_count() const noexcept { return slot_table_.connected_count(); }
     [[nodiscard]] bool is_gamepad_slot_connected(std::size_t idx) const noexcept { return slot_table_.is_connected(idx); }
@@ -139,6 +141,9 @@ public:
     void apply_gamepad_swallow(int gp_slot, sim::GamepadState& gs) const noexcept;
     void arm_gamepad_swallow_for_test(int gp_slot, uint16_t bit) noexcept;
     void arm_menu_exit_gamepad_swallow(int gp_slot, uint16_t held_mask) noexcept;
+    void arm_menu_exit_gamepad_swallow_for_player_slot(std::size_t player_slot, uint16_t held_mask) noexcept;
+    void swallow_held_gamepad_buttons_for_gp_slot(int gp_slot) noexcept;
+    void swallow_held_gamepad_buttons_for_player_slot(std::size_t player_slot) noexcept;
     void swallow_all_held_gamepad_buttons() noexcept;
 
 private:
@@ -155,6 +160,7 @@ private:
     void open_gamepad(SDL_JoystickID id);
     void close_gamepad(SDL_JoystickID id);
     [[nodiscard]] int find_gamepad_slot_by_instance_id(uint32_t id) const noexcept;
+    [[nodiscard]] int resolve_player_slot_for_gamepad(int gp_slot) const noexcept;
     void complete_claim_with_gamepad(int gp_slot, uint16_t curr_mask) noexcept;
     [[nodiscard]] sim::KeyboardState poll_keyboard_state() const noexcept;
     [[nodiscard]] sim::GamepadState poll_gamepad_state(SDL_Gamepad* handle) const noexcept;
@@ -176,8 +182,9 @@ private:
     std::array<bool, GamepadSlotTable::kMaxSlots> prev_gp_start_{};
     bool pending_start_press_{false};
     int pending_start_gp_slot_{-1};
-    bool prev_any_cancel_{false};
+    std::array<bool, GamepadSlotTable::kMaxSlots> prev_gp_cancel_{};
     bool pending_cancel_press_{false};
+    int pending_cancel_gp_slot_{-1};
 };
 
 }  // namespace edgecase::app

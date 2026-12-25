@@ -202,8 +202,9 @@ void InputDriver::shutdown() {
     prev_gp_start_.fill(false);
     pending_start_press_ = false;
     pending_start_gp_slot_ = -1;
-    prev_any_cancel_ = false;
+    prev_gp_cancel_.fill(false);
     pending_cancel_press_ = false;
+    pending_cancel_gp_slot_ = -1;
 }
 
 void InputDriver::open_gamepad(SDL_JoystickID id) {
@@ -252,11 +253,16 @@ void InputDriver::close_gamepad(SDL_JoystickID id) {
     }
     if (removed >= 0 && static_cast<std::size_t>(removed) < GamepadSlotTable::kMaxSlots) {
         prev_gp_start_[static_cast<std::size_t>(removed)] = false;
+        prev_gp_cancel_[static_cast<std::size_t>(removed)] = false;
         claim_baseline_masks_[static_cast<std::size_t>(removed)] = 0u;
         menu_swallow_masks_[static_cast<std::size_t>(removed)] = 0u;
         if (pending_start_gp_slot_ == removed) {
             pending_start_press_ = false;
             pending_start_gp_slot_ = -1;
+        }
+        if (pending_cancel_gp_slot_ == removed) {
+            pending_cancel_press_ = false;
+            pending_cancel_gp_slot_ = -1;
         }
     }
 
@@ -561,14 +567,44 @@ void InputDriver::arm_menu_exit_gamepad_swallow(int gp_slot, uint16_t held_mask)
     }
 }
 
+void InputDriver::arm_menu_exit_gamepad_swallow_for_player_slot(
+    std::size_t player_slot,
+    uint16_t held_mask) noexcept {
+    if (player_slot >= sim::kMaxPlayers) {
+        return;
+    }
+    const PlayerInputSlot& slot = slots_[player_slot];
+    if (slot.kind == InputSourceKind::Gamepad) {
+        arm_menu_exit_gamepad_swallow(slot.gamepad_slot, held_mask);
+    }
+}
+
+void InputDriver::swallow_held_gamepad_buttons_for_gp_slot(int gp_slot) noexcept {
+    if (gp_slot < 0 || static_cast<std::size_t>(gp_slot) >= GamepadSlotTable::kMaxSlots) {
+        return;
+    }
+    const std::size_t g = static_cast<std::size_t>(gp_slot);
+    if (slot_table_.is_connected(g) && handles_[g] != nullptr) {
+        const uint16_t held = poll_gamepad_state(handles_[g]).buttons;
+        menu_swallow_masks_[g] = static_cast<uint16_t>(menu_swallow_masks_[g] | held);
+    } else if (!slot_table_.is_connected(g)) {
+        menu_swallow_masks_[g] = 0u;
+    }
+}
+
+void InputDriver::swallow_held_gamepad_buttons_for_player_slot(std::size_t player_slot) noexcept {
+    if (player_slot >= sim::kMaxPlayers) {
+        return;
+    }
+    const PlayerInputSlot& slot = slots_[player_slot];
+    if (slot.kind == InputSourceKind::Gamepad) {
+        swallow_held_gamepad_buttons_for_gp_slot(slot.gamepad_slot);
+    }
+}
+
 void InputDriver::swallow_all_held_gamepad_buttons() noexcept {
     for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
-        if (slot_table_.is_connected(g) && handles_[g] != nullptr) {
-            const uint16_t held = poll_gamepad_state(handles_[g]).buttons;
-            menu_swallow_masks_[g] = static_cast<uint16_t>(menu_swallow_masks_[g] | held);
-        } else {
-            menu_swallow_masks_[g] = 0u;
-        }
+        swallow_held_gamepad_buttons_for_gp_slot(static_cast<int>(g));
     }
 }
 
@@ -766,6 +802,18 @@ int InputDriver::find_gamepad_slot_by_instance_id(uint32_t id) const noexcept {
     return -1;
 }
 
+int InputDriver::resolve_player_slot_for_gamepad(int gp_slot) const noexcept {
+    if (gp_slot < 0) {
+        return -1;
+    }
+    for (std::size_t i = 0u; i < sim::kMaxPlayers; ++i) {
+        if (slots_[i].kind == InputSourceKind::Gamepad && slots_[i].gamepad_slot == gp_slot) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
 void InputDriver::complete_claim_with_gamepad(int gp_slot, uint16_t curr_mask) noexcept {
     if (gp_slot < 0 || static_cast<std::size_t>(gp_slot) >= GamepadSlotTable::kMaxSlots) {
         cancel_claim_controller();
@@ -778,7 +826,7 @@ void InputDriver::complete_claim_with_gamepad(int gp_slot, uint16_t curr_mask) n
             prev_gp_start_[static_cast<std::size_t>(gp_slot)] = true;
         }
         if ((curr_mask & sim::gamepad_bit(sim::GamepadButton::East)) != 0u) {
-            prev_any_cancel_ = true;
+            prev_gp_cancel_[static_cast<std::size_t>(gp_slot)] = true;
         }
     }
     cancel_claim_controller();
@@ -803,10 +851,21 @@ void InputDriver::inject_gamepad_button_for_claim_test(int gp_slot, uint16_t but
     }
 }
 
+void InputDriver::inject_gamepad_cancel_for_test(int gp_slot) noexcept {
+    if (gp_slot < 0 ||
+        static_cast<std::size_t>(gp_slot) >= GamepadSlotTable::kMaxSlots ||
+        !slot_table_.is_connected(static_cast<std::size_t>(gp_slot))) {
+        return;
+    }
+    if (!rebind_.active && !claim_active_) {
+        pending_cancel_press_ = true;
+        pending_cancel_gp_slot_ = gp_slot;
+    }
+}
+
 sim::FrameInputs InputDriver::poll_frame_inputs(
     bool suppress_keyboard,
     uint8_t suppressed_slot_mask) {
-    bool any_cancel = false;
     for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
         SDL_Gamepad* h = handles_[g];
         const bool connected = slot_table_.is_connected(g) && h != nullptr;
@@ -817,14 +876,12 @@ sim::FrameInputs InputDriver::poll_frame_inputs(
             pending_start_gp_slot_ = static_cast<int>(g);
         }
         prev_gp_start_[g] = start_down;
-        if (cancel_down) {
-            any_cancel = true;
+        if (!rebind_.active && !claim_active_ && cancel_down && !prev_gp_cancel_[g]) {
+            pending_cancel_press_ = true;
+            pending_cancel_gp_slot_ = static_cast<int>(g);
         }
+        prev_gp_cancel_[g] = cancel_down;
     }
-    if (!rebind_.active && !claim_active_ && any_cancel && !prev_any_cancel_) {
-        pending_cancel_press_ = true;
-    }
-    prev_any_cancel_ = any_cancel;
 
     if (claim_active_) {
         for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
@@ -941,15 +998,7 @@ bool InputDriver::consume_start_pressed_owner(int& out_player_slot, int& out_gp_
     pending_start_press_ = false;
     pending_start_gp_slot_ = -1;
     out_gp_slot = gp;
-    out_player_slot = -1;
-    if (gp >= 0) {
-        for (std::size_t i = 0u; i < sim::kMaxPlayers; ++i) {
-            if (slots_[i].kind == InputSourceKind::Gamepad && slots_[i].gamepad_slot == gp) {
-                out_player_slot = static_cast<int>(i);
-                break;
-            }
-        }
-    }
+    out_player_slot = resolve_player_slot_for_gamepad(gp);
     return true;
 }
 
@@ -959,10 +1008,24 @@ bool InputDriver::consume_start_pressed() noexcept {
     return consume_start_pressed_owner(p, g);
 }
 
-bool InputDriver::consume_gamepad_cancel_pressed() noexcept {
-    const bool hit = pending_cancel_press_;
+bool InputDriver::consume_gamepad_cancel_pressed_owner(int& out_player_slot, int& out_gp_slot) noexcept {
+    if (!pending_cancel_press_) {
+        out_player_slot = -1;
+        out_gp_slot = -1;
+        return false;
+    }
+    const int gp = pending_cancel_gp_slot_;
     pending_cancel_press_ = false;
-    return hit;
+    pending_cancel_gp_slot_ = -1;
+    out_gp_slot = gp;
+    out_player_slot = resolve_player_slot_for_gamepad(gp);
+    return true;
+}
+
+bool InputDriver::consume_gamepad_cancel_pressed() noexcept {
+    int p = -1;
+    int g = -1;
+    return consume_gamepad_cancel_pressed_owner(p, g);
 }
 
 bool InputDriver::trigger_test_rumble() noexcept {
@@ -1033,24 +1096,6 @@ void InputDriver::apply_rumble_events(
         if (p.duration_ms > 0u && (p.low_freq > 0u || p.high_freq > 0u) && handles_[g] != nullptr) {
             (void)SDL_RumbleGamepad(handles_[g], p.low_freq, p.high_freq, p.duration_ms);
         }
-    }
-}
-
-[[nodiscard]] uint16_t sdl_gamepad_button_to_sim_bit(uint8_t button) noexcept {
-    switch (static_cast<SDL_GamepadButton>(button)) {
-        case SDL_GAMEPAD_BUTTON_SOUTH: return sim::gamepad_bit(sim::GamepadButton::South);
-        case SDL_GAMEPAD_BUTTON_EAST: return sim::gamepad_bit(sim::GamepadButton::East);
-        case SDL_GAMEPAD_BUTTON_WEST: return sim::gamepad_bit(sim::GamepadButton::West);
-        case SDL_GAMEPAD_BUTTON_NORTH: return sim::gamepad_bit(sim::GamepadButton::North);
-        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return sim::gamepad_bit(sim::GamepadButton::LeftShoulder);
-        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return sim::gamepad_bit(sim::GamepadButton::RightShoulder);
-        case SDL_GAMEPAD_BUTTON_DPAD_UP: return sim::gamepad_bit(sim::GamepadButton::DPadUp);
-        case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return sim::gamepad_bit(sim::GamepadButton::DPadDown);
-        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return sim::gamepad_bit(sim::GamepadButton::DPadLeft);
-        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return sim::gamepad_bit(sim::GamepadButton::DPadRight);
-        case SDL_GAMEPAD_BUTTON_BACK: return sim::gamepad_bit(sim::GamepadButton::Select);
-        case SDL_GAMEPAD_BUTTON_START: return sim::gamepad_bit(sim::GamepadButton::Start);
-        default: return 0u;
     }
 }
 

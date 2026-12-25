@@ -898,10 +898,16 @@ int main(int argc, char** argv) {
                                         ui.frontend.local_sim_paused = false;
                                         session.set_paused(false);
                                     } else {
+                                        const bool was_local_paused = ui.frontend.local_sim_paused;
+                                        const uint8_t prev_owner = ui.frontend.start_menu_owner_slot;
                                         ui.frontend.pause_menu_open = false;
                                         ui.frontend.local_sim_paused = false;
                                         session.set_paused(false);
-                                        input.swallow_all_held_gamepad_buttons();
+                                        if (was_local_paused) {
+                                            input.swallow_all_held_gamepad_buttons();
+                                        } else {
+                                            input.swallow_held_gamepad_buttons_for_player_slot(prev_owner);
+                                        }
                                     }
                                 }
                             }
@@ -972,7 +978,9 @@ int main(int argc, char** argv) {
         const bool results_visible_start =
             session.match_result().match_over &&
             (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed);
-        if (input.consume_gamepad_cancel_pressed()) {
+        int cancel_player_slot = -1;
+        int cancel_gp_slot = -1;
+        if (input.consume_gamepad_cancel_pressed_owner(cancel_player_slot, cancel_gp_slot)) {
             const GamepadCancelAction cact = evaluate_gamepad_cancel_action(
                 ui.frontend,
                 ui.online.modal_open,
@@ -988,10 +996,21 @@ int main(int argc, char** argv) {
                     ui.frontend.screen = FrontEndScreen::Title;
                     break;
                 case GamepadCancelAction::ClosePause:
-                    ui.frontend.pause_menu_open = false;
-                    ui.frontend.local_sim_paused = false;
-                    session.set_paused(false);
-                    input.swallow_all_held_gamepad_buttons();
+                    if (ui.frontend.local_sim_paused ||
+                        cancel_player_slot == static_cast<int>(ui.frontend.start_menu_owner_slot)) {
+                        const bool was_local_paused = ui.frontend.local_sim_paused;
+                        const uint8_t prev_owner = ui.frontend.start_menu_owner_slot;
+                        ui.frontend.pause_menu_open = false;
+                        ui.frontend.local_sim_paused = false;
+                        session.set_paused(false);
+                        if (was_local_paused) {
+                            input.swallow_all_held_gamepad_buttons();
+                        } else if (cancel_gp_slot >= 0) {
+                            input.swallow_held_gamepad_buttons_for_gp_slot(cancel_gp_slot);
+                        } else {
+                            input.swallow_held_gamepad_buttons_for_player_slot(prev_owner);
+                        }
+                    }
                     break;
                 case GamepadCancelAction::CloseOnlineMatchMenu:
                     ui.frontend.online_match_menu_open = false;
@@ -1050,12 +1069,23 @@ int main(int argc, char** argv) {
                     ui.frontend.start_menu_owner_slot = resolved_owner;
                     ui.frontend.local_sim_paused = false;
                     session.set_paused(false);
-                    input.swallow_all_held_gamepad_buttons();
+                    if (start_gp_slot >= 0) {
+                        input.swallow_held_gamepad_buttons_for_gp_slot(start_gp_slot);
+                    } else {
+                        input.swallow_held_gamepad_buttons_for_player_slot(resolved_owner);
+                    }
                 } else if (ui.frontend.start_menu_owner_slot == resolved_owner) {
+                    const bool was_local_paused = ui.frontend.local_sim_paused;
                     ui.frontend.pause_menu_open = false;
                     ui.frontend.local_sim_paused = false;
                     session.set_paused(false);
-                    input.swallow_all_held_gamepad_buttons();
+                    if (was_local_paused) {
+                        input.swallow_all_held_gamepad_buttons();
+                    } else if (start_gp_slot >= 0) {
+                        input.swallow_held_gamepad_buttons_for_gp_slot(start_gp_slot);
+                    } else {
+                        input.swallow_held_gamepad_buttons_for_player_slot(resolved_owner);
+                    }
                 }
             }
         }
