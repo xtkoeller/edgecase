@@ -834,7 +834,7 @@ bool draw_settings_screen(
             ui::end_cyber_panel();
         } else {
             if (ui::begin_cyber_panel("##SettingsControls", "PER-PLAYER KEYBOARD & GAMEPAD BINDINGS", ImVec2(0.0f, body_h), &ui.fonts, 12.0f)) {
-                draw_controls_editor_block(input, ui);
+                draw_controls_editor_block(input, ui, &session);
             }
             ui::end_cyber_panel();
         }
@@ -985,15 +985,17 @@ bool draw_shared_start_menu(
         ImGui::Spacing();
 
         const float body_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 34.0f);
+        const std::size_t input_slot = resolve_effective_input_slot(session.mode(), owner_slot);
         if (tab == 0) {
             if (ui::begin_cyber_panel("##SMMoveListCard", "MOVE LIST", ImVec2(0.0f, body_h), &ui.fonts, 10.0f, accent)) {
-                const bool is_gp = (input.slots()[owner_slot].kind == InputSourceKind::Gamepad);
-                draw_move_list_panel(s_ml_cid, input.controls(), owner_slot, is_gp, ui, true);
+                const bool is_gp = (input.slots()[input_slot].kind == InputSourceKind::Gamepad);
+                draw_move_list_panel(s_ml_cid, input.controls(), input_slot, is_gp, ui, true);
             }
             ui::end_cyber_panel();
         } else if (tab == 1) {
             if (ui::begin_cyber_panel("##SMCtrlCard", "LIVE CONTROLLER HOT-SWAP", ImVec2(0.0f, body_h), &ui.fonts, 10.0f, accent)) {
-                draw_controller_hotswap_panel(input, ui, owner_slot, session.mode(), session.player_count());
+                draw_controller_hotswap_panel(
+                    input, ui, input_slot, session.mode(), session.player_count(), &session);
             }
             ui::end_cyber_panel();
         } else if (tab == 2) {
@@ -1551,7 +1553,16 @@ void draw_controller_hotswap_panel(
     LabUiState& ui,
     std::size_t focus_slot,
     SessionMode mode,
-    int player_count) {
+    int player_count,
+    SessionController* session) {
+    static bool s_prev_claiming = false;
+    const bool claiming_now = input.is_claiming_controller();
+    const bool claim_finished = (s_prev_claiming && !claiming_now);
+    s_prev_claiming = claiming_now;
+    if (claim_finished && session != nullptr && mode == SessionMode::LocalVersus) {
+        sync_input_slots_to_session_cpu(input.slots(), *session);
+    }
+
     // Connected gamepads live list
     {
         ui::section_label("CONNECTED GAMEPADS", &ui.fonts);
@@ -1603,6 +1614,9 @@ void draw_controller_hotswap_panel(
         const int d = draw_cyber_stepper("HSSrc", src_lbl.c_str(), 196.0f, true);
         if (d != 0) {
             apply_stepper_idx_to_slot(input, ps, src_idx + d);
+            if (session != nullptr && mode == SessionMode::LocalVersus) {
+                sync_input_slots_to_session_cpu(input.slots(), *session);
+            }
         }
         ImGui::SameLine(0.0f, 8.0f);
         char clm_lbl[48]{};

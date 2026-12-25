@@ -8213,6 +8213,31 @@ EDGECASE_TEST(test_pass70_endgame_breakdown_stats_ko_feed_and_medals) {
     EXPECT_TRUE(has_medal("IRON WALL", 1u));
     EXPECT_TRUE(has_medal("OVERDRIVE ACE", 0u));
     EXPECT_TRUE(has_medal("CLUTCH FINISHER", 0u));
+
+    // 5. Fix Round 1: Online effective input slot & Overdrive binding hint helpers + CPU hot-swap sync
+    EXPECT_EQ(resolve_effective_input_slot(SessionMode::OnlineMatch, 0u), static_cast<std::size_t>(0u));
+    EXPECT_EQ(resolve_effective_input_slot(SessionMode::OnlineMatch, 2u), static_cast<std::size_t>(0u));
+    EXPECT_EQ(resolve_effective_input_slot(SessionMode::OnlineMatch, 5u), static_cast<std::size_t>(0u));
+    EXPECT_EQ(resolve_effective_input_slot(SessionMode::LocalVersus, 2u), static_cast<std::size_t>(2u));
+    EXPECT_EQ(resolve_effective_input_slot(SessionMode::TrainingLab, 1u), static_cast<std::size_t>(1u));
+
+    EXPECT_TRUE(should_show_overdrive_binding_hint(SessionMode::OnlineMatch, 2u, 2u));
+    EXPECT_TRUE(!should_show_overdrive_binding_hint(SessionMode::OnlineMatch, 2u, 0u));
+    EXPECT_TRUE(!should_show_overdrive_binding_hint(SessionMode::OnlineMatch, 2u, 3u));
+    EXPECT_TRUE(should_show_overdrive_binding_hint(SessionMode::LocalVersus, 0u, 1u));
+
+    {
+        InputDriver drv{};
+        SessionController hs_sess{};
+        hs_sess.reset_match(SessionMode::LocalVersus, 2u, 3u, 0x70F1u, 0u);
+        drv.assign_slot_source(1u, InputSourceKind::Cpu, 0);
+        drv.slots()[1].cpu_level = 7u;
+        sync_input_slots_to_session_cpu(drv.slots(), hs_sess);
+        EXPECT_EQ(hs_sess.cpu_level(1u), static_cast<uint8_t>(7u));
+        drv.assign_slot_source(1u, InputSourceKind::KeyboardP1, 0);
+        sync_input_slots_to_session_cpu(drv.slots(), hs_sess);
+        EXPECT_EQ(hs_sess.cpu_level(1u), static_cast<uint8_t>(0u));
+    }
 }
 
 int main() {

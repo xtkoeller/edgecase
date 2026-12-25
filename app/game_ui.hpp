@@ -63,7 +63,8 @@ void draw_controller_hotswap_panel(
     LabUiState& ui,
     std::size_t focus_slot,
     SessionMode mode,
-    int player_count);
+    int player_count,
+    SessionController* session = nullptr);
 
 // Shared visual fighter portrait card picker (0 dropdowns). Returns true when selection changed.
 bool draw_fighter_portrait_card_picker(

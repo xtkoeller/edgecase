@@ -120,7 +120,10 @@ void sync_local_presentation_colors(SessionController& session, LabUiState& ui) 
 
 // Shared UI blocks reused across Session Drawer, Online Match Menu & Settings Modal
 void draw_audio_controls_block(FeelAudio& audio, LabUiState& ui);
-void draw_controls_editor_block(InputDriver& input, LabUiState& ui);
+void draw_controls_editor_block(
+    InputDriver& input,
+    LabUiState& ui,
+    SessionController* session = nullptr);
 void draw_display_and_version_block(
     SessionController& session,
     InputDriver& input,

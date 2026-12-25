@@ -124,6 +124,20 @@ void leave_online_screen(FrontEndState& fe, bool& online_modal_open) noexcept;
     SessionMode mode,
     std::size_t slot) noexcept;
 
+[[nodiscard]] constexpr std::size_t resolve_effective_input_slot(
+    SessionMode mode,
+    std::size_t fighter_slot) noexcept {
+    return (mode == SessionMode::OnlineMatch) ? 0u : fighter_slot;
+}
+
+[[nodiscard]] constexpr bool should_show_overdrive_binding_hint(
+    SessionMode mode,
+    uint8_t local_online_slot,
+    std::size_t fighter_slot) noexcept {
+    return (mode != SessionMode::OnlineMatch) ||
+           (fighter_slot == static_cast<std::size_t>(local_online_slot));
+}
+
 [[nodiscard]] uint8_t compute_suppressed_slot_mask(
     const FrontEndState& fe,
     bool online_modal_open,

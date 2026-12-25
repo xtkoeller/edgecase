@@ -1730,14 +1730,18 @@ void draw_online_overlay_and_results(
                         const auto acc = player_accent_color(m.color_slot);
                         const ui::UiColor acc_col{acc[0], acc[1], acc[2], 1.0f};
 
-                        const float card_h = is_me ? 176.0f : 66.0f;
+                        const float card_h = is_me ? 0.0f : 66.0f;
                         char cid[32]{};
                         std::snprintf(cid, sizeof(cid), "##LobSlot%u", static_cast<unsigned>(slot));
                         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
                         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 10.0f));
+                        const ImGuiChildFlags card_cflags =
+                            is_me ? (ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY)
+                                  : ImGuiChildFlags_AlwaysUseWindowPadding;
                         const ImGuiWindowFlags card_wflags =
-                            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-                        if (ImGui::BeginChild(cid, ImVec2(0.0f, card_h), ImGuiChildFlags_AlwaysUseWindowPadding, card_wflags)) {
+                            is_me ? ImGuiWindowFlags_None
+                                  : (ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+                        if (ImGui::BeginChild(cid, ImVec2(0.0f, card_h), card_cflags, card_wflags)) {
                             const ImVec2 cpos = ImGui::GetWindowPos();
                             const ImVec2 csz = ImGui::GetWindowSize();
                             ui::draw_chamfer_panel(
@@ -1830,6 +1834,7 @@ void draw_online_overlay_and_results(
                                 uint8_t new_col = m.color_slot;
                                 bool col_changed = false;
                                 ui::draw_color_swatch_row("LobSw", m.color_slot, true, new_col, col_changed);
+                                ImGui::Dummy(ImVec2(0.0f, 2.0f));
                                 if (mem_changed || col_changed) {
                                     ui.online.config.preferred_character = static_cast<int>(new_char);
                                     ui.online.config.preferred_color = static_cast<int>(new_col);

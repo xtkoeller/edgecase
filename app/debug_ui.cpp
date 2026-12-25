@@ -470,13 +470,19 @@ void draw_display_and_version_block(
     }
 }
 
-void draw_controls_editor_block(InputDriver& input, LabUiState& ui) {
+void draw_controls_editor_block(
+    InputDriver& input,
+    LabUiState& ui,
+    SessionController* session) {
     ui.selected_controls_player =
         std::clamp(ui.selected_controls_player, 0, static_cast<int>(sim::kMaxPlayers) - 1);
     const std::size_t focus_slot = static_cast<std::size_t>(ui.selected_controls_player);
     if (ImGui::TreeNodeEx("Live Controller Hot-Swap", ImGuiTreeNodeFlags_DefaultOpen)) {
-        draw_controller_hotswap_panel(
-            input, ui, focus_slot, SessionMode::LocalVersus, static_cast<int>(sim::kMaxPlayers));
+        const SessionMode eff_mode = (session != nullptr) ? session->mode() : SessionMode::LocalVersus;
+        const int eff_pcount = (session != nullptr && eff_mode == SessionMode::LocalVersus)
+                                   ? static_cast<int>(session->player_count())
+                                   : static_cast<int>(sim::kMaxPlayers);
+        draw_controller_hotswap_panel(input, ui, focus_slot, eff_mode, eff_pcount, session);
         ImGui::TreePop();
     }
     ImGui::Spacing();
@@ -1191,15 +1197,23 @@ bool draw_match_hud_and_lab_ui(
                     const float mpx = (hud.compact ? 10.5f : 11.5f) * io.FontGlobalScale;
                     char od_txt[48]{};
                     if (od_ready) {
-                        const bool is_gp = (input.slots()[i].kind == InputSourceKind::Gamepad);
-                        const PlayerControlProfile& prof = input.controls().profiles[i];
-                        const std::string atk_s = is_gp
-                                                      ? gamepad_mask_compact_label(prof.gamepad.attack_mask)
-                                                      : std::string(key_code_name(prof.keyboard.attack));
-                        const std::string spc_s = is_gp
-                                                      ? gamepad_mask_compact_label(prof.gamepad.special_mask)
-                                                      : std::string(key_code_name(prof.keyboard.special));
-                        std::snprintf(od_txt, sizeof(od_txt), "READY [%s+%s]", atk_s.c_str(), spc_s.c_str());
+                        const bool show_bind = should_show_overdrive_binding_hint(
+                            session.mode(), session.local_online_slot(), static_cast<std::size_t>(i));
+                        if (show_bind) {
+                            const std::size_t bind_slot =
+                                resolve_effective_input_slot(session.mode(), static_cast<std::size_t>(i));
+                            const bool is_gp = (input.slots()[bind_slot].kind == InputSourceKind::Gamepad);
+                            const PlayerControlProfile& prof = input.controls().profiles[bind_slot];
+                            const std::string atk_s = is_gp
+                                                          ? gamepad_mask_compact_label(prof.gamepad.attack_mask)
+                                                          : std::string(key_code_name(prof.keyboard.attack));
+                            const std::string spc_s = is_gp
+                                                          ? gamepad_mask_compact_label(prof.gamepad.special_mask)
+                                                          : std::string(key_code_name(prof.keyboard.special));
+                            std::snprintf(od_txt, sizeof(od_txt), "READY [%s+%s]", atk_s.c_str(), spc_s.c_str());
+                        } else {
+                            std::snprintf(od_txt, sizeof(od_txt), "READY");
+                        }
                     } else {
                         const int pct = static_cast<int>(f.overdrive_meter / 10u);
                         std::snprintf(od_txt, sizeof(od_txt), "OD %d%%", pct);
@@ -2342,7 +2356,7 @@ bool draw_match_hud_and_lab_ui(
         // ---- Section 1b: Controls & Rebinding (Per-Player P1..P6) ----
         if (ImGui::CollapsingHeader("Controls & Rebinding")) {
             if (ui::begin_card("##ControlsCard", "PER-PLAYER BINDINGS", &ui.fonts)) {
-                draw_controls_editor_block(input, ui);
+                draw_controls_editor_block(input, ui, &session);
             }
             ui::end_card();
         }
