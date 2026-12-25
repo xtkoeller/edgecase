@@ -7281,6 +7281,63 @@ EDGECASE_TEST(test_pass70_esper_mesh_and_asymmetric_camera) {
     }
 }
 
+EDGECASE_TEST(test_pass70_blaster_transform_orthogonality_and_muzzle_alignment) {
+    // 1. Holstered blaster transform stays strictly orthonormal (zero shear!) across arbitrary anchor rotations
+    auto verify_orthonormal_pos_det = [](const RenderBoneTransform& bt) {
+        const auto& r = bt.rot;
+        const Vec3f c0{r[0], r[3], r[6]};
+        const Vec3f c1{r[1], r[4], r[7]};
+        const Vec3f c2{r[2], r[5], r[8]};
+        auto dot3 = [](Vec3f a, Vec3f b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+        EXPECT_TRUE(std::fabs(dot3(c0, c0) - 1.0f) < 1e-4f);
+        EXPECT_TRUE(std::fabs(dot3(c1, c1) - 1.0f) < 1e-4f);
+        EXPECT_TRUE(std::fabs(dot3(c2, c2) - 1.0f) < 1e-4f);
+        EXPECT_TRUE(std::fabs(dot3(c0, c1)) < 1e-4f);
+        EXPECT_TRUE(std::fabs(dot3(c0, c2)) < 1e-4f);
+        EXPECT_TRUE(std::fabs(dot3(c1, c2)) < 1e-4f);
+        const float det =
+            c0.x * (c1.y * c2.z - c1.z * c2.y) -
+            c1.x * (c0.y * c2.z - c0.z * c2.y) +
+            c2.x * (c0.y * c1.z - c0.z * c1.y);
+        EXPECT_TRUE(std::fabs(det - 1.0f) < 1e-4f);
+    };
+
+    const float mod = 1.15f;
+    RenderBoneTransform id_anchor{};
+    id_anchor.pos = Vec3f{2.0f, 1.0f, 0.0f};
+    const RenderBoneTransform hol_id = compute_builtin_blaster_transform(id_anchor, Vec3f{0.1f, 0.0f, 0.0f}, mod, true);
+    verify_orthonormal_pos_det(hol_id);
+    // Holstered barrel (+X column) points strongly downward (-Y)
+    EXPECT_TRUE(hol_id.rot[3] < -0.90f);
+
+    // Non-trivial yaw/facing=-1 anchor (180 deg around Y)
+    RenderBoneTransform flipped_anchor{};
+    flipped_anchor.pos = Vec3f{-3.0f, 2.5f, 0.0f};
+    flipped_anchor.rot = {
+        -1.0f, 0.0f,  0.0f,
+         0.0f, 1.0f,  0.0f,
+         0.0f, 0.0f, -1.0f,
+    };
+    const RenderBoneTransform hol_flip = compute_builtin_blaster_transform(flipped_anchor, Vec3f{}, mod, true);
+    verify_orthonormal_pos_det(hol_flip);
+    EXPECT_TRUE(hol_flip.rot[3] < -0.90f);
+
+    // 2. Unholstered charging muzzle orb center matches exact muzzle sub-part barrel tip (base_off + {0.31, 0.025, 0})
+    const RenderBoneTransform act_id = compute_builtin_blaster_transform(id_anchor, Vec3f{}, mod, false);
+    verify_orthonormal_pos_det(act_id);
+    const Vec3f muz_id = transform_bone_local_point(act_id, Vec3f{0.31f * mod, 0.025f * mod, 0.0f});
+    EXPECT_TRUE(std::fabs(muz_id.x - (2.0f + 0.41f * mod)) < 1e-4f);
+    EXPECT_TRUE(std::fabs(muz_id.y - (1.0f + 0.035f * mod)) < 1e-4f);
+    EXPECT_TRUE(std::fabs(muz_id.z - (0.06f * mod)) < 1e-4f);
+
+    // Flipped anchor transforms both base_off and muzzle local Y/Z cleanly
+    const RenderBoneTransform act_flip = compute_builtin_blaster_transform(flipped_anchor, Vec3f{}, mod, false);
+    const Vec3f muz_flip = transform_bone_local_point(act_flip, Vec3f{0.31f * mod, 0.025f * mod, 0.0f});
+    EXPECT_TRUE(std::fabs(muz_flip.x - (-3.0f - 0.41f * mod)) < 1e-4f);
+    EXPECT_TRUE(std::fabs(muz_flip.y - (2.5f + 0.035f * mod)) < 1e-4f);
+    EXPECT_TRUE(std::fabs(muz_flip.z - (-0.06f * mod)) < 1e-4f);
+}
+
 int main() {
     return edgecase::test::run_all();
 }

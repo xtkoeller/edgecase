@@ -298,6 +298,17 @@ struct RoundCoreLayout {
 [[nodiscard]] std::array<float, 3> fighter_hand_draw_scale(const FighterSilhouetteSpec& sil, float mod) noexcept;
 [[nodiscard]] std::array<float, 3> fighter_foot_draw_scale(const FighterSilhouetteSpec& sil, float mod) noexcept;
 
+// Computes the unscaled orthonormal built-in blaster frame (applying holstered pitch before part scaling)
+// and transforms blaster-local points (e.g. muzzle tip) into world space.
+[[nodiscard]] RenderBoneTransform compute_builtin_blaster_transform(
+    const RenderBoneTransform& anchor_bt,
+    Vec3f jitter,
+    float mod,
+    bool holstered) noexcept;
+[[nodiscard]] Vec3f transform_bone_local_point(
+    const RenderBoneTransform& bt,
+    Vec3f local_pt) noexcept;
+
 [[nodiscard]] std::array<float, 4> player_accent_color(std::size_t slot) noexcept;
 [[nodiscard]] std::array<float, 4> character_signature_accent(sim::CharacterId cid) noexcept;
 

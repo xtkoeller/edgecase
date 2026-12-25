@@ -2290,6 +2290,43 @@ std::array<float, 3> fighter_foot_draw_scale(const FighterSilhouetteSpec& sil, f
     return {fl, fh, fw};
 }
 
+Vec3f transform_bone_local_point(const RenderBoneTransform& bt, Vec3f local_pt) noexcept {
+    const auto& r = bt.rot;
+    return Vec3f{
+        bt.pos.x + r[0] * local_pt.x + r[1] * local_pt.y + r[2] * local_pt.z,
+        bt.pos.y + r[3] * local_pt.x + r[4] * local_pt.y + r[5] * local_pt.z,
+        bt.pos.z + r[6] * local_pt.x + r[7] * local_pt.y + r[8] * local_pt.z,
+    };
+}
+
+RenderBoneTransform compute_builtin_blaster_transform(
+    const RenderBoneTransform& anchor_bt,
+    Vec3f jitter,
+    float mod,
+    bool holstered) noexcept {
+    const Vec3f base_off = holstered
+                               ? Vec3f{-0.04f * mod, -0.02f * mod, 0.20f * mod}
+                               : Vec3f{0.10f * mod, 0.01f * mod, 0.06f * mod};
+    const float pitch_rad = holstered ? -1.28f : 0.0f;
+    const float cp = std::cos(pitch_rad);
+    const float sp = std::sin(pitch_rad);
+    const auto& r = anchor_bt.rot;
+
+    RenderBoneTransform out{};
+    out.pos = Vec3f{
+        anchor_bt.pos.x + jitter.x + r[0] * base_off.x + r[1] * base_off.y + r[2] * base_off.z,
+        anchor_bt.pos.y + jitter.y + r[3] * base_off.x + r[4] * base_off.y + r[5] * base_off.z,
+        anchor_bt.pos.z + jitter.z + r[6] * base_off.x + r[7] * base_off.y + r[8] * base_off.z,
+    };
+    // Right-multiply orthonormal basis by Rz(pitch_rad) BEFORE any non-uniform part scale (zero shear).
+    out.rot = {
+        r[0] * cp + r[1] * sp, -r[0] * sp + r[1] * cp, r[2],
+        r[3] * cp + r[4] * sp, -r[3] * sp + r[4] * cp, r[5],
+        r[6] * cp + r[7] * sp, -r[6] * sp + r[7] * cp, r[8],
+    };
+    return out;
+}
+
 std::array<float, 4> player_accent_color(std::size_t slot) noexcept {
     static constexpr std::array<std::array<float, 4>, 6> kPalette = {{
         {0.133f, 0.827f, 0.933f, 1.0f},  // P1 Cyan (#22D3EE)
@@ -4673,32 +4710,16 @@ void TelemetryRenderer::render_scene(
                 (f.weapon_holstered != 0u)
                     ? pelvis_bt
                     : pose.bones[static_cast<std::size_t>(sim::BoneId::HandR)];
-            const Vec3f base_off = (f.weapon_holstered != 0u)
-                                       ? Vec3f{-0.04f * mod, -0.02f * mod, 0.20f * mod}
-                                       : Vec3f{0.10f * mod, 0.01f * mod, 0.06f * mod};
-            const float pitch_rad = (f.weapon_holstered != 0u) ? -1.28f : 0.0f;
-            const float cp_b = std::cos(pitch_rad), sp_b = std::sin(pitch_rad);
+            const RenderBoneTransform blaster_bt = compute_builtin_blaster_transform(
+                anchor_bt, jitter, mod, f.weapon_holstered != 0u);
             auto emit_blaster_part = [&](const Mesh* mesh, Vec3f loff, Vec3f scl,
                                          const std::array<float, 3>& col,
                                          const std::array<float, 3>& rim,
                                          float spec, float em) {
-                const Vec3f roff{
-                    base_off.x + (loff.x * cp_b - loff.y * sp_b) * mod,
-                    base_off.y + (loff.x * sp_b + loff.y * cp_b) * mod,
-                    base_off.z + loff.z * mod,
-                };
-                Mat4 bm = make_bone_mat(anchor_bt, jitter, roff, Vec3f{scl.x * mod, scl.y * mod, scl.z * mod});
-                if (f.weapon_holstered != 0u) {
-                    // Rotate local X/Y columns around bone local Z for holstered downward pitch
-                    const float c0x = bm.m[0], c0y = bm.m[1], c0z = bm.m[2];
-                    const float c1x = bm.m[4], c1y = bm.m[5], c1z = bm.m[6];
-                    bm.m[0] = c0x * cp_b + c1x * sp_b;
-                    bm.m[1] = c0y * cp_b + c1y * sp_b;
-                    bm.m[2] = c0z * cp_b + c1z * sp_b;
-                    bm.m[4] = -c0x * sp_b + c1x * cp_b;
-                    bm.m[5] = -c0y * sp_b + c1y * cp_b;
-                    bm.m[6] = -c0z * sp_b + c1z * cp_b;
-                }
+                const Mat4 bm = make_bone_mat(
+                    blaster_bt, Vec3f{},
+                    Vec3f{loff.x * mod, loff.y * mod, loff.z * mod},
+                    Vec3f{scl.x * mod, scl.y * mod, scl.z * mod});
                 target_solids.push_back(SolidDraw{mesh, bm, col, rim, body_alpha, spec, em, 0.0f, 0.42f, em * 0.85f});
             };
             // Sleek Obsidian receiver + Accent upper rail + Emissive plasma core/muzzle tip
@@ -4708,15 +4729,12 @@ void TelemetryRenderer::render_scene(
                               accent_base, accent_rim, 0.90f, 0.25f);
             emit_blaster_part(&unit_box_, Vec3f{0.24f, 0.025f, 0.0f}, Vec3f{0.14f, 0.048f, 0.048f},
                               emissive_base, emissive_rim, 0.96f, blaster_em);
-            // Charging muzzle energy orb during BlasterChargeOrMelee Phase 1
+            // Charging muzzle energy orb centered dead-on the glowing barrel tip (0.24 + 0.14*0.5 = 0.31)
             if (charging_blaster && f.weapon_holstered == 0u) {
                 const float chg_t = std::clamp(static_cast<float>(f.special_charge) / 45.0f, 0.0f, 1.0f);
                 const float orb_r = (0.14f + 0.34f * chg_t) * (0.94f + 0.10f * std::sin(anim_t * 28.0f));
-                const Vec3f muz_w{
-                    anchor_bt.pos.x + jitter.x + anchor_bt.rot[0] * (0.42f * mod),
-                    anchor_bt.pos.y + jitter.y + anchor_bt.rot[3] * (0.42f * mod),
-                    anchor_bt.pos.z + jitter.z + anchor_bt.rot[6] * (0.42f * mod),
-                };
+                const Vec3f muz_w = transform_bone_local_point(
+                    blaster_bt, Vec3f{0.31f * mod, 0.025f * mod, 0.0f});
                 additive_solids_.push_back(SolidDraw{
                     &unit_sphere_,
                     make_trs(muz_w, Vec3f{orb_r, orb_r, orb_r}),
