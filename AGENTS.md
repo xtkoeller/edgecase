@@ -11,12 +11,12 @@ On this machine (16 logical CPUs, 16 GB RAM), unbounded parallel MSVC builds sta
 1. **Never combine `/MP` with MSBuild parallelism:**
    - Do **not** add bare `/MP` to `CMakeLists.txt` or pass `/MP` alongside `--parallel` or `/m`.
    - Do **not** run unbounded `cmake --build ... --parallel` or `/m` (without a cap).
-2. **Cap compiler workers globally to 4 at `BelowNormal` priority:**
-   - Run local MSVC builds via `Start-Process` with `/m:4 /p:UseMultiToolTask=true /p:EnforceProcessCountAcrossBuilds=true` and `BelowNormal` CPU priority:
+2. **Cap compiler workers globally to 2 at `BelowNormal` priority:**
+   - Run local MSVC builds via `Start-Process` with `/m:2 /p:CL_MPCount=2 /p:UseMultiToolTask=true /p:EnforceProcessCountAcrossBuilds=true` and `BelowNormal` CPU priority:
      ```powershell
      $p = Start-Process -FilePath "cmake" -ArgumentList @(
          "--build", "d:\EDGECASE\build", "--config", "Release",
-         "--", "/m:4", "/p:UseMultiToolTask=true", "/p:EnforceProcessCountAcrossBuilds=true"
+         "--", "/m:2", "/p:CL_MPCount=2", "/p:UseMultiToolTask=true", "/p:EnforceProcessCountAcrossBuilds=true"
      ) -NoNewWindow -PassThru
      $null = $p.Handle  # Required in Windows PowerShell 5.1 so $p.ExitCode populates
      try { $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch {}
