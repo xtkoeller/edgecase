@@ -121,6 +121,9 @@ public:
     // Simultaneous multi-controller LocalSetup polling & hot-plug queue
     [[nodiscard]] std::array<CouchPadAction, GamepadSlotTable::kMaxSlots> poll_couch_lobby_actions() noexcept;
     void reset_couch_lobby_latches() noexcept;
+    void reset_potg_skip_latches() noexcept;
+    [[nodiscard]] bool consume_potg_skip_pressed() noexcept;
+    [[nodiscard]] bool has_any_menu_swallowed_button() const noexcept;
     void inject_virtual_couch_state_for_test(int gp_slot, uint16_t couch_btn_mask, int8_t stick_x) noexcept;
     [[nodiscard]] int consume_newly_connected_gp_slot() noexcept;
     [[nodiscard]] int find_player_slot_for_gamepad(int gp_slot) const noexcept;
@@ -234,6 +237,7 @@ private:
     bool pending_cancel_press_{false};
     int pending_cancel_gp_slot_{-1};
     std::array<uint16_t, GamepadSlotTable::kMaxSlots> prev_couch_buttons_{};
+    std::array<uint16_t, GamepadSlotTable::kMaxSlots> prev_potg_skip_buttons_{};
     std::array<int8_t, GamepadSlotTable::kMaxSlots> couch_stick_dir_latched_{};
     std::array<bool, GamepadSlotTable::kMaxSlots> virtual_couch_active_{};
     std::array<uint16_t, GamepadSlotTable::kMaxSlots> virtual_couch_buttons_{};

@@ -39,6 +39,11 @@ void draw_countdown_overlay(
     const SessionController& session,
     const LabUiState& ui);
 
+// Renders Play of the Game IntroCard broadcast splash and Replaying slow-mo letterbox chyron.
+void draw_potg_overlay(
+    const SessionController& session,
+    LabUiState& ui);
+
 // Shared GPU-rendered thumbnail widgets (standard GL bottom-left UV flip with crisp fallback).
 void draw_fighter_portrait_widget(
     sim::CharacterId cid,

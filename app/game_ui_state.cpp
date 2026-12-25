@@ -110,14 +110,38 @@ bool should_enable_imgui_gamepad_nav(
     const FrontEndState& fe,
     bool online_modal_open,
     bool results_visible,
-    bool rebinding_active) noexcept {
-    if (rebinding_active) {
+    bool rebinding_active,
+    bool potg_active) noexcept {
+    if (rebinding_active || potg_active) {
         return false;
     }
     if (fe.screen != FrontEndScreen::InMatch) {
         return true;
     }
     return fe.pause_menu_open || fe.online_match_menu_open || online_modal_open || results_visible;
+}
+
+bool should_abort_online_potg(
+    SessionMode mode,
+    net::OnlineClientState client_state) noexcept {
+    return (mode == SessionMode::OnlineMatch) &&
+           (client_state != net::OnlineClientState::InMatch);
+}
+
+void reset_potg_lifecycle_state(
+    PotgRecorder& recorder,
+    PotgPlayer& player,
+    bool& auto_played_for_match,
+    bool& replay_requested,
+    uint32_t& last_online_frame,
+    bool& has_prev_online_state) noexcept {
+    // Always stop PotgPlayer BEFORE resetting PotgRecorder so its non-owning pointer never sees reset state.
+    player.stop();
+    recorder.reset();
+    auto_played_for_match = false;
+    replay_requested = false;
+    last_online_frame = 0u;
+    has_prev_online_state = false;
 }
 
 GamepadCancelAction evaluate_gamepad_cancel_action(
@@ -643,14 +667,16 @@ bool should_draw_offscreen_indicators(
     bool online_modal_open,
     bool results_visible,
     bool anim_editor_active,
-    bool music_editor_active) noexcept {
+    bool music_editor_active,
+    bool potg_active) noexcept {
     return (screen == FrontEndScreen::InMatch) &&
            !pause_menu_open &&
            !move_preview_active &&
            !online_modal_open &&
            !results_visible &&
            !anim_editor_active &&
-           !music_editor_active;
+           !music_editor_active &&
+           !potg_active;
 }
 
 OffscreenIndicator compute_offscreen_indicator(

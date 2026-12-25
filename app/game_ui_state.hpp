@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/display_config.hpp"
+#include "app/potg.hpp"
 #include "app/session_controller.hpp"
 #include "app/ui_theme_tokens.hpp"
 #include "app/updater.hpp"
@@ -95,7 +96,20 @@ enum class GamepadCancelAction : uint8_t {
     const FrontEndState& fe,
     bool online_modal_open,
     bool results_visible,
-    bool rebinding_active) noexcept;
+    bool rebinding_active,
+    bool potg_active = false) noexcept;
+
+[[nodiscard]] bool should_abort_online_potg(
+    SessionMode mode,
+    net::OnlineClientState client_state) noexcept;
+
+void reset_potg_lifecycle_state(
+    PotgRecorder& recorder,
+    PotgPlayer& player,
+    bool& auto_played_for_match,
+    bool& replay_requested,
+    uint32_t& last_online_frame,
+    bool& has_prev_online_state) noexcept;
 
 [[nodiscard]] GamepadCancelAction evaluate_gamepad_cancel_action(
     const FrontEndState& fe,
@@ -304,7 +318,8 @@ struct OffscreenIndicator {
     bool online_modal_open,
     bool results_visible,
     bool anim_editor_active,
-    bool music_editor_active) noexcept;
+    bool music_editor_active,
+    bool potg_active = false) noexcept;
 
 [[nodiscard]] OffscreenIndicator compute_offscreen_indicator(
     uint8_t player_slot,

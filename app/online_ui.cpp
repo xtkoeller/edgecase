@@ -501,6 +501,7 @@ void draw_match_results_overlay(
             }
             ImGui::Spacing();
             if (ui::cyber_button("RETURN TO LOBBY##ResLob", ImVec2(196.0f, 40.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+                reset_potg_for_new_match(ui);
                 session.end_online_match();
                 reset_presentation_to_defaults(ui);
                 ui.online.client.return_to_lobby(now_ms);
@@ -512,12 +513,19 @@ void draw_match_results_overlay(
             if (ui.frontend.focus_tracker.reset_results) {
                 ImGui::SetItemDefaultFocus();
             }
+            if (ui.potg_recorder.has_highlight()) {
+                ImGui::SameLine(0.0f, 10.0f);
+                if (ui::cyber_button("REPLAY POTG##ResPotgOn", ImVec2(146.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+                    ui.potg_replay_requested = true;
+                }
+            }
             ImGui::SameLine(0.0f, 10.0f);
             if (ui::cyber_button("LEAVE ROOM##ResLeave", ImVec2(146.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
                 leave_online_match_to_hub(session, ui, now_ms);
             }
             ImGui::SameLine(0.0f, 10.0f);
             if (ui::cyber_button("MAIN MENU##ResMainOn", ImVec2(142.0f, 40.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
+                reset_potg_for_new_match(ui);
                 session.end_online_match();
                 reset_presentation_to_defaults(ui);
                 ui.online.client.leave_room(now_ms);
@@ -530,6 +538,7 @@ void draw_match_results_overlay(
         } else {
             ImGui::Spacing();
             if (ui::cyber_button("REMATCH##ResRematch", ImVec2(170.0f, 40.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+                reset_potg_for_new_match(ui);
                 session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
                 session.set_paused(false);
                 ui.frontend.pause_menu_open = false;
@@ -544,8 +553,15 @@ void draw_match_results_overlay(
                 session.dismiss_local_match_result();
                 enter_local_setup_screen(session, input, ui);
             }
+            if (ui.potg_recorder.has_highlight()) {
+                ImGui::SameLine(0.0f, 10.0f);
+                if (ui::cyber_button("REPLAY POTG##ResPotgLoc", ImVec2(146.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+                    ui.potg_replay_requested = true;
+                }
+            }
             ImGui::SameLine(0.0f, 10.0f);
             if (ui::cyber_button("MAIN MENU##ResMainLoc", ImVec2(142.0f, 40.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
+                reset_potg_for_new_match(ui);
                 session.dismiss_local_match_result();
                 session.set_paused(false);
                 ui.frontend.pause_menu_open = false;
@@ -1229,6 +1245,7 @@ void sync_online_client_and_session(
         }
 
         session.start_online_match(mp, ui.online.client.relay_transport());
+        reset_potg_for_new_match(ui);
         ui.hud_impact.reset();
         ui.callout_splash.clear();
         ui.online.modal_open = false;
@@ -1245,6 +1262,7 @@ void sync_online_client_and_session(
     if (ui.online.client.consume_peer_disconnected_event(dc_reason)) {
         const bool was_in_online_match = (session.mode() == SessionMode::OnlineMatch);
         if (was_in_online_match) {
+            reset_potg_for_new_match(ui);
             session.end_online_match();
             reset_presentation_to_defaults(ui);
         }
@@ -1278,6 +1296,7 @@ void leave_online_match_to_hub(
     SessionController& session,
     LabUiState& ui,
     uint64_t now_ms) {
+    reset_potg_for_new_match(ui);
     session.end_online_match();
     reset_presentation_to_defaults(ui);
     reset_online_leave_match_flags(
@@ -1303,6 +1322,9 @@ void draw_online_overlay_and_results(
     LabUiState& ui,
     uint64_t now_ms) {
     (void)audio;
+    if (ui.potg_player.is_active()) {
+        return;
+    }
     // 1. Match Results Overlay (both OnlineMatch and LocalVersus stock matches)
     if (session.match_result().match_over && !session.match_result().dismissed) {
         draw_match_results_overlay(session, input, ui, now_ms);

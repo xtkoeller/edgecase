@@ -15,6 +15,7 @@ constexpr int16_t kTriggerPressThreshold = 8000;
 constexpr float kCouchStickEnterThreshold = 0.55f;
 constexpr float kCouchStickExitThreshold = 0.20f;
 constexpr int kBuiltInFighterCount = 7;
+constexpr uint16_t kPotgSkipButtonMask = kCouchBtnSouth | kCouchBtnEast | kCouchBtnStart;
 
 [[nodiscard]] uint16_t read_sdl_couch_buttons(SDL_Gamepad* handle) noexcept {
     if (handle == nullptr) {
@@ -254,6 +255,7 @@ void InputDriver::shutdown() {
     pending_cancel_press_ = false;
     pending_cancel_gp_slot_ = -1;
     prev_couch_buttons_.fill(0u);
+    prev_potg_skip_buttons_.fill(0u);
     couch_stick_dir_latched_.fill(0);
     virtual_couch_active_.fill(false);
     virtual_couch_buttons_.fill(0u);
@@ -316,6 +318,7 @@ void InputDriver::close_gamepad(SDL_JoystickID id) {
         claim_baseline_masks_[ridx] = 0u;
         menu_swallow_masks_[ridx] = 0u;
         prev_couch_buttons_[ridx] = 0u;
+        prev_potg_skip_buttons_[ridx] = 0u;
         couch_stick_dir_latched_[ridx] = 0;
         virtual_couch_active_[ridx] = false;
         virtual_couch_buttons_[ridx] = 0u;
@@ -1155,6 +1158,54 @@ void InputDriver::reset_couch_lobby_latches() noexcept {
         prev_couch_buttons_[g] = curr_mask;
         couch_stick_dir_latched_[g] = 0;
     }
+}
+
+void InputDriver::reset_potg_skip_latches() noexcept {
+    for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
+        uint16_t curr_mask = 0u;
+        if (slot_table_.is_connected(g)) {
+            if (virtual_couch_active_[g]) {
+                curr_mask = virtual_couch_buttons_[g];
+            } else if (handles_[g] != nullptr && !virtual_pad_[g]) {
+                curr_mask = read_sdl_couch_buttons(handles_[g]);
+            }
+        }
+        prev_potg_skip_buttons_[g] = static_cast<uint16_t>(curr_mask & kPotgSkipButtonMask);
+    }
+}
+
+bool InputDriver::consume_potg_skip_pressed() noexcept {
+    bool triggered = false;
+    for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
+        if (!slot_table_.is_connected(g)) {
+            prev_potg_skip_buttons_[g] = 0u;
+            continue;
+        }
+        const bool use_virtual = virtual_couch_active_[g];
+        SDL_Gamepad* h = handles_[g];
+        if (!use_virtual && (h == nullptr || virtual_pad_[g])) {
+            prev_potg_skip_buttons_[g] = 0u;
+            continue;
+        }
+        const uint16_t raw_mask = use_virtual ? virtual_couch_buttons_[g] : read_sdl_couch_buttons(h);
+        const uint16_t curr_mask = static_cast<uint16_t>(raw_mask & kPotgSkipButtonMask);
+        const uint16_t fresh =
+            static_cast<uint16_t>(curr_mask & static_cast<uint16_t>(~prev_potg_skip_buttons_[g]));
+        prev_potg_skip_buttons_[g] = curr_mask;
+        if (fresh != 0u) {
+            triggered = true;
+        }
+    }
+    return triggered;
+}
+
+bool InputDriver::has_any_menu_swallowed_button() const noexcept {
+    for (uint16_t m : menu_swallow_masks_) {
+        if (m != 0u) {
+            return true;
+        }
+    }
+    return false;
 }
 
 std::array<CouchPadAction, GamepadSlotTable::kMaxSlots> InputDriver::poll_couch_lobby_actions() noexcept {

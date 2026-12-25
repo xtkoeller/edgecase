@@ -9292,6 +9292,114 @@ EDGECASE_TEST(test_pass71_session_online_confirmed_state_accessor) {
     }
 }
 
+EDGECASE_TEST(test_pass71_potg_online_abort_and_nav_suppression) {
+    EXPECT_TRUE(should_abort_online_potg(
+        SessionMode::OnlineMatch, edgecase::net::OnlineClientState::InLobby));
+    EXPECT_TRUE(should_abort_online_potg(
+        SessionMode::OnlineMatch, edgecase::net::OnlineClientState::InBrowser));
+    EXPECT_TRUE(should_abort_online_potg(
+        SessionMode::OnlineMatch, edgecase::net::OnlineClientState::Disconnected));
+    EXPECT_TRUE(!should_abort_online_potg(
+        SessionMode::OnlineMatch, edgecase::net::OnlineClientState::InMatch));
+    EXPECT_TRUE(!should_abort_online_potg(
+        SessionMode::LocalVersus, edgecase::net::OnlineClientState::Disconnected));
+
+    FrontEndState fe_in_match{};
+    fe_in_match.screen = FrontEndScreen::InMatch;
+    EXPECT_TRUE(should_enable_imgui_gamepad_nav(fe_in_match, false, true, false, false));
+    EXPECT_TRUE(!should_enable_imgui_gamepad_nav(fe_in_match, false, true, false, true));
+    EXPECT_TRUE(!should_draw_offscreen_indicators(
+        FrontEndScreen::InMatch, false, false, false, false, false, false, true));
+}
+
+EDGECASE_TEST(test_pass71_potg_skip_latch_and_reset_safety) {
+    InputDriver input{};
+    const int gp0 = input.register_virtual_gamepad_for_test(9001u, "VirtualPad0");
+    EXPECT_EQ(gp0, 0);
+
+    // Button A held at match end must NOT auto-skip on frame 1 after latching
+    input.inject_virtual_couch_state_for_test(gp0, kCouchBtnSouth, 0);
+    input.reset_potg_skip_latches();
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+
+    // Release -> poll false -> fresh press South (A) -> true -> hold -> false
+    input.inject_virtual_couch_state_for_test(gp0, 0u, 0);
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+    input.inject_virtual_couch_state_for_test(gp0, kCouchBtnSouth, 0);
+    EXPECT_TRUE(input.consume_potg_skip_pressed());
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+
+    // Release -> fresh press East (B) -> true
+    input.inject_virtual_couch_state_for_test(gp0, 0u, 0);
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+    input.inject_virtual_couch_state_for_test(gp0, kCouchBtnEast, 0);
+    EXPECT_TRUE(input.consume_potg_skip_pressed());
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+
+    // Release -> fresh press Start -> true
+    input.inject_virtual_couch_state_for_test(gp0, 0u, 0);
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+    input.inject_virtual_couch_state_for_test(gp0, kCouchBtnStart, 0);
+    EXPECT_TRUE(input.consume_potg_skip_pressed());
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+
+    // Reset helper stops active PotgPlayer BEFORE resetting PotgRecorder and clears flags
+    const SimRules rules = SimRules::defaults();
+    const StageDef& st = rules.stage(StageId::Arena);
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    PotgRecorder recorder{};
+    GameState prev = init_game_state(777u, 2u, roster, 1u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+    prev.fighters[0].pos = Vec2{Fixed32::zero(), st.floor_y};
+    prev.fighters[1].pos = Vec2{Fixed32::from_int(2), st.floor_y};
+    prev.frame = 1u;
+    for (uint32_t i = 0u; i < 60u; ++i) {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        KoEvent ev{};
+        ev.frame = curr.frame;
+        ev.move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+        ev.victim_damage_x10 = 1200u;
+        ev.killer_slot = 0;
+        ev.victim_slot = 1u;
+        ev.blast_zone = 2u;
+        curr.ko_log[curr.ko_log_count++] = ev;
+        curr.fighters[0].kos = 1u;
+        curr.fighters[1].stocks = 0u;
+        curr.fighters[1].active = 0u;
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    recorder.finalize_at_match_end();
+    EXPECT_TRUE(recorder.has_highlight());
+
+    PotgPlayer player{};
+    player.start(recorder);
+    EXPECT_TRUE(player.is_active());
+
+    bool auto_played = true;
+    bool replay_req = true;
+    uint32_t last_online_f = 42u;
+    bool has_prev_online = true;
+    reset_potg_lifecycle_state(
+        recorder, player, auto_played, replay_req, last_online_f, has_prev_online);
+    EXPECT_TRUE(!player.is_active());
+    EXPECT_EQ(player.phase(), PotgPhase::Inactive);
+    EXPECT_TRUE(!recorder.has_highlight());
+    EXPECT_TRUE(!auto_played);
+    EXPECT_TRUE(!replay_req);
+    EXPECT_EQ(last_online_f, 0u);
+    EXPECT_TRUE(!has_prev_online);
+}
+
 int main() {
     return edgecase::test::run_all();
 }
