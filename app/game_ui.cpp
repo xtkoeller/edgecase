@@ -862,8 +862,14 @@ void draw_local_setup_screen(
                     std::snprintf(st_id, sizeof(st_id), "LocSrc%d", p);
                     const int src_delta = draw_cyber_stepper(st_id, src_lbl.c_str(), step_w, true);
                     if (src_delta != 0) {
-                        ui.frontend.local_player_ready[ps] = false;
+                        const auto prev_slots = slots;
                         apply_stepper_idx_to_slot(input, ps, src_idx + src_delta);
+                        for (std::size_t j = 0u; j < sim::kMaxPlayers; ++j) {
+                            if (slots[j].kind != prev_slots[j].kind ||
+                                slots[j].gamepad_slot != prev_slots[j].gamepad_slot) {
+                                ui.frontend.local_player_ready[j] = false;
+                            }
+                        }
                         sync_input_slots_to_session_cpu(slots, session);
                     }
 
@@ -958,9 +964,14 @@ void draw_local_setup_screen(
                 ui::ScopedFont mf(ui.fonts.mono);
                 lp_w = ImGui::CalcTextSize(loc_prompt).x;
             }
-            const float lp_x = std::max(ImGui::GetCursorPosX() + 14.0f, ImGui::GetWindowContentRegionMax().x - lp_w - 8.0f);
-            ImGui::SameLine(lp_x);
-            ImGui::SetCursorPosY(ftr_y + std::floor((44.0f - ImGui::GetTextLineHeight()) * 0.5f));
+            const float prev_right = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
+            const float avail_right = ImGui::GetWindowContentRegionMax().x - 8.0f;
+            if (prev_right + 16.0f + lp_w <= avail_right) {
+                ImGui::SameLine(avail_right - lp_w);
+                ImGui::SetCursorPosY(ftr_y + std::floor((44.0f - ImGui::GetTextLineHeight()) * 0.5f));
+            } else {
+                ImGui::Spacing();
+            }
             draw_controller_prompt_footer(loc_prompt, ui.fonts);
         }
     }
@@ -1426,11 +1437,20 @@ bool draw_shared_start_menu(
         {
             const char* sm_prompt = "[LB/RB] Tabs   [LT/RT] Fighter   [B / Start] Back to Fight";
             draw_controller_prompt_footer(sm_prompt, ui.fonts);
+            const float prev_right = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
             const char* status_hint = sim_paused_now ? "SIM PAUSED" : "LIVE MATCH CONTINUES";
+            float sw = 0.0f;
+            {
+                ui::ScopedFont mf(ui.fonts.mono);
+                sw = ImGui::CalcTextSize(status_hint).x;
+            }
+            const float avail_right = ImGui::GetWindowContentRegionMax().x;
+            if (prev_right + 16.0f + sw <= avail_right) {
+                ImGui::SameLine(avail_right - sw);
+            } else {
+                ImGui::Spacing();
+            }
             ui::ScopedFont mf(ui.fonts.mono);
-            const float sw = ImGui::CalcTextSize(status_hint).x;
-            const float sx = std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - sw);
-            ImGui::SameLine(sx);
             ImGui::TextColored(
                 ui::to_imvec4(sim_paused_now ? ui::kAccentAmber : ui::kTextMuted),
                 "%s", status_hint);

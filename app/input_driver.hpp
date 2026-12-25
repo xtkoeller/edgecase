@@ -124,6 +124,7 @@ public:
     void reset_potg_skip_latches() noexcept;
     [[nodiscard]] bool consume_potg_skip_pressed() noexcept;
     [[nodiscard]] bool has_any_menu_swallowed_button() const noexcept;
+    [[nodiscard]] bool has_any_potg_skip_swallowed_button() const noexcept;
     void inject_virtual_couch_state_for_test(int gp_slot, uint16_t couch_btn_mask, int8_t stick_x) noexcept;
     [[nodiscard]] int consume_newly_connected_gp_slot() noexcept;
     [[nodiscard]] int find_player_slot_for_gamepad(int gp_slot) const noexcept;

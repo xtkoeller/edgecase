@@ -441,6 +441,7 @@ void InputDriver::configure_defaults_for_local(uint8_t player_count, bool preser
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         if (i >= static_cast<std::size_t>(player_count)) {
             slots_[i] = PlayerInputSlot{InputSourceKind::None, 0, false, sim::kDefaultCpuLevel};
+            slot_manual_[i] = false;
             continue;
         }
         if (preserve_manual && slot_manual_[i]) {
@@ -1148,15 +1149,27 @@ void InputDriver::inject_virtual_couch_state_for_test(
 void InputDriver::reset_couch_lobby_latches() noexcept {
     for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
         uint16_t curr_mask = 0u;
+        float stick_x_norm = 0.0f;
         if (slot_table_.is_connected(g)) {
             if (virtual_couch_active_[g]) {
                 curr_mask = virtual_couch_buttons_[g];
+                stick_x_norm = std::clamp(
+                    static_cast<float>(virtual_couch_stick_x_[g]) / 127.0f, -1.0f, 1.0f);
             } else if (handles_[g] != nullptr && !virtual_pad_[g]) {
                 curr_mask = read_sdl_couch_buttons(handles_[g]);
+                stick_x_norm = std::clamp(
+                    static_cast<float>(SDL_GetGamepadAxis(handles_[g], SDL_GAMEPAD_AXIS_LEFTX)) / 32767.0f,
+                    -1.0f, 1.0f);
             }
         }
         prev_couch_buttons_[g] = curr_mask;
-        couch_stick_dir_latched_[g] = 0;
+        if (stick_x_norm >= kCouchStickEnterThreshold) {
+            couch_stick_dir_latched_[g] = 1;
+        } else if (stick_x_norm <= -kCouchStickEnterThreshold) {
+            couch_stick_dir_latched_[g] = -1;
+        } else {
+            couch_stick_dir_latched_[g] = 0;
+        }
     }
 }
 
@@ -1202,6 +1215,19 @@ bool InputDriver::consume_potg_skip_pressed() noexcept {
 bool InputDriver::has_any_menu_swallowed_button() const noexcept {
     for (uint16_t m : menu_swallow_masks_) {
         if (m != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool InputDriver::has_any_potg_skip_swallowed_button() const noexcept {
+    const uint16_t skip_mask = static_cast<uint16_t>(
+        sim::gamepad_bit(sim::GamepadButton::South) |
+        sim::gamepad_bit(sim::GamepadButton::East) |
+        sim::gamepad_bit(sim::GamepadButton::Start));
+    for (uint16_t m : menu_swallow_masks_) {
+        if ((m & skip_mask) != 0u) {
             return true;
         }
     }

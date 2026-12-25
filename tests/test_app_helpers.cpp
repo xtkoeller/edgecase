@@ -4245,7 +4245,7 @@ EDGECASE_TEST(test_rumble_pulses_thresholds_melee_confirm_online_isolation_and_d
         EXPECT_EQ(ev.pulses[1].duration_ms, 0u);
     }
 
-    // 1b. Jab / light melee hit (4% dmg, 0.30 kb on P1; P0 attacker hitlag 0 -> 3) -> crisp Xbox spin-up pulse
+    // 1b. Jab / light melee hit (4% dmg, 0.30 kb on P1; P0 attacker hitlag 0 -> 3) -> crisp controller spin-up pulse
     {
         GameState prev = base;
         prev.fighters[0].action_state = ActionState::Attack;
@@ -8455,12 +8455,24 @@ EDGECASE_TEST(test_pass71_screen_focus_tracker_and_tab_cycling) {
     EXPECT_TRUE(!ft.reset_settings);
 
     // Online + lobby move list modal open
-    ft.update(FrontEndScreen::Online, false, false, false, false, false);
+    ft.update(FrontEndScreen::Online, false, false, false, false, false, false);
     EXPECT_TRUE(ft.reset_online);
-    ft.update(FrontEndScreen::Online, false, false, false, false, true);
+    ft.update(FrontEndScreen::Online, false, false, false, false, true, false);
     EXPECT_TRUE(ft.reset_move_list_modal);
-    ft.update(FrontEndScreen::Online, false, false, false, false, true);
+    EXPECT_TRUE(!ft.reset_online);
+    ft.update(FrontEndScreen::Online, false, false, false, false, true, false);
     EXPECT_TRUE(!ft.reset_move_list_modal);
+
+    // Online AuthGate -> InBrowser transition pulses reset_online for one frame
+    ft.update(FrontEndScreen::Online, false, false, false, false, false, true);
+    EXPECT_TRUE(ft.reset_online);
+    ft.update(FrontEndScreen::Online, false, false, false, false, false, true);
+    EXPECT_TRUE(!ft.reset_online);
+
+    // Transitioning online_in_browser true while NOT on Online screen does not pulse reset_online
+    ft.update(FrontEndScreen::InMatch, false, false, false, false, false, false);
+    ft.update(FrontEndScreen::InMatch, false, false, false, false, false, true);
+    EXPECT_TRUE(!ft.reset_online);
 
     // InMatch with pause_open = true
     ft.update(FrontEndScreen::InMatch, true, false, false, false, false);
@@ -8859,9 +8871,9 @@ EDGECASE_TEST(test_pass71_couch_lobby_reset_latches_suppresses_held_b_and_a) {
     drv.assign_slot_gamepad(0u, 0);
     drv.assign_slot_gamepad(1u, 1);
 
-    // Simulate returning to LocalSetup from Settings while P1 holds B+A and P2 holds B
+    // Simulate returning to LocalSetup from Settings while P1 holds B+A and P2 holds B + stick right (+100)
     drv.inject_virtual_couch_state_for_test(0, static_cast<uint16_t>(kCouchBtnEast | kCouchBtnSouth), 0);
-    drv.inject_virtual_couch_state_for_test(1, kCouchBtnEast, 0);
+    drv.inject_virtual_couch_state_for_test(1, kCouchBtnEast, 100);
     drv.reset_couch_lobby_latches();
 
     int local_player_count = 2;
@@ -8876,12 +8888,14 @@ EDGECASE_TEST(test_pass71_couch_lobby_reset_latches_suppresses_held_b_and_a) {
     uint8_t ml_owner = 0u;
     CharacterId ml_char = CharacterId::Base;
 
-    // Immediately polling while B and A remain held must emit ZERO edges (no exit to Title, no P2 unlock)
+    // Immediately polling while B, A, and stick right remain held must emit ZERO edges
+    // (no exit to Title, no P2 unlock, no phantom fighter_delta)
     {
         const auto acts = drv.poll_couch_lobby_actions();
         EXPECT_TRUE(!acts[0].back_or_unready);
         EXPECT_TRUE(!acts[0].confirm_or_join);
         EXPECT_TRUE(!acts[1].back_or_unready);
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 0);
 
         const CouchLobbyApplyResult r = apply_couch_lobby_actions(
             acts, drv, local_player_count, roster, color_slots, fe.local_player_ready,
@@ -8890,15 +8904,20 @@ EDGECASE_TEST(test_pass71_couch_lobby_reset_latches_suppresses_held_b_and_a) {
         EXPECT_TRUE(fe.local_player_ready[1]);
     }
 
-    // Releasing B/A clears latches; subsequent fresh B press on P1 exits LocalSetup cleanly
+    // Releasing B/A and returning stick below 0.20f clears latches; subsequent pushes fire cleanly
     drv.inject_virtual_couch_state_for_test(0, 0u, 0);
     drv.inject_virtual_couch_state_for_test(1, 0u, 0);
-    (void)drv.poll_couch_lobby_actions();
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 0);
+    }
 
     drv.inject_virtual_couch_state_for_test(0, kCouchBtnEast, 0);
+    drv.inject_virtual_couch_state_for_test(1, 0u, 100);
     {
         const auto acts = drv.poll_couch_lobby_actions();
         EXPECT_TRUE(acts[0].back_or_unready);
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 1);
         const CouchLobbyApplyResult r = apply_couch_lobby_actions(
             acts, drv, local_player_count, roster, color_slots, fe.local_player_ready,
             show_setup_ml, ml_owner, ml_char);
@@ -8995,6 +9014,74 @@ EDGECASE_TEST(test_pass71_potg_scoring_ranks_multi_ko_and_ult_over_single_ko) {
     EXPECT_EQ(static_cast<int>(recorder.meta().offstage_ko), 1);
     EXPECT_TRUE(recorder.meta().score > window_a_score);
     EXPECT_TRUE(std::string_view(recorder.meta().headline_cstr()).find("DOUBLE KO") != std::string_view::npos);
+
+    // Grounded center-stage ForwardStrong KO where victim is offstage must NOT set offstage_ko or CLUTCH EDGEGUARD
+    {
+        PotgRecorder rec_grounded{};
+        GameState gp = init_game_state(102u, 2u, roster, 4u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+        gp.fighters[0].pos = Vec2{Fixed32::zero(), st.floor_y};
+        gp.fighters[1].pos = Vec2{st.floor_x_max + Fixed32::from_int(4), st.floor_y};
+        gp.frame = 1u;
+        for (uint32_t i = 0u; i < 60u; ++i) {
+            GameState gc = gp;
+            gc.frame = gp.frame + 1u;
+            rec_grounded.observe_frame(gp, gc, rules);
+            gp = gc;
+        }
+        GameState gc = gp;
+        gc.frame = gp.frame + 1u;
+        KoEvent ev{};
+        ev.frame = gc.frame;
+        ev.move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+        ev.victim_damage_x10 = 1150u;
+        ev.killer_slot = 0;
+        ev.victim_slot = 1u;
+        ev.blast_zone = 2u;
+        ev.flags = 0u;
+        gc.ko_log[gc.ko_log_count++] = ev;
+        gc.fighters[0].kos = 1u;
+        gc.fighters[1].stocks = 3u;
+        rec_grounded.observe_frame(gp, gc, rules);
+        rec_grounded.finalize_at_match_end();
+
+        EXPECT_TRUE(rec_grounded.has_highlight());
+        EXPECT_EQ(static_cast<int>(rec_grounded.meta().offstage_ko), 0);
+        EXPECT_TRUE(std::string_view(rec_grounded.meta().headline_cstr()).find("CLUTCH EDGEGUARD") ==
+                    std::string_view::npos);
+    }
+
+    // DownAir spike KO sets offstage_ko == 1 even when killer is onstage
+    {
+        PotgRecorder rec_spike{};
+        GameState gp = init_game_state(103u, 2u, roster, 4u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+        gp.fighters[0].pos = Vec2{Fixed32::zero(), st.floor_y};
+        gp.fighters[1].pos = Vec2{Fixed32::from_int(1), st.floor_y};
+        gp.frame = 1u;
+        for (uint32_t i = 0u; i < 60u; ++i) {
+            GameState gc = gp;
+            gc.frame = gp.frame + 1u;
+            rec_spike.observe_frame(gp, gc, rules);
+            gp = gc;
+        }
+        GameState gc = gp;
+        gc.frame = gp.frame + 1u;
+        KoEvent ev{};
+        ev.frame = gc.frame;
+        ev.move_id = static_cast<uint16_t>(MoveId::DownAir);
+        ev.victim_damage_x10 = 1150u;
+        ev.killer_slot = 0;
+        ev.victim_slot = 1u;
+        ev.blast_zone = 3u;
+        ev.flags = 0u;
+        gc.ko_log[gc.ko_log_count++] = ev;
+        gc.fighters[0].kos = 1u;
+        gc.fighters[1].stocks = 3u;
+        rec_spike.observe_frame(gp, gc, rules);
+        rec_spike.finalize_at_match_end();
+
+        EXPECT_TRUE(rec_spike.has_highlight());
+        EXPECT_EQ(static_cast<int>(rec_spike.meta().offstage_ko), 1);
+    }
 }
 
 EDGECASE_TEST(test_pass71_potg_final_stock_clincher_and_zero_highlight_skip) {
@@ -9398,6 +9485,40 @@ EDGECASE_TEST(test_pass71_potg_skip_latch_and_reset_safety) {
     EXPECT_TRUE(!replay_req);
     EXPECT_EQ(last_online_f, 0u);
     EXPECT_TRUE(!has_prev_online);
+
+    // has_any_potg_skip_swallowed_button() ignores unrelated buttons/triggers while guarding South/East/Start
+    {
+        const uint16_t unrelated = static_cast<uint16_t>(
+            gamepad_bit(GamepadButton::LeftTrigger) |
+            gamepad_bit(GamepadButton::RightShoulder));
+        input.arm_menu_exit_gamepad_swallow(gp0, unrelated);
+        EXPECT_TRUE(input.has_any_menu_swallowed_button());
+        EXPECT_TRUE(!input.has_any_potg_skip_swallowed_button());
+        input.update_gamepad_swallow(gp0, 0u);
+
+        for (GamepadButton btn : {GamepadButton::South, GamepadButton::East, GamepadButton::Start}) {
+            const uint16_t bit = gamepad_bit(btn);
+            input.arm_menu_exit_gamepad_swallow(gp0, bit);
+            EXPECT_TRUE(input.has_any_potg_skip_swallowed_button());
+            input.update_gamepad_swallow(gp0, 0u);
+            EXPECT_TRUE(!input.has_any_potg_skip_swallowed_button());
+        }
+    }
+}
+
+EDGECASE_TEST(test_pass71_shrink_players_clears_manual_slot_flag) {
+    InputDriver drv{};
+    drv.configure_defaults_for_local(3u, false);
+    drv.assign_slot_source(2u, InputSourceKind::KeyboardP2);
+    EXPECT_EQ(static_cast<int>(drv.slots()[2].kind), static_cast<int>(InputSourceKind::KeyboardP2));
+
+    // Shrink 3P -> 2P clears slot 2 to None AND resets slot_manual_[2]
+    drv.configure_defaults_for_local(2u, true);
+    EXPECT_EQ(static_cast<int>(drv.slots()[2].kind), static_cast<int>(InputSourceKind::None));
+
+    // Expand 2P -> 3P auto-assigns slot 2 instead of leaving it stuck as None
+    drv.configure_defaults_for_local(3u, true);
+    EXPECT_TRUE(drv.slots()[2].kind != InputSourceKind::None);
 }
 
 int main() {

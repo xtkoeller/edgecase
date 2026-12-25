@@ -39,6 +39,7 @@ struct ScreenFocusTracker {
     bool last_results_visible{false};
     bool last_setup_ml_open{false};
     bool last_lobby_ml_open{false};
+    bool last_online_in_browser{false};
     bool initialized{false};
     bool reset_title{true};
     bool reset_local_setup{false};
@@ -54,7 +55,8 @@ struct ScreenFocusTracker {
         bool online_menu_open,
         bool results_visible,
         bool setup_ml_open,
-        bool lobby_ml_open) noexcept;
+        bool lobby_ml_open,
+        bool online_in_browser = false) noexcept;
 };
 
 [[nodiscard]] int cycle_tab_index(int current, int delta, int tab_count) noexcept;

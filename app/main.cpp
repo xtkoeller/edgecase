@@ -893,6 +893,16 @@ int main(int argc, char** argv) {
     bool prev_frame_popup_open = false;
     bool prev_potg_active = false;
     bool potg_nav_release_guard = false;
+    uint8_t potg_swallowed_key_mask = 0u;
+    auto potg_skip_scancode_bit = [](SDL_Scancode sc) noexcept -> uint8_t {
+        switch (sc) {
+            case SDL_SCANCODE_SPACE:    return static_cast<uint8_t>(1u << 0);
+            case SDL_SCANCODE_RETURN:   return static_cast<uint8_t>(1u << 1);
+            case SDL_SCANCODE_KP_ENTER: return static_cast<uint8_t>(1u << 2);
+            case SDL_SCANCODE_ESCAPE:   return static_cast<uint8_t>(1u << 3);
+            default:                    return 0u;
+        }
+    };
 
     auto drain_online_potg_frames = [&]() {
         const uint32_t synced_f = session.latest_online_confirmed_frame();
@@ -975,19 +985,29 @@ int main(int argc, char** argv) {
                     input,
                     local_setup_p1_only,
                     ImGui::GetIO().WantTextInput);
-            const bool potg_swallow_key_ev =
-                ui.potg_player.is_active() &&
-                !ImGui::GetIO().WantTextInput &&
-                ev.type == SDL_EVENT_KEY_DOWN &&
-                (ev.key.scancode == SDL_SCANCODE_SPACE ||
-                 ev.key.scancode == SDL_SCANCODE_RETURN ||
-                 ev.key.scancode == SDL_SCANCODE_KP_ENTER ||
-                 ev.key.scancode == SDL_SCANCODE_ESCAPE);
-            if (potg_swallow_key_ev) {
-                if (!ev.key.repeat) {
-                    ui.potg_player.skip();
+            if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                potg_swallowed_key_mask = 0u;
+            } else if (ev.type == SDL_EVENT_KEY_UP) {
+                const uint8_t bit = potg_skip_scancode_bit(ev.key.scancode);
+                if (bit != 0u && (potg_swallowed_key_mask & bit) != 0u) {
+                    potg_swallowed_key_mask = static_cast<uint8_t>(
+                        potg_swallowed_key_mask & static_cast<uint8_t>(~bit));
+                    continue;
                 }
-                continue;
+            } else if (ev.type == SDL_EVENT_KEY_DOWN) {
+                const uint8_t bit = potg_skip_scancode_bit(ev.key.scancode);
+                if (bit != 0u) {
+                    if ((potg_swallowed_key_mask & bit) != 0u) {
+                        continue;
+                    }
+                    if (ui.potg_player.is_active() && !ImGui::GetIO().WantTextInput) {
+                        if (!ev.key.repeat) {
+                            potg_swallowed_key_mask = static_cast<uint8_t>(potg_swallowed_key_mask | bit);
+                            ui.potg_player.skip();
+                        }
+                        continue;
+                    }
+                }
             }
             if (forward_to_imgui) {
                 ImGui_ImplSDL3_ProcessEvent(&ev);
@@ -1369,7 +1389,7 @@ int main(int argc, char** argv) {
             vfx.on_state_step(prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
             vfx.tick(static_cast<float>(kFixedDt));
         } else if (session.mode() == SessionMode::OnlineMatch) {
-            // Sub-frame UDP polling + symmetric GGPO clock-drift pacing
+            // Sub-frame UDP polling + symmetric rollback clock-drift pacing
             session.poll_online_network();
             if (!ui.potg_player.is_active()) {
                 const int32_t adv = session.online_frame_advantage();
@@ -1516,11 +1536,12 @@ int main(int argc, char** argv) {
         }
         if (ui.potg_replay_requested) {
             ui.potg_replay_requested = false;
-            if (ui.potg_recorder.has_highlight()) {
+            if (ui.potg_recorder.has_highlight() &&
+                !should_abort_online_potg(session.mode(), ui.online.client.state())) {
                 start_potg_playback();
             }
         }
-        if (potg_nav_release_guard && !input.has_any_menu_swallowed_button()) {
+        if (potg_nav_release_guard && !input.has_any_potg_skip_swallowed_button()) {
             potg_nav_release_guard = false;
         }
 
@@ -1601,7 +1622,8 @@ int main(int argc, char** argv) {
                 ui.frontend.online_match_menu_open,
                 results_vis_focus,
                 ui.show_setup_move_list,
-                ui.online.show_lobby_move_list);
+                ui.online.show_lobby_move_list,
+                ui.online.client.state() == edgecase::net::OnlineClientState::InBrowser);
         }
 
         if (draw_match_hud_and_lab_ui(

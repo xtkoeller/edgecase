@@ -60,7 +60,8 @@ void ScreenFocusTracker::update(
     bool online_menu_open,
     bool results_visible,
     bool setup_ml_open,
-    bool lobby_ml_open) noexcept {
+    bool lobby_ml_open,
+    bool online_in_browser) noexcept {
     reset_title = false;
     reset_local_setup = false;
     reset_settings = false;
@@ -79,6 +80,9 @@ void ScreenFocusTracker::update(
             case FrontEndScreen::InMatch: break;
         }
     }
+    if ((online_in_browser && !last_online_in_browser) && screen == FrontEndScreen::Online) {
+        reset_online = true;
+    }
     if ((pause_open && !last_pause_open) || (online_menu_open && !last_online_menu_open)) {
         reset_start_menu = true;
     }
@@ -95,6 +99,7 @@ void ScreenFocusTracker::update(
     last_results_visible = results_visible;
     last_setup_ml_open = setup_ml_open;
     last_lobby_ml_open = lobby_ml_open;
+    last_online_in_browser = online_in_browser;
     initialized = true;
 }
 

@@ -238,7 +238,6 @@ void PotgRecorder::observe_frame(
 
             const bool offstage =
                 is_pos_offstage(curr.fighters[killer].pos, st) ||
-                (victim < sim::kMaxPlayers && is_pos_offstage(prev.fighters[victim].pos, st)) ||
                 (ko.move_id == static_cast<uint16_t>(sim::MoveId::DownAir));
             if (offstage) {
                 ke.ko_flags = static_cast<uint8_t>(ke.ko_flags | kKoFlagOffstage);

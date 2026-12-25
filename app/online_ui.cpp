@@ -513,7 +513,8 @@ void draw_match_results_overlay(
             if (ui.frontend.focus_tracker.reset_results) {
                 ImGui::SetItemDefaultFocus();
             }
-            if (ui.potg_recorder.has_highlight()) {
+            if (ui.potg_recorder.has_highlight() &&
+                !should_abort_online_potg(session.mode(), ui.online.client.state())) {
                 ImGui::SameLine(0.0f, 10.0f);
                 if (ui::cyber_button("REPLAY POTG##ResPotgOn", ImVec2(146.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
                     ui.potg_replay_requested = true;
@@ -569,14 +570,10 @@ void draw_match_results_overlay(
                 ui.frontend.screen = FrontEndScreen::Title;
             }
         }
+        ImGui::Spacing();
         {
-            const char* res_prompt = "[A] Confirm   [D-Pad] Select Action";
             ui::ScopedFont mf(ui.fonts.mono);
-            const float rp_w = ImGui::CalcTextSize(res_prompt).x;
-            const float rp_x = std::max(ImGui::GetCursorPosX() + 14.0f, ImGui::GetWindowContentRegionMax().x - rp_w - 4.0f);
-            ImGui::SameLine(rp_x);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "%s", res_prompt);
+            ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "%s", "[A] Confirm   [D-Pad] Select Action");
         }
     }
     ImGui::End();
@@ -761,7 +758,11 @@ void draw_auth_gate_view(
                     ui::to_imvec4(ui::kTextMuted),
                     "Guest sessions play Casual matches immediately (no password needed).");
                 ImGui::Spacing();
-                if (enter_guest || ui::cyber_button("CONNECT AS GUEST##GuestCta", ImVec2(-1.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+                const bool guest_clicked = ui::cyber_button("CONNECT AS GUEST##GuestCta", ImVec2(-1.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts);
+                if (ui.frontend.focus_tracker.reset_online) {
+                    ImGui::SetItemDefaultFocus();
+                }
+                if (enter_guest || guest_clicked) {
                     sanitize_online_config(ui.online.config);
                     ui.online.config_dirty = true;
                     ui.online.status_banner_msg.clear();
@@ -789,7 +790,11 @@ void draw_auth_gate_view(
 
                 ImGui::Spacing();
                 const char* cta_lbl = (ui.online.auth_mode == 0) ? "SIGN IN##AuthSubmit" : "CREATE ACCOUNT##AuthSubmit";
-                if (enter_pw || ui::cyber_button(cta_lbl, ImVec2(-1.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+                const bool submit_clicked = ui::cyber_button(cta_lbl, ImVec2(-1.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts);
+                if (ui.frontend.focus_tracker.reset_online) {
+                    ImGui::SetItemDefaultFocus();
+                }
+                if (enter_pw || submit_clicked) {
                     ui.online.status_banner_msg.clear();
                     std::string pw_copy(ui.online.auth_password);
                     wipe_password_buf(ui.online.auth_password, sizeof(ui.online.auth_password));
@@ -2045,7 +2050,7 @@ void draw_online_overlay_and_results(
 
             ui::badge_pill("[LB]", ui::kBgInput, ui::kTextMuted, &ui.fonts, true, true);
             ImGui::SameLine(0.0f, 6.0f);
-            if (ui::toggle_pill("OPEN GAMES", ui.online.browser_tab == 0, false)) {
+            if (ui::toggle_pill("OPEN GAMES##TabGames", ui.online.browser_tab == 0, false)) {
                 ui.online.browser_tab = 0;
                 if (in_browser) {
                     oc.request_room_list(now_ms);
