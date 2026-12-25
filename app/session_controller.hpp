@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace edgecase::app {
 
@@ -36,7 +37,33 @@ struct MatchResult {
     std::array<uint32_t, sim::kMaxPlayers> elimination_frame{};
     std::array<uint8_t, sim::kMaxPlayers> remaining_stocks{};
     std::array<float, sim::kMaxPlayers> final_damage_pct{};
+    std::array<sim::CharacterId, sim::kMaxPlayers> characters{};
+    std::array<uint8_t, sim::kMaxPlayers> kos{};
+    std::array<uint8_t, sim::kMaxPlayers> falls{};
+    std::array<uint8_t, sim::kMaxPlayers> self_destructs{};
+    std::array<uint16_t, sim::kMaxPlayers> damage_dealt_x10{};
+    std::array<uint16_t, sim::kMaxPlayers> damage_taken_x10{};
+    std::array<uint16_t, sim::kMaxPlayers> peak_damage_x10{};
+    std::array<sim::KoEvent, sim::kMaxKoEvents> ko_log{};
+    uint8_t ko_log_count{0u};
 };
+
+struct MatchCalloutBadge {
+    std::string title{};
+    std::string detail{};
+    uint8_t player_slot{0u};
+};
+
+[[nodiscard]] std::vector<MatchCalloutBadge> compute_match_callouts(
+    const MatchResult& mr,
+    const std::array<std::string, sim::kMaxPlayers>& player_names,
+    bool use_player_names);
+
+[[nodiscard]] std::string format_ko_feed_line(
+    const sim::KoEvent& ev,
+    const MatchResult& mr,
+    const std::array<std::string, sim::kMaxPlayers>& player_names,
+    bool use_player_names);
 
 struct OnlineMatchParams {
     uint8_t player_count{2u};
@@ -52,6 +79,8 @@ struct OnlineMatchParams {
     bool use_default_rules{true};
     bool hazards_enabled{true};
     sim::ItemsMode items_mode{sim::ItemsMode::Off};
+    bool ultimates_enabled{true};
+    uint8_t countdown_frames{180u};
 };
 
 struct MatchPresentationMeta {
@@ -78,13 +107,17 @@ public:
         SessionMode mode,
         uint8_t player_count,
         uint8_t stocks,
-        uint32_t seed = 0xED6ECA5Eu);
+        uint32_t seed = 0xED6ECA5Eu,
+        uint8_t countdown_frames = 255u);
 
     void set_stage(sim::StageId stage) noexcept;
     [[nodiscard]] sim::StageId active_stage() const noexcept { return active_stage_; }
 
     void set_hazards_enabled(bool enabled);
     [[nodiscard]] bool hazards_enabled() const noexcept { return hazards_enabled_; }
+
+    void set_ultimates_enabled(bool enabled);
+    [[nodiscard]] bool ultimates_enabled() const noexcept { return ultimates_enabled_; }
 
     void set_items_mode(sim::ItemsMode mode);
     [[nodiscard]] sim::ItemsMode items_mode() const noexcept { return items_mode_; }
@@ -198,6 +231,7 @@ private:
     sim::SimRules rules_{sim::SimRules::defaults()};
     sim::StageId active_stage_{sim::StageId::Arena};
     bool hazards_enabled_{true};
+    bool ultimates_enabled_{true};
     sim::ItemsMode items_mode_{sim::ItemsMode::Off};
     std::array<sim::CharacterId, sim::kMaxPlayers> active_roster_{
         sim::CharacterId::Base, sim::CharacterId::Base, sim::CharacterId::Base,

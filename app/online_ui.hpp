@@ -11,6 +11,7 @@ namespace edgecase::app {
 
 struct LabUiState;
 class InputDriver;
+class FeelAudio;
 
 struct OnlineUiState {
     OnlineConfig config{OnlineConfig::defaults()};
@@ -47,6 +48,9 @@ struct OnlineUiState {
     bool create_hazards_manual{false};
     int create_items_mode{static_cast<int>(sim::ItemsMode::Med)};
     bool create_items_manual{false};
+    bool create_ultimates_enabled{true};
+    bool create_ultimates_manual{false};
+    bool show_lobby_move_list{false};
 
     int selected_room_idx{-1};
     bool show_join_pw_prompt{false};
@@ -74,6 +78,8 @@ void sync_online_client_and_session(
 
 void draw_online_overlay_and_results(
     SessionController& session,
+    InputDriver& input,
+    FeelAudio& audio,
     LabUiState& ui,
     uint64_t now_ms);
 

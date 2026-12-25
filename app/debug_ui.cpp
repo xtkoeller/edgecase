@@ -286,6 +286,13 @@ void draw_audio_controls_block(FeelAudio& audio, LabUiState& ui) {
     }
     ImGui::EndDisabled();
 
+    if (ImGui::Checkbox("Fighter Callouts", &ui.audio_settings.voice_callouts_enabled)) {
+        changed = true;
+    }
+    ImGui::SameLine(0.0f, 10.0f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "Effort & action voice synth");
+
     if (changed) {
         sanitize_audio_settings(ui.audio_settings);
         audio.set_settings(ui.audio_settings);
@@ -466,6 +473,14 @@ void draw_display_and_version_block(
 void draw_controls_editor_block(InputDriver& input, LabUiState& ui) {
     ui.selected_controls_player =
         std::clamp(ui.selected_controls_player, 0, static_cast<int>(sim::kMaxPlayers) - 1);
+    const std::size_t focus_slot = static_cast<std::size_t>(ui.selected_controls_player);
+    if (ImGui::TreeNodeEx("Live Controller Hot-Swap", ImGuiTreeNodeFlags_DefaultOpen)) {
+        draw_controller_hotswap_panel(
+            input, ui, focus_slot, SessionMode::LocalVersus, static_cast<int>(sim::kMaxPlayers));
+        ImGui::TreePop();
+    }
+    ImGui::Spacing();
+
     const char* slot_labels[] = {"P1", "P2", "P3", "P4", "P5", "P6"};
     ImGui::SetNextItemWidth(90.0f);
     ImGui::Combo("Edit Slot", &ui.selected_controls_player, slot_labels, IM_ARRAYSIZE(slot_labels));
@@ -688,7 +703,7 @@ bool draw_match_hud_and_lab_ui(
 #endif
         vsync_changed |= draw_frontend_and_pause_overlays(session, input, audio, ui, now_ms);
         if (ui.frontend.screen == FrontEndScreen::Online) {
-            draw_online_overlay_and_results(session, ui, now_ms);
+            draw_online_overlay_and_results(session, input, audio, ui, now_ms);
         }
         return vsync_changed;
     }
@@ -871,8 +886,12 @@ bool draw_match_hud_and_lab_ui(
 #endif
     {
         const uint8_t count = session.player_count();
-        const ui::HudCardLayout hud =
+        const bool show_overdrive = (st.stage.ultimates_enabled != 0u);
+        ui::HudCardLayout hud =
             ui::compute_hud_card_layout(static_cast<int>(count), disp_w, disp_h, ui.show_lab_drawer, kDrawerW);
+        if (show_overdrive) {
+            hud.y_pos = std::max(64.0f, hud.y_pos - 14.0f);
+        }
 
         for (uint8_t i = 0u; i < count && i < sim::kMaxPlayers; ++i) {
             const sim::FighterState& f = st.fighters[i];
@@ -1018,6 +1037,32 @@ bool draw_match_hud_and_lab_ui(
                     bg_dl->PopClipRect();
                 }
 
+                // Compact HOLSTERED / MELEE indicator badge above top-right corner for Vanguard & Blitz
+                if ((f.character_id == sim::CharacterId::Base || f.character_id == sim::CharacterId::Blitz) &&
+                    f.weapon_holstered != 0u) {
+                    const char* hol_lbl = hud.compact ? "MELEE" : "HOLSTERED";
+                    ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
+                    const float hpx = (hud.compact ? 10.5f : 11.5f) * io.FontGlobalScale;
+                    const ImVec2 hsz = mf->CalcTextSizeA(hpx, FLT_MAX, 0.0f, hol_lbl, nullptr);
+                    const float bw = hsz.x + 12.0f;
+                    const float bh = hsz.y + 4.0f;
+                    const float bx1 = win_pos.x + hud.card_w - 4.0f;
+                    const float bx0 = bx1 - bw;
+                    const float by1 = win_pos.y - 3.0f;
+                    const float by0 = by1 - bh;
+                    ImDrawList* bg_dl = ImGui::GetBackgroundDrawList();
+                    bg_dl->AddRectFilled(
+                        ImVec2(bx0, by0), ImVec2(bx1, by1),
+                        ui::to_col32(ui::UiColor{0.18f, 0.14f, 0.08f, 0.94f}), 4.0f);
+                    bg_dl->AddRect(
+                        ImVec2(bx0, by0), ImVec2(bx1, by1),
+                        ui::to_col32(ui::kAccentAmber.with_alpha(0.92f)), 4.0f, 0, 1.2f);
+                    bg_dl->AddText(
+                        mf, hpx,
+                        ImVec2(bx0 + 6.0f, by0 + 2.0f),
+                        ui::to_col32(ui::kAccentAmber), hol_lbl);
+                }
+
                 // Bottom-left: Vector circle stock pips OR Training Lab state readout
                 ImGui::SetCursorPosY(hud.card_h - 30.0f);
                 if (f.active == 0u) {
@@ -1096,6 +1141,79 @@ bool draw_match_hud_and_lab_ui(
                         ImVec2(bx0 + (bx1 - bx0) * sh_ratio, by1),
                         ui::to_col32(sh_col), 2.5f);
                 }
+
+                // Segmented Overdrive Ultimate meter bar directly underneath each fighter HUD card
+                if (show_overdrive) {
+                    const float od_ratio = std::clamp(static_cast<float>(f.overdrive_meter) / 1000.0f, 0.0f, 1.0f);
+                    const bool od_ready = (f.overdrive_meter >= 1000u);
+                    const float od_x0 = win_pos.x + 4.0f;
+                    const float od_x1 = win_pos.x + hud.card_w - 4.0f;
+                    const float od_y0 = win_pos.y + hud.card_h + 3.0f;
+                    const float od_y1 = od_y0 + 16.0f;
+                    const float pulse = 0.5f + 0.5f * std::sin(ui.ui_anim_time * 10.0f);
+                    ImDrawList* bg_dl = ImGui::GetBackgroundDrawList();
+                    bg_dl->AddRectFilled(
+                        ImVec2(od_x0, od_y0), ImVec2(od_x1, od_y1),
+                        ui::to_col32(ui::kBgVoid.with_alpha(0.92f)), 3.0f);
+                    if (od_ratio > 0.0f) {
+                        const ui::UiColor fill_l = od_ready
+                            ? ui::UiColor{0.98f, 0.78f, 0.16f, 0.96f}
+                            : ui::UiColor{0.10f, 0.58f, 0.78f, 0.92f};
+                        const ui::UiColor fill_r = od_ready
+                            ? ui::UiColor{0.18f, 0.95f, 0.58f, 0.96f}
+                            : ui::UiColor{0.18f, 0.90f, 0.72f, 0.95f};
+                        bg_dl->AddRectFilledMultiColor(
+                            ImVec2(od_x0 + 1.0f, od_y0 + 1.0f),
+                            ImVec2(od_x0 + 1.0f + (od_x1 - od_x0 - 2.0f) * od_ratio, od_y1 - 1.0f),
+                            ui::to_col32(fill_l), ui::to_col32(fill_r),
+                            ui::to_col32(fill_r), ui::to_col32(fill_l));
+                    }
+                    // 4 segment dividers (25% / 50% / 75%)
+                    for (int seg = 1; seg < 4; ++seg) {
+                        const float sx = od_x0 + (od_x1 - od_x0) * (static_cast<float>(seg) * 0.25f);
+                        bg_dl->AddLine(
+                            ImVec2(sx, od_y0 + 1.0f), ImVec2(sx, od_y1 - 1.0f),
+                            ui::to_col32(ui::kBgVoid.with_alpha(0.75f)), 1.2f);
+                    }
+                    const ui::UiColor od_border = od_ready
+                        ? ui::UiColor{0.98f, 0.85f + 0.15f * pulse, 0.28f + 0.35f * pulse, 1.0f}
+                        : ui::kBorderStrong.with_alpha(0.80f);
+                    if (od_ready) {
+                        bg_dl->AddRect(
+                            ImVec2(od_x0 - 1.5f, od_y0 - 1.5f), ImVec2(od_x1 + 1.5f, od_y1 + 1.5f),
+                            ui::to_col32(od_border.with_alpha(0.32f + 0.28f * pulse)), 4.0f, 0, 2.5f);
+                    }
+                    bg_dl->AddRect(
+                        ImVec2(od_x0, od_y0), ImVec2(od_x1, od_y1),
+                        ui::to_col32(od_border), 3.0f, 0, od_ready ? 1.8f : 1.0f);
+
+                    ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
+                    const float mpx = (hud.compact ? 10.5f : 11.5f) * io.FontGlobalScale;
+                    char od_txt[48]{};
+                    if (od_ready) {
+                        const bool is_gp = (input.slots()[i].kind == InputSourceKind::Gamepad);
+                        const PlayerControlProfile& prof = input.controls().profiles[i];
+                        const std::string atk_s = is_gp
+                                                      ? gamepad_mask_compact_label(prof.gamepad.attack_mask)
+                                                      : std::string(key_code_name(prof.keyboard.attack));
+                        const std::string spc_s = is_gp
+                                                      ? gamepad_mask_compact_label(prof.gamepad.special_mask)
+                                                      : std::string(key_code_name(prof.keyboard.special));
+                        std::snprintf(od_txt, sizeof(od_txt), "READY [%s+%s]", atk_s.c_str(), spc_s.c_str());
+                    } else {
+                        const int pct = static_cast<int>(f.overdrive_meter / 10u);
+                        std::snprintf(od_txt, sizeof(od_txt), "OD %d%%", pct);
+                    }
+                    const ImVec2 tsz = mf->CalcTextSizeA(mpx, FLT_MAX, 0.0f, od_txt, nullptr);
+                    const float tx = od_x0 + std::max(4.0f, ((od_x1 - od_x0) - tsz.x) * 0.5f);
+                    const float ty = od_y0 + std::max(0.5f, ((od_y1 - od_y0) - tsz.y) * 0.5f);
+                    bg_dl->AddText(
+                        mf, mpx, ImVec2(tx + 1.0f, ty + 1.0f),
+                        ui::to_col32(ui::kBgVoid.with_alpha(0.90f)), od_txt);
+                    bg_dl->AddText(
+                        mf, mpx, ImVec2(tx, ty),
+                        ui::to_col32(od_ready ? ui::kBgVoid : ui::kTextPrimary), od_txt);
+                }
             }
             ImGui::End();
             ImGui::PopStyleVar();
@@ -1115,8 +1233,9 @@ bool draw_match_hud_and_lab_ui(
             draw_music_editor_bottom_timeline(audio, ui, disp_w, disp_h, 0.0f);
         }
 #endif
-        draw_online_overlay_and_results(session, ui, now_ms);
+        draw_online_overlay_and_results(session, input, audio, ui, now_ms);
         vsync_changed |= draw_frontend_and_pause_overlays(session, input, audio, ui, now_ms);
+        draw_countdown_overlay(session, ui);
         draw_callout_splash_overlay(ui);
         return vsync_changed;
     }
@@ -1193,8 +1312,9 @@ bool draw_match_hud_and_lab_ui(
             ui::end_card();
         }
         ImGui::End();
-        draw_online_overlay_and_results(session, ui, now_ms);
+        draw_online_overlay_and_results(session, input, audio, ui, now_ms);
         vsync_changed |= draw_frontend_and_pause_overlays(session, input, audio, ui, now_ms);
+        draw_countdown_overlay(session, ui);
         draw_callout_splash_overlay(ui);
         return vsync_changed;
     }
@@ -2641,8 +2761,9 @@ bool draw_match_hud_and_lab_ui(
     }
 #endif
 
-    draw_online_overlay_and_results(session, ui, now_ms);
+    draw_online_overlay_and_results(session, input, audio, ui, now_ms);
     vsync_changed |= draw_frontend_and_pause_overlays(session, input, audio, ui, now_ms);
+    draw_countdown_overlay(session, ui);
     draw_callout_splash_overlay(ui);
 
     return vsync_changed;

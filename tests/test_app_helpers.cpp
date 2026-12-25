@@ -6666,7 +6666,7 @@ EDGECASE_TEST(test_session_controller_cpu_suppression_and_live_execution) {
     sess.set_stage(StageId::Arena);
     sess.set_hazards_enabled(false);
     sess.set_items_mode(ItemsMode::Off);
-    sess.reset_match(SessionMode::LocalVersus, 2u, 3u, 0xCAFE1234u);
+    sess.reset_match(SessionMode::LocalVersus, 2u, 3u, 0xCAFE1234u, 0u);
     sess.set_cpu_level(0u, 0u);
     sess.set_cpu_level(1u, 6u);
     EXPECT_EQ(sess.cpu_level(0u), static_cast<uint8_t>(0u));
@@ -8067,6 +8067,152 @@ EDGECASE_TEST(test_pass70_move_list_per_player_start_and_controller_hotswap) {
         splash.trigger(AnnouncerCue::One);
         EXPECT_EQ(std::string(splash.sample().text), std::string("ONE!"));
     }
+}
+
+EDGECASE_TEST(test_pass70_endgame_breakdown_stats_ko_feed_and_medals) {
+    // 1. Default countdown & ultimates flags on SessionController
+    SessionController sess{};
+    EXPECT_EQ(sess.state().stage.countdown_frames, static_cast<uint8_t>(0u));
+    EXPECT_TRUE(sess.ultimates_enabled());
+    EXPECT_EQ(sess.state().stage.ultimates_enabled, static_cast<uint8_t>(1u));
+
+    sess.set_stage(StageId::Arena);
+    sess.set_hazards_enabled(false);
+    sess.set_items_mode(ItemsMode::Off);
+    sess.set_player_character(0u, CharacterId::Striker);
+    sess.set_player_character(1u, CharacterId::Base);
+    sess.reset_match(SessionMode::LocalVersus, 2u, 2u, 0x7070u);
+    EXPECT_EQ(sess.state().stage.countdown_frames, static_cast<uint8_t>(180u));
+    EXPECT_TRUE(sess.ultimates_enabled());
+    EXPECT_EQ(sess.state().stage.ultimates_enabled, static_cast<uint8_t>(1u));
+
+    // Toggle ultimates OFF persists across reset_match
+    sess.set_ultimates_enabled(false);
+    EXPECT_TRUE(!sess.ultimates_enabled());
+    sess.reset_match(SessionMode::LocalVersus, 2u, 2u, 0x7071u);
+    EXPECT_EQ(sess.state().stage.ultimates_enabled, static_cast<uint8_t>(0u));
+    sess.set_ultimates_enabled(true);
+    sess.reset_match(SessionMode::LocalVersus, 2u, 2u, 0x7072u);
+    EXPECT_EQ(sess.state().stage.countdown_frames, static_cast<uint8_t>(180u));
+    EXPECT_EQ(sess.state().stage.ultimates_enabled, static_cast<uint8_t>(1u));
+
+    // 2. Step past the 180-frame countdown and execute a real LocalVersus match with damage + KO + SD
+    const DummyConfig dummy{};
+    for (int f = 0; f < 180; ++f) {
+        sess.advance_live_tick(FrameInputs{}, dummy);
+    }
+    EXPECT_EQ(sess.state().stage.countdown_frames, static_cast<uint8_t>(0u));
+
+    // Drive P0 (Striker) to strike P1 (Vanguard) for damage, then walk P1 off the right blast zone for stock 1 (KO),
+    // then wait out respawn and walk P1 straight off right again for stock 2 (SD)!
+    bool landed_hit = false;
+    bool saw_first_fall = false;
+    int post_respawn_sd_delay = 0;
+    for (int f = 0; f < 900 && !sess.match_result().match_over; ++f) {
+        FrameInputs in{};
+        const FighterState& p0 = sess.state().fighters[0];
+        const FighterState& p1 = sess.state().fighters[1];
+        if (!landed_hit) {
+            const Fixed32 dx = p1.pos.x - p0.pos.x;
+            if (abs(dx) > Fixed32::from_ratio(140, 100)) {
+                in.players[0].stick_x = (dx.raw >= 0) ? static_cast<int8_t>(127) : static_cast<int8_t>(-127);
+            } else {
+                in.players[0].stick_x = 0;
+                if ((f % 4) == 0) {
+                    in.players[0].buttons = InputButton::Attack;
+                }
+            }
+            if (p1.damage.raw > 0) {
+                landed_hit = true;
+            }
+        } else if (!saw_first_fall) {
+            in.players[1].stick_x = 127;
+            if (p1.falls >= 1u) {
+                saw_first_fall = true;
+                post_respawn_sd_delay = 0;
+            }
+        } else {
+            if (p1.action_state != ActionState::Respawn && p1.action_state != ActionState::KoDelay) {
+                ++post_respawn_sd_delay;
+                if (post_respawn_sd_delay > 10) {
+                    in.players[1].stick_x = 127;
+                }
+            }
+        }
+        sess.advance_live_tick(in, dummy);
+    }
+
+    EXPECT_TRUE(landed_hit);
+    EXPECT_TRUE(saw_first_fall);
+    EXPECT_TRUE(sess.match_result().match_over);
+
+    const MatchResult& live_mr = sess.match_result();
+    EXPECT_EQ(live_mr.winner_slot, static_cast<uint8_t>(0u));
+    EXPECT_EQ(live_mr.characters[0], CharacterId::Striker);
+    EXPECT_EQ(live_mr.characters[1], CharacterId::Base);
+    EXPECT_TRUE(live_mr.damage_dealt_x10[0] > 0u);
+    EXPECT_TRUE(live_mr.damage_taken_x10[1] > 0u);
+    EXPECT_TRUE(live_mr.peak_damage_x10[1] > 0u);
+    EXPECT_EQ(live_mr.kos[0], static_cast<uint8_t>(1u));
+    EXPECT_EQ(live_mr.falls[0], static_cast<uint8_t>(0u));
+    EXPECT_EQ(live_mr.falls[1], static_cast<uint8_t>(2u));
+    EXPECT_EQ(live_mr.self_destructs[0], static_cast<uint8_t>(0u));
+    EXPECT_EQ(live_mr.self_destructs[1], static_cast<uint8_t>(1u));
+    EXPECT_EQ(live_mr.ko_log_count, static_cast<uint8_t>(2u));
+    EXPECT_EQ(live_mr.ko_log[0].killer_slot, static_cast<int8_t>(0));
+    EXPECT_EQ(live_mr.ko_log[0].victim_slot, static_cast<uint8_t>(1u));
+    EXPECT_EQ(static_cast<uint8_t>(live_mr.ko_log[1].flags & 0x01u), static_cast<uint8_t>(0x01u));
+
+    // 3. Deterministic KO feed formatting (fighter names vs player names, KO vs SD, rounding & timestamp)
+    std::array<std::string, kMaxPlayers> names{};
+    names[0] = "Nova";
+    names[1] = "Atlas";
+
+    MatchResult synth{};
+    synth.match_over = true;
+    synth.player_count = 2u;
+    synth.winner_slot = 0u;
+    synth.placement = {1u, 2u, 0u, 0u, 0u, 0u};
+    synth.remaining_stocks = {1u, 0u, 0u, 0u, 0u, 0u};
+    synth.final_damage_pct = {92.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    synth.characters = {CharacterId::Striker, CharacterId::Base, CharacterId::Base,
+                        CharacterId::Base, CharacterId::Base, CharacterId::Base};
+    synth.kos = {2u, 0u, 0u, 0u, 0u, 0u};
+    synth.falls = {0u, 3u, 0u, 0u, 0u, 0u};
+    synth.self_destructs = {0u, 1u, 0u, 0u, 0u, 0u};
+    synth.damage_dealt_x10 = {2450u, 1340u, 0u, 0u, 0u, 0u};
+    synth.damage_taken_x10 = {1340u, 2450u, 0u, 0u, 0u, 0u};
+    synth.peak_damage_x10 = {920u, 1480u, 0u, 0u, 0u, 0u};
+    synth.ko_log_count = 3u;
+    synth.ko_log[0] = KoEvent{2520u, static_cast<uint16_t>(MoveId::ForwardStrong), 1184u, 0, 1u, 2u, 0u};
+    synth.ko_log[1] = KoEvent{3900u, 0u, 452u, -1, 1u, 0u, 0x01u};
+    synth.ko_log[2] = KoEvent{4500u, kProjMoveIdUltimate, 1325u, 0, 1u, 3u, 0u};
+
+    const std::string ko_char = format_ko_feed_line(synth.ko_log[0], synth, names, false);
+    EXPECT_EQ(ko_char, std::string("0:42  Striker KO'd Vanguard (Forward Strong \xC2\xB7 118%)"));
+    const std::string ko_user = format_ko_feed_line(synth.ko_log[0], synth, names, true);
+    EXPECT_EQ(ko_user, std::string("0:42  Nova KO'd Atlas (Forward Strong \xC2\xB7 118%)"));
+    const std::string sd_char = format_ko_feed_line(synth.ko_log[1], synth, names, false);
+    EXPECT_EQ(sd_char, std::string("1:05  Vanguard SD (Bottom Blast Zone \xC2\xB7 45%)"));
+    const std::string ult_char = format_ko_feed_line(synth.ko_log[2], synth, names, false);
+    EXPECT_EQ(ult_char, std::string("1:15  Striker KO'd Vanguard (Crimson Overdrive \xC2\xB7 133%)"));
+
+    // 4. Deterministic callout medals cover HEAVY HITTER, CLEAN SWEEP, ZERO SDs, IRON WALL, OVERDRIVE ACE, CLUTCH FINISHER
+    const std::vector<MatchCalloutBadge> medals = compute_match_callouts(synth, names, false);
+    auto has_medal = [&](const char* title, uint8_t slot) -> bool {
+        for (const MatchCalloutBadge& b : medals) {
+            if (b.title == title && b.player_slot == slot) {
+                return true;
+            }
+        }
+        return false;
+    };
+    EXPECT_TRUE(has_medal("HEAVY HITTER", 0u));
+    EXPECT_TRUE(has_medal("CLEAN SWEEP", 0u));
+    EXPECT_TRUE(has_medal("ZERO SDs", 0u));
+    EXPECT_TRUE(has_medal("IRON WALL", 1u));
+    EXPECT_TRUE(has_medal("OVERDRIVE ACE", 0u));
+    EXPECT_TRUE(has_medal("CLUTCH FINISHER", 0u));
 }
 
 int main() {

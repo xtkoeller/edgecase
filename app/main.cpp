@@ -232,6 +232,14 @@ int main(int argc, char** argv) {
         SDL_Quit();
         return 1;
     }
+    for (std::size_t i = 0u; i < TelemetryRenderer::kPortraitCount; ++i) {
+        ui.fighter_portrait_tex[i] =
+            renderer.fighter_portrait_gl_tex(static_cast<CharacterId>(i));
+    }
+    for (std::size_t i = 0u; i < TelemetryRenderer::kStageThumbCount; ++i) {
+        ui.stage_thumb_tex[i] =
+            renderer.stage_thumb_gl_tex(static_cast<StageId>(i));
+    }
 
     if (!capture_items_dir.empty()) {
         const SimRules& cap_rules = default_rules();
@@ -774,6 +782,7 @@ int main(int argc, char** argv) {
     uint8_t prev_stage_id = session.state().stage.stage_id;
     SessionMode prev_session_mode = session.mode();
     uint32_t prev_vfx_sim_frame = session.state().frame;
+    uint8_t prev_countdown_frames = session.state().stage.countdown_frames;
     bool prev_rumble_blocked = true;
     bool prev_suppress_local_inputs = true;
     bool prev_frame_popup_open = false;
@@ -876,6 +885,7 @@ int main(int argc, char** argv) {
                                             ui.frontend, ui.show_lab_drawer, session.mode(), results_visible) &&
                                         !was_open && ui.frontend.online_match_menu_open) {
                                         ui.frontend.start_menu_owner_slot = session.local_online_slot();
+                                        ui.frontend.start_menu_tab = 0;
                                         input.swallow_all_held_gamepad_buttons();
                                     }
                                 } else if (session.is_move_preview_active()) {
@@ -895,6 +905,7 @@ int main(int argc, char** argv) {
                                         }
                                         ui.frontend.pause_menu_open = true;
                                         ui.frontend.start_menu_owner_slot = kb_owner;
+                                        ui.frontend.start_menu_tab = 0;
                                         ui.frontend.local_sim_paused = false;
                                         session.set_paused(false);
                                     } else {
@@ -1050,6 +1061,7 @@ int main(int argc, char** argv) {
                         ui.frontend, ui.show_lab_drawer, session.mode(), results_visible_start)) {
                     if (!was_open && ui.frontend.online_match_menu_open) {
                         ui.frontend.start_menu_owner_slot = session.local_online_slot();
+                        ui.frontend.start_menu_tab = 0;
                     }
                     input.swallow_all_held_gamepad_buttons();
                 }
@@ -1067,6 +1079,7 @@ int main(int argc, char** argv) {
                 if (!ui.frontend.pause_menu_open) {
                     ui.frontend.pause_menu_open = true;
                     ui.frontend.start_menu_owner_slot = resolved_owner;
+                    ui.frontend.start_menu_tab = 0;
                     ui.frontend.local_sim_paused = false;
                     session.set_paused(false);
                     if (start_gp_slot >= 0) {
@@ -1353,6 +1366,16 @@ int main(int argc, char** argv) {
                     triggered_callout_this_frame = true;
                 }
             }
+            const uint8_t cur_cd = session.state().stage.countdown_frames;
+            if (ui.frontend.screen == FrontEndScreen::InMatch &&
+                !session.is_move_preview_active() &&
+                prev_countdown_frames > 0u &&
+                cur_cd == 0u &&
+                !(ui.frontend.pause_menu_open && ui.frontend.local_sim_paused)) {
+                ui.callout_splash.trigger(AnnouncerCue::Fight);
+                triggered_callout_this_frame = true;
+            }
+            prev_countdown_frames = cur_cd;
             if (ui.frontend.request_quit) {
                 user_requested_quit = true;
                 running = false;
@@ -1399,6 +1422,9 @@ int main(int argc, char** argv) {
         prev_stage_id = session.state().stage.stage_id;
         prev_session_mode = session.mode();
         prev_vfx_sim_frame = session.state().frame;
+        if (smoke_test_frames > 0) {
+            prev_countdown_frames = session.state().stage.countdown_frames;
+        }
 
         if (smoke_test_frames == 0 && !session.is_paused() && !in_preview) {
             vfx.tick(static_cast<float>(frame_dt));

@@ -46,7 +46,12 @@ struct LabUiState {
     int local_player_count{2};
     int local_stocks{4};
     bool local_hazards_enabled{true};
+    bool local_ultimates_enabled{true};
     sim::ItemsMode local_items_mode{sim::ItemsMode::Med};
+    std::array<uint32_t, TelemetryRenderer::kPortraitCount> fighter_portrait_tex{};
+    std::array<uint32_t, TelemetryRenderer::kStageThumbCount> stage_thumb_tex{};
+    bool show_setup_move_list{false};
+    sim::CharacterId move_list_preview_char{sim::CharacterId::Base};
     RenderOverlays overlays{};
     CameraConfig camera_cfg{};
     DummyConfig dummy_cfg{};

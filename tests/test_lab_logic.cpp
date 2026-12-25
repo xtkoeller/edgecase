@@ -816,7 +816,7 @@ EDGECASE_TEST(test_pass54_reset_dummy_clears_special_state) {
     p1_sp.players[1].buttons = InputButton::Special;
     // Give P1 Titan so NeutralB charges special_charge cleanly
     ctrl.set_player_character(1u, CharacterId::Titan);
-    ctrl.reset_match(SessionMode::LocalVersus, 2u, 3u, 0x5457u);
+    ctrl.reset_match(SessionMode::LocalVersus, 2u, 3u, 0x5457u, 0u);
     ctrl.advance_live_tick(p1_sp, dcfg);
     for (int f = 0; f < 10; ++f) {
         ctrl.advance_live_tick(FrameInputs{}, dcfg);
@@ -912,6 +912,51 @@ EDGECASE_TEST(test_pass63_session_items_mode_lab_spawner_and_rewind_safety) {
         EXPECT_EQ(f.held_item, static_cast<int8_t>(-1));
         EXPECT_EQ(static_cast<uint8_t>(f.item_flags & kFighterItemFlagHoldingBlade), static_cast<uint8_t>(0u));
     }
+}
+
+EDGECASE_TEST(test_pass70_training_lab_esper_and_online_defaults) {
+    SessionController ctrl{};
+    ctrl.set_player_character(0u, CharacterId::Esper);
+    ctrl.reset_match(SessionMode::TrainingLab, 2u, 0u, 0x70E5u);
+    EXPECT_EQ(ctrl.state().stage.countdown_frames, static_cast<uint8_t>(0u));
+    EXPECT_TRUE(ctrl.ultimates_enabled());
+    EXPECT_EQ(ctrl.state().stage.ultimates_enabled, static_cast<uint8_t>(1u));
+    EXPECT_EQ(ctrl.active_roster()[0], CharacterId::Esper);
+    EXPECT_EQ(ctrl.state().fighters[0].character_id, CharacterId::Esper);
+
+    // LocalVersus defaults to 180f countdown unless overridden explicitly with 0u
+    ctrl.reset_match(SessionMode::LocalVersus, 2u, 3u, 0x70E6u);
+    EXPECT_EQ(ctrl.state().stage.countdown_frames, static_cast<uint8_t>(180u));
+    ctrl.reset_match(SessionMode::LocalVersus, 2u, 3u, 0x70E7u, 0u);
+    EXPECT_EQ(ctrl.state().stage.countdown_frames, static_cast<uint8_t>(0u));
+
+    // OnlineMatchParams defaults countdown_frames == 180u & ultimates_enabled == true and propagates both
+    OnlineMatchParams mp{};
+    EXPECT_EQ(mp.countdown_frames, static_cast<uint8_t>(180u));
+    EXPECT_TRUE(mp.ultimates_enabled);
+
+    edgecase::net::NetworkSimConfig ncfg{};
+    ncfg.seed = 7070u;
+    edgecase::net::LoopbackNetwork lnet(2u, ncfg);
+    edgecase::net::LoopbackPeerTransport tr(lnet, 0u);
+    mp.player_count = 2u;
+    mp.local_slot = 0u;
+    mp.starting_stocks = 3u;
+    mp.stage = StageId::Arena;
+    mp.seed = 0x70E8u;
+    mp.roster[0] = CharacterId::Esper;
+    ctrl.start_online_match(mp, &tr);
+    EXPECT_EQ(ctrl.state().stage.countdown_frames, static_cast<uint8_t>(180u));
+    EXPECT_EQ(ctrl.state().stage.ultimates_enabled, static_cast<uint8_t>(1u));
+    EXPECT_EQ(ctrl.state().fighters[0].character_id, CharacterId::Esper);
+    ctrl.end_online_match();
+
+    mp.ultimates_enabled = false;
+    mp.countdown_frames = 0u;
+    ctrl.start_online_match(mp, &tr);
+    EXPECT_EQ(ctrl.state().stage.countdown_frames, static_cast<uint8_t>(0u));
+    EXPECT_EQ(ctrl.state().stage.ultimates_enabled, static_cast<uint8_t>(0u));
+    ctrl.end_online_match();
 }
 
 int main() {
