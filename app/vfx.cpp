@@ -251,11 +251,14 @@ void VfxSystem::on_state_step(
             std::min(1.0f, acc[2] + 0.35f),
         };
 
-        // 1. KO Blast-Zone Flare (handles both Final-Stock Inactive & Non-Final-Stock Respawn)
+        // 1. KO Blast-Zone Flare (handles Final-Stock Inactive, KoDelay entry & Respawn fallback)
         const bool ko_triggered =
             (pf.active != 0u && cf.active == 0u) ||
             (pf.active != 0u && cf.stocks < pf.stocks) ||
-            (cf.action_state == sim::ActionState::Respawn && pf.action_state != sim::ActionState::Respawn);
+            (cf.action_state == sim::ActionState::KoDelay && pf.action_state != sim::ActionState::KoDelay) ||
+            (cf.action_state == sim::ActionState::Respawn &&
+             pf.action_state != sim::ActionState::Respawn &&
+             pf.action_state != sim::ActionState::KoDelay);
         if (ko_triggered) {
             clear_trail(i);
             const sim::Vec2 ko_ref =
@@ -309,7 +312,9 @@ void VfxSystem::on_state_step(
             }
         }
 
-        if (cf.active == 0u || cf.action_state == sim::ActionState::Inactive) {
+        if (cf.active == 0u ||
+            cf.action_state == sim::ActionState::Inactive ||
+            cf.action_state == sim::ActionState::KoDelay) {
             clear_trail(i);
             continue;
         }
@@ -483,6 +488,25 @@ void VfxSystem::on_state_step(
             spawn_ring(VfxRing{
                 c_chest, Vec3f{0.0f, 0.0f, 1.0f}, spark_hot,
                 0.24f, heavy ? 1.95f : 1.15f, 0.0f, heavy ? 0.26f : 0.18f, true, true});
+            bool strong_charged_hit = false;
+            if (cf.last_hit_by >= 0 && static_cast<std::size_t>(cf.last_hit_by) < sim::kMaxPlayers) {
+                const sim::FighterState& atk = curr.fighters[static_cast<std::size_t>(cf.last_hit_by)];
+                if (atk.active != 0u && atk.action_state == sim::ActionState::Attack && atk.strong_charge > 0u) {
+                    strong_charged_hit = true;
+                }
+            }
+            if (strong_charged_hit) {
+                spawn_ring(VfxRing{
+                    c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.90f, 0.28f},
+                    0.22f, 2.45f, 0.0f, 0.30f, true, true});
+                for (int sc = 0; sc < 8; ++sc) {
+                    const float sa = (static_cast<float>(sc) / 8.0f) * kTwoPi;
+                    spawn_particle(VfxParticle{
+                        c_chest,
+                        Vec3f{std::cos(sa) * 9.5f, std::sin(sa) * 9.5f, next_signed() * 1.8f},
+                        {1.0f, 0.96f, 0.56f}, 0.125f, 0.0f, 0.24f, 0.0f, true, true, true});
+                }
+            }
             if (heavy) {
                 spawn_ring(VfxRing{
                     c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.97f, 0.90f},
@@ -805,6 +829,54 @@ void VfxSystem::on_state_step(
                 Vec3f{fdir * 3.8f, next_signed() * 2.2f, next_signed() * 0.8f},
                 {0.14f, 0.94f, 1.0f}, 0.088f, 0.0f, 0.16f, 0.0f, true, true, true});
         }
+
+        // 5d. v0.7.0 VFX: Chargeable Strongs, Overdrive Ready Aura, Global Super-Flash & Ultimate Activation
+        if (cf.action_state == sim::ActionState::StrongCharge && (curr.frame % 3u == 0u)) {
+            const float sc_t = std::clamp(static_cast<float>(cf.strong_charge) / 60.0f, 0.0f, 1.0f);
+            const float a = next_unit() * kTwoPi;
+            const float r = 0.58f + 0.48f * sc_t;
+            spawn_particle(VfxParticle{
+                Vec3f{c_chest.x + std::cos(a) * r, c_chest.y + std::sin(a) * r, next_signed() * 0.22f},
+                Vec3f{-std::cos(a) * (3.2f + 2.4f * sc_t), -std::sin(a) * (3.2f + 2.4f * sc_t), 0.0f},
+                (sc_t > 0.7f) ? std::array<float, 3>{1.0f, 0.96f, 0.58f}
+                              : std::array<float, 3>{1.0f, 0.78f, 0.24f},
+                0.070f + 0.032f * sc_t, 0.0f, 0.16f, 0.0f, true, true, true});
+        }
+        if (cf.overdrive_meter >= 1000u && curr.stage.ultimates_enabled != 0u && (curr.frame % 5u == 0u)) {
+            const std::array<float, 3> aura_col =
+                (cf.character_id == sim::CharacterId::Esper)
+                    ? std::array<float, 3>{0.133f, 0.898f, 0.545f}
+                    : std::array<float, 3>{1.0f, 0.90f, 0.48f};
+            spawn_particle(VfxParticle{
+                Vec3f{c_foot.x + next_signed() * 0.42f, c_foot.y + 0.12f, next_signed() * 0.25f},
+                Vec3f{next_signed() * 0.5f, 3.2f + next_unit() * 1.8f, next_signed() * 0.4f},
+                aura_col, 0.072f, 0.0f, 0.28f, 0.0f, true, true, true});
+        }
+        const bool entered_ultimate =
+            (cf.action_state == sim::ActionState::Ultimate && pf.action_state != sim::ActionState::Ultimate);
+        const bool super_flash_start =
+            (curr.stage.super_flash_frames > 0u && prev.stage.super_flash_frames == 0u &&
+             cf.action_state == sim::ActionState::Ultimate);
+        if (entered_ultimate || super_flash_start) {
+            const auto sig = character_signature_accent(cf.character_id);
+            const std::array<float, 3> u_col{sig[0], sig[1], sig[2]};
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, u_col, 0.25f, 3.40f, 0.0f, 0.34f, true, true});
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.98f, 0.90f}, 0.16f, 2.15f, 0.0f, 0.26f, true, true});
+            for (int k = 0; k < 12; ++k) {
+                const float a = (static_cast<float>(k) / 12.0f) * kTwoPi;
+                const float spd = 9.0f + next_unit() * 6.5f;
+                spawn_particle(VfxParticle{
+                    c_chest,
+                    Vec3f{std::cos(a) * spd, std::sin(a) * spd, next_signed() * 2.0f},
+                    (k % 2 == 0) ? u_col : std::array<float, 3>{1.0f, 0.98f, 0.88f},
+                    0.12f, 0.0f, 0.28f, 0.0f, true, true, true});
+            }
+        }
+        // Esper PsiMagnet absorb pop
+        if ((cf.special_flags & sim::kSpecialFlagReflectBurst) != 0u &&
+            cf.character_id == sim::CharacterId::Esper) {
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {0.133f, 0.898f, 0.545f}, 0.28f, 2.10f, 0.0f, 0.26f, true, true});
+        }
     }
 
     // 6. Active projectile muzzle flash rings & player-colored flight energy trails
@@ -815,18 +887,33 @@ void VfxSystem::on_state_step(
             continue;
         }
         const bool is_arc_bolt = sim::proj_is_arc_bolt(cp);
+        const bool is_charged = sim::proj_is_charged_blast(cp);
+        const bool is_psi =
+            (cp.move_id == sim::kProjMoveIdPsiFlash ||
+             cp.move_id == sim::kProjMoveIdPsiFire ||
+             cp.move_id == sim::kProjMoveIdPsiFirePillar ||
+             cp.move_id == sim::kProjMoveIdPsiThunder);
+        const bool is_ult_proj = (cp.move_id == sim::kProjMoveIdUltimate);
+        const sim::CharacterId src_cid = sim::proj_source_char(cp);
+        const auto sig4 = character_signature_accent(src_cid);
         const std::size_t col_slot = resolve_projectile_color_slot(cp.owner, color_slots);
         const auto acc4 = player_accent_color(col_slot);
         const std::array<float, 3> p_acc = is_arc_bolt
             ? std::array<float, 3>{1.0f, 0.18f, 0.65f}
-            : std::array<float, 3>{acc4[0], acc4[1], acc4[2]};
+            : (is_psi
+                   ? std::array<float, 3>{0.133f, 0.898f, 0.545f}
+                   : (is_ult_proj
+                          ? std::array<float, 3>{sig4[0], sig4[1], sig4[2]}
+                          : std::array<float, 3>{acc4[0], acc4[1], acc4[2]}));
         const std::array<float, 3> p_bright = is_arc_bolt
             ? std::array<float, 3>{1.0f, 0.76f, 0.94f}
-            : std::array<float, 3>{
-                  std::min(1.0f, acc4[0] * 0.55f + 0.45f),
-                  std::min(1.0f, acc4[1] * 0.55f + 0.45f),
-                  std::min(1.0f, acc4[2] * 0.55f + 0.45f),
-              };
+            : (is_psi
+                   ? std::array<float, 3>{0.62f, 1.0f, 0.84f}
+                   : std::array<float, 3>{
+                         std::min(1.0f, p_acc[0] * 0.55f + 0.45f),
+                         std::min(1.0f, p_acc[1] * 0.55f + 0.45f),
+                         std::min(1.0f, p_acc[2] * 0.55f + 0.45f),
+                     });
         const Vec3f pos{to_f(cp.pos.x), to_f(cp.pos.y), 0.0f};
         const float vx = to_f(cp.vel.x);
         const float vy = to_f(cp.vel.y);
@@ -837,7 +924,46 @@ void VfxSystem::on_state_step(
         const float perp_y = dir_x;
 
         if (pp.active == 0u) {
-            spawn_ring(VfxRing{pos, Vec3f{0.0f, 0.0f, 1.0f}, p_bright, 0.14f, 0.65f, 0.0f, 0.15f, true, true});
+            spawn_ring(VfxRing{pos, Vec3f{0.0f, 0.0f, 1.0f}, p_bright, 0.14f, is_ult_proj ? 1.65f : 0.65f, 0.0f, 0.18f, true, true});
+        }
+        // PsiFlash detonation shockwave burst (when lifetime snaps to 7 or owner enters Phase 1)
+        if (cp.move_id == sim::kProjMoveIdPsiFlash) {
+            const bool owner_detonating =
+                cp.owner >= 0 && static_cast<std::size_t>(cp.owner) < sim::kMaxPlayers &&
+                curr.fighters[static_cast<std::size_t>(cp.owner)].special_phase == 1u &&
+                prev.fighters[static_cast<std::size_t>(cp.owner)].special_phase == 0u;
+            const bool lt_detonating = (cp.lifetime_frames == 7u && pp.lifetime_frames > 7u);
+            if (owner_detonating || lt_detonating) {
+                spawn_ring(VfxRing{pos, Vec3f{0.0f, 0.0f, 1.0f}, {0.133f, 0.898f, 0.545f}, 0.30f, 2.85f, 0.0f, 0.32f, true, true});
+                spawn_ring(VfxRing{pos, Vec3f{0.0f, 0.0f, 1.0f}, {0.72f, 1.0f, 0.88f}, 0.18f, 1.85f, 0.0f, 0.24f, true, true});
+                for (int k = 0; k < 14; ++k) {
+                    const float a = (static_cast<float>(k) / 14.0f) * kTwoPi;
+                    const float sp = 7.2f + next_unit() * 5.8f;
+                    spawn_particle(VfxParticle{
+                        pos,
+                        Vec3f{std::cos(a) * sp, std::sin(a) * sp, next_signed() * 2.4f},
+                        (k % 2 == 0) ? std::array<float, 3>{0.133f, 0.898f, 0.545f}
+                                     : std::array<float, 3>{0.76f, 1.0f, 0.90f},
+                        0.12f, 0.0f, 0.28f, 0.0f, true, true, true});
+                }
+            }
+        }
+        // PsiFirePillar rising emerald embers centered around pos.y + 0.70u
+        if (cp.move_id == sim::kProjMoveIdPsiFirePillar && (curr.frame % 2u == 0u)) {
+            spawn_particle(VfxParticle{
+                Vec3f{pos.x + next_signed() * 0.45f, pos.y + 0.15f + next_unit() * 1.10f, next_signed() * 0.22f},
+                Vec3f{next_signed() * 0.8f, 3.8f + next_unit() * 2.5f, next_signed() * 0.6f},
+                ((curr.frame & 2u) == 0u) ? std::array<float, 3>{0.133f, 0.898f, 0.545f}
+                                          : std::array<float, 3>{0.68f, 1.0f, 0.86f},
+                0.095f, 0.0f, 0.26f, 0.0f, true, true, true});
+        }
+        if (is_charged && (curr.frame % 2u == 0u)) {
+            const bool full = (cp.move_id == sim::kProjMoveIdChargedBlast);
+            spawn_particle(VfxParticle{
+                Vec3f{pos.x - dir_x * 0.24f, pos.y + next_signed() * 0.24f, next_signed() * 0.15f},
+                Vec3f{-dir_x * 2.6f, next_signed() * 1.4f, next_signed() * 0.5f},
+                full ? std::array<float, 3>{1.0f, 0.96f, 0.70f} : p_bright,
+                full ? 0.125f : 0.095f, 0.0f, 0.18f, 0.0f, true, true, true});
         }
         if (sim::proj_is_crescent(cp) && (curr.frame % 2u == 0u)) {
             spawn_particle(VfxParticle{

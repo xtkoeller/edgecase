@@ -1691,6 +1691,8 @@ ProjectileVisualStyle projectile_visual_style_for(
             return ProjectileVisualStyle::SeismicCore;
         case sim::CharacterId::Zephyr:
             return ProjectileVisualStyle::VortexStar;
+        case sim::CharacterId::Esper:
+            return ProjectileVisualStyle::PsiOrb;
         default:
             break;
     }
@@ -1704,6 +1706,8 @@ ProjectileVisualStyle projectile_visual_style_for(
             return ProjectileVisualStyle::SeismicCore;
         case sim::AnimStyle::Floaty:
             return ProjectileVisualStyle::VortexStar;
+        case sim::AnimStyle::Psychic:
+            return ProjectileVisualStyle::PsiOrb;
         case sim::AnimStyle::Balanced:
         default:
             return ProjectileVisualStyle::CyberCrystal;
@@ -2164,6 +2168,34 @@ FighterSilhouetteSpec fighter_silhouette_for(sim::AnimStyle style) noexcept {
             s.accessory = HeadAccessory::SiegeCrown;
             return s;
 
+        case sim::AnimStyle::Psychic:
+            // Esper (Concept A): compact agile psychic prodigy, cyber baseball cap, Psi-Halo, wrist rings, cyber sneakers
+            s.torso_rx = 0.23f;
+            s.torso_rz = 0.27f;
+            s.chest_rx = 0.30f;
+            s.chest_rz = 0.38f;
+            s.upper_arm_r = 0.105f;
+            s.forearm_r = 0.098f;
+            s.hand_scale = 0.185f;
+            s.hand_boxy = false;
+            s.thigh_r = 0.125f;
+            s.shin_r = 0.112f;
+            s.foot_len = 0.34f;
+            s.foot_h = 0.118f;
+            s.foot_w = 0.156f;
+            s.foot_round = false;
+            s.head_sx = 0.30f;
+            s.head_sy = 0.30f;
+            s.head_sz = 0.29f;
+            s.visor_w = 0.24f;
+            s.visor_h = 0.085f;
+            s.shoulder_pad_scale = 0.11f;
+            s.knee_guard = true;
+            s.has_tail = false;
+            s.round_core = false;
+            s.accessory = HeadAccessory::CyberCap;
+            return s;
+
         case sim::AnimStyle::Balanced:
         default:
             // Vanguard: athletic armored hero, crested visor helmet, mid gloves & boots
@@ -2268,6 +2300,35 @@ std::array<float, 4> player_accent_color(std::size_t slot) noexcept {
         {0.984f, 0.443f, 0.522f, 1.0f},  // P6 Coral (#FB7185)
     }};
     return kPalette[slot % kPalette.size()];
+}
+
+std::array<float, 4> character_signature_accent(sim::CharacterId cid) noexcept {
+    switch (cid) {
+        case sim::CharacterId::Base:    return {0.961f, 0.620f, 0.043f, 1.0f};  // Vanguard Amber-Orange (#F59E0B)
+        case sim::CharacterId::Striker: return {0.957f, 0.247f, 0.369f, 1.0f};  // Striker Crimson-Rose (#F43F5E)
+        case sim::CharacterId::Blitz:   return {0.133f, 0.827f, 0.933f, 1.0f};  // Blitz Electric Cyan (#22D3EE)
+        case sim::CharacterId::Zephyr:  return {0.925f, 0.282f, 0.600f, 1.0f};  // Zephyr Magenta-Pink (#EC4899)
+        case sim::CharacterId::Titan:   return {0.980f, 0.780f, 0.140f, 1.0f};  // Titan Juggernaut Gold (#FAC724)
+        case sim::CharacterId::Quake:   return {0.659f, 0.333f, 0.969f, 1.0f};  // Quake Citadel Violet (#A855F7)
+        case sim::CharacterId::Esper:   return {0.133f, 0.898f, 0.545f, 1.0f};  // Esper Emerald-Mint (#22E58B)
+        default:                        return {0.580f, 0.680f, 0.820f, 1.0f};  // Custom Steel-Cyan
+    }
+}
+
+uint32_t TelemetryRenderer::fighter_portrait_gl_tex(sim::CharacterId cid) const noexcept {
+    const std::size_t idx = static_cast<std::size_t>(cid);
+    if (idx >= kPortraitCount) {
+        return 0u;
+    }
+    return fighter_portrait_tex_[idx];
+}
+
+uint32_t TelemetryRenderer::stage_thumb_gl_tex(sim::StageId sid) const noexcept {
+    const std::size_t idx = static_cast<std::size_t>(sid);
+    if (idx >= kStageThumbCount) {
+        return 0u;
+    }
+    return stage_thumb_tex_[idx];
 }
 
 RenderSkeletonPose interpolate_fighter_pose(
@@ -2448,7 +2509,7 @@ bool TelemetryRenderer::init() {
         return dst;
     };
 
-    for (std::size_t s = 0u; s < 6u; ++s) {
+    for (std::size_t s = 0u; s < kBuiltInArchetypeCount; ++s) {
         const sim::AnimStyle style = static_cast<sim::AnimStyle>(s);
         const ArchetypeMeshKitData cpu = build_archetype_mesh_kit(style);
         GpuArchetypeKit& gpu = fighter_kits_[s];
@@ -2533,7 +2594,181 @@ bool TelemetryRenderer::init() {
         reinterpret_cast<const void*>(sizeof(float) * 3));
     gl::BindVertexArray(0);
 
+    generate_thumbnails();
     return true;
+}
+
+void TelemetryRenderer::destroy_thumbnails() noexcept {
+    for (uint32_t& tex : fighter_portrait_tex_) {
+        if (tex != 0u) {
+            glDeleteTextures(1, &tex);
+            tex = 0u;
+        }
+    }
+    for (uint32_t& tex : stage_thumb_tex_) {
+        if (tex != 0u) {
+            glDeleteTextures(1, &tex);
+            tex = 0u;
+        }
+    }
+    thumbnails_ready_ = false;
+}
+
+void TelemetryRenderer::generate_thumbnails() {
+    destroy_thumbnails();
+    if (solid_prog_ == 0u || sky_prog_ == 0u || !gl_bloom_fbo_supported()) {
+        return;
+    }
+
+    GLint prev_fbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+    GLint prev_vp[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_VIEWPORT, prev_vp);
+    const bool prev_scissor = (glIsEnabled(GL_SCISSOR_TEST) != GL_FALSE);
+    const bool prev_depth = (glIsEnabled(GL_DEPTH_TEST) != GL_FALSE);
+    const bool prev_blend = (glIsEnabled(GL_BLEND) != GL_FALSE);
+
+    glDisable(GL_SCISSOR_TEST);
+
+    uint32_t thumb_fbo = 0u;
+    uint32_t thumb_rbo = 0u;
+    gl::GenFramebuffers(1, &thumb_fbo);
+    gl::GenRenderbuffers(1, &thumb_rbo);
+
+    auto make_rgba8_tex = [](int w, int h) -> uint32_t {
+        uint32_t tex = 0u;
+        glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        return tex;
+    };
+
+    const sim::SimRules& rules = sim::default_rules();
+    const RenderOverlays no_ov{};
+    const EditorVisualHighlights no_hi{};
+    const GLenum draw_buf0[1] = {GL_COLOR_ATTACHMENT0};
+    bool all_ok = true;
+
+    // 1. Render 7 Fighter Portraits (256x256 RGBA8)
+    constexpr int kPortW = 256;
+    constexpr int kPortH = 256;
+    gl::BindFramebuffer(GL_FRAMEBUFFER, thumb_fbo);
+    gl::BindRenderbuffer(GL_RENDERBUFFER, thumb_rbo);
+    gl::RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, kPortW, kPortH);
+    gl::FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, thumb_rbo);
+    gl::DrawBuffers(1, draw_buf0);
+
+    for (std::size_t c = 0u; c < kPortraitCount; ++c) {
+        const sim::CharacterId cid = static_cast<sim::CharacterId>(c);
+        fighter_portrait_tex_[c] = make_rgba8_tex(kPortW, kPortH);
+        gl::FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fighter_portrait_tex_[c], 0);
+        if (gl::CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            all_ok = false;
+            continue;
+        }
+        sim::GameState st{};
+        st.active_player_count = 1u;
+        st.stage.stage_id = 0u;
+        st.stage.hazards_enabled = 0u;
+        st.stage.ultimates_enabled = 0u;
+        auto& f = st.fighters[0];
+        f.active = 1u;
+        f.character_id = cid;
+        f.action_state = sim::ActionState::Idle;
+        f.facing = 1;
+        f.grounded = 1u;
+        f.stocks = 3u;
+        f.pos = sim::Vec2::zero();
+        f.state_frame = 0u;
+
+        CameraConfig ccfg{};
+        ccfg.orbit_mode = true;
+        ccfg.orbit_yaw_rad = 0.50f;
+        ccfg.orbit_pitch_rad = 0.14f;
+        if (cid == sim::CharacterId::Zephyr) {
+            ccfg.orbit_target = Vec3f{0.0f, 0.58f, 0.0f};
+            ccfg.orbit_distance = 2.85f;
+        } else if (cid == sim::CharacterId::Titan || cid == sim::CharacterId::Quake) {
+            ccfg.orbit_target = Vec3f{0.0f, 1.12f, 0.0f};
+            ccfg.orbit_distance = 4.45f;
+        } else if (cid == sim::CharacterId::Esper) {
+            ccfg.orbit_target = Vec3f{-0.06f, 0.96f, 0.0f};
+            ccfg.orbit_distance = 3.65f;
+        } else {
+            ccfg.orbit_target = Vec3f{0.0f, 0.98f, 0.0f};
+            ccfg.orbit_distance = 3.70f;
+        }
+        ArenaCamera cam{};
+        cam.set_config(ccfg);
+        cam.update(st, rules.stage(sim::StageId::Arena), 0.0f);
+        const PresentationViewport pv{0, 0, kPortW, kPortH, kPortW, kPortH, false, false};
+        render_scene(st, st, 1.0f, rules, cam, pv, no_ov, 0u, no_hi, nullptr, 0.0f, true, true, cid);
+    }
+
+    // 2. Render 8 Stage Thumbnails (320x180 RGBA8)
+    constexpr int kStageW = 320;
+    constexpr int kStageH = 180;
+    gl::BindRenderbuffer(GL_RENDERBUFFER, thumb_rbo);
+    gl::RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, kStageW, kStageH);
+    gl::FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, thumb_rbo);
+    gl::DrawBuffers(1, draw_buf0);
+
+    for (std::size_t s = 0u; s < kStageThumbCount; ++s) {
+        const sim::StageId sid = static_cast<sim::StageId>(s);
+        stage_thumb_tex_[s] = make_rgba8_tex(kStageW, kStageH);
+        gl::FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, stage_thumb_tex_[s], 0);
+        if (gl::CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            all_ok = false;
+            continue;
+        }
+        const sim::StageDef& st_def = rules.stage(sid);
+        sim::GameState st{};
+        st.active_player_count = 0u;
+        st.stage.stage_id = static_cast<uint8_t>(s);
+        st.stage.hazards_enabled = 1u;
+        st.stage.stage_timer = 120u;
+
+        const float fx0 = to_f(st_def.floor_x_min);
+        const float fx1 = to_f(st_def.floor_x_max);
+        const float fy = to_f(st_def.floor_y);
+        const float by = to_f(st_def.bottom_y);
+        const float span_x = (fx1 - fx0) + 12.0f;
+        const float half_tan = std::tan((38.0f * (kPi / 180.0f)) * 0.5f);
+        const float cam_z = std::clamp((span_x * 0.5f) / (half_tan * (16.0f / 9.0f)), 32.0f, 52.0f);
+        const float cx = 0.5f * (fx0 + fx1);
+        const float cy = (sid == sim::StageId::Spire) ? -0.8f : (0.5f * (fy + by) + 3.0f);
+
+        CameraConfig ccfg{};
+        ccfg.manual_lock = true;
+        ccfg.manual_x = cx;
+        ccfg.manual_y = cy + 1.8f;
+        ccfg.manual_z = cam_z;
+        ccfg.pitch_offset_y = -1.8f;
+        ArenaCamera cam{};
+        cam.set_config(ccfg);
+        cam.update(st, st_def, 0.0f);
+        const PresentationViewport pv{0, 0, kStageW, kStageH, kStageW, kStageH, false, false};
+        render_scene(st, st, 1.0f, rules, cam, pv, no_ov, 0u, no_hi, nullptr, 2.0f, true, false, sim::CharacterId::Base);
+    }
+
+    gl::BindRenderbuffer(GL_RENDERBUFFER, 0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    gl::BindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
+    gl::DeleteRenderbuffers(1, &thumb_rbo);
+    gl::DeleteFramebuffers(1, &thumb_fbo);
+
+    glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
+    if (prev_scissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+    if (prev_depth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+    if (prev_blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    gl::UseProgram(0);
+
+    thumbnails_ready_ = all_ok;
 }
 
 void TelemetryRenderer::destroy_bloom_targets() noexcept {
@@ -2725,6 +2960,7 @@ bool TelemetryRenderer::ensure_bloom_targets(int viewport_w, int viewport_h) {
 }
 
 void TelemetryRenderer::shutdown() {
+    destroy_thumbnails();
     destroy_bloom_targets();
     bloom_failed_w_ = 0;
     bloom_failed_h_ = 0;
@@ -3144,14 +3380,34 @@ void TelemetryRenderer::render(
     const EditorVisualHighlights& highlights,
     const VfxSystem* vfx,
     float anim_time_sec) {
+    render_scene(
+        prev_state, state, interp_alpha, rules, camera, pv, overlays, render_tick,
+        highlights, vfx, anim_time_sec, false, false, sim::CharacterId::Base);
+}
+
+void TelemetryRenderer::render_scene(
+    const sim::GameState& prev_state,
+    const sim::GameState& state,
+    float interp_alpha,
+    const sim::SimRules& rules,
+    const ArenaCamera& camera,
+    const PresentationViewport& pv,
+    const RenderOverlays& overlays,
+    uint32_t render_tick,
+    const EditorVisualHighlights& highlights,
+    const VfxSystem* vfx,
+    float anim_time_sec,
+    bool use_bound_fbo,
+    bool portrait_mode,
+    sim::CharacterId portrait_cid) {
     const int viewport_w = pv.w;
     const int viewport_h = pv.h;
     const int full_w = (pv.full_w > 0) ? pv.full_w : viewport_w;
     const int full_h = (pv.full_h > 0) ? pv.full_h : viewport_h;
-    const bool has_bars = pv.pillarboxed || pv.letterboxed;
+    const bool has_bars = !use_bound_fbo && (pv.pillarboxed || pv.letterboxed);
 
     if (viewport_w <= 0 || viewport_h <= 0 || solid_prog_ == 0u) {
-        if (full_w > 0 && full_h > 0) {
+        if (!use_bound_fbo && full_w > 0 && full_h > 0) {
             gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
             glViewport(0, 0, full_w, full_h);
             glClearColor(0.032f, 0.038f, 0.052f, 1.0f);
@@ -3162,10 +3418,26 @@ void TelemetryRenderer::render(
 
     const float anim_t = std::isfinite(anim_time_sec) ? anim_time_sec : 0.0f;
     const sim::StageId stage_id = static_cast<sim::StageId>(state.stage.stage_id);
-    const StageVisualTheme theme = stage_visual_theme_for(stage_id);
+    StageVisualTheme theme = stage_visual_theme_for(stage_id);
+    if (portrait_mode) {
+        const auto sig = character_signature_accent(portrait_cid);
+        theme.clear_color = {0.025f, 0.030f, 0.044f};
+        theme.sky_zenith = {0.020f + sig[0] * 0.03f, 0.024f + sig[1] * 0.03f, 0.038f + sig[2] * 0.03f};
+        theme.sky_horizon = {0.055f + sig[0] * 0.14f, 0.062f + sig[1] * 0.14f, 0.088f + sig[2] * 0.14f};
+        theme.sky_abyss = {0.016f, 0.020f, 0.030f};
+        theme.sky_glow = {sig[0] * 0.65f, sig[1] * 0.65f, sig[2] * 0.65f};
+        theme.sky_glow_strength = 0.22f;
+        theme.key_light_dir = norm_arr3(0.45f, 0.72f, 0.56f);
+        theme.key_light_color = {1.06f, 1.02f, 0.98f};
+        theme.bounce_color = {sig[0] * 0.26f, sig[1] * 0.26f, sig[2] * 0.26f};
+    }
 
-    const bool use_bloom = ensure_bloom_targets(viewport_w, viewport_h);
-    if (use_bloom) {
+    const bool use_bloom = (!use_bound_fbo) && ensure_bloom_targets(viewport_w, viewport_h);
+    if (use_bound_fbo) {
+        glViewport(0, 0, viewport_w, viewport_h);
+        glClearColor(theme.clear_color[0], theme.clear_color[1], theme.clear_color[2], 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    } else if (use_bloom) {
         const uint32_t scene_fbo = bloom_use_msaa_ ? msaa_fbo_ : resolve_fbo_;
         gl::BindFramebuffer(GL_FRAMEBUFFER, scene_fbo);
         glViewport(0, 0, fbo_w_, fbo_h_);
@@ -3245,6 +3517,7 @@ void TelemetryRenderer::render(
     };
 
     // 1. Deep-depth subtle animated backdrop architecture (z in [-26, -14], fog_weight ~ 0.72)
+    if (!portrait_mode) {
     {
         const std::vector<BackdropElement> bg = compute_stage_backdrop_elements(stage_id, anim_t);
         for (const BackdropElement& el : bg) {
@@ -3801,6 +4074,50 @@ void TelemetryRenderer::render(
                       theme.plat_rail[0], theme.plat_rail[1], theme.plat_rail[2], 0.82f);
         }
     }
+    }  // if (!portrait_mode)
+
+    // Global 18f Super-Flash dramatic dim-vignette backdrop & spotlight flare centered on Ultimate users
+    if (!portrait_mode && state.stage.super_flash_frames > 0u) {
+        const float sf_t = std::clamp(static_cast<float>(state.stage.super_flash_frames) / 18.0f, 0.0f, 1.0f);
+        const float dim_a = 0.62f * (0.45f + 0.55f * sf_t);
+        alpha_solids_.push_back(SolidDraw{
+            &unit_box_,
+            make_trs(Vec3f{camera.target().x, camera.target().y, -2.4f}, Vec3f{160.0f, 100.0f, 0.05f}),
+            {0.008f, 0.010f, 0.018f},
+            {0.008f, 0.010f, 0.018f},
+            dim_a, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        });
+        for (std::size_t si = 0u; si < sim::kMaxPlayers; ++si) {
+            const sim::FighterState& uf = state.fighters[si];
+            if (uf.active == 0u || uf.action_state != sim::ActionState::Ultimate || uf.special_phase != 0u) {
+                continue;
+            }
+            const auto sig = character_signature_accent(uf.character_id);
+            const Vec3f uc{to_f(uf.pos.x), to_f(uf.pos.y) + 1.0f, -0.3f};
+            const float pulse_r = 2.1f + (1.0f - sf_t) * 3.8f;
+            additive_solids_.push_back(SolidDraw{
+                &unit_sphere_,
+                make_trs(uc, Vec3f{1.35f * (0.7f + 0.5f * sf_t), 1.35f * (0.7f + 0.5f * sf_t), 0.15f}),
+                {sig[0], sig[1], sig[2]},
+                {1.0f, 1.0f, 1.0f},
+                0.28f * sf_t, 0.95f, 1.0f,
+            });
+            push_circle_xy(additive_lines_, uc.x, uc.y, 0.18f, pulse_r, 32,
+                           sig[0], sig[1], sig[2], 0.92f * sf_t);
+            push_circle_xy(additive_lines_, uc.x, uc.y, 0.20f, pulse_r * 0.58f, 24,
+                           1.0f, 0.98f, 0.88f, 0.88f * sf_t);
+            for (int ray = 0; ray < 8; ++ray) {
+                const float ra = (static_cast<float>(ray) / 8.0f) * kTwoPi + (1.0f - sf_t) * 0.45f;
+                push_line(additive_lines_,
+                          Vec3f{uc.x + std::cos(ra) * 0.9f, uc.y + std::sin(ra) * 0.9f, 0.16f},
+                          Vec3f{uc.x + std::cos(ra) * (pulse_r * 1.65f), uc.y + std::sin(ra) * (pulse_r * 1.65f), 0.16f},
+                          (ray % 2 == 0) ? 1.0f : sig[0],
+                          (ray % 2 == 0) ? 0.98f : sig[1],
+                          (ray % 2 == 0) ? 0.88f : sig[2],
+                          0.82f * sf_t);
+            }
+        }
+    }
 
     // Shared helper to push a multi-material Brutalist Prism item mesh kit (held or world)
     auto push_item_kit = [&](const GpuItemKit& ik,
@@ -3868,8 +4185,10 @@ void TelemetryRenderer::render(
     // 4. Active 19-bone Archetype-Distinct Procedural 3D Fighters
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         const sim::FighterState& f = state.fighters[i];
-        if (f.active == 0u || f.action_state == sim::ActionState::Inactive ||
-            f.action_state == sim::ActionState::Swallowed) {
+        if (f.active == 0u ||
+            f.action_state == sim::ActionState::Inactive ||
+            f.action_state == sim::ActionState::Swallowed ||
+            f.action_state == sim::ActionState::KoDelay) {
             continue;
         }
 
@@ -3882,7 +4201,9 @@ void TelemetryRenderer::render(
                 : interpolate_fighter_pose(
                       prev_state.fighters[i], f, rules, interp_alpha, slot_idle_phase,
                       static_cast<sim::StageId>(state.stage.stage_id));
-        const auto acc = player_accent_color(highlights.player_color_slots[i]);
+        const auto acc = portrait_mode
+                             ? character_signature_accent(portrait_cid)
+                             : player_accent_color(highlights.player_color_slots[i]);
 
         Vec3f jitter{0.0f, 0.0f, 0.0f};
         if (f.hitlag_frames > 0u) {
@@ -4336,6 +4657,272 @@ void TelemetryRenderer::render(
             push_sculpted(kit.foot, make_bone_mat(fbt, jitter, Vec3f{}, mod_scale));
         }
 
+        // Built-In Cyber Blaster for Vanguard / Blitz (holstered on Pelvis hip vs active on right hand/forearm)
+        const bool has_builtin_blaster =
+            (f.character_id == sim::CharacterId::Base ||
+             f.character_id == sim::CharacterId::Blitz ||
+             rules.move(f.character_id, sim::MoveId::NeutralSpecial).special_behavior ==
+                 sim::SpecialBehavior::BlasterChargeOrMelee);
+        if (has_builtin_blaster) {
+            const bool charging_blaster =
+                (f.action_state == sim::ActionState::Attack &&
+                 f.active_move_id == static_cast<uint16_t>(sim::MoveId::NeutralSpecial) &&
+                 f.special_phase == 1u);
+            const float blaster_em = charging_blaster ? 1.15f : ((f.weapon_holstered == 0u) ? 0.85f : 0.28f);
+            const RenderBoneTransform& anchor_bt =
+                (f.weapon_holstered != 0u)
+                    ? pelvis_bt
+                    : pose.bones[static_cast<std::size_t>(sim::BoneId::HandR)];
+            const Vec3f base_off = (f.weapon_holstered != 0u)
+                                       ? Vec3f{-0.04f * mod, -0.02f * mod, 0.20f * mod}
+                                       : Vec3f{0.10f * mod, 0.01f * mod, 0.06f * mod};
+            const float pitch_rad = (f.weapon_holstered != 0u) ? -1.28f : 0.0f;
+            const float cp_b = std::cos(pitch_rad), sp_b = std::sin(pitch_rad);
+            auto emit_blaster_part = [&](const Mesh* mesh, Vec3f loff, Vec3f scl,
+                                         const std::array<float, 3>& col,
+                                         const std::array<float, 3>& rim,
+                                         float spec, float em) {
+                const Vec3f roff{
+                    base_off.x + (loff.x * cp_b - loff.y * sp_b) * mod,
+                    base_off.y + (loff.x * sp_b + loff.y * cp_b) * mod,
+                    base_off.z + loff.z * mod,
+                };
+                Mat4 bm = make_bone_mat(anchor_bt, jitter, roff, Vec3f{scl.x * mod, scl.y * mod, scl.z * mod});
+                if (f.weapon_holstered != 0u) {
+                    // Rotate local X/Y columns around bone local Z for holstered downward pitch
+                    const float c0x = bm.m[0], c0y = bm.m[1], c0z = bm.m[2];
+                    const float c1x = bm.m[4], c1y = bm.m[5], c1z = bm.m[6];
+                    bm.m[0] = c0x * cp_b + c1x * sp_b;
+                    bm.m[1] = c0y * cp_b + c1y * sp_b;
+                    bm.m[2] = c0z * cp_b + c1z * sp_b;
+                    bm.m[4] = -c0x * sp_b + c1x * cp_b;
+                    bm.m[5] = -c0y * sp_b + c1y * cp_b;
+                    bm.m[6] = -c0z * sp_b + c1z * cp_b;
+                }
+                target_solids.push_back(SolidDraw{mesh, bm, col, rim, body_alpha, spec, em, 0.0f, 0.42f, em * 0.85f});
+            };
+            // Sleek Obsidian receiver + Accent upper rail + Emissive plasma core/muzzle tip
+            emit_blaster_part(&chamfer_box_, Vec3f{0.06f, 0.01f, 0.0f}, Vec3f{0.26f, 0.11f, 0.085f},
+                              obsidian_base, body_rim, 0.84f, 0.0f);
+            emit_blaster_part(&unit_box_, Vec3f{0.10f, 0.055f, 0.0f}, Vec3f{0.28f, 0.036f, 0.065f},
+                              accent_base, accent_rim, 0.90f, 0.25f);
+            emit_blaster_part(&unit_box_, Vec3f{0.24f, 0.025f, 0.0f}, Vec3f{0.14f, 0.048f, 0.048f},
+                              emissive_base, emissive_rim, 0.96f, blaster_em);
+            // Charging muzzle energy orb during BlasterChargeOrMelee Phase 1
+            if (charging_blaster && f.weapon_holstered == 0u) {
+                const float chg_t = std::clamp(static_cast<float>(f.special_charge) / 45.0f, 0.0f, 1.0f);
+                const float orb_r = (0.14f + 0.34f * chg_t) * (0.94f + 0.10f * std::sin(anim_t * 28.0f));
+                const Vec3f muz_w{
+                    anchor_bt.pos.x + jitter.x + anchor_bt.rot[0] * (0.42f * mod),
+                    anchor_bt.pos.y + jitter.y + anchor_bt.rot[3] * (0.42f * mod),
+                    anchor_bt.pos.z + jitter.z + anchor_bt.rot[6] * (0.42f * mod),
+                };
+                additive_solids_.push_back(SolidDraw{
+                    &unit_sphere_,
+                    make_trs(muz_w, Vec3f{orb_r, orb_r, orb_r}),
+                    emissive_base,
+                    {1.0f, 1.0f, 1.0f},
+                    0.55f + 0.35f * chg_t, 1.0f, 1.15f,
+                });
+                push_circle_xy(additive_lines_, muz_w.x, muz_w.y, muz_w.z + 0.06f,
+                               orb_r * 1.45f, 18, emissive_rim[0], emissive_rim[1], emissive_rim[2], 0.92f);
+            }
+        }
+
+        // Chargeable Strongs pulsing ring & glowing energy orb scaling with strong_charge (0..60)
+        if (f.action_state == sim::ActionState::StrongCharge) {
+            const float sc_t = std::clamp(static_cast<float>(f.strong_charge) / 60.0f, 0.0f, 1.0f);
+            const Vec3f sc_c = add(bone_pos(sim::BoneId::Chest), jitter);
+            const Vec3f sc_hand = sil.round_core ? resolved_hand_r_pos : add(bone_pos(sim::BoneId::HandR), jitter);
+            const float pulse = 0.92f + 0.12f * std::sin(anim_t * (14.0f + 16.0f * sc_t));
+            const float ring_r = (0.58f + 0.56f * sc_t) * pulse * mod;
+            const std::array<float, 3> sc_col = {
+                1.0f, 0.72f + 0.24f * sc_t, 0.20f + 0.48f * sc_t,
+            };
+            push_circle_xy(additive_lines_, sc_c.x, sc_c.y, 0.16f, ring_r, 20, sc_col[0], sc_col[1], sc_col[2], 0.72f + 0.26f * sc_t);
+            push_circle_xz(additive_lines_, pose.root_pos.x, pose.root_pos.y + 0.05f, 0.0f,
+                           ring_r * 0.92f, 20, sc_col[0], sc_col[1], sc_col[2], 0.65f + 0.28f * sc_t);
+            const float orb_r = (0.12f + 0.22f * sc_t) * pulse;
+            additive_solids_.push_back(SolidDraw{
+                &unit_sphere_,
+                make_trs(sc_hand, Vec3f{orb_r, orb_r, orb_r}),
+                sc_col, {1.0f, 1.0f, 1.0f}, 0.50f + 0.30f * sc_t, 0.96f, 1.05f,
+            });
+        }
+
+        // Overdrive Ready subtle pulsing aura (when ultimates are enabled)
+        if (!portrait_mode && f.overdrive_meter >= 1000u && state.stage.ultimates_enabled != 0u) {
+            const float ready_p = 0.5f + 0.5f * std::sin(anim_t * 6.5f + static_cast<float>(i) * 1.4f);
+            const std::array<float, 3> r_col =
+                (f.character_id == sim::CharacterId::Esper)
+                    ? std::array<float, 3>{0.133f, 0.898f, 0.545f}
+                    : std::array<float, 3>{1.0f, 0.90f, 0.42f};
+            push_circle_xz(additive_lines_, pose.root_pos.x, pose.root_pos.y + 0.07f, 0.0f,
+                           (0.68f + 0.14f * ready_p) * mod, 22, r_col[0], r_col[1], r_col[2], 0.42f + 0.32f * ready_p);
+            const Vec3f rc = add(bone_pos(sim::BoneId::Chest), jitter);
+            push_circle_xy(additive_lines_, rc.x, rc.y, -0.06f,
+                           (0.76f + 0.12f * ready_p) * mod, 20, r_col[0], r_col[1], r_col[2], 0.28f + 0.26f * ready_p);
+        }
+
+        // Esper Specials & All 7 Bespoke Ultimates Fighter-Side VFX
+        if (f.action_state == sim::ActionState::Attack) {
+            const sim::MoveId esp_mid = static_cast<sim::MoveId>(f.active_move_id);
+            const sim::SpecialBehavior esp_b =
+                rules.move(sim::effective_move_character(f, esp_mid, rules), esp_mid).special_behavior;
+            if (esp_b == sim::SpecialBehavior::PsiMagnet && f.special_phase == 0u) {
+                const Vec3f mc = add(bone_pos(sim::BoneId::Chest), jitter);
+                const float pulse = 1.0f + 0.03f * std::sin(anim_t * 20.0f);
+                const float mr = 1.45f * pulse;
+                alpha_solids_.push_back(SolidDraw{
+                    &hex_shield_,
+                    make_euler_trs(mc, Vec3f{anim_t * 0.8f, anim_t * 1.4f, 0.0f}, Vec3f{mr, mr, mr}),
+                    {0.133f, 0.898f, 0.545f},
+                    {0.72f, 1.0f, 0.90f},
+                    0.30f, 0.96f, 0.82f,
+                });
+                push_circle_xy(additive_lines_, mc.x, mc.y, 0.16f, mr * 1.02f, 28, 0.133f, 0.898f, 0.545f, 0.92f);
+                const Mat4 mg_r = make_euler_trs(Vec3f{}, Vec3f{0.62f, anim_t * 2.8f, -0.34f}, Vec3f{1.0f, 1.0f, 1.0f});
+                push_ring_3d(additive_lines_, mc,
+                             Vec3f{mg_r.m[0], mg_r.m[1], mg_r.m[2]},
+                             Vec3f{mg_r.m[4], mg_r.m[5], mg_r.m[6]},
+                             mr * 0.92f, 24, 0.65f, 1.0f, 0.86f, 0.82f);
+            } else if (esp_b == sim::SpecialBehavior::PsiRocket) {
+                const Vec3f ec = add(bone_pos(sim::BoneId::Chest), jitter);
+                if (f.special_phase == 0u) {
+                    // Jagged crackling lightning segments back toward Esper from active PsiThunder orb
+                    for (std::size_t pp_i = 0u; pp_i < sim::kMaxProjectiles; ++pp_i) {
+                        const sim::ProjectileState& pr = state.projectiles[pp_i];
+                        if (pr.active != 0u && pr.move_id == sim::kProjMoveIdPsiThunder &&
+                            pr.owner == static_cast<int8_t>(i)) {
+                            const Vec3f op{to_f(pr.pos.x), to_f(pr.pos.y), 0.0f};
+                            const Vec3f d_op = sub(op, ec);
+                            const float d_len = len_v(d_op);
+                            if (d_len > 0.1f) {
+                                const Vec3f perp{-d_op.y / d_len, d_op.x / d_len, 0.0f};
+                                Vec3f prev_pt = ec;
+                                constexpr int kSegs = 6;
+                                for (int s = 1; s <= kSegs; ++s) {
+                                    const float u = static_cast<float>(s) / static_cast<float>(kSegs);
+                                    const float jag = (s == kSegs) ? 0.0f : std::sin(anim_t * 58.0f + static_cast<float>(s) * 3.1f) * 0.28f;
+                                    const Vec3f next_pt = add(lerp_v(ec, op, u), scale_v(perp, jag));
+                                    push_line(additive_lines_, prev_pt, next_pt, 0.45f, 1.0f, 0.78f, 0.92f);
+                                    prev_pt = next_pt;
+                                }
+                            }
+                            break;
+                        }
+                    }
+                } else {
+                    // Phase 1 Psi Rocket Launch: electric emerald comet envelope around Esper
+                    const float vx = to_f(f.vel.x), vy = to_f(f.vel.y);
+                    const float vlen = std::hypot(vx, vy);
+                    const Vec3f vdir = (vlen > 1e-4f) ? Vec3f{vx / vlen, vy / vlen, 0.0f} : Vec3f{static_cast<float>(f.facing), 0.0f, 0.0f};
+                    additive_solids_.push_back(SolidDraw{
+                        &unit_taper_,
+                        make_segment_mat(sub(ec, scale_v(vdir, 0.75f)), add(ec, scale_v(vdir, 0.95f)), 0.56f, 0.56f),
+                        {0.133f, 0.898f, 0.545f}, {0.82f, 1.0f, 0.92f},
+                        0.58f, 1.0f, 1.15f,
+                    });
+                    push_circle_xy(additive_lines_, ec.x, ec.y, 0.16f, 0.92f, 16, 0.62f, 1.0f, 0.84f, 0.94f);
+                }
+            }
+        }
+
+        if (f.action_state == sim::ActionState::Ultimate && f.special_phase == 1u) {
+            const float fdir = static_cast<float>(f.facing);
+            const Vec3f uc = add(bone_pos(sim::BoneId::Chest), jitter);
+            switch (f.character_id) {
+                case sim::CharacterId::Striker: {
+                    // Crimson afterimage / flurry energy slashes
+                    if (f.state_frame >= 10u && f.state_frame <= 46u) {
+                        const float sf_ang = static_cast<float>(f.state_frame) * 0.9f;
+                        for (int sl = 0; sl < 4; ++sl) {
+                            const float a = sf_ang + static_cast<float>(sl) * 1.57f;
+                            const Vec3f s0{uc.x + std::cos(a) * -1.2f, uc.y + std::sin(a) * -0.9f, 0.16f};
+                            const Vec3f s1{uc.x + std::cos(a) * 1.5f, uc.y + std::sin(a) * 1.1f, 0.16f};
+                            push_line(additive_lines_, s0, s1, 1.0f, 0.22f, 0.34f, 0.92f);
+                        }
+                        additive_solids_.push_back(SolidDraw{
+                            &unit_octa_,
+                            make_euler_trs(Vec3f{uc.x - fdir * 0.65f, uc.y, -0.10f}, Vec3f{0.0f, 0.0f, sf_ang}, Vec3f{0.95f, 0.22f, 0.22f}),
+                            {1.0f, 0.18f, 0.30f}, {1.0f, 0.82f, 0.86f}, 0.56f, 0.96f, 1.10f,
+                        });
+                    }
+                    break;
+                }
+                case sim::CharacterId::Zephyr: {
+                    // Golden-magenta radial suction rings during state_frame 1..10
+                    if (f.state_frame <= 10u) {
+                        for (int r = 0; r < 3; ++r) {
+                            const float ph = std::fmod(anim_t * 3.5f + static_cast<float>(r) * 0.333f, 1.0f);
+                            const float rr = 4.5f * (1.0f - ph) + 0.6f * ph;
+                            push_circle_xy(additive_lines_, uc.x, uc.y, 0.14f, rr, 28,
+                                           (r % 2 == 0) ? 1.0f : 0.925f,
+                                           (r % 2 == 0) ? 0.82f : 0.282f,
+                                           (r % 2 == 0) ? 0.24f : 0.600f,
+                                           0.40f + 0.50f * ph);
+                        }
+                    }
+                    break;
+                }
+                case sim::CharacterId::Titan: {
+                    // Heavy golden-amber armored dive flare
+                    if (f.state_frame <= 22u) {
+                        additive_solids_.push_back(SolidDraw{
+                            &unit_octa_,
+                            make_euler_trs(uc, Vec3f{0.2f, anim_t * 6.0f, 0.0f}, Vec3f{1.15f, 1.25f, 1.15f}),
+                            {0.980f, 0.720f, 0.140f}, {1.0f, 0.96f, 0.76f}, 0.44f, 0.96f, 1.08f,
+                        });
+                        push_circle_xy(additive_lines_, uc.x, uc.y, 0.16f, 1.40f, 20, 1.0f, 0.82f, 0.22f, 0.92f);
+                    }
+                    break;
+                }
+                case sim::CharacterId::Esper: {
+                    // Glowing emerald Psi-Halo flare behind Esper
+                    const float flare_r = 1.05f + 0.25f * std::sin(anim_t * 16.0f);
+                    push_circle_xy(additive_lines_, uc.x - fdir * 0.22f, uc.y + 0.22f, -0.10f,
+                                   flare_r, 24, 0.133f, 0.898f, 0.545f, 0.96f);
+                    push_circle_xy(additive_lines_, uc.x - fdir * 0.22f, uc.y + 0.22f, -0.12f,
+                                   flare_r * 1.32f, 8, 0.68f, 1.0f, 0.86f, 0.84f);
+                    break;
+                }
+                case sim::CharacterId::Blitz:
+                case sim::CharacterId::Quake:
+                    break;
+                case sim::CharacterId::Base:
+                default: {
+                    // Vanguard Aegis Hyperbeam: 14u x 1.8u golden-orange beam during state_frame 11..46
+                    if (f.state_frame >= 11u && f.state_frame <= 46u) {
+                        const float fade = (f.state_frame > 38u)
+                                               ? std::max(0.0f, static_cast<float>(46u - f.state_frame) / 8.0f)
+                                               : 1.0f;
+                        const float beam_len = 13.5f;
+                        const float beam_cx = to_f(f.pos.x) + fdir * (0.50f + beam_len * 0.5f);
+                        const float beam_cy = to_f(f.pos.y) + 1.05f;
+                        const float jitter_h = 1.0f + 0.08f * std::sin(anim_t * 48.0f);
+                        additive_solids_.push_back(SolidDraw{
+                            &unit_box_,
+                            make_trs(Vec3f{beam_cx, beam_cy, 0.0f}, Vec3f{beam_len, 1.80f * fade * jitter_h, 0.90f * fade}),
+                            {1.0f, 0.62f, 0.12f}, {1.0f, 0.92f, 0.58f},
+                            0.62f * fade, 1.0f, 1.25f,
+                        });
+                        opaque_solids_.push_back(SolidDraw{
+                            &unit_box_,
+                            make_trs(Vec3f{beam_cx, beam_cy, 0.0f}, Vec3f{beam_len, 0.72f * fade * jitter_h, 0.42f * fade}),
+                            {1.0f, 0.98f, 0.88f}, {1.0f, 1.0f, 1.0f},
+                            1.0f, 1.0f, 1.35f,
+                        });
+                        const Vec3f muz{to_f(f.pos.x) + fdir * 0.60f, beam_cy, 0.18f};
+                        push_ring_3d(additive_lines_, muz, Vec3f{0.0f, 1.0f, 0.0f}, Vec3f{0.0f, 0.0f, 1.0f},
+                                     1.15f * fade, 18, 1.0f, 0.92f, 0.42f, 0.95f * fade);
+                        push_line(additive_lines_, muz, Vec3f{to_f(f.pos.x) + fdir * 14.0f, beam_cy, 0.22f},
+                                  1.0f, 0.98f, 0.92f, 0.96f * fade);
+                    }
+                    break;
+                }
+            }
+        }
+
         // Overclock Shard Golden Aura (pulsing electric-gold wireframe rings + speed shimmer)
         if (f.overclock_frames > 0u) {
             const Vec3f oc_c = add(bone_pos(sim::BoneId::Chest), jitter);
@@ -4601,7 +5188,7 @@ void TelemetryRenderer::render(
         }
 
         // Dynamic Slope & Platform Projected Drop Shadow + Subtle Grounded Contact Ring
-        {
+        if (!portrait_mode) {
             const float shadow_rx = (sil.round_core ? 0.50f : std::max(0.44f, sil.chest_rx * 1.18f)) * mod;
             const float shadow_rz = (sil.round_core ? 0.44f : std::max(0.36f, sil.chest_rz * 0.88f)) * mod;
             const FighterDropShadow ds = compute_fighter_drop_shadow(
@@ -4913,6 +5500,174 @@ void TelemetryRenderer::render(
             push_ring_3d(additive_lines_, tail, perp, Vec3f{0.0f, 0.0f, 1.0f},
                          0.24f, 12, 1.0f, 0.22f, 0.72f, 0.94f);
             push_line(additive_lines_, sub(tail, scale_v(dir, 0.36f)), nose, 1.0f, 0.72f, 0.94f, 0.96f);
+        } else if (sim::proj_is_charged_blast(proj)) {
+            const bool full_chg = (proj.move_id == sim::kProjMoveIdChargedBlast);
+            const float sc = full_chg ? 2.2f : 1.5f;
+            const Vec3f tail = sub(pp, scale_v(dir, 0.42f * sc));
+            opaque_solids_.push_back(SolidDraw{
+                &unit_sphere_,
+                make_euler_trs(pp, Vec3f{0.0f, 0.0f, flight_angle}, Vec3f{0.26f * sc, 0.18f * sc, 0.18f * sc}),
+                {1.0f, 0.98f, 0.88f}, {1.0f, 1.0f, 1.0f},
+                1.0f, 1.0f, 1.35f, 0.0f, 0.10f, 1.40f,
+            });
+            additive_solids_.push_back(SolidDraw{
+                &unit_taper_,
+                make_segment_mat(tail, add(pp, scale_v(dir, 0.34f * sc)), 0.24f * sc, 0.24f * sc),
+                p_col, {1.0f, 0.98f, 0.82f},
+                0.74f, 0.96f, 1.25f, 0.0f, 0.14f, 1.35f,
+            });
+            push_ring_3d(additive_lines_, tail, perp, Vec3f{0.0f, 0.0f, 1.0f},
+                         0.28f * sc, 18, p_col[0], p_col[1], p_col[2], 0.95f);
+            if (full_chg) {
+                push_ring_3d(additive_lines_, sub(tail, scale_v(dir, 0.45f)), perp, Vec3f{0.0f, 0.0f, 1.0f},
+                             0.42f, 18, 1.0f, 0.96f, 0.72f, 0.88f);
+            }
+        } else if (proj.move_id == sim::kProjMoveIdPsiFlash) {
+            const bool detonating = (proj.lifetime_frames <= 7u);
+            const float pulse = 1.0f + 0.14f * std::sin(anim_t * 24.0f);
+            const float orb_r = detonating ? (1.85f + static_cast<float>(7u - proj.lifetime_frames) * 0.22f)
+                                           : (0.46f * pulse);
+            alpha_solids_.push_back(SolidDraw{
+                &hex_shield_,
+                make_euler_trs(pp, Vec3f{spin * 0.9f, spin * 1.4f, 0.0f}, Vec3f{orb_r, orb_r, orb_r}),
+                {0.133f, 0.898f, 0.545f}, {0.72f, 1.0f, 0.90f},
+                detonating ? 0.56f : 0.72f, 0.96f, 1.25f,
+            });
+            opaque_solids_.push_back(SolidDraw{
+                &unit_sphere_,
+                make_trs(pp, Vec3f{orb_r * 0.42f, orb_r * 0.42f, orb_r * 0.42f}),
+                {0.82f, 1.0f, 0.92f}, {1.0f, 1.0f, 1.0f},
+                1.0f, 1.0f, 1.35f,
+            });
+            push_circle_xy(additive_lines_, pp.x, pp.y, 0.16f, orb_r * 1.24f, 22, 0.133f, 0.898f, 0.545f, 0.94f);
+        } else if (proj.move_id == sim::kProjMoveIdPsiFire) {
+            const Vec3f tail = sub(pp, scale_v(dir, 0.42f));
+            additive_solids_.push_back(SolidDraw{
+                &unit_taper_,
+                make_segment_mat(tail, add(pp, scale_v(dir, 0.38f)), 0.24f, 0.24f),
+                {0.133f, 0.898f, 0.545f}, {0.82f, 1.0f, 0.92f},
+                0.80f, 0.96f, 1.20f,
+            });
+            opaque_solids_.push_back(SolidDraw{
+                &unit_octa_,
+                make_euler_trs(pp, Vec3f{spin, spin * 1.5f, flight_angle}, Vec3f{0.20f, 0.16f, 0.16f}),
+                {0.82f, 1.0f, 0.92f}, {1.0f, 1.0f, 1.0f}, 1.0f, 1.0f, 1.30f,
+            });
+        } else if (proj.move_id == sim::kProjMoveIdPsiFirePillar) {
+            const Vec3f pc{pp.x, pp.y + 0.70f, 0.0f};
+            const float flicker = 0.88f + 0.16f * std::sin(anim_t * 36.0f + pp.x * 2.0f);
+            alpha_solids_.push_back(SolidDraw{
+                &unit_taper_,
+                make_trs(pc, Vec3f{0.84f * flicker, 1.65f, 0.84f * flicker}),
+                {0.133f, 0.898f, 0.545f}, {0.72f, 1.0f, 0.88f},
+                0.68f, 0.96f, 1.18f,
+            });
+            additive_solids_.push_back(SolidDraw{
+                &unit_taper_,
+                make_trs(Vec3f{pc.x, pc.y - 0.10f, 0.0f}, Vec3f{0.44f, 1.40f * flicker, 0.44f}),
+                {0.78f, 1.0f, 0.90f}, {1.0f, 1.0f, 1.0f},
+                0.85f, 1.0f, 1.30f,
+            });
+            push_circle_xz(additive_lines_, pp.x, pp.y + 0.06f, 0.0f, 0.78f, 18, 0.133f, 0.898f, 0.545f, 0.92f);
+            push_circle_xz(additive_lines_, pp.x, pp.y + 0.85f, 0.0f, 0.58f * flicker, 16, 0.68f, 1.0f, 0.86f, 0.82f);
+        } else if (proj.move_id == sim::kProjMoveIdPsiThunder) {
+            opaque_solids_.push_back(SolidDraw{
+                &unit_octa_,
+                make_euler_trs(pp, Vec3f{spin * 1.4f, spin * 1.9f, 0.0f}, Vec3f{0.34f, 0.34f, 0.34f}),
+                {0.76f, 1.0f, 0.90f}, {1.0f, 1.0f, 1.0f}, 1.0f, 1.0f, 1.32f,
+            });
+            const Mat4 t_ring = make_euler_trs(Vec3f{}, Vec3f{0.55f, spin * 2.2f, -0.45f}, Vec3f{1.0f, 1.0f, 1.0f});
+            push_ring_3d(additive_lines_, pp,
+                         Vec3f{t_ring.m[0], t_ring.m[1], t_ring.m[2]},
+                         Vec3f{t_ring.m[4], t_ring.m[5], t_ring.m[6]},
+                         0.52f, 16, 0.133f, 0.898f, 0.545f, 0.95f);
+            push_circle_xy(additive_lines_, pp.x, pp.y, 0.14f, 0.42f, 14, 0.72f, 1.0f, 0.88f, 0.90f);
+        } else if (proj.move_id == sim::kProjMoveIdUltimate) {
+            switch (src_cid) {
+                case sim::CharacterId::Blitz: {
+                    // High-bloom vertical cyan orbital laser shaft
+                    additive_solids_.push_back(SolidDraw{
+                        &unit_box_,
+                        make_trs(Vec3f{pp.x, pp.y + 6.0f, 0.0f}, Vec3f{1.44f, 14.0f, 1.0f}),
+                        {0.133f, 0.827f, 0.933f}, {0.82f, 0.98f, 1.0f},
+                        0.72f, 1.0f, 1.30f,
+                    });
+                    opaque_solids_.push_back(SolidDraw{
+                        &unit_box_,
+                        make_trs(Vec3f{pp.x, pp.y + 6.0f, 0.0f}, Vec3f{0.56f, 14.0f, 0.42f}),
+                        {0.92f, 0.99f, 1.0f}, {1.0f, 1.0f, 1.0f},
+                        1.0f, 1.0f, 1.40f,
+                    });
+                    push_circle_xz(additive_lines_, pp.x, pp.y, 0.0f, 1.10f, 20, 0.45f, 0.98f, 1.0f, 0.95f);
+                    break;
+                }
+                case sim::CharacterId::Zephyr: {
+                    // Oversized spinning golden-magenta bouncing mega-star (r ~ 1.15u)
+                    const float sr = spin * 1.9f;
+                    for (float off : {0.0f, kPi * 0.333f, kPi * 0.666f}) {
+                        opaque_solids_.push_back(SolidDraw{
+                            &unit_octa_,
+                            make_euler_trs(pp, Vec3f{0.18f, 0.14f, sr + off}, Vec3f{2.10f, 0.42f, 0.38f}),
+                            {1.0f, 0.80f, 0.18f}, {1.0f, 0.30f, 0.78f}, 1.0f, 0.96f, 1.05f,
+                        });
+                    }
+                    additive_solids_.push_back(SolidDraw{
+                        &unit_sphere_,
+                        make_trs(pp, Vec3f{0.82f, 0.82f, 0.82f}),
+                        {0.96f, 0.30f, 0.72f}, {1.0f, 0.96f, 0.72f}, 0.56f, 1.0f, 1.25f,
+                    });
+                    push_circle_xy(additive_lines_, pp.x, pp.y, 0.16f, 1.22f, 24, 1.0f, 0.84f, 0.24f, 0.94f);
+                    break;
+                }
+                case sim::CharacterId::Titan: {
+                    // Massive dual-sided erupting golden-amber ground shockwave
+                    const float fdir_u = (proj.facing < 0) ? -1.0f : 1.0f;
+                    opaque_solids_.push_back(SolidDraw{
+                        &unit_taper_,
+                        make_euler_trs(Vec3f{pp.x, pp.y + 0.55f, 0.0f}, Vec3f{0.0f, 0.0f, -fdir_u * 0.22f}, Vec3f{1.35f, 1.85f, 1.05f}),
+                        {0.980f, 0.680f, 0.120f}, {1.0f, 0.95f, 0.62f}, 1.0f, 0.96f, 1.10f,
+                    });
+                    additive_solids_.push_back(SolidDraw{
+                        &unit_octa_,
+                        make_trs(Vec3f{pp.x - fdir_u * 0.35f, pp.y + 0.30f, 0.0f}, Vec3f{1.25f, 1.25f, 0.90f}),
+                        {1.0f, 0.86f, 0.30f}, {1.0f, 1.0f, 1.0f}, 0.65f, 1.0f, 1.25f,
+                    });
+                    push_circle_xz(additive_lines_, pp.x, pp.y - 0.18f, 0.0f, 1.18f, 20, 1.0f, 0.82f, 0.24f, 0.92f);
+                    break;
+                }
+                case sim::CharacterId::Quake: {
+                    // Towering crystalline violet seismic spire
+                    opaque_solids_.push_back(SolidDraw{
+                        &unit_taper_,
+                        make_trs(Vec3f{pp.x, pp.y + 1.25f, 0.0f}, Vec3f{1.15f, 4.20f, 1.05f}),
+                        {0.659f, 0.333f, 0.969f}, {0.92f, 0.78f, 1.0f}, 1.0f, 0.94f, 0.98f,
+                    });
+                    additive_solids_.push_back(SolidDraw{
+                        &unit_octa_,
+                        make_trs(Vec3f{pp.x, pp.y + 1.65f, 0.0f}, Vec3f{0.85f, 2.35f, 0.85f}),
+                        {0.86f, 0.60f, 1.0f}, {1.0f, 1.0f, 1.0f}, 0.60f, 1.0f, 1.20f,
+                    });
+                    push_circle_xz(additive_lines_, pp.x, pp.y - 0.55f, 0.0f, 1.20f, 16, 0.78f, 0.44f, 1.0f, 0.94f);
+                    break;
+                }
+                case sim::CharacterId::Esper:
+                default: {
+                    // Angled glowing emerald astral comet
+                    const Vec3f tail = sub(pp, scale_v(dir, 1.25f));
+                    opaque_solids_.push_back(SolidDraw{
+                        &unit_sphere_,
+                        make_trs(pp, Vec3f{0.58f, 0.58f, 0.58f}),
+                        {0.78f, 1.0f, 0.90f}, {1.0f, 1.0f, 1.0f}, 1.0f, 1.0f, 1.35f,
+                    });
+                    additive_solids_.push_back(SolidDraw{
+                        &unit_taper_,
+                        make_segment_mat(tail, add(pp, scale_v(dir, 0.55f)), 0.64f, 0.64f),
+                        {0.133f, 0.898f, 0.545f}, {0.72f, 1.0f, 0.88f}, 0.76f, 1.0f, 1.25f,
+                    });
+                    push_circle_xy(additive_lines_, pp.x, pp.y, 0.16f, 0.78f, 18, 0.133f, 0.898f, 0.545f, 0.94f);
+                    break;
+                }
+            }
         } else if (is_crescent) {
             // Zephyr ArcPlungeWave CrescentWave: razor-swept glowing magenta crescent blade skimming terrain
             const float fdir = (proj.facing < 0) ? -1.0f : 1.0f;
@@ -5078,6 +5833,20 @@ void TelemetryRenderer::render(
                     1.0f,
                 });
                 push_circle_xy(additive_lines_, pp.x, pp.y, 0.0f, 0.38f, 20, p_col[0], p_col[1], p_col[2], 0.88f);
+                break;
+            }
+            case ProjectileVisualStyle::PsiOrb: {
+                alpha_solids_.push_back(SolidDraw{
+                    &hex_shield_,
+                    make_euler_trs(pp, Vec3f{spin * 0.9f, spin * 1.3f, 0.0f}, Vec3f{0.34f, 0.34f, 0.34f}),
+                    {0.133f, 0.898f, 0.545f}, {0.72f, 1.0f, 0.88f}, 0.72f, 0.96f, 1.08f,
+                });
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_sphere_,
+                    make_trs(pp, Vec3f{0.16f, 0.16f, 0.16f}),
+                    {0.82f, 1.0f, 0.92f}, {1.0f, 1.0f, 1.0f}, 1.0f, 1.0f, 1.25f,
+                });
+                push_circle_xy(additive_lines_, pp.x, pp.y, 0.0f, 0.42f, 18, 0.133f, 0.898f, 0.545f, 0.90f);
                 break;
             }
             case ProjectileVisualStyle::CyberCrystal:
@@ -5727,11 +6496,13 @@ void TelemetryRenderer::render(
         glDisable(GL_SCISSOR_TEST);
     }
 
-    // Restore full backbuffer viewport so Dear ImGui renders cleanly across the entire window
-    glViewport(0, 0, full_w, full_h);
-    glDepthMask(GL_TRUE);
-    glEnable(GL_DEPTH_TEST);
-    gl::UseProgram(0);
+    if (!use_bound_fbo) {
+        // Restore full backbuffer viewport so Dear ImGui renders cleanly across the entire window
+        glViewport(0, 0, full_w, full_h);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+        gl::UseProgram(0);
+    }
 }
 
 }  // namespace edgecase::app

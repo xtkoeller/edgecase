@@ -99,10 +99,10 @@ EDGECASE_TEST(test_arena_camera_framing_clamping_and_zero_viewport) {
     }
 
     EXPECT_TRUE(cam_wide.eye().z > cam_close.eye().z + 4.0f);
-    EXPECT_TRUE(cam_close.eye().z >= 14.0f && cam_close.eye().z <= 44.0f);
-    EXPECT_TRUE(cam_wide.eye().z >= 14.0f && cam_wide.eye().z <= 44.0f);
+    EXPECT_TRUE(cam_close.eye().z >= 14.0f && cam_close.eye().z <= 52.0f);
+    EXPECT_TRUE(cam_wide.eye().z >= 14.0f && cam_wide.eye().z <= 52.0f);
 
-    // Extreme off-screen positions stay clamped inside z <= 44.0f
+    // Extreme off-screen positions stay clamped inside z <= 52.0f
     GameState extreme_s = close_s;
     extreme_s.fighters[0].pos = Vec2{Fixed32::from_int(-31), Fixed32::from_int(-17)};
     extreme_s.fighters[1].pos = Vec2{Fixed32::from_int(31), Fixed32::from_int(27)};
@@ -110,7 +110,7 @@ EDGECASE_TEST(test_arena_camera_framing_clamping_and_zero_viewport) {
     for (int i = 0; i < 60; ++i) {
         cam_ext.update(extreme_s, stage, 1.0f / 60.0f);
     }
-    EXPECT_TRUE(cam_ext.eye().z >= 14.0f && cam_ext.eye().z <= 44.0f);
+    EXPECT_TRUE(cam_ext.eye().z >= 14.0f && cam_ext.eye().z <= 52.0f);
 
     // Review Focus #5: Zero/minimized viewport (0x0) produces finite matrices (no NaN/Inf)
     EXPECT_TRUE(is_mat4_finite(cam_close.proj_matrix(0, 0)));
@@ -7049,6 +7049,236 @@ EDGECASE_TEST(test_pass70_autoload_protects_builtin_esper_slot_and_defaults) {
     EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Custom1)], std::string("TriesSlotSix"));
     EXPECT_EQ(rules.character(CharacterId::Custom1).max_jumps, static_cast<uint8_t>(6u));
     std::filesystem::remove_all(tmp_root, ec);
+}
+
+EDGECASE_TEST(test_pass70_esper_mesh_and_asymmetric_camera) {
+    // 1. Esper silhouette & Concept A mesh kit integrity
+    const FighterSilhouetteSpec sil = fighter_silhouette_for(AnimStyle::Psychic);
+    EXPECT_EQ(sil.accessory, HeadAccessory::CyberCap);
+    EXPECT_TRUE(sil.torso_rx > 0.05f && sil.chest_rx > 0.05f);
+    EXPECT_TRUE(sil.head_sx > 0.05f && sil.foot_len > 0.20f);
+    EXPECT_TRUE(!sil.round_core);
+
+    const ArchetypeMeshKitData kit = build_archetype_mesh_kit(AnimStyle::Psychic);
+    auto check_submeshes = [](const std::vector<SculptedSubMesh>& parts) {
+        EXPECT_TRUE(!parts.empty());
+        std::size_t total_verts = 0u;
+        for (const SculptedSubMesh& sm : parts) {
+            EXPECT_TRUE(!sm.vertices.empty());
+            EXPECT_TRUE((sm.vertices.size() % 3u) == 0u);
+            for (const MeshVertex& v : sm.vertices) {
+                EXPECT_TRUE(std::isfinite(v.px) && std::isfinite(v.py) && std::isfinite(v.pz));
+                EXPECT_TRUE(std::isfinite(v.nx) && std::isfinite(v.ny) && std::isfinite(v.nz));
+                const float nlen = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+                EXPECT_TRUE(std::fabs(nlen - 1.0f) < 1e-2f);
+            }
+            total_verts += sm.vertices.size();
+        }
+        EXPECT_TRUE(total_verts >= 12u);
+    };
+    check_submeshes(kit.head);
+    check_submeshes(kit.head_accessory);
+    check_submeshes(kit.chest);
+    check_submeshes(kit.back_gear);
+    check_submeshes(kit.pelvis);
+    check_submeshes(kit.upper_arm);
+    check_submeshes(kit.forearm);
+    check_submeshes(kit.hand);
+    check_submeshes(kit.thigh);
+    check_submeshes(kit.shin);
+    check_submeshes(kit.foot);
+
+    // Esper back_gear includes Obsidian pack/halo arcs, Accent node collars, and Emissive 8-node Psi-Halo
+    bool bg_obs = false, bg_acc = false, bg_emi = false;
+    for (const SculptedSubMesh& sm : kit.back_gear) {
+        if (sm.role == ArmorMaterialRole::Obsidian) bg_obs = true;
+        if (sm.role == ArmorMaterialRole::Accent) bg_acc = true;
+        if (sm.role == ArmorMaterialRole::Emissive) bg_emi = true;
+    }
+    EXPECT_TRUE(bg_obs && bg_acc && bg_emi);
+
+    // Esper boot & shin invariants matching pass 6.8 polish
+    float shin_max_y = -10.0f;
+    for (const SculptedSubMesh& sm : kit.shin) {
+        for (const MeshVertex& v : sm.vertices) {
+            shin_max_y = std::max(shin_max_y, v.py);
+        }
+    }
+    EXPECT_TRUE(shin_max_y >= 0.42f);
+
+    float foot_min_x = 10.0f, foot_max_x = -10.0f, foot_min_y = 10.0f, foot_max_y = -10.0f;
+    bool foot_has_emissive_sole = false;
+    for (const SculptedSubMesh& sm : kit.foot) {
+        if (sm.role == ArmorMaterialRole::Emissive) {
+            foot_has_emissive_sole = true;
+        }
+        for (const MeshVertex& v : sm.vertices) {
+            foot_min_x = std::min(foot_min_x, v.px);
+            foot_max_x = std::max(foot_max_x, v.px);
+            foot_min_y = std::min(foot_min_y, v.py);
+            foot_max_y = std::max(foot_max_y, v.py);
+        }
+    }
+    EXPECT_TRUE(foot_has_emissive_sole);
+    EXPECT_TRUE(foot_min_y >= -0.002f && foot_min_y <= 0.002f);
+    EXPECT_TRUE((foot_max_x - foot_min_x) >= 0.31f);
+    EXPECT_TRUE(foot_max_y <= 0.155f);
+
+    // Copied headgear for Zephyr (for_round_core=true) and humanoid (false)
+    const std::vector<SculptedSubMesh> gear_round = build_copied_headgear_meshes(AnimStyle::Psychic, true);
+    const std::vector<SculptedSubMesh> gear_std = build_copied_headgear_meshes(AnimStyle::Psychic, false);
+    check_submeshes(gear_round);
+    check_submeshes(gear_std);
+    for (const SculptedSubMesh& sm : gear_round) {
+        for (const MeshVertex& v : sm.vertices) {
+            EXPECT_TRUE(v.py >= -0.05f);
+        }
+    }
+
+    // Esper signature emerald-mint accent color (#22E58B) without perturbing player_accent_color(0..5)
+    const auto esp_col = character_signature_accent(CharacterId::Esper);
+    EXPECT_TRUE(std::fabs(esp_col[0] - 0.133f) < 0.01f);
+    EXPECT_TRUE(std::fabs(esp_col[1] - 0.898f) < 0.01f);
+    EXPECT_TRUE(std::fabs(esp_col[2] - 0.545f) < 0.01f);
+
+    // Canonical Spire layout still matches with 4 platforms
+    const SimRules& rules = default_rules();
+    EXPECT_EQ(rules.stage(StageId::Spire).platform_count, static_cast<uint8_t>(4u));
+    EXPECT_TRUE(stage_matches_canonical_layout(StageId::Spire, rules.stage(StageId::Spire)));
+
+    // 2. ArenaCamera asymmetric zoom damping: zoom OUT > 2x faster than zoom IN over dt=0.05s
+    const StageDef& arena = rules.stage(StageId::Arena);
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Esper, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    GameState mid_s = init_game_state(1u, 2u, roster, 0u, rules);
+    mid_s.fighters[0].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+    mid_s.fighters[1].pos = Vec2{Fixed32::from_int(6), Fixed32::zero()};
+    ArenaCamera cam_out{};
+    cam_out.update(mid_s, arena, 0.0f);
+    const float z0 = cam_out.eye().z;
+    GameState far_s = mid_s;
+    far_s.fighters[0].pos = Vec2{Fixed32::from_int(-18), Fixed32::zero()};
+    far_s.fighters[1].pos = Vec2{Fixed32::from_int(18), Fixed32::zero()};
+    cam_out.update(far_s, arena, 0.05f);
+    const float dz_out = cam_out.eye().z - z0;
+
+    ArenaCamera cam_in{};
+    cam_in.update(mid_s, arena, 0.0f);
+    GameState close_s = mid_s;
+    close_s.fighters[0].pos = Vec2{Fixed32::from_int(-1), Fixed32::zero()};
+    close_s.fighters[1].pos = Vec2{Fixed32::from_int(1), Fixed32::zero()};
+    cam_in.update(close_s, arena, 0.05f);
+    const float dz_in = z0 - cam_in.eye().z;
+    EXPECT_TRUE(dz_out > 0.5f);
+    EXPECT_TRUE(dz_in > 0.05f);
+    EXPECT_TRUE(dz_out > dz_in * 2.0f);
+
+    // 3. ArenaCamera post-KO hold (0.35s) + KoDelay exclusion from framing box
+    GameState wide_ko = mid_s;
+    wide_ko.fighters[0].pos = Vec2{Fixed32::from_int(-1), Fixed32::zero()};
+    wide_ko.fighters[1].pos = Vec2{Fixed32::from_int(22), Fixed32::zero()};
+    ArenaCamera cam_ko{};
+    cam_ko.update(wide_ko, arena, 0.0f);
+    const float z_before_ko = cam_ko.eye().z;
+    wide_ko.fighters[1].action_state = ActionState::KoDelay;
+    wide_ko.fighters[1].pos = Vec2{Fixed32::from_int(42), Fixed32::from_int(30)};  // Offscreen KO coord
+    // Step 0.25s (< 0.35s hold): z must NOT zoom in and must NOT snap out to (42, 30) or instantly snap to -1!
+    for (int f = 0; f < 15; ++f) {
+        cam_ko.update(wide_ko, arena, 1.0f / 60.0f);
+    }
+    EXPECT_TRUE(std::fabs(cam_ko.eye().z - z_before_ko) < 0.05f);
+    // Initial center was (22 + (-1)) / 2 = 10.5; gentle 3.0/s XY damping eases smoothly toward -1 (~4.4)
+    EXPECT_TRUE(cam_ko.target().x > 2.5f && cam_ko.target().x < 9.5f);
+    // Step another 0.45s (past 0.35s hold): z now glides smoothly inward!
+    for (int f = 0; f < 27; ++f) {
+        cam_ko.update(wide_ko, arena, 1.0f / 60.0f);
+    }
+    EXPECT_TRUE(cam_ko.eye().z < z_before_ko - 1.5f);
+
+    // 4. ArenaCamera tracks wide fighters ±13.0u beyond floor edges with eye.z <= 52.5f
+    GameState edge_s = mid_s;
+    const float fx_min = static_cast<float>(arena.floor_x_min.raw) / 65536.0f;
+    const float fx_max = static_cast<float>(arena.floor_x_max.raw) / 65536.0f;
+    edge_s.fighters[0].pos = Vec2{Fixed32::from_int(static_cast<int>(fx_min - 13.0f)), Fixed32::zero()};
+    edge_s.fighters[1].pos = Vec2{Fixed32::from_int(static_cast<int>(fx_max + 13.0f)), Fixed32::zero()};
+    ArenaCamera cam_edge{};
+    cam_edge.update(edge_s, arena, 0.0f);
+    EXPECT_TRUE(cam_edge.eye().z > 42.0f);
+    EXPECT_TRUE(cam_edge.eye().z <= 52.5f);
+
+    // 5. VfxSystem spawns finite particles/rings on StrongCharge hit, SuperFlash, PsiFlash burst, Ultimate
+    const std::array<uint8_t, kMaxPlayers> cslots = {0u, 1u, 2u, 3u, 4u, 5u};
+    auto check_vfx_finite = [](const VfxSystem& fx) {
+        for (const VfxParticle& p : fx.particles()) {
+            if (!p.active) continue;
+            EXPECT_TRUE(std::isfinite(p.pos.x) && std::isfinite(p.pos.y) && std::isfinite(p.pos.z));
+            EXPECT_TRUE(std::isfinite(p.vel.x) && std::isfinite(p.vel.y) && std::isfinite(p.vel.z));
+        }
+        for (const VfxRing& r : fx.rings()) {
+            if (!r.active) continue;
+            EXPECT_TRUE(std::isfinite(r.pos.x) && std::isfinite(r.pos.y) && std::isfinite(r.end_radius));
+        }
+    };
+
+    // StrongCharge hit
+    {
+        VfxSystem fx{};
+        GameState prev = mid_s;
+        GameState curr = mid_s;
+        prev.fighters[0].action_state = ActionState::StrongCharge;
+        prev.fighters[0].strong_charge = 45u;
+        curr.frame = 2u;
+        curr.fighters[0].action_state = ActionState::Attack;
+        curr.fighters[0].strong_charge = 45u;
+        curr.fighters[1].damage = Fixed32::from_int(22);
+        curr.fighters[1].last_hit_by = 0;
+        curr.fighters[1].knockback_vel = Vec2{Fixed32::from_ratio(9, 10), Fixed32::from_ratio(5, 10)};
+        fx.on_state_step(prev, curr, rules, cslots);
+        EXPECT_TRUE(fx.active_ring_count() >= 2u);
+        EXPECT_TRUE(fx.active_particle_count() >= 8u);
+        check_vfx_finite(fx);
+    }
+    // SuperFlash + Ultimate activation
+    {
+        VfxSystem fx{};
+        GameState prev = mid_s;
+        GameState curr = mid_s;
+        curr.frame = 2u;
+        curr.stage.super_flash_frames = 18u;
+        curr.fighters[1].action_state = ActionState::Ultimate;
+        curr.fighters[1].special_phase = 0u;
+        fx.on_state_step(prev, curr, rules, cslots);
+        EXPECT_TRUE(fx.active_ring_count() >= 1u);
+        EXPECT_TRUE(fx.active_particle_count() >= 6u);
+        check_vfx_finite(fx);
+    }
+    // PsiFlash detonation burst
+    {
+        VfxSystem fx{};
+        GameState prev = mid_s;
+        GameState curr = mid_s;
+        prev.fighters[1].action_state = ActionState::Attack;
+        prev.fighters[1].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        prev.fighters[1].special_phase = 0u;
+        prev.projectiles[0].active = 1u;
+        prev.projectiles[0].owner = 1;
+        prev.projectiles[0].move_id = kProjMoveIdPsiFlash;
+        prev.projectiles[0].pos = Vec2{Fixed32::from_int(3), Fixed32::from_int(2)};
+        prev.projectiles[0].flags = make_proj_flags(CharacterId::Esper, 0u);
+        curr.frame = 2u;
+        curr.fighters[1] = prev.fighters[1];
+        curr.fighters[1].special_phase = 1u;
+        curr.fighters[1].release_charge = 50u;
+        curr.fighters[1].special_flags = kSpecialFlagSpecialBurst;
+        curr.projectiles[0] = prev.projectiles[0];
+        curr.projectiles[0].lifetime_frames = 7u;
+        fx.on_state_step(prev, curr, rules, cslots);
+        EXPECT_TRUE(fx.active_ring_count() >= 1u);
+        EXPECT_TRUE(fx.active_particle_count() >= 6u);
+        check_vfx_finite(fx);
+    }
 }
 
 int main() {

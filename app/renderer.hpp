@@ -202,6 +202,7 @@ enum class ProjectileVisualStyle : uint8_t {
     LaserLance = 2,    // Blitz (Spacie) — razor-thin twin-fin high-speed energy lance
     SeismicCore = 3,   // Titan (Heavy) — dense spinning armored core + orbiting gyro ring
     VortexStar = 4,    // Zephyr (Floaty) — twin crossed spinning star blades + outer halo
+    PsiOrb = 5,        // Esper (Psychic) — geodesic emerald psychic orb + orbiting halo ring
 };
 
 [[nodiscard]] ProjectileVisualStyle projectile_visual_style_for(
@@ -245,6 +246,7 @@ enum class HeadAccessory : uint8_t {
     RoundBody = 3,
     HeavyHorns = 4,
     SiegeCrown = 5,
+    CyberCap = 6,
 };
 
 struct FighterSilhouetteSpec {
@@ -297,9 +299,14 @@ struct RoundCoreLayout {
 [[nodiscard]] std::array<float, 3> fighter_foot_draw_scale(const FighterSilhouetteSpec& sil, float mod) noexcept;
 
 [[nodiscard]] std::array<float, 4> player_accent_color(std::size_t slot) noexcept;
+[[nodiscard]] std::array<float, 4> character_signature_accent(sim::CharacterId cid) noexcept;
 
 class TelemetryRenderer {
 public:
+    static constexpr std::size_t kBuiltInArchetypeCount = 7u;
+    static constexpr std::size_t kPortraitCount = 7u;
+    static constexpr std::size_t kStageThumbCount = 8u;
+
     TelemetryRenderer() noexcept = default;
     ~TelemetryRenderer();
 
@@ -308,6 +315,12 @@ public:
 
     [[nodiscard]] bool init();
     void shutdown();
+
+    // Offscreen GPU thumbnail textures rendered once during init() using standard
+    // OpenGL bottom-left UV orientation: ImGui callers pass uv0=(0,1), uv1=(1,0).
+    [[nodiscard]] uint32_t fighter_portrait_gl_tex(sim::CharacterId cid) const noexcept;
+    [[nodiscard]] uint32_t stage_thumb_gl_tex(sim::StageId sid) const noexcept;
+    [[nodiscard]] bool thumbnails_ready() const noexcept { return thumbnails_ready_; }
 
     void render(
         const sim::GameState& state,
@@ -465,6 +478,23 @@ private:
         const Mat4& vp);
     void destroy_bloom_targets() noexcept;
     [[nodiscard]] bool ensure_bloom_targets(int viewport_w, int viewport_h);
+    void destroy_thumbnails() noexcept;
+    void generate_thumbnails();
+    void render_scene(
+        const sim::GameState& prev_state,
+        const sim::GameState& curr_state,
+        float interp_alpha,
+        const sim::SimRules& rules,
+        const ArenaCamera& camera,
+        const PresentationViewport& pv,
+        const RenderOverlays& overlays,
+        uint32_t render_tick,
+        const EditorVisualHighlights& highlights,
+        const VfxSystem* vfx,
+        float anim_time_sec,
+        bool use_bound_fbo,
+        bool portrait_mode,
+        sim::CharacterId portrait_cid);
 
     uint32_t solid_prog_{0};
     uint32_t line_prog_{0};
@@ -535,9 +565,12 @@ private:
     Mesh backdrop_spire_{};
     Mesh backdrop_cruiser_{};
 
-    std::array<GpuArchetypeKit, 6> fighter_kits_{};
-    std::array<std::vector<GpuSculptedSubMesh>, 6> copied_gear_round_{};
-    std::array<std::vector<GpuSculptedSubMesh>, 6> copied_gear_std_{};
+    std::array<GpuArchetypeKit, kBuiltInArchetypeCount> fighter_kits_{};
+    std::array<std::vector<GpuSculptedSubMesh>, kBuiltInArchetypeCount> copied_gear_round_{};
+    std::array<std::vector<GpuSculptedSubMesh>, kBuiltInArchetypeCount> copied_gear_std_{};
+    std::array<uint32_t, kPortraitCount> fighter_portrait_tex_{};
+    std::array<uint32_t, kStageThumbCount> stage_thumb_tex_{};
+    bool thumbnails_ready_{false};
     std::array<GpuItemKit, sim::kItemKindCount> item_kits_{};
     std::array<std::vector<GpuStageSubMesh>, 9> stage_arch_kits_{};
     std::vector<GpuStageSubMesh> platform_endcap_kit_{};
