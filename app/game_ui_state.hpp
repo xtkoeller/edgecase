@@ -37,6 +37,9 @@ struct FrontEndState {
     int settings_tab{0};
     bool pause_menu_open{false};
     bool online_match_menu_open{false};
+    uint8_t start_menu_owner_slot{0u};
+    int start_menu_tab{0};
+    bool local_sim_paused{false};
     bool show_controls_cheatsheet{false};
     bool show_perf_telemetry{false};
     bool show_server_editor{false};
@@ -114,6 +117,17 @@ void leave_online_screen(FrontEndState& fe, bool& online_modal_open) noexcept;
     FrontEndScreen screen,
     SessionMode mode,
     bool match_results_visible) noexcept;
+
+[[nodiscard]] bool should_suppress_slot_gameplay_input(
+    const FrontEndState& fe,
+    bool online_modal_open,
+    SessionMode mode,
+    std::size_t slot) noexcept;
+
+[[nodiscard]] uint8_t compute_suppressed_slot_mask(
+    const FrontEndState& fe,
+    bool online_modal_open,
+    SessionMode mode) noexcept;
 
 [[nodiscard]] bool should_suppress_local_match_inputs(
     const FrontEndState& fe,

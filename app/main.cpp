@@ -797,13 +797,37 @@ int main(int argc, char** argv) {
 
         SDL_Event ev{};
         while (SDL_PollEvent(&ev)) {
-            const bool was_rebinding = input.is_rebinding();
+            const bool was_rebinding_or_claiming =
+                input.is_rebinding() || input.is_claiming_controller();
             ImGui_ImplSDL3_ProcessEvent(&ev);
             input.handle_event(ev);
 
             if (ev.type == SDL_EVENT_QUIT) {
                 user_requested_quit = true;
                 running = false;
+            } else if (ev.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
+                       ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+                       ev.type == SDL_EVENT_WINDOW_RESIZED) {
+                int fb_w = 0;
+                int fb_h = 0;
+                int win_w = 0;
+                int win_h = 0;
+                SDL_GetWindowSizeInPixels(window, &fb_w, &fb_h);
+                SDL_GetWindowSize(window, &win_w, &win_h);
+                if (fb_w > 0 && fb_h > 0) {
+                    ui.ui_viewport = compute_presentation_viewport(fb_w, fb_h);
+                }
+                ImGuiIO& d_io = ImGui::GetIO();
+                if (win_w > 0 && win_h > 0 && fb_w > 0 && fb_h > 0) {
+                    d_io.DisplayFramebufferScale = ImVec2(
+                        static_cast<float>(fb_w) / static_cast<float>(win_w),
+                        static_cast<float>(fb_h) / static_cast<float>(win_h));
+                } else {
+                    const float disp_scale = SDL_GetWindowDisplayScale(window);
+                    if (disp_scale > 0.0f && std::isfinite(disp_scale)) {
+                        d_io.DisplayFramebufferScale = ImVec2(disp_scale, disp_scale);
+                    }
+                }
             } else if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
                 if (smoke_test_frames == 0 &&
                     (ev.key.mod & SDL_KMOD_ALT) != 0 &&
@@ -814,7 +838,8 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 const bool typing = ImGui::GetIO().WantTextInput;
-                if (!typing && !was_rebinding && !input.is_rebinding()) {
+                if (!typing && !was_rebinding_or_claiming &&
+                    !input.is_rebinding() && !input.is_claiming_controller()) {
                     const bool in_online_match = (session.mode() == SessionMode::OnlineMatch);
                     const bool in_match_screen = (ui.frontend.screen == FrontEndScreen::InMatch);
                     switch (ev.key.scancode) {
@@ -846,8 +871,13 @@ int main(int argc, char** argv) {
                                     session.match_result().match_over &&
                                     (in_online_match || !session.match_result().dismissed);
                                 if (in_online_match) {
-                                    (void)toggle_online_match_menu(
-                                        ui.frontend, ui.show_lab_drawer, session.mode(), results_visible);
+                                    const bool was_open = ui.frontend.online_match_menu_open;
+                                    if (toggle_online_match_menu(
+                                            ui.frontend, ui.show_lab_drawer, session.mode(), results_visible) &&
+                                        !was_open && ui.frontend.online_match_menu_open) {
+                                        ui.frontend.start_menu_owner_slot = session.local_online_slot();
+                                        input.swallow_all_held_gamepad_buttons();
+                                    }
                                 } else if (session.is_move_preview_active()) {
                                     exit_move_preview(session, ui);
                                     prev_render_state = session.state();
@@ -855,8 +885,24 @@ int main(int argc, char** argv) {
                                 } else if (ui.show_lab_drawer) {
                                     ui.show_lab_drawer = false;
                                 } else if (can_toggle_local_pause_menu(ui.frontend.screen, session.mode(), results_visible)) {
-                                    ui.frontend.pause_menu_open = !ui.frontend.pause_menu_open;
-                                    session.set_paused(ui.frontend.pause_menu_open);
+                                    if (!ui.frontend.pause_menu_open) {
+                                        uint8_t kb_owner = 0u;
+                                        for (std::size_t s = 0u; s < kMaxPlayers; ++s) {
+                                            if (input.slots()[s].kind == InputSourceKind::KeyboardP1) {
+                                                kb_owner = static_cast<uint8_t>(s);
+                                                break;
+                                            }
+                                        }
+                                        ui.frontend.pause_menu_open = true;
+                                        ui.frontend.start_menu_owner_slot = kb_owner;
+                                        ui.frontend.local_sim_paused = false;
+                                        session.set_paused(false);
+                                    } else {
+                                        ui.frontend.pause_menu_open = false;
+                                        ui.frontend.local_sim_paused = false;
+                                        session.set_paused(false);
+                                        input.swallow_all_held_gamepad_buttons();
+                                    }
                                 }
                             }
                             break;
@@ -905,15 +951,22 @@ int main(int argc, char** argv) {
             }
         }
 
-        const bool suppress_local_inputs =
-            should_suppress_local_match_inputs(ui.frontend, ui.online.modal_open, session.mode());
-        if (prev_suppress_local_inputs && !suppress_local_inputs) {
+        const uint8_t suppressed_mask =
+            compute_suppressed_slot_mask(ui.frontend, ui.online.modal_open, session.mode());
+        const bool suppress_all_local =
+            (ui.frontend.screen != FrontEndScreen::InMatch) ||
+            ui.online.modal_open ||
+            (ui.frontend.pause_menu_open && ui.frontend.local_sim_paused) ||
+            (session.mode() == SessionMode::OnlineMatch && ui.frontend.online_match_menu_open);
+        if (prev_suppress_local_inputs && !suppress_all_local) {
             input.swallow_all_held_gamepad_buttons();
         }
-        prev_suppress_local_inputs = suppress_local_inputs;
-        const bool suppress_kb = ImGui::GetIO().WantCaptureKeyboard || suppress_local_inputs;
-        FrameInputs live_inputs = input.poll_frame_inputs(suppress_kb);
-        if (suppress_local_inputs) {
+        prev_suppress_local_inputs = suppress_all_local;
+        const bool suppress_kb =
+            ImGui::GetIO().WantTextInput ||
+            suppress_all_local;
+        FrameInputs live_inputs = input.poll_frame_inputs(suppress_kb, suppressed_mask);
+        if (suppress_all_local) {
             live_inputs = FrameInputs{};
         }
         const bool results_visible_start =
@@ -924,7 +977,7 @@ int main(int argc, char** argv) {
                 ui.frontend,
                 ui.online.modal_open,
                 ImGui::GetIO().WantTextInput,
-                input.is_rebinding(),
+                input.is_rebinding() || input.is_claiming_controller(),
                 prev_frame_popup_open);
             switch (cact) {
                 case GamepadCancelAction::CloseSettings:
@@ -936,6 +989,7 @@ int main(int argc, char** argv) {
                     break;
                 case GamepadCancelAction::ClosePause:
                     ui.frontend.pause_menu_open = false;
+                    ui.frontend.local_sim_paused = false;
                     session.set_paused(false);
                     input.swallow_all_held_gamepad_buttons();
                     break;
@@ -964,13 +1018,22 @@ int main(int argc, char** argv) {
                     break;
             }
         }
-        if (input.consume_start_pressed() &&
+        int start_player_slot = -1;
+        int start_gp_slot = -1;
+        if (input.consume_start_pressed_owner(start_player_slot, start_gp_slot) &&
             ui.frontend.screen == FrontEndScreen::InMatch &&
             !ui.online.modal_open &&
             !results_visible_start) {
+            (void)start_gp_slot;
             if (session.mode() == SessionMode::OnlineMatch) {
-                (void)toggle_online_match_menu(
-                    ui.frontend, ui.show_lab_drawer, session.mode(), results_visible_start);
+                const bool was_open = ui.frontend.online_match_menu_open;
+                if (toggle_online_match_menu(
+                        ui.frontend, ui.show_lab_drawer, session.mode(), results_visible_start)) {
+                    if (!was_open && ui.frontend.online_match_menu_open) {
+                        ui.frontend.start_menu_owner_slot = session.local_online_slot();
+                    }
+                    input.swallow_all_held_gamepad_buttons();
+                }
             } else if (session.is_move_preview_active()) {
                 exit_move_preview(session, ui);
                 prev_render_state = session.state();
@@ -978,8 +1041,22 @@ int main(int argc, char** argv) {
             } else if (ui.show_lab_drawer) {
                 session.set_paused(!session.is_paused());
             } else if (can_toggle_local_pause_menu(ui.frontend.screen, session.mode(), results_visible_start)) {
-                ui.frontend.pause_menu_open = !ui.frontend.pause_menu_open;
-                session.set_paused(ui.frontend.pause_menu_open);
+                const uint8_t resolved_owner =
+                    (start_player_slot >= 0 && static_cast<std::size_t>(start_player_slot) < kMaxPlayers)
+                        ? static_cast<uint8_t>(start_player_slot)
+                        : 0u;
+                if (!ui.frontend.pause_menu_open) {
+                    ui.frontend.pause_menu_open = true;
+                    ui.frontend.start_menu_owner_slot = resolved_owner;
+                    ui.frontend.local_sim_paused = false;
+                    session.set_paused(false);
+                    input.swallow_all_held_gamepad_buttons();
+                } else if (ui.frontend.start_menu_owner_slot == resolved_owner) {
+                    ui.frontend.pause_menu_open = false;
+                    ui.frontend.local_sim_paused = false;
+                    session.set_paused(false);
+                    input.swallow_all_held_gamepad_buttons();
+                }
             }
         }
 
@@ -1147,7 +1224,8 @@ int main(int argc, char** argv) {
                 session.match_result().match_over &&
                 (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed);
             const bool enable_nav = (smoke_test_frames == 0) && should_enable_imgui_gamepad_nav(
-                ui.frontend, ui.online.modal_open, results_vis_nav, input.is_rebinding());
+                ui.frontend, ui.online.modal_open, results_vis_nav,
+                input.is_rebinding() || input.is_claiming_controller());
             ImGuiIO& nav_cfg_io = ImGui::GetIO();
             if (enable_nav) {
                 nav_cfg_io.ConfigFlags |= (ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
@@ -1240,7 +1318,7 @@ int main(int argc, char** argv) {
                 audio_director.update(session.latest_confirmed_state(), dctx, audio);
                 if (audio_director.fired_announcer_this_update() &&
                     ui.frontend.screen == FrontEndScreen::InMatch &&
-                    !ui.frontend.pause_menu_open) {
+                    !(ui.frontend.pause_menu_open && ui.frontend.local_sim_paused)) {
                     ui.callout_splash.trigger(audio_director.last_announcer_fired());
                     triggered_callout_this_frame = true;
                 }
@@ -1301,7 +1379,7 @@ int main(int argc, char** argv) {
         if (ui.frontend.screen == FrontEndScreen::InMatch && !in_preview) {
             ui.hud_impact.observe(session.state(), session.player_count());
             ui.hud_impact.tick(ui_dt);
-            if (!ui.frontend.pause_menu_open) {
+            if (!(ui.frontend.pause_menu_open && ui.frontend.local_sim_paused)) {
                 ui.callout_splash.tick(ui_dt);
             }
         } else {
@@ -1315,7 +1393,7 @@ int main(int argc, char** argv) {
         const bool rumble_blocked =
             (smoke_test_frames > 0) ||
             (ui.frontend.screen != FrontEndScreen::InMatch) ||
-            ui.frontend.pause_menu_open ||
+            (ui.frontend.pause_menu_open && ui.frontend.local_sim_paused) ||
             ui.online.modal_open ||
             session.is_paused() ||
             in_preview;

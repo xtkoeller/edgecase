@@ -14,6 +14,7 @@
 #include "app/game_ui_state.hpp"
 #include "app/input_driver.hpp"
 #include "app/item_meshes.hpp"
+#include "app/move_list_data.hpp"
 #include "app/renderer.hpp"
 #include "app/stage_meshes.hpp"
 #include "app/rumble.hpp"
@@ -3503,20 +3504,26 @@ EDGECASE_TEST(test_frontend_state_transitions_and_online_escape_policy) {
     EXPECT_TRUE(!is_frontend_blocking_gameplay(fe, false));
     EXPECT_TRUE(is_frontend_blocking_gameplay(fe, true));
     fe.pause_menu_open = true;
+    fe.local_sim_paused = false;
+    EXPECT_TRUE(!is_frontend_blocking_gameplay(fe, false));
+    fe.local_sim_paused = true;
     EXPECT_TRUE(is_frontend_blocking_gameplay(fe, false));
     open_settings(fe);
     EXPECT_EQ(fe.screen, FrontEndScreen::Settings);
     EXPECT_EQ(fe.settings_return_screen, FrontEndScreen::InMatch);
     EXPECT_TRUE(fe.pause_menu_open);
+    EXPECT_TRUE(fe.local_sim_paused);
     close_settings(fe);
     EXPECT_EQ(fe.screen, FrontEndScreen::InMatch);
     EXPECT_TRUE(fe.pause_menu_open);
+    EXPECT_TRUE(fe.local_sim_paused);
 
     // Online screen transitions sync online_modal_open and clear pause
     enter_online_screen(fe, online_modal);
     EXPECT_EQ(fe.screen, FrontEndScreen::Online);
     EXPECT_TRUE(online_modal);
     EXPECT_TRUE(!fe.pause_menu_open);
+    EXPECT_TRUE(!fe.local_sim_paused);
     leave_online_screen(fe, online_modal);
     EXPECT_EQ(fe.screen, FrontEndScreen::Title);
     EXPECT_TRUE(!online_modal);
@@ -7800,6 +7807,237 @@ EDGECASE_TEST(test_pass70_voice_callouts_dual_channel_and_countdown_audio) {
         };
         EXPECT_TRUE(measure_zcr(FighterCalloutCue::EsperUltimate) >
                     measure_zcr(FighterCalloutCue::TitanUltimate));
+    }
+}
+
+EDGECASE_TEST(test_pass70_move_list_per_player_start_and_controller_hotswap) {
+    // 1. All 7 built-in fighters have rich metadata and complete move list coverage
+    const std::array<const char*, 7> expected_ultimates = {{
+        "Aegis Hyperbeam",
+        "Crimson Overdrive",
+        "Orbital Laser Volley",
+        "Supernova Star Cannon",
+        "Colossus Tremor",
+        "Tectonic Spire Barrage",
+        "Astral Comet Storm",
+    }};
+    ControlsConfig cfg = ControlsConfig::defaults();
+    for (std::size_t i = 0u; i < 7u; ++i) {
+        const auto cid = static_cast<CharacterId>(i);
+        const FighterProfileMeta& meta = fighter_profile_meta(cid);
+        EXPECT_EQ(static_cast<int>(meta.id), static_cast<int>(i));
+        EXPECT_TRUE(meta.name != nullptr && meta.name[0] != '\0');
+        EXPECT_TRUE(meta.archetype != nullptr && meta.archetype[0] != '\0');
+        EXPECT_TRUE(meta.blurb != nullptr && meta.blurb[0] != '\0');
+
+        const auto moves = get_fighter_move_list(cid, cfg, 0u, false);
+        std::array<int, 6> cat_counts{};
+        bool found_ultimate = false;
+        bool found_holster = false;
+        bool found_palm_or_knee = false;
+        int psi_specials = 0;
+        for (const MoveListEntry& e : moves) {
+            EXPECT_TRUE(!e.name.empty());
+            EXPECT_TRUE(!e.input_combo.empty());
+            EXPECT_TRUE(!e.tip.empty());
+            const auto cidx = static_cast<std::size_t>(e.category);
+            EXPECT_TRUE(cidx < cat_counts.size());
+            cat_counts[cidx]++;
+            if (e.category == MoveListCategory::Ultimate && e.name == expected_ultimates[i]) {
+                found_ultimate = true;
+            }
+            if (e.category == MoveListCategory::Specials) {
+                if (e.name.find("Holster") != std::string::npos) {
+                    found_holster = true;
+                }
+                if (cid == CharacterId::Base && e.name == "Aegis Palm Surge") {
+                    found_palm_or_knee = true;
+                }
+                if (cid == CharacterId::Blitz && e.name == "Pulse Knee Burst") {
+                    found_palm_or_knee = true;
+                }
+                if (cid == CharacterId::Esper && e.name.rfind("Psi ", 0) == 0) {
+                    ++psi_specials;
+                }
+            }
+        }
+        EXPECT_TRUE(cat_counts[static_cast<std::size_t>(MoveListCategory::Normals)] >= 4);
+        EXPECT_TRUE(cat_counts[static_cast<std::size_t>(MoveListCategory::Aerials)] >= 5);
+        EXPECT_TRUE(cat_counts[static_cast<std::size_t>(MoveListCategory::Strongs)] >= 3);
+        EXPECT_TRUE(cat_counts[static_cast<std::size_t>(MoveListCategory::Specials)] >= 4);
+        EXPECT_TRUE(cat_counts[static_cast<std::size_t>(MoveListCategory::Throws)] >= 2);
+        EXPECT_TRUE(cat_counts[static_cast<std::size_t>(MoveListCategory::Ultimate)] >= 1);
+        EXPECT_TRUE(found_ultimate);
+        if (cid == CharacterId::Base || cid == CharacterId::Blitz) {
+            EXPECT_TRUE(found_holster);
+            EXPECT_TRUE(found_palm_or_knee);
+        }
+        if (cid == CharacterId::Esper) {
+            EXPECT_EQ(psi_specials, 4);
+        }
+    }
+
+    // Custom fighter fallback stays non-empty and safe
+    const FighterProfileMeta& custom_meta = fighter_profile_meta(CharacterId::Custom1);
+    EXPECT_TRUE(custom_meta.name != nullptr && custom_meta.name[0] != '\0');
+    EXPECT_TRUE(!get_fighter_move_list(CharacterId::Custom1, cfg, 0u, false).empty());
+
+    // 2. All 8 built-in stages match canonical ContentMetadata::defaults().stage_names
+    const ContentMetadata def_meta = ContentMetadata::defaults();
+    for (std::size_t s = 0u; s < 8u; ++s) {
+        const auto sid = static_cast<StageId>(s);
+        const StageProfileMeta& sm = stage_profile_meta(sid);
+        EXPECT_EQ(static_cast<int>(sm.id), static_cast<int>(s));
+        EXPECT_EQ(std::string(sm.name), def_meta.stage_names[s]);
+        EXPECT_TRUE(sm.hazard_badge != nullptr && sm.hazard_badge[0] != '\0');
+        EXPECT_TRUE(sm.blurb != nullptr && sm.blurb[0] != '\0');
+    }
+    const StageProfileMeta& custom_stage = stage_profile_meta(StageId::Custom1);
+    EXPECT_TRUE(custom_stage.name != nullptr && custom_stage.name[0] != '\0');
+
+    // 3. Dynamic rebind reflection for both keyboard and gamepad bindings
+    {
+        ControlsConfig dyn_cfg = ControlsConfig::defaults();
+        dyn_cfg.profiles[0].keyboard.attack = KeyCode::Z;
+        dyn_cfg.profiles[0].gamepad.special_mask = gamepad_bit(GamepadButton::RightShoulder);
+
+        const auto kb_moves = get_fighter_move_list(CharacterId::Base, dyn_cfg, 0u, false);
+        bool saw_z = false;
+        for (const MoveListEntry& e : kb_moves) {
+            if (e.category == MoveListCategory::Normals && e.name == "Jab") {
+                saw_z = (e.input_combo.find("Z") != std::string::npos);
+            }
+        }
+        EXPECT_TRUE(saw_z);
+
+        const auto gp_moves = get_fighter_move_list(CharacterId::Esper, dyn_cfg, 0u, true);
+        bool saw_rb = false;
+        for (const MoveListEntry& e : gp_moves) {
+            if (e.category == MoveListCategory::Specials && e.name == "Psi Flash") {
+                saw_rb = (e.input_combo.find("RB") != std::string::npos);
+            }
+        }
+        EXPECT_TRUE(saw_rb);
+
+        // move_id_display_name covers sentinel projectiles and Ultimates cleanly
+        EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdUltimate, CharacterId::Esper)),
+                  std::string("Astral Comet Storm"));
+        EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdPsiFlash, CharacterId::Esper)),
+                  std::string("Psi Flash"));
+        EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdChargedBlast, CharacterId::Base)),
+                  std::string("Charged Plasma Blast"));
+        EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdArcBolt, CharacterId::Base)),
+                  std::string("Arc Bolt"));
+    }
+
+    // 4. Per-player non-pausing Start ownership & suppression bitmask
+    {
+        FrontEndState fe{};
+        fe.screen = FrontEndScreen::InMatch;
+        fe.pause_menu_open = true;
+        fe.local_sim_paused = false;
+        fe.start_menu_owner_slot = 1u;
+
+        EXPECT_TRUE(!is_frontend_blocking_gameplay(fe, false));
+        EXPECT_TRUE(should_suppress_slot_gameplay_input(fe, false, SessionMode::LocalVersus, 1u));
+        EXPECT_TRUE(!should_suppress_slot_gameplay_input(fe, false, SessionMode::LocalVersus, 0u));
+        EXPECT_TRUE(!should_suppress_slot_gameplay_input(fe, false, SessionMode::LocalVersus, 2u));
+        EXPECT_TRUE(!should_suppress_slot_gameplay_input(fe, false, SessionMode::LocalVersus, 3u));
+        EXPECT_TRUE(!should_suppress_slot_gameplay_input(fe, false, SessionMode::LocalVersus, 4u));
+        EXPECT_TRUE(!should_suppress_slot_gameplay_input(fe, false, SessionMode::LocalVersus, 5u));
+        EXPECT_EQ(compute_suppressed_slot_mask(fe, false, SessionMode::LocalVersus),
+                  static_cast<uint8_t>(1u << 1));
+
+        // Explicit local pause blocks simulation & suppresses all 6 slots
+        fe.local_sim_paused = true;
+        EXPECT_TRUE(is_frontend_blocking_gameplay(fe, false));
+        EXPECT_EQ(compute_suppressed_slot_mask(fe, false, SessionMode::LocalVersus),
+                  static_cast<uint8_t>(0x3Fu));
+
+        // OnlineMatch non-pausing Start menu suppresses ONLY start_menu_owner_slot
+        fe.pause_menu_open = false;
+        fe.local_sim_paused = false;
+        fe.online_match_menu_open = true;
+        fe.start_menu_owner_slot = 2u;
+        EXPECT_TRUE(!is_frontend_blocking_gameplay(fe, false));
+        EXPECT_EQ(compute_suppressed_slot_mask(fe, false, SessionMode::OnlineMatch),
+                  static_cast<uint8_t>(1u << 2));
+    }
+
+    // 5. Live controller hot-swap & claim-P1 on InputDriver without hardware
+    {
+        InputDriver drv{};
+        const int gp0 = drv.register_virtual_gamepad_for_test(101u, "Pad A");
+        const int gp1 = drv.register_virtual_gamepad_for_test(102u, "Pad B");
+        EXPECT_EQ(gp0, 0);
+        EXPECT_EQ(gp1, 1);
+
+        drv.assign_slot_gamepad(0u, 0);
+        drv.assign_slot_gamepad(1u, 1);
+        EXPECT_EQ(drv.slots()[0].kind, InputSourceKind::Gamepad);
+        EXPECT_EQ(drv.slots()[0].gamepad_slot, 0);
+        EXPECT_EQ(drv.slots()[1].kind, InputSourceKind::Gamepad);
+        EXPECT_EQ(drv.slots()[1].gamepad_slot, 1);
+
+        // Hot-swap P1 -> GP1: GP0 stays connected, P2 cleanly swaps to GP0
+        drv.assign_slot_gamepad(0u, 1);
+        EXPECT_EQ(drv.slots()[0].gamepad_slot, 1);
+        EXPECT_EQ(drv.slots()[1].kind, InputSourceKind::Gamepad);
+        EXPECT_EQ(drv.slots()[1].gamepad_slot, 0);
+        EXPECT_TRUE(drv.is_gamepad_slot_connected(0u));
+        EXPECT_TRUE(drv.is_gamepad_slot_connected(1u));
+
+        // Claim-controller mode binds P1 to whichever pad presses a fresh button
+        drv.begin_claim_controller_for_slot(0u);
+        EXPECT_TRUE(drv.is_claiming_controller());
+        EXPECT_EQ(drv.claim_target_slot(), static_cast<std::size_t>(0u));
+        drv.inject_gamepad_button_for_claim_test(0, gamepad_bit(GamepadButton::South));
+        EXPECT_TRUE(!drv.is_claiming_controller());
+        EXPECT_EQ(drv.slots()[0].gamepad_slot, 0);
+        EXPECT_EQ(drv.slots()[1].gamepad_slot, 1);
+
+        // Start ownership returns false when no Start was pressed
+        int owner_p = 99;
+        int owner_gp = 99;
+        EXPECT_TRUE(!drv.consume_start_pressed_owner(owner_p, owner_gp));
+        EXPECT_EQ(owner_p, -1);
+        EXPECT_EQ(owner_gp, -1);
+    }
+
+    // 6. HudImpactTracker does not double-flash across KoDelay -> Respawn, and CalloutSplash handles 3-2-1
+    {
+        const SimRules& rules = default_rules();
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Base, CharacterId::Striker, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState gs = init_game_state(1u, 2u, roster, 3u, StageId::Arena, rules);
+        HudImpactTracker tracker{};
+        tracker.observe(gs, 2u);
+
+        gs.frame = 1u;
+        gs.fighters[0].stocks = 2u;
+        gs.fighters[0].action_state = ActionState::KoDelay;
+        tracker.observe(gs, 2u);
+        EXPECT_TRUE(tracker.visual(0u).ko_flash > 0.99f);
+
+        tracker.tick(0.08f);
+        const float mid_flash = tracker.visual(0u).ko_flash;
+        EXPECT_TRUE(mid_flash < 0.95f);
+
+        gs.frame = 2u;
+        gs.fighters[0].action_state = ActionState::Respawn;
+        tracker.observe(gs, 2u);
+        EXPECT_TRUE(tracker.visual(0u).ko_flash <= mid_flash + 1e-4f);
+
+        CalloutSplashState splash{};
+        splash.trigger(AnnouncerCue::Three);
+        EXPECT_TRUE(splash.is_active());
+        EXPECT_EQ(std::string(splash.sample().text), std::string("THREE!"));
+        splash.trigger(AnnouncerCue::Two);
+        EXPECT_EQ(std::string(splash.sample().text), std::string("TWO!"));
+        splash.trigger(AnnouncerCue::One);
+        EXPECT_EQ(std::string(splash.sample().text), std::string("ONE!"));
     }
 }
 
