@@ -1474,11 +1474,35 @@ int main(int argc, char** argv) {
         }
 #endif
 
+        // Submit online MatchEndReq immediately on the frame match_over flips true so POTG auto-starts
+        // on the same frame without flashing Online Match Results or enabling nav for 1 frame.
+        if (smoke_test_frames == 0 &&
+            session.mode() == SessionMode::OnlineMatch &&
+            session.match_result().match_over &&
+            !ui.online.match_end_reported) {
+            drain_online_potg_frames();
+            sync_online_client_and_session(session, input, ui, edgecase::net::steady_now_ms());
+            if (ui.potg_player.is_active() &&
+                should_abort_online_potg(session.mode(), ui.online.client.state())) {
+                ui.potg_player.stop();
+            }
+            const bool results_now =
+                session.match_result().match_over &&
+                (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed);
+            const bool peer_dc = (ui.online.client.state() == edgecase::net::OnlineClientState::Disconnected);
+            if (ui.frontend.online_match_menu_open &&
+                should_auto_close_online_match_menu(session.mode(), results_now, peer_dc)) {
+                ui.frontend.online_match_menu_open = false;
+                ui.frontend.show_controls_cheatsheet = false;
+            }
+        }
+
         // Auto-trigger POTG once match ends (after online MatchEndReq submission) and handle manual REPLAY POTG
         if (smoke_test_frames == 0 &&
             ui.frontend.screen == FrontEndScreen::InMatch &&
             session.match_result().match_over &&
             !ui.potg_auto_played_for_match &&
+            !should_abort_online_potg(session.mode(), ui.online.client.state()) &&
             (session.mode() == SessionMode::LocalVersus ||
              (session.mode() == SessionMode::OnlineMatch && ui.online.match_end_reported))) {
             ui.potg_auto_played_for_match = true;
