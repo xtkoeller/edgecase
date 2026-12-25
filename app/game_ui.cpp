@@ -118,7 +118,7 @@ void draw_move_single_line_row(
     ImFont* bf = (fonts.body != nullptr) ? fonts.body : ImGui::GetFont();
     ImFont* mf = (fonts.mono != nullptr) ? fonts.mono : ImGui::GetFont();
     const float body_px = bf->FontSize * io.FontGlobalScale * 0.88f;
-    const float mono_px = mf->FontSize * io.FontGlobalScale * 0.82f;
+    const float mono_px = mf->FontSize * io.FontGlobalScale * 0.80f;
     const std::string combo = "[" + e.input_combo + "]";
     const ImVec2 nsz = bf->CalcTextSizeA(body_px, FLT_MAX, 0.0f, e.name.c_str(), nullptr);
     const ImVec2 csz = mf->CalcTextSizeA(mono_px, FLT_MAX, 0.0f, combo.c_str(), nullptr);
@@ -144,7 +144,8 @@ void draw_move_two_line_block(
     ui::UiColor combo_col,
     const ui::UiThemeFonts& fonts,
     float col_w,
-    float tip_scale = 0.82f) {
+    float tip_scale = 0.80f,
+    float bottom_gap = 2.5f) {
     const ImGuiIO& io = ImGui::GetIO();
     ImFont* bf = (fonts.body != nullptr) ? fonts.body : ImGui::GetFont();
     ImFont* mf = (fonts.mono != nullptr) ? fonts.mono : ImGui::GetFont();
@@ -166,10 +167,11 @@ void draw_move_two_line_block(
         ImVec2(p.x + csz.x + 8.0f, p.y + (line1_h - nsz.y) * 0.5f),
         ui::to_col32(ui::kTextPrimary), e.name.c_str());
     ImGui::Dummy(ImVec2(col_w, line1_h));
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 1.0f);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 4.0f);
     draw_compact_wrapped_text(e.tip.c_str(), bf, tip_px, ui::kTextSecondary, col_w - 6.0f);
-    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    if (bottom_gap > 0.0f) {
+        ImGui::Dummy(ImVec2(0.0f, bottom_gap));
+    }
 }
 
 [[nodiscard]] std::string format_input_source_label(const PlayerInputSlot& slot, const InputDriver& input) {
@@ -290,20 +292,20 @@ void draw_title_screen(
         bg->AddText(mf, px, hpos, ui::to_col32(ui::kTextSecondary), hint);
     }
 
-    const float col_w = std::min(430.0f, std::max(320.0f, disp_w - 64.0f));
+    const float col_w = std::min(442.0f, std::max(332.0f, disp_w - 52.0f));
 #if EDGECASE_ENABLE_STUDIO
-    constexpr float kMenuBlockH = 550.0f;
+    constexpr float kMenuBlockH = 562.0f;
 #else
-    constexpr float kMenuBlockH = 490.0f;
+    constexpr float kMenuBlockH = 502.0f;
 #endif
-    const float col_x = pf_x + std::min(58.0f, std::max(20.0f, disp_w * 0.045f));
-    const float col_y = pf_y + std::max(26.0f, (disp_h - kMenuBlockH) * 0.5f);
+    const float col_x = pf_x + std::max(12.0f, std::min(58.0f, std::max(20.0f, disp_w * 0.045f)) - 6.0f);
+    const float col_y = pf_y + std::max(20.0f, (disp_h - kMenuBlockH) * 0.5f - 6.0f);
 
     ImGui::SetNextWindowPos(ImVec2(col_x, col_y), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(col_w, std::min(pf_y + disp_h - col_y - 16.0f, kMenuBlockH + 24.0f)), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(col_w, std::min(pf_y + disp_h - col_y - 12.0f, kMenuBlockH + 34.0f)), ImGuiCond_Always);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 6.0f));
     const ImGuiWindowFlags tflags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
@@ -341,7 +343,7 @@ void draw_title_screen(
 
         ImGui::Dummy(ImVec2(0.0f, 18.0f));
 
-        const float btn_w = col_w - 16.0f;
+        const float btn_w = col_w - 28.0f;
         std::string online_sub = "BROWSE GAMES, LOBBIES & RANKED ELO";
         if (ui.online.client.state() == net::OnlineClientState::InBrowser) {
             online_sub = "CONNECTED AS " + ui.online.client.player_name() + "  -  OPEN BROWSER";
@@ -1134,8 +1136,6 @@ bool draw_shared_start_menu(
             }
         }
 
-        ImGui::Dummy(ImVec2(0.0f, 3.0f));
-
         // 4 Shared Tabs with LB/RB switching: Move List | Controller | Settings | Quit / Leave
         int& tab = ui.frontend.start_menu_tab;
         tab = std::clamp(tab, 0, 3);
@@ -1183,9 +1183,8 @@ bool draw_shared_start_menu(
         }
         ImGui::SameLine(0.0f, 6.0f);
         ui::badge_pill("[RB]", ui::kBgInput, ui::kTextMuted, &ui.fonts, true, true);
-        ImGui::Dummy(ImVec2(0.0f, 3.0f));
 
-        const float body_h = std::max(240.0f, ImGui::GetContentRegionAvail().y - 24.0f);
+        const float body_h = std::max(240.0f, ImGui::GetContentRegionAvail().y - 26.0f);
         const std::size_t input_slot = resolve_effective_input_slot(session.mode(), owner_slot);
         if (tab == 0) {
             if (ui::begin_cyber_panel("##SMMoveListCard", nullptr, ImVec2(0.0f, body_h), &ui.fonts, 10.0f, accent)) {
@@ -1741,11 +1740,12 @@ void draw_move_list_panel(
         }
     }
 
-    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), top_y + 46.0f));
+    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), top_y + 44.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 0.0f));
     ImGui::Separator();
-    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
 
-    // Zero-Scroll 2-Column Reference Sheet
+    // Zero-Scroll 2-Column Reference Sheet (ItemSpacing.y = 0 so every gap is explicit)
     const std::vector<MoveListEntry> entries = get_fighter_move_list(preview_cid, cfg, slot, is_gamepad);
     const MoveListColumnSplit split = split_move_list_two_columns(entries);
 
@@ -1766,11 +1766,11 @@ void draw_move_list_panel(
                 ult_entry = &e;
                 continue;
             }
-            draw_move_two_line_block(e, ui::kAccentAmber, ui.fonts, left_col_w, 0.80f);
+            draw_move_two_line_block(e, ui::kAccentAmber, ui.fonts, left_col_w, 0.80f, 2.5f);
         }
 
         if (ult_entry != nullptr) {
-            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            ImGui::Dummy(ImVec2(0.0f, 6.0f));
             const ui::UiColor ult_col = ui::rgba_hex(0x22E58Bu);
             const ImVec2 box_p0 = ImGui::GetCursorScreenPos();
             ImFont* bf = (ui.fonts.body != nullptr) ? ui.fonts.body : ImGui::GetFont();
@@ -1781,7 +1781,7 @@ void draw_move_list_panel(
             const float inner_w = std::max(120.0f, left_col_w - 18.0f);
             const ImVec2 hdr_sz = mf->CalcTextSizeA(hdr_px, FLT_MAX, 0.0f, "OVERDRIVE ULTIMATE", nullptr);
             const ImVec2 tip_sz = bf->CalcTextSizeA(tip_px, FLT_MAX, inner_w, ult_entry->tip.c_str(), nullptr);
-            const float box_h = 8.0f + hdr_sz.y + 3.0f + nm_px + 3.0f + tip_sz.y + 8.0f;
+            const float box_h = 7.0f + hdr_sz.y + 2.0f + nm_px + 2.0f + tip_sz.y + 7.0f;
             const ImVec2 box_p1(box_p0.x + left_col_w, box_p0.y + box_h);
             ImDrawList* dl = ImGui::GetWindowDrawList();
             ui::draw_chamfer_panel(
@@ -1799,9 +1799,9 @@ void draw_move_list_panel(
                 mf, hdr_px,
                 ImVec2(box_p1.x - ucsz.x - 8.0f, ty),
                 ui::to_col32(ui::kAccentAmber), ult_combo.c_str());
-            ty += hdr_sz.y + 3.0f;
+            ty += hdr_sz.y + 2.0f;
             dl->AddText(bf, nm_px, ImVec2(tx, ty), ui::to_col32(ui::kTextPrimary), ult_entry->name.c_str());
-            ty += nm_px + 3.0f;
+            ty += nm_px + 2.0f;
             dl->AddText(bf, tip_px, ImVec2(tx, ty), ui::to_col32(ui::kTextSecondary), ult_entry->tip.c_str(), nullptr, inner_w);
             ImGui::Dummy(ImVec2(left_col_w, box_h));
         }
@@ -1828,13 +1828,13 @@ void draw_move_list_panel(
         draw_move_section_header("DIRECTIONAL AERIALS", "NAIR / FAIR / BAIR / UAIR / DAIR", ui::rgba_hex(0x36F0FFu), ui.fonts, right_col_w);
         for (const MoveListEntry& e : split.right_normals_strongs_aerials) {
             if (e.category == MoveListCategory::Aerials) {
-                draw_move_two_line_block(e, ui::rgba_hex(0x36F0FFu), ui.fonts, right_col_w, 0.78f);
+                draw_move_two_line_block(e, ui::rgba_hex(0x36F0FFu), ui.fonts, right_col_w, 0.78f, 2.0f);
             }
         }
 
         ImGui::EndTable();
     }
-    ImGui::PopStyleVar();
+    ImGui::PopStyleVar(2);
 }
 
 void draw_controller_hotswap_panel(
