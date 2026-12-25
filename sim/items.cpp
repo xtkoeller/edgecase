@@ -46,6 +46,7 @@ namespace {
         case ActionState::LedgeAttack:
         case ActionState::LedgeRoll:
         case ActionState::Respawn:
+        case ActionState::KoDelay:
         case ActionState::Inactive:
             return false;
         default:
@@ -216,14 +217,20 @@ namespace {
     return false;
 }
 
-void apply_instant_pickup(FighterState& f, ItemState& it) noexcept {
+void apply_instant_pickup(GameState& state, FighterState& f, ItemState& it) noexcept {
     if (it.kind == ItemKind::MendCore) {
         f.damage = max(Fixed32::zero(), f.damage - Fixed32::from_int(25));
         f.item_flags = static_cast<uint8_t>(f.item_flags | kFighterItemFlagMendPulse);
+        if (state.stage.ultimates_enabled != 0u) {
+            add_overdrive(f, 45u);
+        }
         it = ItemState{};
     } else if (it.kind == ItemKind::OverclockShard) {
         f.overclock_frames = 480u;
         f.item_flags = static_cast<uint8_t>(f.item_flags | kFighterItemFlagOverclockPulse);
+        if (state.stage.ultimates_enabled != 0u) {
+            add_overdrive(f, 45u);
+        }
         it = ItemState{};
     }
 }
@@ -250,6 +257,9 @@ void equip_item_on_fighter(GameState& state, std::size_t fighter_idx, std::size_
         f.item_flags = static_cast<uint8_t>(f.item_flags | kFighterItemFlagHoldingBlade);
     } else {
         f.item_flags = static_cast<uint8_t>(f.item_flags & static_cast<uint8_t>(~kFighterItemFlagHoldingBlade));
+    }
+    if (state.stage.ultimates_enabled != 0u) {
+        add_overdrive(f, 45u);
     }
 }
 
@@ -551,7 +561,7 @@ bool try_fighter_item_interact(
     }
     ItemState& chosen = state.items[static_cast<std::size_t>(best_slot)];
     if (item_is_instant_pickup(chosen.kind)) {
-        apply_instant_pickup(f, chosen);
+        apply_instant_pickup(state, f, chosen);
         return true;
     }
     equip_item_on_fighter(state, fighter_idx, static_cast<std::size_t>(best_slot));
@@ -878,6 +888,7 @@ void step_items_pre_combat(GameState& state, const SimRules& rules) noexcept {
                             const FighterState& tf = state.fighters[p];
                             if (tf.active == 0u || tf.invuln_frames > 0u ||
                                 tf.action_state == ActionState::Respawn ||
+                                tf.action_state == ActionState::KoDelay ||
                                 tf.action_state == ActionState::Inactive) {
                                 continue;
                             }
@@ -983,7 +994,7 @@ void step_items_pre_combat(GameState& state, const SimRules& rules) noexcept {
             }
         }
         if (best_p >= 0) {
-            apply_instant_pickup(state.fighters[static_cast<std::size_t>(best_p)], it);
+            apply_instant_pickup(state, state.fighters[static_cast<std::size_t>(best_p)], it);
         }
     }
 }

@@ -78,9 +78,13 @@ public:
     void configure_defaults_for_lab(bool preserve_manual = false) noexcept;
     void configure_defaults_for_local(uint8_t player_count, bool preserve_manual = false) noexcept;
 
-    [[nodiscard]] sim::FrameInputs poll_frame_inputs(bool suppress_keyboard);
+    [[nodiscard]] sim::FrameInputs poll_frame_inputs(
+        bool suppress_keyboard,
+        uint8_t suppressed_slot_mask = 0u);
     [[nodiscard]] bool consume_start_pressed() noexcept;
+    [[nodiscard]] bool consume_start_pressed_owner(int& out_player_slot, int& out_gp_slot) noexcept;
     [[nodiscard]] bool consume_gamepad_cancel_pressed() noexcept;
+    [[nodiscard]] bool consume_gamepad_cancel_pressed_owner(int& out_player_slot, int& out_gp_slot) noexcept;
 
     void apply_rumble_events(
         const RumbleFrameEvents& events,
@@ -96,10 +100,30 @@ public:
             slot_manual_[slot] = true;
         }
     }
+    void assign_slot_gamepad(std::size_t player_slot, int gp_slot) noexcept;
+    void assign_slot_source(std::size_t player_slot, InputSourceKind kind, int gp_slot = 0) noexcept;
+
+    void begin_claim_controller_for_slot(std::size_t player_slot) noexcept;
+    void cancel_claim_controller() noexcept;
+    [[nodiscard]] bool is_claiming_controller() const noexcept { return claim_active_; }
+    [[nodiscard]] std::size_t claim_target_slot() const noexcept { return claim_target_slot_; }
+
+    // Deterministic virtual-device hooks for unit tests without physical gamepads.
+    int register_virtual_gamepad_for_test(uint32_t instance_id, const std::string& name);
+    void set_virtual_gamepad_handle_for_test(int gp_slot, SDL_Gamepad* handle) noexcept;
+    void inject_gamepad_button_for_claim_test(int gp_slot, uint16_t button_mask) noexcept;
+    void inject_gamepad_cancel_for_test(int gp_slot) noexcept;
 
     [[nodiscard]] std::size_t connected_gamepad_count() const noexcept { return slot_table_.connected_count(); }
     [[nodiscard]] bool is_gamepad_slot_connected(std::size_t idx) const noexcept { return slot_table_.is_connected(idx); }
     [[nodiscard]] const char* gamepad_name(std::size_t idx) const noexcept { return slot_table_.name(idx); }
+    [[nodiscard]] bool gamepad_instance_belongs_to_slot(
+        uint32_t instance_id,
+        std::size_t player_slot) const noexcept;
+    [[nodiscard]] int collect_imgui_gamepad_handles(
+        bool non_pausing_local_start,
+        std::size_t owner_slot,
+        std::array<SDL_Gamepad*, GamepadSlotTable::kMaxSlots>& out_handles) const noexcept;
 
     // Per-player editable control profiles & live interactive rebind capture
     [[nodiscard]] const ControlsConfig& controls() const noexcept { return controls_; }
@@ -125,6 +149,9 @@ public:
     void apply_gamepad_swallow(int gp_slot, sim::GamepadState& gs) const noexcept;
     void arm_gamepad_swallow_for_test(int gp_slot, uint16_t bit) noexcept;
     void arm_menu_exit_gamepad_swallow(int gp_slot, uint16_t held_mask) noexcept;
+    void arm_menu_exit_gamepad_swallow_for_player_slot(std::size_t player_slot, uint16_t held_mask) noexcept;
+    void swallow_held_gamepad_buttons_for_gp_slot(int gp_slot) noexcept;
+    void swallow_held_gamepad_buttons_for_player_slot(std::size_t player_slot) noexcept;
     void swallow_all_held_gamepad_buttons() noexcept;
 
 private:
@@ -140,24 +167,49 @@ private:
 
     void open_gamepad(SDL_JoystickID id);
     void close_gamepad(SDL_JoystickID id);
+    [[nodiscard]] int find_gamepad_slot_by_instance_id(uint32_t id) const noexcept;
+    [[nodiscard]] int resolve_player_slot_for_gamepad(int gp_slot) const noexcept;
+    void complete_claim_with_gamepad(int gp_slot, uint16_t curr_mask) noexcept;
     [[nodiscard]] sim::KeyboardState poll_keyboard_state() const noexcept;
     [[nodiscard]] sim::GamepadState poll_gamepad_state(SDL_Gamepad* handle) const noexcept;
 
     GamepadSlotTable slot_table_{};
     std::array<SDL_Gamepad*, GamepadSlotTable::kMaxSlots> handles_{};
+    std::array<bool, GamepadSlotTable::kMaxSlots> virtual_pad_{};
     std::array<PlayerInputSlot, sim::kMaxPlayers> slots_{};
     std::array<bool, sim::kMaxPlayers> slot_manual_{};
     ControlsConfig controls_{ControlsConfig::defaults()};
     RebindState rebind_{};
+    bool claim_active_{false};
+    std::size_t claim_target_slot_{0u};
+    std::array<uint16_t, GamepadSlotTable::kMaxSlots> claim_baseline_masks_{};
     sim::KeyCode swallow_key_{sim::KeyCode::None};
     int swallow_gamepad_slot_{-1};
     uint16_t swallow_gamepad_bit_{0u};
     std::array<uint16_t, GamepadSlotTable::kMaxSlots> menu_swallow_masks_{};
     bool controls_dirty_{false};
-    bool prev_any_start_{false};
+    std::array<bool, GamepadSlotTable::kMaxSlots> prev_gp_start_{};
     bool pending_start_press_{false};
-    bool prev_any_cancel_{false};
+    int pending_start_gp_slot_{-1};
+    std::array<bool, GamepadSlotTable::kMaxSlots> prev_gp_cancel_{};
     bool pending_cancel_press_{false};
+    int pending_cancel_gp_slot_{-1};
 };
+
+struct NonPausingStartImGuiNavFlags {
+    bool enable_gamepad{false};
+    bool enable_keyboard{false};
+};
+
+[[nodiscard]] NonPausingStartImGuiNavFlags resolve_non_pausing_start_imgui_nav_flags(
+    bool filter_active,
+    InputSourceKind owner_kind) noexcept;
+
+[[nodiscard]] bool should_forward_event_to_imgui_during_non_pausing_start(
+    const SDL_Event& ev,
+    const InputDriver& input,
+    bool filter_active,
+    std::size_t owner_slot,
+    bool want_text_input) noexcept;
 
 }  // namespace edgecase::app

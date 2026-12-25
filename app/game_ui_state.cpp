@@ -23,6 +23,9 @@ namespace {
         case AnnouncerCue::FinalTwo: return 1.45f;
         case AnnouncerCue::LastStock: return 1.45f;
         case AnnouncerCue::Game: return 1.65f;
+        case AnnouncerCue::Three: return 0.85f;
+        case AnnouncerCue::Two: return 0.85f;
+        case AnnouncerCue::One: return 0.85f;
     }
     return 1.10f;
 }
@@ -34,6 +37,9 @@ namespace {
         case AnnouncerCue::FinalTwo: return ui::kAccentAmber;
         case AnnouncerCue::LastStock: return ui::kAccentAmber;
         case AnnouncerCue::Game: return ui::kAccentOrange;
+        case AnnouncerCue::Three: return ui::kAccentAmber;
+        case AnnouncerCue::Two: return ui::kAccentAmber;
+        case AnnouncerCue::One: return ui::kAccentOrange;
     }
     return ui::kAccentOrange;
 }
@@ -43,7 +49,9 @@ namespace {
 bool is_frontend_blocking_gameplay(
     const FrontEndState& fe,
     bool online_modal_open) noexcept {
-    return (fe.screen != FrontEndScreen::InMatch) || fe.pause_menu_open || online_modal_open;
+    return (fe.screen != FrontEndScreen::InMatch) ||
+           online_modal_open ||
+           (fe.pause_menu_open && fe.local_sim_paused);
 }
 
 bool should_enable_imgui_gamepad_nav(
@@ -145,6 +153,7 @@ void close_settings(FrontEndState& fe) noexcept {
 void enter_online_screen(FrontEndState& fe, bool& online_modal_open) noexcept {
     fe.screen = FrontEndScreen::Online;
     fe.pause_menu_open = false;
+    fe.local_sim_paused = false;
     online_modal_open = true;
 }
 
@@ -208,6 +217,42 @@ bool can_toggle_online_match_menu(
     return (screen == FrontEndScreen::InMatch) &&
            (mode == SessionMode::OnlineMatch) &&
            !match_results_visible;
+}
+
+bool should_suppress_slot_gameplay_input(
+    const FrontEndState& fe,
+    bool online_modal_open,
+    SessionMode mode,
+    std::size_t slot) noexcept {
+    if (slot >= sim::kMaxPlayers) {
+        return false;
+    }
+    if (fe.screen != FrontEndScreen::InMatch || online_modal_open) {
+        return true;
+    }
+    if (mode == SessionMode::OnlineMatch) {
+        return fe.online_match_menu_open && (slot == static_cast<std::size_t>(fe.start_menu_owner_slot));
+    }
+    if (fe.pause_menu_open) {
+        if (fe.local_sim_paused) {
+            return true;
+        }
+        return slot == static_cast<std::size_t>(fe.start_menu_owner_slot);
+    }
+    return false;
+}
+
+uint8_t compute_suppressed_slot_mask(
+    const FrontEndState& fe,
+    bool online_modal_open,
+    SessionMode mode) noexcept {
+    uint8_t mask = 0u;
+    for (std::size_t i = 0u; i < sim::kMaxPlayers; ++i) {
+        if (should_suppress_slot_gameplay_input(fe, online_modal_open, mode, i)) {
+            mask = static_cast<uint8_t>(mask | static_cast<uint8_t>(1u << i));
+        }
+    }
+    return mask;
 }
 
 bool should_suppress_local_match_inputs(
@@ -379,7 +424,11 @@ void HudImpactTracker::observe(const sim::GameState& state, uint8_t player_count
         SlotState& s = slots_[i];
         const float dmg = fixed_to_float(f.damage);
         const uint8_t active = (f.active != 0u && f.action_state != sim::ActionState::Inactive) ? 1u : 0u;
-        const uint8_t in_respawn = (f.action_state == sim::ActionState::Respawn) ? 1u : 0u;
+        const uint8_t in_respawn =
+            (f.action_state == sim::ActionState::KoDelay ||
+             f.action_state == sim::ActionState::Respawn)
+                ? 1u
+                : 0u;
 
         if (reset_baselines || !s.initialized) {
             s.prev_damage = dmg;

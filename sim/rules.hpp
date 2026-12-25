@@ -135,6 +135,49 @@ static_assert(sizeof(SimRules) <= 64u * 1024u);
     return out;
 }
 
+[[nodiscard]] constexpr Fixed32 scale_fixed_pct(Fixed32 v, int32_t pct) noexcept {
+    return Fixed32::from_raw(
+        detail::clamp_to_i32((static_cast<int64_t>(v.raw) * static_cast<int64_t>(pct)) / 100));
+}
+
+constexpr void add_overdrive(FighterState& f, uint16_t delta) noexcept {
+    const uint32_t sum = static_cast<uint32_t>(f.overdrive_meter) + static_cast<uint32_t>(delta);
+    f.overdrive_meter = (sum >= 1000u) ? static_cast<uint16_t>(1000u) : static_cast<uint16_t>(sum);
+}
+
+[[nodiscard]] constexpr bool is_absorbable_energy_projectile(const ProjectileState& p) noexcept {
+    if (p.active == 0u || proj_is_spit_star(p) || proj_is_seismic(p)) {
+        return false;
+    }
+    if (p.move_id == static_cast<uint16_t>(MoveId::NeutralSpecialProjectile) ||
+        p.move_id == kProjMoveIdArcBolt ||
+        p.move_id == kProjMoveIdChargedBlast ||
+        p.move_id == kProjMoveIdChargedBlastMid ||
+        p.move_id == kProjMoveIdPsiFlash ||
+        p.move_id == kProjMoveIdPsiFire ||
+        p.move_id == kProjMoveIdPsiThunder) {
+        return true;
+    }
+    if (p.move_id == kProjMoveIdUltimate) {
+        const CharacterId src = proj_source_char(p);
+        return src != CharacterId::Titan && src != CharacterId::Quake;
+    }
+    return false;
+}
+
+[[nodiscard]] constexpr HitboxDef resolve_psi_flash_burst_hitbox(uint8_t release_charge) noexcept {
+    using F = Fixed32;
+    const int32_t chg = (release_charge < 10u) ? 10 : ((release_charge > 75u) ? 75 : static_cast<int32_t>(release_charge));
+    const int32_t delta = chg - 10;  // 0..65
+    return HitboxDef{
+        BoneId::Root, Vec3::zero(),
+        F::from_ratio(185 * 65 + 60 * delta, 6500), 1u, 6u,
+        F::from_ratio(12 * 65 + 14 * delta, 65),
+        F::from_ratio(34 * 65 + 10 * delta, 65),
+        F::from_ratio(96 * 65 + 16 * delta, 6500),
+        degrees_to_bam(58), 0u, 0u, 0u};
+}
+
 [[nodiscard]] constexpr bool resolve_projectile_hitbox(
     const ProjectileState& proj,
     const SimRules& rules,
@@ -155,12 +198,96 @@ static_assert(sizeof(SimRules) <= 64u * 1024u);
             Fixed32::from_ratio(24, 100), 1, 42,
             Fixed32::from_int(6), Fixed32::from_int(12), Fixed32::from_ratio(25, 100),
             degrees_to_bam(32), 0, 0, 0};
+    } else if (proj.move_id == kProjMoveIdPsiFlash) {
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3::zero(),
+            Fixed32::from_ratio(48, 100), 1, 75,
+            Fixed32::from_int(12), Fixed32::from_int(34), Fixed32::from_ratio(96, 100),
+            degrees_to_bam(58), 0, 0, 0};
+    } else if (proj.move_id == kProjMoveIdPsiFire) {
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3::zero(),
+            Fixed32::from_ratio(34, 100), 1, 50,
+            Fixed32::from_int(2), Fixed32::from_int(10), Fixed32::from_ratio(10, 100),
+            degrees_to_bam(88), 0, 0, 0};
+    } else if (proj.move_id == kProjMoveIdPsiFirePillar) {
+        const bool final_tick = (proj.lifetime_frames <= 7u);
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3{Fixed32::zero(), Fixed32::from_ratio(70, 100), Fixed32::zero()},
+            Fixed32::from_ratio(78, 100), 1, 28,
+            Fixed32::from_int(final_tick ? 5 : 2),
+            Fixed32::from_int(final_tick ? 28 : 10),
+            Fixed32::from_ratio(final_tick ? 68 : 10, 100),
+            degrees_to_bam(final_tick ? 72 : 88), 0, 0, 0};
+    } else if (proj.move_id == kProjMoveIdPsiThunder) {
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3::zero(),
+            Fixed32::from_ratio(40, 100), 1, 70,
+            Fixed32::from_int(10), Fixed32::from_int(24), Fixed32::from_ratio(68, 100),
+            degrees_to_bam(65), 0, 0, 0};
+    } else if (proj.move_id == kProjMoveIdUltimate) {
+        switch (proj_source_char(proj)) {
+            case CharacterId::Blitz:
+                out_hb = HitboxDef{
+                    BoneId::Root, Vec3::zero(),
+                    Fixed32::from_ratio(72, 100), 1, 30,
+                    Fixed32::from_int(14), Fixed32::from_int(34), Fixed32::from_ratio(96, 100),
+                    degrees_to_bam(72), 0, 0, 0};
+                break;
+            case CharacterId::Zephyr:
+                out_hb = HitboxDef{
+                    BoneId::Root, Vec3::zero(),
+                    Fixed32::from_ratio(115, 100), 1, 120,
+                    Fixed32::from_int(32), Fixed32::from_int(52), Fixed32::from_ratio(122, 100),
+                    degrees_to_bam(42), 0, 0, 0};
+                break;
+            case CharacterId::Titan:
+                out_hb = HitboxDef{
+                    BoneId::Root, Vec3::zero(),
+                    Fixed32::from_ratio(92, 100), 1, 80,
+                    Fixed32::from_int(34), Fixed32::from_int(50), Fixed32::from_ratio(118, 100),
+                    degrees_to_bam(68), 0, 0, 0};
+                break;
+            case CharacterId::Quake:
+                out_hb = HitboxDef{
+                    BoneId::Root, Vec3::zero(),
+                    Fixed32::from_ratio(95, 100), 1, 20,
+                    Fixed32::from_int(28), Fixed32::from_int(46), Fixed32::from_ratio(110, 100),
+                    degrees_to_bam(82), 0, 0, 0};
+                break;
+            case CharacterId::Esper:
+                out_hb = HitboxDef{
+                    BoneId::Root, Vec3::zero(),
+                    Fixed32::from_ratio(68, 100), 1, 50,
+                    Fixed32::from_int(15), Fixed32::from_int(30), Fixed32::from_ratio(88, 100),
+                    degrees_to_bam(65), 0, 0, 0};
+                break;
+            default:
+                out_hb = HitboxDef{
+                    BoneId::Root, Vec3::zero(),
+                    Fixed32::from_ratio(80, 100), 1, 60,
+                    Fixed32::from_int(18), Fixed32::from_int(38), Fixed32::from_ratio(100, 100),
+                    degrees_to_bam(55), 0, 0, 0};
+                break;
+        }
     } else if (proj_is_crescent(proj)) {
         out_hb = HitboxDef{
             BoneId::Root, Vec3::zero(),
             Fixed32::from_ratio(42, 100), 1, 60,
             Fixed32::from_int(9), Fixed32::from_int(24), Fixed32::from_ratio(68, 100),
             degrees_to_bam(48), 0, 0, 0};
+    } else if (proj_is_charged_blast(proj)) {
+        const CharacterId src = proj_source_char(proj);
+        const MoveDef& pm = rules.move(src, MoveId::NeutralSpecialProjectile);
+        if (pm.hitbox_count == 0u) {
+            return false;
+        }
+        out_hb = pm.hitboxes[0];
+        const int32_t scale_pct = (proj.move_id == kProjMoveIdChargedBlast) ? 220 : 150;
+        out_hb.radius = scale_fixed_pct(out_hb.radius, scale_pct);
+        out_hb.damage = scale_fixed_pct(out_hb.damage, scale_pct);
+        out_hb.kb_base = scale_fixed_pct(out_hb.kb_base, scale_pct);
+        out_hb.kb_scaling = scale_fixed_pct(out_hb.kb_scaling, scale_pct);
     } else if (proj_is_seismic(proj) &&
                rules.move(proj_source_char(proj), static_cast<MoveId>(proj.move_id)).special_behavior ==
                    SpecialBehavior::CitadelAnchor) {
@@ -588,17 +715,82 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
             }
             return 0u;
 
+        case SpecialBehavior::PsiFlash:
+        case SpecialBehavior::PsiBurn:
+            return 0u;
+
+        case SpecialBehavior::PsiRocket:
+            if (ph == 1u && fr >= 1u && fr <= 18u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::Chest, Vec3::zero(),
+                    F::from_ratio(95, 100), 1u, 18u,
+                    F::from_int(22), F::from_int(44), F::from_ratio(112, 100),
+                    degrees_to_bam(58), 0u, 0u, 0u};
+                return 1u;
+            }
+            return 0u;
+
+        case SpecialBehavior::PsiMagnet:
+            if (ph == 1u && fr >= 1u && fr <= 5u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::Chest, Vec3::zero(),
+                    F::from_ratio(135, 100), 1u, 5u,
+                    F::from_int(6), F::from_int(22), F::from_ratio(45, 100),
+                    degrees_to_bam(72), 0u, 0u, 0u};
+                return 1u;
+            }
+            return 0u;
+
         case SpecialBehavior::Reflector:
             if (ph != 0u) {
                 return 0u;
             }
             break;
 
+        case SpecialBehavior::BlasterChargeOrMelee:
+            if (ph == 2u) {
+                if (eff_cid == CharacterId::Blitz) {
+                    if (fr >= 5u && fr <= 9u) {
+                        out_hitboxes[0] = HitboxDef{
+                            BoneId::KneeR, Vec3{F::from_ratio(16, 100), F::zero(), F::zero()},
+                            F::from_ratio(46, 100), 5u, 9u,
+                            F::from_int(9), F::from_int(24), F::from_ratio(70, 100),
+                            degrees_to_bam(72), 0u, 0u, 0u};
+                        out_hitboxes[1] = HitboxDef{
+                            BoneId::Pelvis, Vec3{F::from_ratio(12, 100), F::from_ratio(10, 100), F::zero()},
+                            F::from_ratio(40, 100), 5u, 9u,
+                            F::from_int(8), F::from_int(22), F::from_ratio(64, 100),
+                            degrees_to_bam(72), 1u, 0u, 0u};
+                        return 2u;
+                    }
+                } else if (fr >= 7u && fr <= 11u) {
+                    out_hitboxes[0] = HitboxDef{
+                        BoneId::HandR, Vec3{F::from_ratio(22, 100), F::zero(), F::zero()},
+                        F::from_ratio(48, 100), 7u, 11u,
+                        F::from_int(11), F::from_int(34), F::from_ratio(92, 100),
+                        degrees_to_bam(32), 0u, 0u, 0u};
+                    out_hitboxes[1] = HitboxDef{
+                        BoneId::Chest, Vec3{F::from_ratio(18, 100), F::zero(), F::zero()},
+                        F::from_ratio(44, 100), 7u, 11u,
+                        F::from_int(10), F::from_int(30), F::from_ratio(86, 100),
+                        degrees_to_bam(32), 1u, 0u, 0u};
+                    return 2u;
+                }
+            }
+            return 0u;
+
         default:
             break;
     }
 
     uint8_t count = 0u;
+    const bool strong_boost =
+        f.strong_charge > 0u &&
+        (move_id == MoveId::ForwardStrong ||
+         move_id == MoveId::UpStrong ||
+         move_id == MoveId::DownStrong);
+    const int32_t strong_pct =
+        strong_boost ? (100 + (static_cast<int32_t>(f.strong_charge) * 40) / 60) : 100;
     const bool blade_boost =
         ((f.item_flags & kFighterItemFlagHoldingBlade) != 0u) && is_prism_blade_boosted_move(move_id);
     for (uint8_t h = 0u; h < m.hitbox_count && h < kMaxHitboxesPerMove; ++h) {
@@ -610,6 +802,11 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
             (m.special_behavior == SpecialBehavior::ChargePunch && f.release_charge > 0u)
                 ? scale_charge_punch_hitbox(raw_hb, f.release_charge)
                 : raw_hb;
+        if (strong_boost && hb.is_grab == 0u) {
+            hb.damage = scale_fixed_pct(hb.damage, strong_pct);
+            hb.kb_base = scale_fixed_pct(hb.kb_base, strong_pct);
+            hb.kb_scaling = scale_fixed_pct(hb.kb_scaling, strong_pct);
+        }
         if (blade_boost && hb.is_grab == 0u) {
             hb.radius += F::from_ratio(28, 100);
             hb.damage += F::from_int(5);
@@ -627,6 +824,9 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
         case SpecialBehavior::CommandGrabRise:
         case SpecialBehavior::AimableDashRise:
         case SpecialBehavior::DrumSlam:
+        case SpecialBehavior::PsiFlash:
+        case SpecialBehavior::PsiRocket:
+        case SpecialBehavior::PsiMagnet:
             return 2u;
         case SpecialBehavior::SplitDiveKick:
         case SpecialBehavior::ArcPlungeWave:
@@ -902,7 +1102,7 @@ constexpr void sanitize_character_def(CharacterDef& c) noexcept {
     } else if (c.jumpsquat_frames > 15u) {
         c.jumpsquat_frames = 15u;
     }
-    if (static_cast<uint8_t>(c.anim_style) > static_cast<uint8_t>(AnimStyle::Siege)) {
+    if (static_cast<uint8_t>(c.anim_style) > static_cast<uint8_t>(AnimStyle::Psychic)) {
         c.anim_style = AnimStyle::Balanced;
     }
 
@@ -960,7 +1160,7 @@ constexpr void sanitize_character_def(CharacterDef& c) noexcept {
         if (static_cast<uint8_t>(m.boost_mode) > static_cast<uint8_t>(MoveBoostMode::LungeNoHelpless)) {
             m.boost_mode = MoveBoostMode::None;
         }
-        if (static_cast<uint8_t>(m.special_behavior) > static_cast<uint8_t>(SpecialBehavior::CitadelAnchor)) {
+        if (static_cast<uint8_t>(m.special_behavior) >= static_cast<uint8_t>(kSpecialBehaviorCount)) {
             m.special_behavior = SpecialBehavior::Standard;
         }
         if (m.boost_frame < 1u) {

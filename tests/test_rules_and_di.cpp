@@ -424,12 +424,12 @@ EDGECASE_TEST(test_articulated_walk_run_knees_and_elbows) {
 
 EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     // 1. Multi-slot capacities & stack-safe POD guarantees
-    EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(12));
+    EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(13));
     EXPECT_EQ(kStageCount, static_cast<std::size_t>(12));
     EXPECT_EQ(kMoveCount, static_cast<std::size_t>(25));
     EXPECT_TRUE(sizeof(SimRules) <= 64u * 1024u);
-    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1060));
-    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(80));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1468));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(100));
     EXPECT_EQ(sizeof(ProjectileState), static_cast<std::size_t>(24));
     EXPECT_EQ(sizeof(MoveDef), static_cast<std::size_t>(120));
 
@@ -461,25 +461,110 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     EXPECT_EQ(titan.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].spawns_projectile,
               static_cast<uint8_t>(0));
     EXPECT_EQ(static_cast<uint8_t>(CharacterId::Quake), static_cast<uint8_t>(5));
-    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom1), static_cast<uint8_t>(6));
-    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom6), static_cast<uint8_t>(11));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Esper), static_cast<uint8_t>(6));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom1), static_cast<uint8_t>(7));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom6), static_cast<uint8_t>(12));
     EXPECT_EQ(quake.anim_style, AnimStyle::Siege);
     EXPECT_EQ(quake.weight_factor, Fixed32::from_ratio(74, 100));
     EXPECT_EQ(quake.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior,
               SpecialBehavior::SeismicWave);
     EXPECT_EQ(quake.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].spawns_projectile,
               static_cast<uint8_t>(1));
+    EXPECT_EQ(base.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior,
+              SpecialBehavior::BlasterChargeOrMelee);
+    EXPECT_EQ(base.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].spawns_projectile,
+              static_cast<uint8_t>(1));
+    EXPECT_EQ(blitz.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior,
+              SpecialBehavior::BlasterChargeOrMelee);
+    EXPECT_EQ(blitz.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].spawns_projectile,
+              static_cast<uint8_t>(1));
+    const CharacterDef& esper = rules.character(CharacterId::Esper);
+    EXPECT_EQ(esper.anim_style, AnimStyle::Psychic);
+    EXPECT_EQ(esper.max_jumps, static_cast<uint8_t>(2));
+    EXPECT_EQ(esper.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior,
+              SpecialBehavior::PsiFlash);
+    EXPECT_EQ(esper.moves[static_cast<std::size_t>(MoveId::SideSpecial)].special_behavior,
+              SpecialBehavior::PsiBurn);
+    EXPECT_EQ(esper.moves[static_cast<std::size_t>(MoveId::UpSpecial)].special_behavior,
+              SpecialBehavior::PsiRocket);
+    EXPECT_EQ(esper.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior,
+              SpecialBehavior::PsiMagnet);
 
-    // 3. Distinct preloaded stage layouts
+    // Every pair of the 7 built-in fighters has distinct aerial kits
+    constexpr std::array<MoveId, 5> kAerials = {
+        MoveId::NeutralAir, MoveId::ForwardAir, MoveId::BackAir, MoveId::UpAir, MoveId::DownAir,
+    };
+    for (std::size_t a = 0; a < 7u; ++a) {
+        const CharacterDef& ca = rules.character(static_cast<CharacterId>(a));
+        for (std::size_t b = a + 1u; b < 7u; ++b) {
+            const CharacterDef& cb = rules.character(static_cast<CharacterId>(b));
+            bool any_diff = false;
+            for (MoveId mid : kAerials) {
+                const MoveDef& ma = ca.moves[static_cast<std::size_t>(mid)];
+                const MoveDef& mb = cb.moves[static_cast<std::size_t>(mid)];
+                if (ma.total_frames != mb.total_frames ||
+                    ma.landing_lag_frames != mb.landing_lag_frames ||
+                    ma.hitbox_count != mb.hitbox_count ||
+                    ma.hitboxes[0].bone != mb.hitboxes[0].bone ||
+                    ma.hitboxes[0].radius != mb.hitboxes[0].radius ||
+                    ma.hitboxes[0].damage != mb.hitboxes[0].damage ||
+                    ma.hitboxes[0].launch_angle != mb.hitboxes[0].launch_angle ||
+                    ma.hitboxes[0].start_frame != mb.hitboxes[0].start_frame ||
+                    ma.hitboxes[0].end_frame != mb.hitboxes[0].end_frame) {
+                    any_diff = true;
+                    break;
+                }
+            }
+            EXPECT_TRUE(any_diff);
+        }
+    }
+
+    // 3. Distinct preloaded stage layouts & expanded v0.7.0 blast zones
     const StageDef& arena = rules.stage(StageId::Arena);
     const StageDef& dream = rules.stage(StageId::Dreamscape);
     const StageDef& final_g = rules.stage(StageId::FinalGrid);
     const StageDef& spire = rules.stage(StageId::Spire);
+    const StageDef& ship = rules.stage(StageId::StarshipCruiser);
+    const StageDef& neon = rules.stage(StageId::NeonOverpass);
+    const StageDef& caldera = rules.stage(StageId::CalderaForge);
+    const StageDef& gorge = rules.stage(StageId::CascadeGorge);
     EXPECT_EQ(arena.platform_count, static_cast<uint8_t>(3));
     EXPECT_TRUE(dream.floor_x_max > arena.floor_x_max);
     EXPECT_TRUE(dream.platforms[2].y > arena.platforms[2].y);
     EXPECT_EQ(final_g.platform_count, static_cast<uint8_t>(0));
-    EXPECT_EQ(spire.platform_count, static_cast<uint8_t>(6));
+    EXPECT_EQ(spire.platform_count, static_cast<uint8_t>(4));
+    EXPECT_EQ(arena.blast_x_min, Fixed32::from_int(-38));
+    EXPECT_EQ(arena.blast_x_max, Fixed32::from_int(38));
+    EXPECT_EQ(arena.blast_y_min, Fixed32::from_int(-23));
+    EXPECT_EQ(arena.blast_y_max, Fixed32::from_int(33));
+    EXPECT_EQ(dream.blast_x_min, Fixed32::from_int(-42));
+    EXPECT_EQ(dream.blast_x_max, Fixed32::from_int(42));
+    EXPECT_EQ(dream.blast_y_min, Fixed32::from_int(-25));
+    EXPECT_EQ(dream.blast_y_max, Fixed32::from_int(37));
+    EXPECT_EQ(final_g.blast_x_min, Fixed32::from_int(-38));
+    EXPECT_EQ(final_g.blast_x_max, Fixed32::from_int(38));
+    EXPECT_EQ(final_g.blast_y_min, Fixed32::from_int(-23));
+    EXPECT_EQ(final_g.blast_y_max, Fixed32::from_int(32));
+    EXPECT_EQ(spire.blast_x_min, Fixed32::from_int(-44));
+    EXPECT_EQ(spire.blast_x_max, Fixed32::from_int(44));
+    EXPECT_EQ(spire.blast_y_min, Fixed32::from_int(-27));
+    EXPECT_EQ(spire.blast_y_max, Fixed32::from_int(39));
+    EXPECT_EQ(ship.blast_x_min, Fixed32::from_int(-44));
+    EXPECT_EQ(ship.blast_x_max, Fixed32::from_int(44));
+    EXPECT_EQ(ship.blast_y_min, Fixed32::from_int(-25));
+    EXPECT_EQ(ship.blast_y_max, Fixed32::from_int(37));
+    EXPECT_EQ(neon.blast_x_min, Fixed32::from_int(-42));
+    EXPECT_EQ(neon.blast_x_max, Fixed32::from_int(42));
+    EXPECT_EQ(neon.blast_y_min, Fixed32::from_int(-24));
+    EXPECT_EQ(neon.blast_y_max, Fixed32::from_int(35));
+    EXPECT_EQ(caldera.blast_x_min, Fixed32::from_int(-42));
+    EXPECT_EQ(caldera.blast_x_max, Fixed32::from_int(42));
+    EXPECT_EQ(caldera.blast_y_min, Fixed32::from_int(-25));
+    EXPECT_EQ(caldera.blast_y_max, Fixed32::from_int(35));
+    EXPECT_EQ(gorge.blast_x_min, Fixed32::from_int(-42));
+    EXPECT_EQ(gorge.blast_x_max, Fixed32::from_int(42));
+    EXPECT_EQ(gorge.blast_y_min, Fixed32::from_int(-25));
+    EXPECT_EQ(gorge.blast_y_max, Fixed32::from_int(37));
 
     // 4. Per-character projectile & move lookup independence (Review Focus #5)
     {
@@ -781,8 +866,8 @@ EDGECASE_TEST(test_anim_bank_bezier_easing_sanitization_and_hitbox_sync) {
 
     // 2. Stack-safe POD layout invariants
     EXPECT_TRUE(sizeof(SimRules) <= 64u * 1024u);
-    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1060));
-    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(80));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1468));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(100));
 
     // 3. Canonical checksum_rules parity: anim_bank == nullptr matches empty AnimBank
     auto bank_a = std::make_unique<AnimBank>();
@@ -1294,9 +1379,9 @@ EDGECASE_TEST(test_pass54_special_behavior_helpers_sanitizer_and_charge_pose) {
 
 EDGECASE_TEST(test_pass62_state_layout_special_behaviors_and_hitbox_resolver) {
     // 1. POD layout & new flag/projectile helpers
-    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(80));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(100));
     EXPECT_EQ(sizeof(ProjectileState), static_cast<std::size_t>(24));
-    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1060));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1468));
     EXPECT_EQ(kSpecialFlagCounterStance, static_cast<uint8_t>(0x40u));
     EXPECT_EQ(kSpecialFlagSpecialBurst, static_cast<uint8_t>(0x80u));
     EXPECT_EQ(kProjFlagCrescentWave, static_cast<uint8_t>(0x08u));
@@ -1332,7 +1417,8 @@ EDGECASE_TEST(test_pass62_state_layout_special_behaviors_and_hitbox_resolver) {
         sanitize_character_def(c1);
         EXPECT_EQ(c1.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior, SpecialBehavior::CitadelAnchor);
 
-        c1.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior = static_cast<SpecialBehavior>(16u);
+        c1.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior =
+            static_cast<SpecialBehavior>(kSpecialBehaviorCount);
         sanitize_character_def(c1);
         EXPECT_EQ(c1.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior, SpecialBehavior::Standard);
 
@@ -1690,10 +1776,10 @@ EDGECASE_TEST(test_pass62_review_fixes_timeline_phases_and_remapped_waves) {
 EDGECASE_TEST(test_pass63_item_state_layout_arc_bolt_and_prism_blade_hitboxes) {
     // 1. Exact POD layouts & zero-padding traits
     EXPECT_EQ(sizeof(ItemState), static_cast<std::size_t>(28));
-    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(80));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(100));
     EXPECT_EQ(sizeof(StageState), static_cast<std::size_t>(16));
     EXPECT_EQ(sizeof(ProjectileState), static_cast<std::size_t>(24));
-    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1060));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1468));
     EXPECT_TRUE(std::is_trivially_copyable_v<ItemState>);
     EXPECT_TRUE(std::has_unique_object_representations_v<ItemState>);
     EXPECT_TRUE(std::has_unique_object_representations_v<StageState>);

@@ -115,6 +115,8 @@ private:
     float zoom_duration_{0.30f};
     Vec3f zoom_focus_{0.0f, 0.0f, 0.0f};
     float zoom_strength_{0.0f};
+    uint8_t prev_ko_delay_mask_{0u};
+    float ko_hold_timer_{0.0f};
 };
 
 }  // namespace edgecase::app

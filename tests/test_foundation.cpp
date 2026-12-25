@@ -351,21 +351,45 @@ EDGECASE_TEST(test_character_registry_and_bounds) {
 }
 
 EDGECASE_TEST(test_gamestate_pod_and_poisoned_memory_checksum) {
+    static_assert(sizeof(FighterState) == 100);
     static_assert(std::is_trivially_copyable_v<FighterState>);
     static_assert(std::is_standard_layout_v<FighterState>);
     static_assert(std::has_unique_object_representations_v<FighterState>);
 
+    static_assert(sizeof(ProjectileState) == 24);
     static_assert(std::is_trivially_copyable_v<ProjectileState>);
     static_assert(std::is_standard_layout_v<ProjectileState>);
     static_assert(std::has_unique_object_representations_v<ProjectileState>);
 
+    static_assert(sizeof(ItemState) == 28);
+    static_assert(std::is_trivially_copyable_v<ItemState>);
+    static_assert(std::is_standard_layout_v<ItemState>);
+    static_assert(std::has_unique_object_representations_v<ItemState>);
+
+    static_assert(sizeof(StageState) == 16);
     static_assert(std::is_trivially_copyable_v<StageState>);
     static_assert(std::is_standard_layout_v<StageState>);
     static_assert(std::has_unique_object_representations_v<StageState>);
 
+    static_assert(sizeof(KoEvent) == 12);
+    static_assert(std::is_trivially_copyable_v<KoEvent>);
+    static_assert(std::is_standard_layout_v<KoEvent>);
+    static_assert(std::has_unique_object_representations_v<KoEvent>);
+
+    static_assert(sizeof(GameState) == 1468);
     static_assert(std::is_trivially_copyable_v<GameState>);
     static_assert(std::is_standard_layout_v<GameState>);
     static_assert(std::has_unique_object_representations_v<GameState>);
+
+    EXPECT_EQ(static_cast<uint8_t>(ActionState::StrongCharge), static_cast<uint8_t>(30u));
+    EXPECT_EQ(static_cast<uint8_t>(ActionState::Ultimate), static_cast<uint8_t>(31u));
+    EXPECT_EQ(static_cast<uint8_t>(ActionState::KoDelay), static_cast<uint8_t>(32u));
+    EXPECT_EQ(kProjMoveIdChargedBlast, static_cast<uint16_t>(0x8002u));
+    EXPECT_EQ(kProjMoveIdPsiFlash, static_cast<uint16_t>(0x8003u));
+    EXPECT_EQ(kProjMoveIdPsiFire, static_cast<uint16_t>(0x8004u));
+    EXPECT_EQ(kProjMoveIdPsiThunder, static_cast<uint16_t>(0x8005u));
+    EXPECT_EQ(kProjMoveIdUltimate, static_cast<uint16_t>(0x8006u));
+    EXPECT_EQ(kMaxKoEvents, static_cast<std::size_t>(24u));
 
     const std::array<CharacterId, kMaxPlayers> roster = {
         CharacterId::Base, CharacterId::Base, CharacterId::Base,
@@ -383,19 +407,40 @@ EDGECASE_TEST(test_gamestate_pod_and_poisoned_memory_checksum) {
         GameState(init_game_state(0xC0FFEEu, 6, roster, 4));
     EXPECT_EQ(checksum(*poisoned), checksum(clean));
 
-    EXPECT_EQ(clean.stage._pad[0], static_cast<uint8_t>(0));
-    EXPECT_EQ(clean.stage._pad[1], static_cast<uint8_t>(0));
     EXPECT_EQ(clean.stage.hazards_enabled, static_cast<uint8_t>(1));
+    EXPECT_EQ(clean.stage.ultimates_enabled, static_cast<uint8_t>(0));
+    EXPECT_EQ(clean.stage.countdown_frames, static_cast<uint8_t>(0));
+    EXPECT_EQ(clean.stage.super_flash_frames, static_cast<uint8_t>(0));
+    EXPECT_EQ(clean.ko_log_count, static_cast<uint8_t>(0));
     EXPECT_EQ(clean._pad[0], static_cast<uint8_t>(0));
     EXPECT_EQ(clean._pad[1], static_cast<uint8_t>(0));
-    EXPECT_EQ(clean._pad[2], static_cast<uint8_t>(0));
     for (const auto& f : clean.fighters) {
         EXPECT_EQ(f.tech_window, static_cast<uint8_t>(0));
         EXPECT_EQ(f.special_charge, static_cast<uint8_t>(0));
         EXPECT_EQ(f.release_charge, static_cast<uint8_t>(0));
         EXPECT_EQ(f.copied_character, static_cast<int8_t>(-1));
         EXPECT_EQ(f.special_flags, static_cast<uint8_t>(0));
+        EXPECT_EQ(f.overdrive_meter, static_cast<uint16_t>(0));
+        EXPECT_EQ(f.ko_respawn_delay, static_cast<uint16_t>(0));
+        EXPECT_EQ(f.last_hit_timer, static_cast<uint16_t>(0));
+        EXPECT_EQ(f.last_hit_move_id, static_cast<uint16_t>(0));
+        EXPECT_EQ(f.damage_dealt_x10, static_cast<uint16_t>(0));
+        EXPECT_EQ(f.damage_taken_x10, static_cast<uint16_t>(0));
+        EXPECT_EQ(f.peak_damage_x10, static_cast<uint16_t>(0));
+        EXPECT_EQ(f.last_hit_by, static_cast<int8_t>(-1));
+        EXPECT_EQ(f.kos, static_cast<uint8_t>(0));
+        EXPECT_EQ(f.falls, static_cast<uint8_t>(0));
+        EXPECT_EQ(f.self_destructs, static_cast<uint8_t>(0));
+        EXPECT_EQ(f.weapon_holstered, static_cast<uint8_t>(0));
+        EXPECT_EQ(f.strong_charge, static_cast<uint8_t>(0));
     }
+    const GameState with_opts = init_game_state(
+        0xC0FFEEu, 2, roster, 3, StageId::Arena, default_rules(), false, ItemsMode::Low, true, 90u);
+    EXPECT_EQ(with_opts.stage.hazards_enabled, static_cast<uint8_t>(0));
+    EXPECT_EQ(with_opts.stage.items_mode, static_cast<uint8_t>(ItemsMode::Low));
+    EXPECT_EQ(with_opts.stage.ultimates_enabled, static_cast<uint8_t>(1));
+    EXPECT_EQ(with_opts.stage.countdown_frames, static_cast<uint8_t>(90u));
+    EXPECT_EQ(with_opts.stage.super_flash_frames, static_cast<uint8_t>(0));
     for (const auto& proj : clean.projectiles) {
         EXPECT_EQ(proj.flags, static_cast<uint8_t>(0));
     }

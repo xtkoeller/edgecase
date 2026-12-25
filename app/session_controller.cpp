@@ -1,14 +1,53 @@
 #include "app/session_controller.hpp"
 
+#include "app/move_list_data.hpp"
 #include "sim/items.hpp"
 #include "sim/physics.hpp"
 #include "sim/sim.hpp"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace edgecase::app {
 
 namespace {
+
+[[nodiscard]] const char* fighter_breakdown_name(sim::CharacterId cid) noexcept {
+    switch (cid) {
+        case sim::CharacterId::Base: return "Vanguard";
+        case sim::CharacterId::Striker: return "Striker";
+        case sim::CharacterId::Blitz: return "Blitz";
+        case sim::CharacterId::Zephyr: return "Zephyr";
+        case sim::CharacterId::Titan: return "Titan";
+        case sim::CharacterId::Quake: return "Quake";
+        case sim::CharacterId::Esper: return "Esper";
+        default: return "Custom Fighter";
+    }
+}
+
+[[nodiscard]] std::string resolve_breakdown_actor_name(
+    uint8_t slot,
+    const MatchResult& mr,
+    const std::array<std::string, sim::kMaxPlayers>& player_names,
+    bool use_player_names) {
+    if (use_player_names && slot < sim::kMaxPlayers && !player_names[slot].empty()) {
+        return player_names[slot];
+    }
+    if (slot < sim::kMaxPlayers) {
+        return std::string(fighter_breakdown_name(mr.characters[slot]));
+    }
+    return "Fighter";
+}
+
+[[nodiscard]] const char* blast_zone_label(uint8_t blast_zone) noexcept {
+    switch (blast_zone) {
+        case 0u: return "Bottom";
+        case 1u: return "Left";
+        case 2u: return "Right";
+        case 3u: return "Top";
+        default: return "Outer";
+    }
+}
 
 void merge_rollback_stats(net::RollbackStats& dst, const net::RollbackStats& src) noexcept {
     dst.rollback_count += src.rollback_count;
@@ -30,6 +69,172 @@ void merge_rollback_stats(net::RollbackStats& dst, const net::RollbackStats& src
 
 }  // namespace
 
+std::vector<MatchCalloutBadge> compute_match_callouts(
+    const MatchResult& mr,
+    const std::array<std::string, sim::kMaxPlayers>& player_names,
+    bool use_player_names) {
+    std::vector<MatchCalloutBadge> badges;
+    const uint8_t pcount = std::min<uint8_t>(mr.player_count, static_cast<uint8_t>(sim::kMaxPlayers));
+    if (pcount == 0u) {
+        return badges;
+    }
+
+    auto actor_name = [&](uint8_t slot) -> std::string {
+        return resolve_breakdown_actor_name(slot, mr, player_names, use_player_names);
+    };
+
+    // 1. HEAVY HITTER: highest damage_dealt_x10 (> 0)
+    {
+        uint16_t best_dmg = 0u;
+        uint8_t best_slot = 0u;
+        for (uint8_t i = 0u; i < pcount; ++i) {
+            if (mr.damage_dealt_x10[i] > best_dmg) {
+                best_dmg = mr.damage_dealt_x10[i];
+                best_slot = i;
+            }
+        }
+        if (best_dmg > 0u) {
+            char detail[64]{};
+            const uint32_t pct = (static_cast<uint32_t>(best_dmg) + 5u) / 10u;
+            std::snprintf(detail, sizeof(detail), "%s (%u%% dealt)", actor_name(best_slot).c_str(), pct);
+            badges.push_back(MatchCalloutBadge{"HEAVY HITTER", detail, best_slot});
+        }
+    }
+
+    // 2. CLEAN SWEEP: winner finished with 0 falls
+    if (mr.winner_slot < pcount && mr.falls[mr.winner_slot] == 0u) {
+        badges.push_back(MatchCalloutBadge{
+            "CLEAN SWEEP",
+            actor_name(mr.winner_slot) + " (0 falls)",
+            mr.winner_slot});
+    }
+
+    // 3. ZERO SDs: highest-placing fighter with 0 self-destructs (when any KO/fall happened)
+    {
+        bool had_ko_or_fall = (mr.ko_log_count > 0u);
+        if (!had_ko_or_fall) {
+            for (uint8_t i = 0u; i < pcount; ++i) {
+                if (mr.falls[i] > 0u || mr.kos[i] > 0u) {
+                    had_ko_or_fall = true;
+                    break;
+                }
+            }
+        }
+        if (had_ko_or_fall) {
+            bool found = false;
+            uint8_t zero_sd_slot = 0u;
+            if (mr.winner_slot < pcount && mr.self_destructs[mr.winner_slot] == 0u) {
+                found = true;
+                zero_sd_slot = mr.winner_slot;
+            } else {
+                uint8_t best_place = 255u;
+                for (uint8_t i = 0u; i < pcount; ++i) {
+                    if (mr.self_destructs[i] == 0u) {
+                        const uint8_t pl = (mr.placement[i] == 0u) ? 254u : mr.placement[i];
+                        if (!found || pl < best_place) {
+                            found = true;
+                            best_place = pl;
+                            zero_sd_slot = i;
+                        }
+                    }
+                }
+            }
+            if (found) {
+                badges.push_back(MatchCalloutBadge{
+                    "ZERO SDs",
+                    actor_name(zero_sd_slot) + " (0 self-destructs)",
+                    zero_sd_slot});
+            }
+        }
+    }
+
+    // 4. IRON WALL: highest peak_damage_x10 >= 1200 (>= 120%)
+    {
+        uint16_t best_peak = 0u;
+        uint8_t best_slot = 0u;
+        for (uint8_t i = 0u; i < pcount; ++i) {
+            if (mr.peak_damage_x10[i] >= 1200u && mr.peak_damage_x10[i] > best_peak) {
+                best_peak = mr.peak_damage_x10[i];
+                best_slot = i;
+            }
+        }
+        if (best_peak >= 1200u) {
+            char detail[64]{};
+            const uint32_t pct = (static_cast<uint32_t>(best_peak) + 5u) / 10u;
+            std::snprintf(detail, sizeof(detail), "%s (%u%% peak)", actor_name(best_slot).c_str(), pct);
+            badges.push_back(MatchCalloutBadge{"IRON WALL", detail, best_slot});
+        }
+    }
+
+    // 5. OVERDRIVE ACE: unique killer slot(s) with an Ultimate KO in ko_log
+    {
+        std::array<bool, sim::kMaxPlayers> awarded{};
+        const uint8_t cnt = std::min<uint8_t>(mr.ko_log_count, static_cast<uint8_t>(sim::kMaxKoEvents));
+        for (uint8_t e = 0u; e < cnt; ++e) {
+            const sim::KoEvent& ev = mr.ko_log[e];
+            if ((ev.flags & 0x01u) == 0u &&
+                ev.killer_slot >= 0 &&
+                static_cast<uint8_t>(ev.killer_slot) < pcount &&
+                ev.move_id == sim::kProjMoveIdUltimate) {
+                const uint8_t ks = static_cast<uint8_t>(ev.killer_slot);
+                if (!awarded[ks]) {
+                    awarded[ks] = true;
+                    badges.push_back(MatchCalloutBadge{
+                        "OVERDRIVE ACE",
+                        actor_name(ks) + " (" + ultimate_display_name(mr.characters[ks]) + ")",
+                        ks});
+                }
+            }
+        }
+    }
+
+    // 6. CLUTCH FINISHER: winner finished with 1 stock remaining and >= 80% damage
+    if (mr.winner_slot < pcount &&
+        mr.remaining_stocks[mr.winner_slot] == 1u &&
+        mr.final_damage_pct[mr.winner_slot] >= 80.0f) {
+        char detail[80]{};
+        const uint32_t dmg_rounded = static_cast<uint32_t>(mr.final_damage_pct[mr.winner_slot] + 0.5f);
+        std::snprintf(
+            detail, sizeof(detail), "%s (1 stock \xC2\xB7 %u%%)",
+            actor_name(mr.winner_slot).c_str(), dmg_rounded);
+        badges.push_back(MatchCalloutBadge{"CLUTCH FINISHER", detail, mr.winner_slot});
+    }
+
+    return badges;
+}
+
+std::string format_ko_feed_line(
+    const sim::KoEvent& ev,
+    const MatchResult& mr,
+    const std::array<std::string, sim::kMaxPlayers>& player_names,
+    bool use_player_names) {
+    const uint32_t total_sec = ev.frame / sim::kTickRateHz;
+    const uint32_t mm = total_sec / 60u;
+    const uint32_t ss = total_sec % 60u;
+    const uint32_t dmg_pct = (static_cast<uint32_t>(ev.victim_damage_x10) + 5u) / 10u;
+    const std::string victim = resolve_breakdown_actor_name(ev.victim_slot, mr, player_names, use_player_names);
+
+    char buf[200]{};
+    if ((ev.flags & 0x01u) != 0u || ev.killer_slot < 0) {
+        std::snprintf(
+            buf, sizeof(buf),
+            "%u:%02u  %s SD (%s Blast Zone \xC2\xB7 %u%%)",
+            mm, ss, victim.c_str(), blast_zone_label(ev.blast_zone), dmg_pct);
+        return std::string(buf);
+    }
+
+    const uint8_t ks = static_cast<uint8_t>(ev.killer_slot);
+    const std::string killer = resolve_breakdown_actor_name(ks, mr, player_names, use_player_names);
+    const sim::CharacterId killer_cid =
+        (ks < sim::kMaxPlayers) ? mr.characters[ks] : sim::CharacterId::Base;
+    const char* move_name = move_id_display_name(ev.move_id, killer_cid);
+    std::snprintf(
+        buf, sizeof(buf),
+        "%u:%02u  %s KO'd %s (%s \xC2\xB7 %u%%)",
+        mm, ss, killer.c_str(), victim.c_str(), move_name, dmg_pct);
+    return std::string(buf);
+}
+
 SessionController::SessionController() {
     rules_.anim_bank = anim_bank_.get();
     reset_match(SessionMode::TrainingLab, 2u, 0u, 0xED6ECA5Eu);
@@ -39,7 +244,8 @@ void SessionController::reset_match(
     SessionMode mode,
     uint8_t player_count,
     uint8_t stocks,
-    uint32_t seed) {
+    uint32_t seed,
+    uint8_t countdown_frames) {
     if (mode_ == SessionMode::OnlineMatch) {
         end_online_match();
     }
@@ -56,8 +262,14 @@ void SessionController::reset_match(
     move_preview_active_ = false;
     pre_preview_paused_ = false;
 
+    const uint8_t resolved_cd =
+        (countdown_frames == 255u)
+            ? ((mode_ == SessionMode::LocalVersus) ? uint8_t{180u} : uint8_t{0u})
+            : countdown_frames;
+
     current_state_ = sim::init_game_state(
-        match_seed_, player_count_, active_roster_, starting_stocks_, active_stage_, rules_, hazards_enabled_, items_mode_);
+        match_seed_, player_count_, active_roster_, starting_stocks_, active_stage_, rules_,
+        hazards_enabled_, items_mode_, ultimates_enabled_, resolved_cd);
 
     paused_ = false;
     scrubbed_since_step_ = false;
@@ -102,6 +314,23 @@ void SessionController::set_hazards_enabled(bool enabled) {
     if (history_count_ > 0u) {
         (*history_)[(history_start_ + history_cursor_) % kRewindCapacity].stage.hazards_enabled =
             current_state_.stage.hazards_enabled;
+    }
+    if (rollback_cfg_.enabled) {
+        bank_active_peer_stats();
+        rebuild_rollback_peers();
+    }
+}
+
+void SessionController::set_ultimates_enabled(bool enabled) {
+    if (mode_ == SessionMode::OnlineMatch) {
+        return;
+    }
+    truncate_history_if_scrubbed();
+    ultimates_enabled_ = enabled;
+    current_state_.stage.ultimates_enabled = enabled ? 1u : 0u;
+    if (history_count_ > 0u) {
+        (*history_)[(history_start_ + history_cursor_) % kRewindCapacity].stage.ultimates_enabled =
+            current_state_.stage.ultimates_enabled;
     }
     if (rollback_cfg_.enabled) {
         bank_active_peer_stats();
@@ -668,10 +897,20 @@ void SessionController::evaluate_match_result_on_state(const sim::GameState& st)
         for (uint8_t i = 0u; i < player_count_ && i < sim::kMaxPlayers; ++i) {
             match_result_.remaining_stocks[i] = st.fighters[i].stocks;
             match_result_.final_damage_pct[i] = static_cast<float>(st.fighters[i].damage.raw) / 65536.0f;
+            match_result_.characters[i] = st.fighters[i].character_id;
+            match_result_.kos[i] = st.fighters[i].kos;
+            match_result_.falls[i] = st.fighters[i].falls;
+            match_result_.self_destructs[i] = st.fighters[i].self_destructs;
+            match_result_.damage_dealt_x10[i] = st.fighters[i].damage_dealt_x10;
+            match_result_.damage_taken_x10[i] = st.fighters[i].damage_taken_x10;
+            match_result_.peak_damage_x10[i] = st.fighters[i].peak_damage_x10;
             if (st.fighters[i].active == 0u && match_result_.elimination_frame[i] == 0u) {
                 match_result_.elimination_frame[i] = std::max<uint32_t>(1u, st.frame);
             }
         }
+        match_result_.ko_log = st.ko_log;
+        match_result_.ko_log_count = std::min<uint8_t>(
+            st.ko_log_count, static_cast<uint8_t>(sim::kMaxKoEvents));
 
         // Compute deterministic 1st..Nth placement:
         // Alive fighters rank 1st; eliminated fighters rank by descending elimination_frame (ties share rank).
@@ -753,7 +992,7 @@ void SessionController::start_online_match(const OnlineMatchParams& params, net:
 
     current_state_ = sim::init_game_state(
         match_seed_, player_count_, active_roster_, starting_stocks_, active_stage_, rules_,
-        params.hazards_enabled, params.items_mode);
+        params.hazards_enabled, params.items_mode, params.ultimates_enabled, params.countdown_frames);
 
     history_start_ = 0u;
     history_count_ = 0u;
@@ -785,7 +1024,7 @@ void SessionController::end_online_match() {
         starting_stocks_ = 0u;
         current_state_ = sim::init_game_state(
             0xED6ECA5Eu, player_count_, active_roster_, starting_stocks_, active_stage_, rules_,
-            hazards_enabled_, items_mode_);
+            hazards_enabled_, items_mode_, ultimates_enabled_, 0u);
         history_start_ = 0u;
         history_count_ = 0u;
         history_cursor_ = 0u;

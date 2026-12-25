@@ -104,6 +104,7 @@ private:
         uint8_t ranked{0u};
         uint8_t hazards_enabled{1u};
         uint8_t items_mode{2u};
+        uint8_t ultimates_enabled{1u};
         uint32_t match_id{0u};
         uint64_t rules_checksum{0u};
         std::vector<RoomMember> members{};

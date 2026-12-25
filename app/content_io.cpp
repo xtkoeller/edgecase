@@ -153,7 +153,7 @@ void read_vec3_array(const nlohmann::json& arr, sim::Vec3& dst) noexcept {
 }
 
 [[nodiscard]] std::optional<sim::AnimStyle> parse_anim_style(const std::string& name) noexcept {
-    for (uint8_t i = 0u; i <= static_cast<uint8_t>(sim::AnimStyle::Siege); ++i) {
+    for (uint8_t i = 0u; i <= static_cast<uint8_t>(sim::AnimStyle::Psychic); ++i) {
         const auto s = static_cast<sim::AnimStyle>(i);
         if (name == anim_style_name(s)) {
             return s;
@@ -395,6 +395,7 @@ ContentMetadata ContentMetadata::defaults() {
         "Zephyr",
         "Titan",
         "Quake",
+        "Esper",
         "Custom 1",
         "Custom 2",
         "Custom 3",
@@ -453,6 +454,7 @@ const char* anim_style_name(sim::AnimStyle style) noexcept {
         case sim::AnimStyle::Floaty: return "Floaty";
         case sim::AnimStyle::Heavy: return "Heavy";
         case sim::AnimStyle::Siege: return "Siege";
+        case sim::AnimStyle::Psychic: return "Psychic";
     }
     return "Balanced";
 }
@@ -484,6 +486,11 @@ const char* special_behavior_name(sim::SpecialBehavior behavior) noexcept {
         case sim::SpecialBehavior::DrumSlam: return "DrumSlam";
         case sim::SpecialBehavior::ArmoredRise: return "ArmoredRise";
         case sim::SpecialBehavior::CitadelAnchor: return "CitadelAnchor";
+        case sim::SpecialBehavior::BlasterChargeOrMelee: return "BlasterChargeOrMelee";
+        case sim::SpecialBehavior::PsiFlash: return "PsiFlash";
+        case sim::SpecialBehavior::PsiBurn: return "PsiBurn";
+        case sim::SpecialBehavior::PsiRocket: return "PsiRocket";
+        case sim::SpecialBehavior::PsiMagnet: return "PsiMagnet";
     }
     return "Standard";
 }
@@ -1098,6 +1105,8 @@ bool deserialize_character_json(
                     } else {
                         m.special_behavior = sim::SpecialBehavior::Standard;
                     }
+                } else {
+                    m.special_behavior = sim::SpecialBehavior::Standard;
                 }
                 read_fixed_field(mobj, "boost_vel_x", m.boost_vel_x);
                 read_fixed_field(mobj, "boost_vel_y", m.boost_vel_y);
@@ -1337,7 +1346,8 @@ void autoload_custom_content(
         }
     }
 
-    // 2. Auto-load characters (+ animations): Pass 1 honors explicit preferred_slot [0..kCharacterCount-1]; Pass 2 spills into custom slots.
+    // 2. Auto-load characters (+ animations): protect built-in slots [0..6];
+    //    Pass 1 honors explicit preferred_slot [Custom1..kCharacterCount-1]; Pass 2 spills all others into custom slots.
     {
         struct LoadedChar {
             std::string name;
@@ -1364,7 +1374,7 @@ void autoload_custom_content(
 
         std::array<bool, sim::kCharacterCount> used{};
         for (auto& item : loaded) {
-            if (item.preferred_slot >= 0 &&
+            if (item.preferred_slot >= static_cast<int>(kFirstCustomCharacterSlot) &&
                 item.preferred_slot < static_cast<int>(sim::kCharacterCount)) {
                 const std::size_t slot = static_cast<std::size_t>(item.preferred_slot);
                 if (!used[slot]) {

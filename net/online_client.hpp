@@ -87,7 +87,23 @@ public:
         bool ranked,
         bool hazards_enabled,
         uint8_t items_mode,
+        bool ultimates_enabled,
         uint64_t now_ms);
+    void create_room(
+        std::string_view room_name,
+        std::string_view password,
+        uint8_t stage_id,
+        uint8_t stocks,
+        uint8_t max_players,
+        uint8_t input_delay,
+        bool ranked,
+        bool hazards_enabled,
+        uint8_t items_mode,
+        uint64_t now_ms) {
+        create_room(
+            room_name, password, stage_id, stocks, max_players, input_delay,
+            ranked, hazards_enabled, items_mode, !ranked, now_ms);
+    }
     void create_room(
         std::string_view room_name,
         std::string_view password,
@@ -100,7 +116,7 @@ public:
         uint64_t now_ms) {
         create_room(
             room_name, password, stage_id, stocks, max_players, input_delay,
-            ranked, hazards_enabled, ranked ? 0u : 2u, now_ms);
+            ranked, hazards_enabled, ranked ? 0u : 2u, !ranked, now_ms);
     }
     void create_room(
         std::string_view room_name,
@@ -113,7 +129,7 @@ public:
         uint64_t now_ms) {
         create_room(
             room_name, password, stage_id, stocks, max_players, input_delay,
-            ranked, true, ranked ? 0u : 2u, now_ms);
+            ranked, true, ranked ? 0u : 2u, !ranked, now_ms);
     }
     void create_room(
         std::string_view room_name,
@@ -123,7 +139,7 @@ public:
         uint8_t max_players,
         uint8_t input_delay,
         uint64_t now_ms) {
-        create_room(room_name, password, stage_id, stocks, max_players, input_delay, false, true, 2u, now_ms);
+        create_room(room_name, password, stage_id, stocks, max_players, input_delay, false, true, 2u, true, now_ms);
     }
 
     void join_room(uint32_t room_id, std::string_view password, uint64_t now_ms);
@@ -138,7 +154,21 @@ public:
         bool ranked,
         bool hazards_enabled,
         uint8_t items_mode,
+        bool ultimates_enabled,
         uint64_t now_ms);
+    void update_room_settings(
+        uint8_t stage_id,
+        uint8_t stocks,
+        uint8_t max_players,
+        uint8_t input_delay,
+        bool ranked,
+        bool hazards_enabled,
+        uint8_t items_mode,
+        uint64_t now_ms) {
+        update_room_settings(
+            stage_id, stocks, max_players, input_delay, ranked, hazards_enabled,
+            items_mode, ranked ? false : (current_room_.ultimates_enabled != 0u), now_ms);
+    }
     void update_room_settings(
         uint8_t stage_id,
         uint8_t stocks,
@@ -149,7 +179,8 @@ public:
         uint64_t now_ms) {
         update_room_settings(
             stage_id, stocks, max_players, input_delay, ranked, hazards_enabled,
-            ranked ? 0u : current_room_.items_mode, now_ms);
+            ranked ? 0u : current_room_.items_mode,
+            ranked ? false : (current_room_.ultimates_enabled != 0u), now_ms);
     }
     void update_room_settings(
         uint8_t stage_id,
@@ -160,7 +191,8 @@ public:
         uint64_t now_ms) {
         update_room_settings(
             stage_id, stocks, max_players, input_delay, ranked, current_room_.hazards_enabled != 0u,
-            ranked ? 0u : current_room_.items_mode, now_ms);
+            ranked ? 0u : current_room_.items_mode,
+            ranked ? false : (current_room_.ultimates_enabled != 0u), now_ms);
     }
     void update_room_settings(
         uint8_t stage_id,
@@ -171,7 +203,7 @@ public:
         update_room_settings(
             stage_id, stocks, max_players, input_delay,
             current_room_.ranked != 0u, current_room_.hazards_enabled != 0u,
-            current_room_.items_mode, now_ms);
+            current_room_.items_mode, current_room_.ultimates_enabled != 0u, now_ms);
     }
 
     void send_chat(std::string_view text, uint64_t now_ms);

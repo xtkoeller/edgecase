@@ -114,7 +114,10 @@ CameraShakeImpulse compute_combat_camera_shake(
         const bool ko_triggered =
             (pf.active != 0u && cf.active == 0u) ||
             (pf.active != 0u && cf.stocks < pf.stocks) ||
-            (cf.action_state == sim::ActionState::Respawn && pf.action_state != sim::ActionState::Respawn);
+            (cf.action_state == sim::ActionState::KoDelay && pf.action_state != sim::ActionState::KoDelay) ||
+            (cf.action_state == sim::ActionState::Respawn &&
+             pf.action_state != sim::ActionState::Respawn &&
+             pf.action_state != sim::ActionState::KoDelay);
         if (ko_triggered) {
             const sim::Vec2 ko_ref =
                 (cf.active == 0u)
@@ -367,11 +370,12 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
         return;
     }
 
-    const float bound_min_x = fixed_to_float(stage.floor_x_min) - 8.0f;
-    const float bound_max_x = fixed_to_float(stage.floor_x_max) + 8.0f;
+    const float bound_min_x = fixed_to_float(stage.floor_x_min) - 13.0f;
+    const float bound_max_x = fixed_to_float(stage.floor_x_max) + 13.0f;
     const float bound_min_y = fixed_to_float(stage.bottom_y) - 2.0f;
     const float bound_max_y = fixed_to_float(stage.blast_y_max) - 4.0f;
 
+    uint8_t curr_ko_delay_mask = 0u;
     float min_x = 1e9f;
     float max_x = -1e9f;
     float min_y = 1e9f;
@@ -380,6 +384,10 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
 
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         const sim::FighterState& f = state.fighters[i];
+        if (f.active != 0u && f.action_state == sim::ActionState::KoDelay) {
+            curr_ko_delay_mask = static_cast<uint8_t>(curr_ko_delay_mask | (1u << i));
+            continue;
+        }
         if (f.active == 0u || f.action_state == sim::ActionState::Inactive) {
             continue;
         }
@@ -390,6 +398,16 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
         min_y = std::min(min_y, fy);
         max_y = std::max(max_y, fy + 2.2f);
         ++active_found;
+    }
+
+    const bool newly_ko = initialized_ && ((curr_ko_delay_mask & static_cast<uint8_t>(~prev_ko_delay_mask_)) != 0u);
+    prev_ko_delay_mask_ = curr_ko_delay_mask;
+    if (newly_ko) {
+        ko_hold_timer_ = 0.35f;
+    }
+    const bool ko_hold_active = (ko_hold_timer_ > 0.0f);
+    if (ko_hold_active && clamped_dt > 0.0f) {
+        ko_hold_timer_ = std::max(0.0f, ko_hold_timer_ - clamped_dt);
     }
 
     Vec3f desired_target{0.0f, 3.0f, 0.0f};
@@ -404,7 +422,10 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
         const float half_tan = std::tan(kFovYRad * 0.5f);
         const float z_y = (span_y * 0.5f) / half_tan;
         const float z_x = (span_x * 0.5f) / (half_tan * (16.0f / 9.0f));
-        const float desired_z = std::clamp(std::max(z_x, z_y), 14.0f, 44.0f);
+        float desired_z = std::clamp(std::max(z_x, z_y), 14.0f, 52.0f);
+        if (initialized_ && ko_hold_active) {
+            desired_z = std::max(desired_z, track_eye_.z);
+        }
 
         desired_target = Vec3f{cx, cy, 0.0f};
         desired_eye = Vec3f{cx, cy + 1.4f + (desired_z - 14.0f) * 0.06f, desired_z};
@@ -420,12 +441,18 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
         return;
     }
 
-    const float alpha = 1.0f - std::exp(-7.5f * clamped_dt);
-    track_eye_.x += (desired_eye.x - track_eye_.x) * alpha;
-    track_eye_.y += (desired_eye.y - track_eye_.y) * alpha;
-    track_eye_.z += (desired_eye.z - track_eye_.z) * alpha;
-    track_target_.x += (desired_target.x - track_target_.x) * alpha;
-    track_target_.y += (desired_target.y - track_target_.y) * alpha;
+    const bool widening = (desired_eye.z > track_eye_.z);
+    const float alpha_z = widening
+                              ? (1.0f - std::exp(-7.5f * clamped_dt))
+                              : (1.0f - std::exp(-2.2f * clamped_dt));
+    const float alpha_xy = widening
+                               ? (1.0f - std::exp(-7.5f * clamped_dt))
+                               : (1.0f - std::exp(-3.0f * clamped_dt));
+    track_eye_.x += (desired_eye.x - track_eye_.x) * alpha_xy;
+    track_eye_.y += (desired_eye.y - track_eye_.y) * alpha_xy;
+    track_eye_.z += (desired_eye.z - track_eye_.z) * alpha_z;
+    track_target_.x += (desired_target.x - track_target_.x) * alpha_xy;
+    track_target_.y += (desired_target.y - track_target_.y) * alpha_xy;
     track_target_.z = 0.0f;
 
     eye_ = track_eye_;

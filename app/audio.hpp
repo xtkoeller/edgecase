@@ -22,6 +22,7 @@ struct AudioSettings {
     float music_volume{0.36f};
     bool announcer_enabled{true};
     float announcer_volume{0.68f};
+    bool voice_callouts_enabled{true};
 
     [[nodiscard]] static constexpr AudioSettings defaults() noexcept {
         return AudioSettings{};
@@ -58,6 +59,13 @@ enum class SoundCue : uint8_t {
     ArcBlaster = 24,
     ItemExplosion = 25,
     SingularityBurst = 26,
+    CountdownTick = 27,
+    CountdownGo = 28,
+    StrongCharge = 29,
+    BlasterCharge = 30,
+    HolsterToggle = 31,
+    PsiEnergy = 32,
+    SuperFlash = 33,
 };
 
 class FeelAudio {
@@ -90,8 +98,13 @@ public:
         const sim::SimRules& rules = sim::default_rules());
     void trigger_cue(SoundCue cue, float intensity = 1.0f, float pan = 0.0f);
 
-    // Procedural robot announcer & adaptive music controls
+    // Procedural robot announcer, dedicated fighter callout channel & adaptive music controls
     void trigger_announcer(AnnouncerCue cue) noexcept;
+    void trigger_callout(FighterCalloutCue cue) noexcept;
+    [[nodiscard]] bool is_announcer_active() const noexcept;
+    [[nodiscard]] bool is_callout_active() const noexcept;
+    [[nodiscard]] AnnouncerCue active_announcer_cue() const noexcept;
+    [[nodiscard]] FighterCalloutCue active_callout_cue() const noexcept;
     void set_music_playing(bool playing) noexcept;
     void set_music_track(MusicTrackId id, uint8_t variant = 0u) noexcept;
     void set_music_intensity(MusicIntensity intensity) noexcept;
@@ -173,6 +186,7 @@ private:
     mutable std::mutex mutex_{};
     std::array<SfxVoice, kMaxVoices> voices_{};
     VoiceSynth voice_{};
+    VoiceSynth callout_voice_{};
     MusicSynth music_{};
     uint32_t noise_state_{0xA511E9B3u};
     AudioSettings settings_{AudioSettings::defaults()};
@@ -181,6 +195,7 @@ private:
     float smooth_sfx_gain_{AudioSettings::defaults().sfx_volume};
     float smooth_music_gain_{AudioSettings::defaults().music_volume};
     float smooth_announcer_gain_{AudioSettings::defaults().announcer_volume};
+    float smooth_callout_gain_{AudioSettings::defaults().announcer_volume};
     float ko_duck_{0.0f};
     uint32_t last_triggered_count_{0u};
     SDL_AudioStream* stream_{nullptr};
@@ -222,6 +237,7 @@ private:
 
     uint8_t peak_alive_count_{0u};
     bool fight_announced_{false};
+    bool saw_countdown_{false};
     bool final_two_announced_{false};
     bool last_stock_announced_{false};
     bool game_announced_{false};
@@ -229,6 +245,7 @@ private:
     std::array<uint8_t, sim::kMaxPlayers> prev_active_{};
     std::array<uint8_t, sim::kMaxPlayers> prev_stocks_{};
     std::array<uint8_t, sim::kMaxPlayers> prev_respawn_{};
+    std::array<uint8_t, sim::kMaxPlayers> prev_ko_delay_{};
 
     bool fired_this_update_{false};
     AnnouncerCue last_announcer_{AnnouncerCue::Fight};

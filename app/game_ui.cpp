@@ -1,6 +1,7 @@
 #include "app/game_ui.hpp"
 
 #include "app/crash_log.hpp"
+#include "app/move_list_data.hpp"
 #include "app/renderer.hpp"
 #include "app/ui_theme.hpp"
 #include "app/updater.hpp"
@@ -21,16 +22,94 @@ namespace edgecase::app {
 
 namespace {
 
+[[nodiscard]] ImTextureID gl_tex_to_imgui(uint32_t gl_tex) noexcept {
+    return static_cast<ImTextureID>(static_cast<uintptr_t>(gl_tex));
+}
+
 [[nodiscard]] const char* stage_name_safe(const ContentMetadata& meta, int idx) noexcept {
     const std::size_t clamped = static_cast<std::size_t>(
         std::clamp(idx, 0, static_cast<int>(sim::kStageCount) - 1));
     return meta.stage_names[clamped].c_str();
 }
 
-[[nodiscard]] const char* character_name_safe(const ContentMetadata& meta, int idx) noexcept {
-    const std::size_t clamped = static_cast<std::size_t>(
-        std::clamp(idx, 0, static_cast<int>(sim::kCharacterCount) - 1));
-    return meta.character_names[clamped].c_str();
+[[nodiscard]] const char* move_category_label(MoveListCategory cat) noexcept {
+    switch (cat) {
+        case MoveListCategory::Normals: return "NORMALS";
+        case MoveListCategory::Aerials: return "AERIALS";
+        case MoveListCategory::Strongs: return "STRONGS";
+        case MoveListCategory::Specials: return "SPECIALS";
+        case MoveListCategory::Throws: return "THROWS";
+        case MoveListCategory::Ultimate: return "ULTIMATE";
+    }
+    return "MOVES";
+}
+
+[[nodiscard]] ui::UiColor move_category_color(MoveListCategory cat) noexcept {
+    switch (cat) {
+        case MoveListCategory::Normals: return ui::kTextPrimary;
+        case MoveListCategory::Aerials: return ui::rgba_hex(0x36F0FFu);
+        case MoveListCategory::Strongs: return ui::kAccentOrange;
+        case MoveListCategory::Specials: return ui::kAccentAmber;
+        case MoveListCategory::Throws: return ui::rgba_hex(0xB88CFFu);
+        case MoveListCategory::Ultimate: return ui::rgba_hex(0x22E58Bu);
+    }
+    return ui::kTextSecondary;
+}
+
+[[nodiscard]] std::string format_input_source_label(const PlayerInputSlot& slot, const InputDriver& input) {
+    if (slot.kind == InputSourceKind::KeyboardP1 || slot.kind == InputSourceKind::KeyboardP2) {
+        return "Keyboard P1";
+    }
+    if (slot.kind == InputSourceKind::Cpu) {
+        return "CPU";
+    }
+    if (slot.kind == InputSourceKind::Dummy) {
+        return "Dummy";
+    }
+    if (slot.kind == InputSourceKind::Gamepad) {
+        const int gp = std::clamp(slot.gamepad_slot, 0, 5);
+        char buf[64]{};
+        if (input.is_gamepad_slot_connected(static_cast<std::size_t>(gp))) {
+            const std::string gname = truncate_ui_label(input.gamepad_name(static_cast<std::size_t>(gp)), 12u);
+            std::snprintf(buf, sizeof(buf), "GP %d: %s", gp + 1, gname.c_str());
+        } else {
+            std::snprintf(buf, sizeof(buf), "Gamepad %d", gp + 1);
+        }
+        return std::string(buf);
+    }
+    return "None";
+}
+
+[[nodiscard]] int source_slot_to_stepper_idx(const PlayerInputSlot& slot) noexcept {
+    if (slot.kind == InputSourceKind::KeyboardP1 || slot.kind == InputSourceKind::KeyboardP2) {
+        return 1;
+    }
+    if (slot.kind == InputSourceKind::Cpu) {
+        return 2;
+    }
+    if (slot.kind == InputSourceKind::Gamepad) {
+        return 3 + std::clamp(slot.gamepad_slot, 0, 5);
+    }
+    return 0;
+}
+
+void apply_stepper_idx_to_slot(InputDriver& input, std::size_t ps, int idx) noexcept {
+    const int wrapped = ((idx % 9) + 9) % 9;
+    input.mark_slot_manually_edited(ps);
+    auto& sl = input.slots()[ps];
+    if (wrapped == 0) {
+        input.assign_slot_source(ps, InputSourceKind::None, 0);
+    } else if (wrapped == 1) {
+        input.assign_slot_source(ps, InputSourceKind::KeyboardP1, 0);
+    } else if (wrapped == 2) {
+        input.assign_slot_source(ps, InputSourceKind::Cpu, 0);
+        if (sl.cpu_level < sim::kMinCpuLevel || sl.cpu_level > sim::kMaxCpuLevel) {
+            sl.cpu_level = sim::kDefaultCpuLevel;
+        }
+    } else {
+        input.assign_slot_gamepad(ps, wrapped - 3);
+    }
+    input.sync_slot_tap_jump(ps);
 }
 
 void resolve_ui_playfield(const LabUiState& ui, float& ox, float& oy, float& pw, float& ph) noexcept {
@@ -171,10 +250,13 @@ void draw_title_screen(
             session.set_paused(false);
             session.set_hazards_enabled(ui.local_hazards_enabled);
             session.set_items_mode(ui.local_items_mode);
+            session.set_ultimates_enabled(ui.local_ultimates_enabled);
             session.reset_match(
                 SessionMode::LocalVersus,
                 static_cast<uint8_t>(ui.local_player_count),
-                static_cast<uint8_t>(ui.local_stocks));
+                static_cast<uint8_t>(ui.local_stocks),
+                0xED6ECA5Eu,
+                0u);
             input.configure_defaults_for_local(static_cast<uint8_t>(ui.local_player_count), true);
             sync_input_slots_to_session_cpu(input.slots(), session);
             sync_local_presentation_colors(session, ui);
@@ -260,15 +342,15 @@ void draw_local_setup_screen(
         ImVec2(0.0f, 0.0f), ImVec2(disp_w, disp_h),
         ui::to_col32(ui::kBgVoid.with_alpha(0.54f)));
 
-    const float win_w = std::min(1080.0f, std::max(680.0f, pf.w - 36.0f));
-    const float win_h = std::min(684.0f, std::max(470.0f, pf.h - 32.0f));
+    const float win_w = std::min(1080.0f, std::max(720.0f, pf.w - 28.0f));
+    const float win_h = std::min(704.0f, std::max(500.0f, pf.h - 20.0f));
     ImGui::SetNextWindowPos(
         ImVec2(pf.x + pf.w * 0.5f, pf.y + pf.h * 0.5f),
         ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(win_w, win_h), ImGuiCond_Always);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 12.0f));
 
     const ImGuiWindowFlags flags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
@@ -298,81 +380,73 @@ void draw_local_setup_screen(
         ImGui::SetCursorPosY(hdr_y + std::max(0.0f, std::floor((title_h - 20.0f) * 0.5f)));
         ui::badge_pill("LIVE ARENA PREVIEW", ui::rgba_hex(0x2B2214u), ui::kAccentAmber, &ui.fonts, true);
 
-        const float back_w = 132.0f;
+        const float back_w = 128.0f;
         ImGui::SameLine(std::max(360.0f, ImGui::GetWindowContentRegionMax().x - back_w));
         ImGui::SetCursorPosY(hdr_y);
-        if (ui::cyber_button("BACK##LocBack", ImVec2(back_w, 34.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+        if (ui::cyber_button("BACK##LocBack", ImVec2(back_w, 32.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+            ui.show_setup_move_list = false;
             ui.frontend.screen = FrontEndScreen::Title;
         }
 
         ImGui::Spacing();
 
-        // Match Rules Strip (Uniform 4x3 Stage Grid + Players + Stocks + Stage Hazards + Items)
+        // Stage Thumbnail Cards & Match Rules Strip (0 dropdowns)
         if (ui::begin_cyber_panel("##LocalRulesPanel", "STAGE & MATCH RULES", ImVec2(0.0f, 0.0f), &ui.fonts, 10.0f)) {
-            // Stage chips (4x3 uniform-width grid; clicking switches live 3D arena immediately!)
-            const int cur_stage = static_cast<int>(session.active_stage());
-            const float stg_gap = 6.0f;
-            const float stg_w = std::max(100.0f, std::floor((ImGui::GetContentRegionAvail().x - stg_gap * 3.0f) / 4.0f));
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 3.0f));
-            for (int s = 0; s < static_cast<int>(sim::kStageCount); ++s) {
-                if (s > 0 && (s % 4) != 0) {
-                    ImGui::SameLine(0.0f, stg_gap);
-                }
-                const std::string sname = format_combo_slot_label(
-                    ui.content_meta.stage_names.data(),
-                    ui.content_meta.stage_names.size(),
-                    static_cast<std::size_t>(s));
-                char slbl[96]{};
-                std::snprintf(slbl, sizeof(slbl), "%s##LocStg%d", sname.c_str(), s);
-                bool stg_clicked = false;
-                if (s == cur_stage) {
-                    stg_clicked = ui::primary_button(slbl, ImVec2(stg_w, 24.0f), false);
-                } else {
-                    ImGui::PushStyleColor(ImGuiCol_Button, ui::to_imvec4(ui::kBgInput));
-                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::to_imvec4(ui::kBgCardHover));
-                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ui::to_imvec4(ui::rgba_hex(0x2E3440u)));
-                    ImGui::PushStyleColor(ImGuiCol_Text, ui::to_imvec4(ui::kTextSecondary));
-                    ImGui::PushStyleColor(ImGuiCol_Border, ui::to_imvec4(ui::kBorderSubtle));
-                    stg_clicked = ImGui::Button(slbl, ImVec2(stg_w, 24.0f));
-                    ImGui::PopStyleColor(5);
-                }
-                if (stg_clicked) {
-                    session.set_stage(static_cast<sim::StageId>(s));
-                    session.set_hazards_enabled(ui.local_hazards_enabled);
-                    session.set_items_mode(ui.local_items_mode);
-                    session.reset_match(
-                        SessionMode::LocalVersus,
-                        static_cast<uint8_t>(ui.local_player_count),
-                        static_cast<uint8_t>(ui.local_stocks));
-                    sync_local_presentation_colors(session, ui);
+            int cur_stage = static_cast<int>(session.active_stage());
+            const int stage_cols = (win_w >= 960.0f) ? 8 : 4;
+            const float stage_thumb_h = (stage_cols == 8) ? 54.0f : 44.0f;
+            if (draw_stage_thumb_card_picker("LocStg", cur_stage, ui, stage_cols, stage_thumb_h, true)) {
+                session.set_stage(static_cast<sim::StageId>(cur_stage));
+                session.set_hazards_enabled(ui.local_hazards_enabled);
+                session.set_items_mode(ui.local_items_mode);
+                session.set_ultimates_enabled(ui.local_ultimates_enabled);
+                session.reset_match(
+                    SessionMode::LocalVersus,
+                    static_cast<uint8_t>(ui.local_player_count),
+                    static_cast<uint8_t>(ui.local_stocks),
+                    0xED6ECA5Eu,
+                    0u);
+                sync_local_presentation_colors(session, ui);
 #if EDGECASE_ENABLE_STUDIO
-                    ui.studio_stage_slot = s;
+                ui.studio_stage_slot = cur_stage;
 #endif
-                }
+            }
+
+            {
+                const StageProfileMeta& sm = stage_profile_meta(static_cast<sim::StageId>(cur_stage));
+                ui::badge_pill(sm.hazard_badge, ui::rgba_hex(0x2B2214u), ui::kAccentAmber, &ui.fonts, true, true);
+                ImGui::SameLine(0.0f, 8.0f);
+                ImGui::AlignTextToFramePadding();
+                ui::ScopedFont mf(ui.fonts.mono);
+                ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "%s", sm.blurb);
             }
 
             ImGui::Spacing();
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, 3.0f));
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "PLAYERS:");
             for (int pc = 2; pc <= 6; ++pc) {
-                ImGui::SameLine(0.0f, 5.0f);
+                ImGui::SameLine(0.0f, 4.0f);
                 char plbl[24]{};
                 std::snprintf(plbl, sizeof(plbl), "%dP##LocPC%d", pc, pc);
                 if (ui::toggle_pill(plbl, ui.local_player_count == pc, false)) {
                     ui.local_player_count = pc;
                     session.set_hazards_enabled(ui.local_hazards_enabled);
                     session.set_items_mode(ui.local_items_mode);
+                    session.set_ultimates_enabled(ui.local_ultimates_enabled);
                     session.reset_match(
                         SessionMode::LocalVersus,
                         static_cast<uint8_t>(ui.local_player_count),
-                        static_cast<uint8_t>(ui.local_stocks));
+                        static_cast<uint8_t>(ui.local_stocks),
+                        0xED6ECA5Eu,
+                        0u);
                     input.configure_defaults_for_local(static_cast<uint8_t>(ui.local_player_count), true);
                     sync_input_slots_to_session_cpu(input.slots(), session);
                     sync_local_presentation_colors(session, ui);
                 }
             }
 
-            ImGui::SameLine(0.0f, 18.0f);
+            ImGui::SameLine(0.0f, 14.0f);
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "STOCKS:");
             static constexpr std::array<int, 7> kStockChoices = {0, 2, 3, 4, 5, 6, 8};
@@ -388,57 +462,57 @@ void draw_local_setup_screen(
                     ui.local_stocks = sk;
                     session.set_hazards_enabled(ui.local_hazards_enabled);
                     session.set_items_mode(ui.local_items_mode);
+                    session.set_ultimates_enabled(ui.local_ultimates_enabled);
                     session.reset_match(
                         SessionMode::LocalVersus,
                         static_cast<uint8_t>(ui.local_player_count),
-                        static_cast<uint8_t>(ui.local_stocks));
+                        static_cast<uint8_t>(ui.local_stocks),
+                        0xED6ECA5Eu,
+                        0u);
                     sync_local_presentation_colors(session, ui);
                 }
             }
 
             ImGui::Spacing();
             ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "STAGE HAZARDS:");
+            ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "HAZARDS:");
             ImGui::SameLine(0.0f, 6.0f);
-            if (ui::toggle_pill("ON##LocHzOn", ui.local_hazards_enabled, false)) {
-                ui.local_hazards_enabled = true;
-                session.set_hazards_enabled(true);
-            }
-            ImGui::SameLine(0.0f, 5.0f);
-            if (ui::toggle_pill("OFF##LocHzOff", !ui.local_hazards_enabled, false)) {
-                ui.local_hazards_enabled = false;
-                session.set_hazards_enabled(false);
-            }
-            const bool active_stg_has_hz =
-                sim::stage_has_hazards(session.rules().stage(session.active_stage()));
-            if (!active_stg_has_hz) {
-                ImGui::SameLine(0.0f, 8.0f);
-                ImGui::AlignTextToFramePadding();
-                ui::ScopedFont mf(ui.fonts.mono);
-                ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "(PURE STAGE)");
+            if (draw_cyber_stepper("LocHzStep", ui.local_hazards_enabled ? "ON" : "OFF", 96.0f, true) != 0) {
+                ui.local_hazards_enabled = !ui.local_hazards_enabled;
+                session.set_hazards_enabled(ui.local_hazards_enabled);
             }
 
-            ImGui::SameLine(0.0f, 18.0f);
+            ImGui::SameLine(0.0f, 14.0f);
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "ITEMS:");
-            static constexpr std::array<const char*, 4> kLocItemPills = {
-                "OFF##LocIt0", "LOW##LocIt1", "MED##LocIt2", "HIGH##LocIt3"
-            };
-            for (uint8_t im = 0u; im < sim::kItemsModeCount; ++im) {
-                ImGui::SameLine(0.0f, 4.0f);
-                if (ui::toggle_pill(kLocItemPills[im], ui.local_items_mode == static_cast<sim::ItemsMode>(im), false)) {
-                    ui.local_items_mode = static_cast<sim::ItemsMode>(im);
-                    session.set_items_mode(ui.local_items_mode);
-                }
+            static constexpr std::array<const char*, 4> kLocItemNames = {"OFF", "LOW", "MED", "HIGH"};
+            ImGui::SameLine(0.0f, 6.0f);
+            const int itm_delta = draw_cyber_stepper(
+                "LocItmStep",
+                kLocItemNames[std::min<uint8_t>(static_cast<uint8_t>(ui.local_items_mode), 3u)],
+                108.0f, true);
+            if (itm_delta != 0) {
+                const int next_im = (static_cast<int>(ui.local_items_mode) + itm_delta + 4) % 4;
+                ui.local_items_mode = static_cast<sim::ItemsMode>(next_im);
+                session.set_items_mode(ui.local_items_mode);
             }
 
-            ImGui::SameLine(0.0f, 18.0f);
+            ImGui::SameLine(0.0f, 14.0f);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "ULTIMATES:");
+            ImGui::SameLine(0.0f, 6.0f);
+            if (draw_cyber_stepper("LocUltStep", ui.local_ultimates_enabled ? "ON" : "OFF", 96.0f, true) != 0) {
+                ui.local_ultimates_enabled = !ui.local_ultimates_enabled;
+                session.set_ultimates_enabled(ui.local_ultimates_enabled);
+            }
+
+            ImGui::SameLine(0.0f, 14.0f);
             ImGui::AlignTextToFramePadding();
             {
                 ui::ScopedFont mf(ui.fonts.mono);
                 ImGui::TextColored(
                     ui::to_imvec4(ui::kTextMuted),
-                    "Gamepads: %zu",
+                    "Pads: %zu",
                     input.connected_gamepad_count());
             }
             ImGui::PopStyleVar();
@@ -447,10 +521,10 @@ void draw_local_setup_screen(
 
         ImGui::Spacing();
 
-        // Fighter Loadout Grid (2 columns for 2..4P, 3 columns for 5..6P)
+        // Visual Fighter Loadout Grid (0 dropdowns)
         const int pcount = std::clamp(ui.local_player_count, 2, 6);
         const int cols = (pcount <= 4) ? 2 : 3;
-        const float footer_h = 56.0f;
+        const float footer_h = 54.0f;
         const float grid_h = std::max(180.0f, ImGui::GetContentRegionAvail().y - footer_h);
         int active_input_count = 0;
 
@@ -459,10 +533,7 @@ void draw_local_setup_screen(
             const float avail_w = ImGui::GetContentRegionAvail().x;
             const float gap = 10.0f;
             const float card_w = std::floor((avail_w - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols));
-            const float card_h =
-                (pcount <= 2)
-                    ? std::min(206.0f, grid_h - 4.0f)
-                    : std::min(176.0f, std::max(156.0f, std::floor((grid_h - 8.0f) * 0.5f)));
+            const float card_h = (pcount <= 2) ? std::max(240.0f, std::min(290.0f, grid_h - 4.0f)) : 254.0f;
             auto& slots = input.slots();
 
             for (int p = 0; p < pcount; ++p) {
@@ -479,13 +550,13 @@ void draw_local_setup_screen(
                 char card_id[32]{};
                 std::snprintf(card_id, sizeof(card_id), "##LocP%dCard", p);
                 if (ui::begin_cyber_panel(card_id, nullptr, ImVec2(card_w, card_h), &ui.fonts, 10.0f, acc_col)) {
-                    // Header row: Player title + color tag
+                    // Header row: Player title + color swatches + View Moves button
                     const float p_hdr_y = ImGui::GetCursorPosY();
                     {
                         ui::ScopedFont hf(ui.fonts.heading);
-                        ImGui::TextColored(ui::to_imvec4(acc_col), "PLAYER %d", p + 1);
+                        ImGui::TextColored(ui::to_imvec4(acc_col), "P%d", p + 1);
                     }
-                    ImGui::SameLine(0.0f, 10.0f);
+                    ImGui::SameLine(0.0f, 8.0f);
                     ImGui::SetCursorPosY(p_hdr_y);
                     uint8_t new_col = cur_col;
                     bool col_changed = false;
@@ -496,95 +567,67 @@ void draw_local_setup_screen(
                         ui.frontend.local_color_slots[ps] = new_col;
                         sync_local_presentation_colors(session, ui);
                     }
+                    sim::CharacterId chosen_cid = session.active_roster()[ps];
+                    {
+                        const float vm_w = 96.0f;
+                        const float vm_x = std::max(ImGui::GetCursorPosX() + 6.0f, card_w - 20.0f - vm_w);
+                        ImGui::SameLine(vm_x);
+                        ImGui::SetCursorPosY(p_hdr_y);
+                        if (ui::ghost_button("View Moves##LocVM", ImVec2(vm_w, 0.0f), true)) {
+                            ui.move_list_preview_char = chosen_cid;
+                            ui.show_setup_move_list = true;
+                        }
+                    }
 
                     ImGui::Spacing();
 
-                    // Fighter picker
-                    int char_idx = static_cast<int>(session.active_roster()[ps]);
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "Fighter");
-                    ImGui::SameLine(0.0f, 8.0f);
-                    ImGui::SetNextItemWidth(-1.0f);
-                    const std::string cur_fighter_lbl = format_combo_slot_label(
-                        ui.content_meta.character_names.data(),
-                        ui.content_meta.character_names.size(),
-                        static_cast<std::size_t>(std::clamp(char_idx, 0, static_cast<int>(sim::kCharacterCount) - 1)));
-                    if (ImGui::BeginCombo("##LocFighter", cur_fighter_lbl.c_str())) {
-                        for (int ci = 0; ci < static_cast<int>(sim::kCharacterCount); ++ci) {
-                            ImGui::PushID(ci);
-                            const bool sel = (ci == char_idx);
-                            const std::string item_lbl = format_combo_slot_label(
-                                ui.content_meta.character_names.data(),
-                                ui.content_meta.character_names.size(),
-                                static_cast<std::size_t>(ci));
-                            if (ImGui::Selectable(item_lbl.c_str(), sel)) {
-                                session.set_player_character(ps, static_cast<sim::CharacterId>(ci));
-                                session.reset_match(
-                                    SessionMode::LocalVersus,
-                                    static_cast<uint8_t>(pcount),
-                                    static_cast<uint8_t>(ui.local_stocks));
-                                sync_local_presentation_colors(session, ui);
-                            }
-                            if (sel) {
-                                ImGui::SetItemDefaultFocus();
-                            }
-                            ImGui::PopID();
-                        }
-                        ImGui::EndCombo();
+                    // Visual Fighter Portrait Cards (0 dropdowns)
+                    const float port_w = (pcount <= 2) ? 62.0f : ((pcount <= 4) ? 58.0f : 50.0f);
+                    const float port_h = (pcount <= 2) ? 54.0f : 44.0f;
+                    char pk_id[32]{};
+                    std::snprintf(pk_id, sizeof(pk_id), "LocFP%d", p);
+                    if (draw_fighter_portrait_card_picker(pk_id, chosen_cid, ui, port_w, port_h, true)) {
+                        session.set_player_character(ps, chosen_cid);
+                        session.reset_match(
+                            SessionMode::LocalVersus,
+                            static_cast<uint8_t>(pcount),
+                            static_cast<uint8_t>(ui.local_stocks),
+                            0xED6ECA5Eu,
+                            0u);
+                        sync_local_presentation_colors(session, ui);
                     }
+
+                    // Highlighted fighter name, archetype & 1-line blurb
+                    const FighterProfileMeta& fm = fighter_profile_meta(chosen_cid);
+                    const ui::UiColor fam_col{fm.accent_rgb[0], fm.accent_rgb[1], fm.accent_rgb[2], 1.0f};
+                    ui::badge_pill(fm.archetype, ui::kBgInput, fam_col, &ui.fonts, true, false);
+                    ImGui::SameLine(0.0f, 8.0f);
+                    ImGui::TextColored(ui::to_imvec4(ui::kTextPrimary), "%s", fm.name);
                     {
-                        const std::string sp_hint = fighter_special_summary(
-                            session.rules().character(static_cast<sim::CharacterId>(
-                                std::clamp(char_idx, 0, static_cast<int>(sim::kCharacterCount) - 1))));
                         ui::ScopedFont mf(ui.fonts.mono);
                         ImGui::PushTextWrapPos(0.0f);
-                        ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "%s", sp_hint.c_str());
+                        ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "%s", fm.blurb);
                         ImGui::PopTextWrapPos();
                     }
 
-                    // Input source selector (None / Keyboard / CPU / Gamepad 0..5) + inline CPU Level or TapJmp
-                    const char* src_names[] = {
-                        "None", "Keyboard", "CPU",
-                        "Gamepad 0", "Gamepad 1", "Gamepad 2",
-                        "Gamepad 3", "Gamepad 4", "Gamepad 5",
-                    };
-                    int src_idx = 0;
-                    if (slots[ps].kind == InputSourceKind::KeyboardP1 ||
-                        slots[ps].kind == InputSourceKind::KeyboardP2) {
-                        src_idx = 1;
-                    } else if (slots[ps].kind == InputSourceKind::Cpu) {
-                        src_idx = 2;
-                    } else if (slots[ps].kind == InputSourceKind::Gamepad) {
-                        src_idx = 3 + std::clamp(slots[ps].gamepad_slot, 0, 5);
-                    }
+                    // Input Source < Value > stepper + CPU Level stepper or TapJmp
+                    int src_idx = source_slot_to_stepper_idx(slots[ps]);
                     if (src_idx != 0) {
                         ++active_input_count;
                     }
-
                     const bool is_cpu_slot = (slots[ps].kind == InputSourceKind::Cpu);
                     const bool is_human_slot =
                         (slots[ps].kind == InputSourceKind::KeyboardP1 ||
                          slots[ps].kind == InputSourceKind::KeyboardP2 ||
                          slots[ps].kind == InputSourceKind::Gamepad);
-                    const float right_ctrl_w = is_cpu_slot ? 116.0f : (is_human_slot ? 86.0f : 0.0f);
-                    const float src_w = std::max(100.0f, ImGui::GetContentRegionAvail().x - right_ctrl_w);
-                    ImGui::SetNextItemWidth(src_w);
-                    if (ImGui::Combo("##LocSrc", &src_idx, src_names, IM_ARRAYSIZE(src_names))) {
-                        input.mark_slot_manually_edited(ps);
-                        if (src_idx == 0) {
-                            slots[ps].kind = InputSourceKind::None;
-                        } else if (src_idx == 1) {
-                            slots[ps].kind = InputSourceKind::KeyboardP1;
-                        } else if (src_idx == 2) {
-                            slots[ps].kind = InputSourceKind::Cpu;
-                            if (slots[ps].cpu_level < sim::kMinCpuLevel || slots[ps].cpu_level > sim::kMaxCpuLevel) {
-                                slots[ps].cpu_level = sim::kDefaultCpuLevel;
-                            }
-                        } else {
-                            slots[ps].kind = InputSourceKind::Gamepad;
-                            slots[ps].gamepad_slot = src_idx - 3;
-                        }
-                        input.sync_slot_tap_jump(ps);
+                    const float right_ctrl_w = is_cpu_slot ? 114.0f : (is_human_slot ? 84.0f : 0.0f);
+                    const float step_w = std::max(120.0f, ImGui::GetContentRegionAvail().x - right_ctrl_w - 6.0f);
+                    const std::string src_lbl = format_input_source_label(slots[ps], input);
+                    char st_id[24]{};
+                    std::snprintf(st_id, sizeof(st_id), "LocSrc%d", p);
+                    const int src_delta = draw_cyber_stepper(st_id, src_lbl.c_str(), step_w, true);
+                    if (src_delta != 0) {
+                        apply_stepper_idx_to_slot(input, ps, src_idx + src_delta);
                         sync_input_slots_to_session_cpu(slots, session);
                     }
 
@@ -593,31 +636,22 @@ void draw_local_setup_screen(
                             static_cast<int>(slots[ps].cpu_level),
                             static_cast<int>(sim::kMinCpuLevel),
                             static_cast<int>(sim::kMaxCpuLevel));
-                        ImGui::SameLine(0.0f, 8.0f);
-                        ImGui::BeginDisabled(cpu_lv <= static_cast<int>(sim::kMinCpuLevel));
-                        if (ui::ghost_button("-##CpuDn", ImVec2(26.0f, 0.0f), false)) {
-                            --cpu_lv;
+                        ImGui::SameLine(0.0f, 6.0f);
+                        char lv_lbl[20]{};
+                        std::snprintf(lv_lbl, sizeof(lv_lbl), "LV %d", cpu_lv);
+                        char lv_id[24]{};
+                        std::snprintf(lv_id, sizeof(lv_id), "LocLv%d", p);
+                        const int lv_delta = draw_cyber_stepper(lv_id, lv_lbl, 108.0f, true);
+                        if (lv_delta != 0) {
+                            cpu_lv = std::clamp(
+                                cpu_lv + lv_delta,
+                                static_cast<int>(sim::kMinCpuLevel),
+                                static_cast<int>(sim::kMaxCpuLevel));
                             slots[ps].cpu_level = static_cast<uint8_t>(cpu_lv);
                             session.set_cpu_level(ps, slots[ps].cpu_level);
                         }
-                        ImGui::EndDisabled();
-                        ImGui::SameLine(0.0f, 4.0f);
-                        char lv_pill[16]{};
-                        std::snprintf(lv_pill, sizeof(lv_pill), "LV %d", cpu_lv);
-                        ui::badge_pill(lv_pill, ui::rgba_hex(0x2B2214u), ui::kAccentAmber, &ui.fonts, true, true);
-                        if (ImGui::IsItemHovered()) {
-                            ImGui::SetTooltip("CPU skill level 1 (Rookie) to 9 (Apex)");
-                        }
-                        ImGui::SameLine(0.0f, 4.0f);
-                        ImGui::BeginDisabled(cpu_lv >= static_cast<int>(sim::kMaxCpuLevel));
-                        if (ui::ghost_button("+##CpuUp", ImVec2(26.0f, 0.0f), false)) {
-                            ++cpu_lv;
-                            slots[ps].cpu_level = static_cast<uint8_t>(cpu_lv);
-                            session.set_cpu_level(ps, slots[ps].cpu_level);
-                        }
-                        ImGui::EndDisabled();
                     } else if (is_human_slot) {
-                        ImGui::SameLine(0.0f, 8.0f);
+                        ImGui::SameLine(0.0f, 6.0f);
                         input.sync_slot_tap_jump(ps);
                         if (ImGui::Checkbox("TapJmp", &slots[ps].tap_jump_enabled)) {
                             if (slots[ps].kind == InputSourceKind::Gamepad) {
@@ -644,18 +678,20 @@ void draw_local_setup_screen(
         ImGui::Spacing();
         const float ftr_y = ImGui::GetCursorPosY();
         const float fight_w = 240.0f;
-        if (ui::cyber_button("FIGHT!##LocalStartMatch", ImVec2(fight_w, 46.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+        if (ui::cyber_button("FIGHT!##LocalStartMatch", ImVec2(fight_w, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
             exit_move_preview(session, ui);
             sync_local_presentation_colors(session, ui);
             input.configure_defaults_for_local(static_cast<uint8_t>(pcount), true);
             sync_input_slots_to_session_cpu(input.slots(), session);
             session.set_hazards_enabled(ui.local_hazards_enabled);
             session.set_items_mode(ui.local_items_mode);
+            session.set_ultimates_enabled(ui.local_ultimates_enabled);
             session.reset_match(
                 SessionMode::LocalVersus,
                 static_cast<uint8_t>(pcount),
                 static_cast<uint8_t>(ui.local_stocks));
             session.set_paused(false);
+            ui.show_setup_move_list = false;
             ui.hud_impact.reset();
             ui.callout_splash.clear();
             ui.frontend.pause_menu_open = false;
@@ -663,12 +699,12 @@ void draw_local_setup_screen(
             ui.frontend.screen = FrontEndScreen::InMatch;
         }
         ImGui::SameLine(0.0f, 14.0f);
-        if (ui::cyber_button("CONTROLS##LocalCtrl", ImVec2(148.0f, 46.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+        if (ui::cyber_button("CONTROLS##LocalCtrl", ImVec2(148.0f, 44.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
             open_settings(ui.frontend, 1);
         }
         if (active_input_count < 2) {
             ImGui::SameLine(0.0f, 14.0f);
-            ImGui::SetCursorPosY(ftr_y + std::floor((46.0f - ImGui::GetTextLineHeight()) * 0.5f));
+            ImGui::SetCursorPosY(ftr_y + std::floor((44.0f - ImGui::GetTextLineHeight()) * 0.5f));
             ImGui::TextColored(
                 ui::to_imvec4(ui::kAccentAmber),
                 "Tip: Assign Keyboard, Gamepad, or CPU to at least 2 slots above.");
@@ -677,6 +713,48 @@ void draw_local_setup_screen(
     ImGui::End();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
+
+    // Optional Move List Drawer/Modal triggered from Local Setup "View Moves"
+    if (ui.show_setup_move_list) {
+        const float mw = std::min(760.0f, std::max(460.0f, pf.w - 48.0f));
+        const float mh = std::min(560.0f, std::max(380.0f, pf.h - 48.0f));
+        ImGui::SetNextWindowPos(
+            ImVec2(pf.x + pf.w * 0.5f, pf.y + pf.h * 0.5f),
+            ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(mw, mh), ImGuiCond_Always);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 14.0f));
+        if (ImGui::Begin("##EdgecaseSetupMoveListModal", nullptr, flags)) {
+            const ImVec2 wpos = ImGui::GetWindowPos();
+            const ImVec2 wsz = ImGui::GetWindowSize();
+            ui::draw_chamfer_panel(
+                ImGui::GetWindowDrawList(),
+                wpos, ImVec2(wpos.x + wsz.x, wpos.y + wsz.y),
+                ui::kBgPanel.with_alpha(0.98f),
+                ui::kAccentOrange.with_alpha(0.82f),
+                14.0f, 0.0f, 14.0f, 0.0f,
+                ui::UiColor{0.0f, 0.0f, 0.0f, 0.0f}, 0.0f,
+                ui::kAccentOrange, 3.5f);
+            const float hdr_y = ImGui::GetCursorPosY();
+            {
+                ui::ScopedFont tf(ui.fonts.heading);
+                ImGui::TextColored(ui::to_imvec4(ui::kAccentOrange), "FIGHTER MOVE LIST");
+            }
+            const float cl_w = 104.0f;
+            ImGui::SameLine(std::max(260.0f, wsz.x - 18.0f - cl_w));
+            ImGui::SetCursorPosY(hdr_y);
+            if (ui::cyber_button("CLOSE##SetupMLClose", ImVec2(cl_w, 28.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+                ui.show_setup_move_list = false;
+            }
+            ImGui::Spacing();
+            const bool p1_gp = (input.slots()[0].kind == InputSourceKind::Gamepad);
+            draw_move_list_panel(ui.move_list_preview_char, input.controls(), 0u, p1_gp, ui, true);
+        }
+        ImGui::End();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+    }
 }
 
 bool draw_settings_screen(
@@ -756,7 +834,7 @@ bool draw_settings_screen(
             ui::end_cyber_panel();
         } else {
             if (ui::begin_cyber_panel("##SettingsControls", "PER-PLAYER KEYBOARD & GAMEPAD BINDINGS", ImVec2(0.0f, body_h), &ui.fonts, 12.0f)) {
-                draw_controls_editor_block(input, ui);
+                draw_controls_editor_block(input, ui, &session);
             }
             ui::end_cyber_panel();
         }
@@ -767,120 +845,14 @@ bool draw_settings_screen(
     return vsync_changed;
 }
 
-void draw_pause_overlay(SessionController& session, LabUiState& ui) {
-    if (!ui.frontend.pause_menu_open || session.mode() == SessionMode::OnlineMatch) {
-        return;
-    }
-
-    const ImGuiIO& io = ImGui::GetIO();
-    const float disp_w = io.DisplaySize.x;
-    const float disp_h = io.DisplaySize.y;
-    const UiPlayfieldRect pf = resolve_playfield_rect(ui.ui_viewport, disp_w, disp_h);
-
-    ImGui::GetBackgroundDrawList()->AddRectFilled(
-        ImVec2(0.0f, 0.0f), ImVec2(disp_w, disp_h),
-        ui::to_col32(ui::kBgVoid.with_alpha(0.62f)));
-
-    const float win_w = 392.0f;
-    ImGui::SetNextWindowPos(
-        ImVec2(pf.x + pf.w * 0.5f, pf.y + pf.h * 0.5f),
-        ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(win_w, 0.0f), ImGuiCond_Always);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 18.0f));
-
-    const ImGuiWindowFlags flags =
-        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
-
-    if (ImGui::Begin("##EdgecasePauseMenu", nullptr, flags)) {
-        const ImVec2 wpos = ImGui::GetWindowPos();
-        const ImVec2 wsz = ImGui::GetWindowSize();
-        ui::draw_chamfer_panel(
-            ImGui::GetWindowDrawList(),
-            wpos, ImVec2(wpos.x + wsz.x, wpos.y + wsz.y),
-            ui::kBgPanel.with_alpha(0.96f),
-            ui::kBorderStrong.with_alpha(0.88f),
-            14.0f, 0.0f, 14.0f, 0.0f,
-            ui::UiColor{0.0f, 0.0f, 0.0f, 0.0f}, 0.0f,
-            ui::kAccentAmber, 3.5f);
-
-        const char* mode_lbl = (session.mode() == SessionMode::TrainingLab) ? "TRAINING LAB" : "LOCAL VERSUS";
-        const char* stg_lbl = stage_name_safe(ui.content_meta, static_cast<int>(session.active_stage()));
-        {
-            ui::ScopedFont tf(ui.fonts.title);
-            ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "PAUSED");
-        }
-        {
-            ui::ScopedFont mf(ui.fonts.mono);
-            ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "%s  /  %s", mode_lbl, stg_lbl);
-        }
-        ImGui::Dummy(ImVec2(0.0f, 10.0f));
-
-        if (ui::cyber_button("RESUME##PauseResume", ImVec2(-1.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
-            ui.frontend.pause_menu_open = false;
-            session.set_paused(false);
-        }
-        ImGui::Dummy(ImVec2(0.0f, 6.0f));
-        if (ui::cyber_button("REMATCH##PauseRematch", ImVec2(-1.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
-            exit_move_preview(session, ui);
-            session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
-            session.set_paused(false);
-            ui.hud_impact.reset();
-            ui.callout_splash.clear();
-            ui.frontend.pause_menu_open = false;
-        }
-        if (session.mode() == SessionMode::LocalVersus) {
-            ImGui::Dummy(ImVec2(0.0f, 6.0f));
-            if (ui::cyber_button("MATCH SETUP##PauseLocalSetup", ImVec2(-1.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
-                exit_move_preview(session, ui);
-                session.set_paused(false);
-                ui.frontend.pause_menu_open = false;
-                ui.show_lab_drawer = false;
-                ui.frontend.screen = FrontEndScreen::LocalSetup;
-            }
-        }
-        ImGui::Dummy(ImVec2(0.0f, 6.0f));
-        if (ui::cyber_button("CONTROLS & AUDIO##PauseSettings", ImVec2(-1.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
-            open_settings(ui.frontend);
-        }
-        ImGui::Dummy(ImVec2(0.0f, 6.0f));
-#if EDGECASE_ENABLE_STUDIO
-        const char* drawer_btn_lbl = "STUDIO / LAB DRAWER (F1)##PauseDrawer";
-#else
-        const char* drawer_btn_lbl = "TRAINING / LAB TOOLS (F1)##PauseDrawer";
-#endif
-        if (ui::cyber_button(drawer_btn_lbl, ImVec2(-1.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
-            ui.frontend.pause_menu_open = false;
-            session.set_paused(false);
-            ui.show_lab_drawer = true;
-        }
-        ImGui::Dummy(ImVec2(0.0f, 10.0f));
-        if (ui::cyber_button("MAIN MENU##PauseMainMenu", ImVec2(-1.0f, 40.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
-            exit_move_preview(session, ui);
-            session.set_paused(false);
-            ui.hud_impact.reset();
-            ui.callout_splash.clear();
-            ui.frontend.pause_menu_open = false;
-            ui.show_lab_drawer = false;
-            ui.frontend.screen = FrontEndScreen::Title;
-        }
-    }
-    ImGui::End();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
-}
-
-void draw_online_match_overlay(
+bool draw_shared_start_menu(
     SessionController& session,
-    const InputDriver& input,
+    InputDriver& input,
+    FeelAudio& audio,
     LabUiState& ui,
-    uint64_t now_ms) {
-    if (!ui.frontend.online_match_menu_open || session.mode() != SessionMode::OnlineMatch) {
-        return;
-    }
-
+    uint64_t now_ms,
+    bool is_online) {
+    bool vsync_changed = false;
     const ImGuiIO& io = ImGui::GetIO();
     const float disp_w = io.DisplaySize.x;
     const float disp_h = io.DisplaySize.y;
@@ -888,128 +860,836 @@ void draw_online_match_overlay(
 
     ImGui::GetBackgroundDrawList()->AddRectFilled(
         ImVec2(0.0f, 0.0f), ImVec2(disp_w, disp_h),
-        ui::to_col32(ui::kBgVoid.with_alpha(0.46f)));
+        ui::to_col32(ui::kBgVoid.with_alpha(is_online ? 0.44f : 0.52f)));
 
-    const float win_w = ui.frontend.show_controls_cheatsheet ? 560.0f : 408.0f;
+    const float win_w = std::min(780.0f, std::max(500.0f, pf.w - 40.0f));
+    const float win_h = std::min(560.0f, std::max(400.0f, pf.h - 40.0f));
     ImGui::SetNextWindowPos(
         ImVec2(pf.x + pf.w * 0.5f, pf.y + pf.h * 0.5f),
         ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(win_w, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(win_w, win_h), ImGuiCond_Always);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 18.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 16.0f));
 
     const ImGuiWindowFlags flags =
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
 
-    if (ImGui::Begin("##EdgecaseOnlineMatchMenu", nullptr, flags)) {
+    const char* win_id = is_online ? "##EdgecaseOnlineMatchMenu" : "##EdgecasePauseMenu";
+    if (ImGui::Begin(win_id, nullptr, flags)) {
         const ImVec2 wpos = ImGui::GetWindowPos();
         const ImVec2 wsz = ImGui::GetWindowSize();
+        const bool sim_paused_now = (!is_online && ui.frontend.local_sim_paused);
+        const ui::UiColor accent = is_online ? ui::kAccentOrange : (sim_paused_now ? ui::kStatusDanger : ui::kAccentAmber);
         ui::draw_chamfer_panel(
             ImGui::GetWindowDrawList(),
             wpos, ImVec2(wpos.x + wsz.x, wpos.y + wsz.y),
             ui::kBgPanel.with_alpha(0.96f),
-            ui::kBorderStrong.with_alpha(0.88f),
+            accent.with_alpha(0.84f),
             14.0f, 0.0f, 14.0f, 0.0f,
             ui::UiColor{0.0f, 0.0f, 0.0f, 0.0f}, 0.0f,
-            ui::kAccentOrange, 3.5f);
+            accent, 3.5f);
 
+        const std::size_t owner_slot = std::min<std::size_t>(
+            is_online ? session.local_online_slot() : ui.frontend.start_menu_owner_slot,
+            sim::kMaxPlayers - 1u);
+        const sim::CharacterId owner_cid = session.state().fighters[owner_slot].character_id;
+        static sim::CharacterId s_ml_cid = sim::CharacterId::Base;
+        static sim::CharacterId s_ml_last_owner_cid = sim::CharacterId::Base;
+        static bool s_ml_init = false;
+        static std::size_t s_ml_owner = 99u;
+        if (!s_ml_init || s_ml_owner != owner_slot || s_ml_last_owner_cid != owner_cid) {
+            s_ml_cid = owner_cid;
+            s_ml_last_owner_cid = owner_cid;
+            s_ml_owner = owner_slot;
+            s_ml_init = true;
+        }
+
+        // Header Row: portrait + P<n> Start Menu + live badge + Close/Resume button
+        const float hdr_y = ImGui::GetCursorPosY();
+        draw_fighter_portrait_widget(owner_cid, 40.0f, 40.0f, ui, true);
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::SetCursorPosY(hdr_y);
         {
-            ui::ScopedFont tf(ui.fonts.title);
-            ImGui::TextColored(ui::to_imvec4(ui::kAccentOrange), "ONLINE MATCH");
+            ui::ScopedFont tf(ui.fonts.heading);
+            ImGui::TextColored(
+                ui::to_imvec4(accent),
+                is_online ? "ONLINE MENU  -  P%zu" : "START MENU  -  P%zu",
+                owner_slot + 1u);
         }
         ImGui::SameLine(0.0f, 10.0f);
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f);
-        ui::badge_pill("LIVE - SIM RUNNING", ui::rgba_hex(0x2B2214u), ui::kAccentAmber, &ui.fonts, true);
+        ui::badge_pill(
+            sim_paused_now ? "SIMULATION PAUSED" : "LIVE - MATCH CONTINUES",
+            sim_paused_now ? ui::kDangerBg : ui::rgba_hex(0x13261Bu),
+            sim_paused_now ? ui::kDangerText : ui::kStatusSuccess,
+            &ui.fonts, true);
         {
+            const char* mode_lbl = is_online
+                                       ? "ONLINE MATCH"
+                                       : ((session.mode() == SessionMode::TrainingLab) ? "TRAINING LAB" : "LOCAL VERSUS");
+            const char* stg_lbl = stage_name_safe(ui.content_meta, static_cast<int>(session.active_stage()));
             ui::ScopedFont mf(ui.fonts.mono);
-            ImGui::TextColored(
-                ui::to_imvec4(ui::kTextSecondary),
-                "%s  |  PING %ums",
-                stage_name_safe(ui.content_meta, static_cast<int>(session.active_stage())),
-                ui.online.client.ping_ms());
+            if (is_online) {
+                ImGui::TextColored(
+                    ui::to_imvec4(ui::kTextSecondary),
+                    "%s  |  %s  |  PING %ums",
+                    mode_lbl, stg_lbl, ui.online.client.ping_ms());
+            } else {
+                ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "%s  |  %s", mode_lbl, stg_lbl);
+            }
         }
-        ImGui::Dummy(ImVec2(0.0f, 10.0f));
-
-        if (ui::cyber_button("RESUME##OnlineResume", ImVec2(-1.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
-            ui.frontend.online_match_menu_open = false;
-            ui.frontend.show_controls_cheatsheet = false;
+        const float res_w = 122.0f;
+        ImGui::SameLine(std::max(380.0f, wsz.x - 18.0f - res_w));
+        ImGui::SetCursorPosY(hdr_y);
+        if (ui::cyber_button("RESUME##SMRes", ImVec2(res_w, 34.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+            if (is_online) {
+                ui.frontend.online_match_menu_open = false;
+                ui.frontend.show_controls_cheatsheet = false;
+                input.swallow_all_held_gamepad_buttons();
+            } else {
+                const bool was_paused = ui.frontend.local_sim_paused;
+                ui.frontend.pause_menu_open = false;
+                ui.frontend.local_sim_paused = false;
+                session.set_paused(false);
+                if (was_paused) {
+                    input.swallow_all_held_gamepad_buttons();
+                } else {
+                    input.swallow_held_gamepad_buttons_for_player_slot(owner_slot);
+                }
+            }
         }
-        ImGui::Dummy(ImVec2(0.0f, 6.0f));
-        if (ui::cyber_button("CONTROLS & AUDIO##OnlineSettings", ImVec2(-1.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
-            ui.frontend.online_match_menu_open = false;
-            ui.frontend.show_controls_cheatsheet = false;
-            open_settings(ui.frontend);
+
+        ImGui::Spacing();
+
+        // 4 Shared Tabs: Move List | Controller | Settings | Quit / Leave
+        int& tab = ui.frontend.start_menu_tab;
+        tab = std::clamp(tab, 0, 3);
+        const char* tab3_lbl = is_online ? "LEAVE MATCH##SMTab3" : "MATCH / QUIT##SMTab3";
+        if (ui::toggle_pill("MOVE LIST##SMTab0", tab == 0, false)) {
+            tab = 0;
+            s_ml_cid = owner_cid;
         }
-        ImGui::Dummy(ImVec2(0.0f, 6.0f));
-        const char* cs_lbl = ui.frontend.show_controls_cheatsheet
-                                 ? "HIDE CONTROLS CHEAT-SHEET##OnlineCheat"
-                                 : "CONTROLS CHEAT-SHEET##OnlineCheat";
-        if (ui::cyber_button(cs_lbl, ImVec2(-1.0f, 38.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
-            ui.frontend.show_controls_cheatsheet = !ui.frontend.show_controls_cheatsheet;
+        ImGui::SameLine(0.0f, 8.0f);
+        if (ui::toggle_pill("CONTROLLER##SMTab1", tab == 1, false)) {
+            tab = 1;
         }
+        ImGui::SameLine(0.0f, 8.0f);
+        if (ui::toggle_pill("SETTINGS##SMTab2", tab == 2, false)) {
+            tab = 2;
+        }
+        ImGui::SameLine(0.0f, 8.0f);
+        if (ui::toggle_pill(tab3_lbl, tab == 3, false)) {
+            tab = 3;
+        }
+        ImGui::Spacing();
 
-        if (ui.frontend.show_controls_cheatsheet) {
-            ImGui::Dummy(ImVec2(0.0f, 6.0f));
-            if (ui::begin_cyber_panel("##OnlineCheatCard", "QUICK CONTROLS (P1)", ImVec2(0.0f, 0.0f), &ui.fonts, 8.0f, ui::kAccentAmber)) {
-                const auto& kb = input.controls().profiles[0].keyboard;
-                const auto& gp = input.controls().profiles[0].gamepad;
-                ui::ScopedFont mf(ui.fonts.mono);
-                const ImGuiTableFlags tflags =
-                    ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
-                if (ImGui::BeginTable("##CheatControlsTbl", 3, tflags)) {
-                    ImGui::TableSetupColumn("ACTION", ImGuiTableColumnFlags_WidthStretch, 0.34f);
-                    ImGui::TableSetupColumn("KEYBOARD", ImGuiTableColumnFlags_WidthStretch, 0.34f);
-                    ImGui::TableSetupColumn("GAMEPAD", ImGuiTableColumnFlags_WidthStretch, 0.32f);
-                    ImGui::TableHeadersRow();
-
-                    auto add_row = [](const char* act, const std::string& kb_txt, const std::string& gp_txt) {
-                        ImGui::TableNextRow();
-                        ImGui::TableSetColumnIndex(0);
-                        ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "%s", act);
-                        ImGui::TableSetColumnIndex(1);
-                        ImGui::TextUnformatted(kb_txt.c_str());
-                        ImGui::TableSetColumnIndex(2);
-                        ImGui::TextUnformatted(gp_txt.c_str());
-                    };
-
-                    const std::string mv_kb =
-                        std::string(key_code_name(kb.move_up)) + "/" +
-                        key_code_name(kb.move_left) + "/" +
-                        key_code_name(kb.move_down) + "/" +
-                        key_code_name(kb.move_right);
-                    add_row("Move", mv_kb, "L-Stick / D-Pad");
-                    add_row("Jump", key_code_name(kb.jump), gamepad_mask_compact_label(gp.jump_mask));
-                    add_row("Attack", key_code_name(kb.attack), gamepad_mask_compact_label(gp.attack_mask));
-                    add_row("Special", key_code_name(kb.special), gamepad_mask_compact_label(gp.special_mask));
-                    add_row("Shield / Dodge", key_code_name(kb.shield), gamepad_mask_compact_label(gp.shield_mask));
-                    add_row("Grab / Item", key_code_name(kb.grab), gamepad_mask_compact_label(gp.grab_mask));
-                    add_row("Taunt", key_code_name(kb.taunt), gamepad_mask_compact_label(gp.taunt_mask));
-                    ImGui::EndTable();
+        const float body_h = std::max(220.0f, ImGui::GetContentRegionAvail().y - 34.0f);
+        const std::size_t input_slot = resolve_effective_input_slot(session.mode(), owner_slot);
+        if (tab == 0) {
+            if (ui::begin_cyber_panel("##SMMoveListCard", "MOVE LIST", ImVec2(0.0f, body_h), &ui.fonts, 10.0f, accent)) {
+                const bool is_gp = (input.slots()[input_slot].kind == InputSourceKind::Gamepad);
+                draw_move_list_panel(s_ml_cid, input.controls(), input_slot, is_gp, ui, true);
+            }
+            ui::end_cyber_panel();
+        } else if (tab == 1) {
+            if (ui::begin_cyber_panel("##SMCtrlCard", "LIVE CONTROLLER HOT-SWAP", ImVec2(0.0f, body_h), &ui.fonts, 10.0f, accent)) {
+                draw_controller_hotswap_panel(
+                    input, ui, input_slot, session.mode(), session.player_count(), &session);
+            }
+            ui::end_cyber_panel();
+        } else if (tab == 2) {
+            if (ui::begin_cyber_panel("##SMSetCard", "AUDIO & QUICK DISPLAY", ImVec2(0.0f, body_h), &ui.fonts, 10.0f, accent)) {
+                draw_audio_controls_block(audio, ui);
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+                if (ImGui::Checkbox("VSync##SMVsync", &ui.vsync_enabled)) {
+                    vsync_changed = true;
+                }
+                ImGui::SameLine(0.0f, 16.0f);
+                ImGui::Checkbox("Smooth Interp##SMInterp", &ui.render_interpolation);
+                ImGui::SameLine(0.0f, 16.0f);
+                ImGui::Checkbox("Visual FX##SMVfx", &ui.vfx_enabled);
+                if (ImGui::Checkbox("Controller Rumble##SMRmb", &input.controls_mut().rumble_enabled)) {
+                    input.mark_controls_dirty();
+                    if (!input.controls().rumble_enabled) {
+                        input.stop_all_rumble();
+                    }
+                }
+            }
+            ui::end_cyber_panel();
+        } else {
+            if (ui::begin_cyber_panel("##SMQuitCard", is_online ? "MATCH ACTIONS" : "MATCH & EXIT", ImVec2(0.0f, body_h), &ui.fonts, 10.0f, accent)) {
+                if (!is_online) {
+                    const char* ps_lbl = ui.frontend.local_sim_paused
+                                             ? "RESUME SIMULATION##SMPauseSim"
+                                             : "PAUSE SIMULATION##SMPauseSim";
+                    if (ui::cyber_button(
+                            ps_lbl,
+                            ImVec2(-1.0f, 40.0f),
+                            ui.frontend.local_sim_paused ? ui::CyberButtonStyle::Success : ui::CyberButtonStyle::Secondary,
+                            &ui.fonts)) {
+                        ui.frontend.local_sim_paused = !ui.frontend.local_sim_paused;
+                        session.set_paused(ui.frontend.local_sim_paused);
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                    if (ui::cyber_button("RESTART MATCH##PauseRematch", ImVec2(-1.0f, 38.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+                        exit_move_preview(session, ui);
+                        session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
+                        session.set_paused(false);
+                        ui.hud_impact.reset();
+                        ui.callout_splash.clear();
+                        ui.frontend.pause_menu_open = false;
+                        ui.frontend.local_sim_paused = false;
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                    if (ui::cyber_button("CONTROLS & AUDIO##PauseSettings", ImVec2(-1.0f, 38.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+                        open_settings(ui.frontend, 1);
+                    }
+                    if (session.mode() == SessionMode::LocalVersus) {
+                        ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                        if (ui::cyber_button("RETURN TO SETUP##PauseLocalSetup", ImVec2(-1.0f, 38.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+                            exit_move_preview(session, ui);
+                            session.set_paused(false);
+                            ui.frontend.pause_menu_open = false;
+                            ui.frontend.local_sim_paused = false;
+                            ui.show_lab_drawer = false;
+                            ui.frontend.screen = FrontEndScreen::LocalSetup;
+                        }
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+#if EDGECASE_ENABLE_STUDIO
+                    const char* drawer_btn_lbl = "STUDIO / LAB DRAWER (F1)##PauseDrawer";
+#else
+                    const char* drawer_btn_lbl = "TRAINING / LAB TOOLS (F1)##PauseDrawer";
+#endif
+                    if (ui::cyber_button(drawer_btn_lbl, ImVec2(-1.0f, 38.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+                        ui.frontend.pause_menu_open = false;
+                        ui.frontend.local_sim_paused = false;
+                        session.set_paused(false);
+                        ui.show_lab_drawer = true;
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 10.0f));
+                    if (ui::cyber_button("EXIT TO TITLE##PauseMainMenu", ImVec2(-1.0f, 40.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
+                        exit_move_preview(session, ui);
+                        session.set_paused(false);
+                        ui.hud_impact.reset();
+                        ui.callout_splash.clear();
+                        ui.frontend.pause_menu_open = false;
+                        ui.frontend.local_sim_paused = false;
+                        ui.show_lab_drawer = false;
+                        ui.frontend.screen = FrontEndScreen::Title;
+                    }
+                } else {
+                    ImGui::TextColored(
+                        ui::to_imvec4(ui::kTextSecondary),
+                        "The online simulation continues running live for all players while this menu is open.");
+                    ImGui::Dummy(ImVec2(0.0f, 10.0f));
+                    if (ui::cyber_button("CONTROLS & AUDIO##OnlineSettings", ImVec2(-1.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+                        ui.frontend.online_match_menu_open = false;
+                        ui.frontend.show_controls_cheatsheet = false;
+                        open_settings(ui.frontend, 1);
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+                    if (ui::cyber_button("REPORT BUG / FEEDBACK##OnlineFeedback", ImVec2(-1.0f, 38.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+                        const std::string url = build_github_feedback_url(
+                            current_app_version(), current_platform_key(), "Online Match");
+                        (void)SDL_OpenURL(url.c_str());
+                    }
+                    ImGui::Dummy(ImVec2(0.0f, 12.0f));
+                    if (ui::cyber_button("LEAVE MATCH##OnlineLeave", ImVec2(-1.0f, 42.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
+                        leave_online_match_to_hub(session, ui, now_ms);
+                    }
                 }
             }
             ui::end_cyber_panel();
         }
 
-        ImGui::Dummy(ImVec2(0.0f, 6.0f));
-        if (ui::cyber_button("REPORT BUG / FEEDBACK##OnlineFeedback", ImVec2(-1.0f, 38.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
-            const std::string url = build_github_feedback_url(
-                current_app_version(), current_platform_key(), "Online Match");
-            (void)SDL_OpenURL(url.c_str());
-        }
-
-        ImGui::Dummy(ImVec2(0.0f, 10.0f));
-        if (ui::cyber_button("LEAVE MATCH##OnlineLeave", ImVec2(-1.0f, 40.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
-            leave_online_match_to_hub(session, ui, now_ms);
+        // Persistent footer status line
+        {
+            ui::ScopedFont mf(ui.fonts.mono);
+            ImGui::TextColored(
+                ui::to_imvec4(sim_paused_now ? ui::kAccentAmber : ui::kTextMuted),
+                sim_paused_now
+                    ? "Match paused locally  |  Other menus & controls remain available"
+                    : "LIVE - MATCH CONTINUES  |  Other fighters keep moving  |  Press Start / Esc to resume");
         }
     }
     ImGui::End();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
+    return vsync_changed;
+}
+
+bool draw_pause_overlay(
+    SessionController& session,
+    InputDriver& input,
+    FeelAudio& audio,
+    LabUiState& ui,
+    uint64_t now_ms) {
+    if (!ui.frontend.pause_menu_open || session.mode() == SessionMode::OnlineMatch) {
+        return false;
+    }
+    return draw_shared_start_menu(session, input, audio, ui, now_ms, false);
+}
+
+bool draw_online_match_overlay(
+    SessionController& session,
+    InputDriver& input,
+    FeelAudio& audio,
+    LabUiState& ui,
+    uint64_t now_ms) {
+    if (!ui.frontend.online_match_menu_open || session.mode() != SessionMode::OnlineMatch) {
+        return false;
+    }
+    return draw_shared_start_menu(session, input, audio, ui, now_ms, true);
 }
 
 }  // namespace
+
+void draw_fighter_portrait_widget(
+    sim::CharacterId cid,
+    float w,
+    float h,
+    const LabUiState& ui,
+    bool highlight_border) {
+    const std::size_t idx = static_cast<std::size_t>(cid);
+    const uint32_t tex = (idx < ui.fighter_portrait_tex.size()) ? ui.fighter_portrait_tex[idx] : 0u;
+    const FighterProfileMeta& meta = fighter_profile_meta(cid);
+    const ui::UiColor acc{meta.accent_rgb[0], meta.accent_rgb[1], meta.accent_rgb[2], 1.0f};
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const ImVec2 p1(p0.x + w, p0.y + h);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p0, p1, ui::to_col32(ui::kBgVoid), 4.0f);
+    if (tex != 0u) {
+        dl->AddImage(gl_tex_to_imgui(tex), ImVec2(p0.x + 1.0f, p0.y + 1.0f), ImVec2(p1.x - 1.0f, p1.y - 1.0f),
+                     ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+    } else {
+        dl->AddRectFilled(
+            ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x - 2.0f, p1.y - 2.0f),
+            ui::to_col32(acc.with_alpha(0.24f)), 3.0f);
+        char init[2]{meta.name[0], '\0'};
+        ImFont* bf = (ui.fonts.heading != nullptr) ? ui.fonts.heading : ImGui::GetFont();
+        const float px = std::min(h * 0.56f, bf->FontSize * 1.4f);
+        const ImVec2 tsz = bf->CalcTextSizeA(px, FLT_MAX, 0.0f, init, nullptr);
+        dl->AddText(
+            bf, px,
+            ImVec2(p0.x + (w - tsz.x) * 0.5f, p0.y + (h - tsz.y) * 0.5f),
+            ui::to_col32(acc), init);
+    }
+    dl->AddRect(
+        p0, p1,
+        ui::to_col32(highlight_border ? acc : ui::kBorderStrong.with_alpha(0.80f)),
+        4.0f, 0, highlight_border ? 2.0f : 1.0f);
+    ImGui::Dummy(ImVec2(w, h));
+}
+
+void draw_stage_thumb_widget(
+    sim::StageId sid,
+    float w,
+    float h,
+    const LabUiState& ui,
+    bool highlight_border) {
+    const std::size_t idx = static_cast<std::size_t>(sid);
+    const uint32_t tex = (idx < ui.stage_thumb_tex.size()) ? ui.stage_thumb_tex[idx] : 0u;
+    const StageProfileMeta& meta = stage_profile_meta(sid);
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const ImVec2 p1(p0.x + w, p0.y + h);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p0, p1, ui::to_col32(ui::kBgVoid), 4.0f);
+    if (tex != 0u) {
+        dl->AddImage(gl_tex_to_imgui(tex), ImVec2(p0.x + 1.0f, p0.y + 1.0f), ImVec2(p1.x - 1.0f, p1.y - 1.0f),
+                     ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+    } else {
+        dl->AddRectFilledMultiColor(
+            ImVec2(p0.x + 1.0f, p0.y + 1.0f), ImVec2(p1.x - 1.0f, p1.y - 1.0f),
+            ui::to_col32(ui::rgba_hex(0x162436u)), ui::to_col32(ui::rgba_hex(0x1C3248u)),
+            ui::to_col32(ui::rgba_hex(0x0D1520u)), ui::to_col32(ui::rgba_hex(0x121B28u)));
+        char init[2]{meta.name[0], '\0'};
+        ImFont* bf = (ui.fonts.heading != nullptr) ? ui.fonts.heading : ImGui::GetFont();
+        const float px = std::min(h * 0.50f, bf->FontSize * 1.15f);
+        const ImVec2 tsz = bf->CalcTextSizeA(px, FLT_MAX, 0.0f, init, nullptr);
+        dl->AddText(
+            bf, px,
+            ImVec2(p0.x + (w - tsz.x) * 0.5f, p0.y + (h - tsz.y) * 0.5f),
+            ui::to_col32(ui::kAccentAmber.with_alpha(0.85f)), init);
+    }
+    dl->AddRect(
+        p0, p1,
+        ui::to_col32(highlight_border ? ui::kAccentOrange : ui::kBorderStrong.with_alpha(0.75f)),
+        4.0f, 0, highlight_border ? 2.2f : 1.0f);
+    ImGui::Dummy(ImVec2(w, h));
+}
+
+int draw_cyber_stepper(
+    const char* id_scope,
+    const char* display_text,
+    float total_w,
+    bool enabled) {
+    int delta = 0;
+    ImGui::PushID(id_scope);
+    ImGui::BeginDisabled(!enabled);
+    const float btn_w = 24.0f;
+    const float frame_h = ImGui::GetFrameHeight();
+    const float eff_w = (total_w > 0.0f) ? std::max(btn_w * 2.0f + 42.0f, total_w) : std::max(108.0f, ImGui::CalcTextSize(display_text).x + btn_w * 2.0f + 18.0f);
+    const float mid_w = eff_w - btn_w * 2.0f - 4.0f;
+
+    if (ui::ghost_button("<##StepPrev", ImVec2(btn_w, frame_h), true)) {
+        delta = -1;
+    }
+    ImGui::SameLine(0.0f, 2.0f);
+    const ImVec2 mp0 = ImGui::GetCursorScreenPos();
+    const ImVec2 mp1(mp0.x + mid_w, mp0.y + frame_h);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(mp0, mp1, ui::to_col32(ui::kBgInput.with_alpha(enabled ? 0.94f : 0.55f)), 3.0f);
+    dl->AddRect(mp0, mp1, ui::to_col32(ui::kBorderSubtle), 3.0f, 0, 1.0f);
+    ImFont* mf = ImGui::GetFont();
+    const float fpx = mf->FontSize * 0.90f;
+    const ImVec2 tsz = mf->CalcTextSizeA(fpx, FLT_MAX, 0.0f, display_text, nullptr);
+    dl->PushClipRect(ImVec2(mp0.x + 2.0f, mp0.y), ImVec2(mp1.x - 2.0f, mp1.y), true);
+    dl->AddText(
+        mf, fpx,
+        ImVec2(mp0.x + std::max(3.0f, (mid_w - tsz.x) * 0.5f), mp0.y + (frame_h - tsz.y) * 0.5f),
+        ui::to_col32(enabled ? ui::kTextPrimary : ui::kTextMuted),
+        display_text);
+    dl->PopClipRect();
+    ImGui::Dummy(ImVec2(mid_w, frame_h));
+    ImGui::SameLine(0.0f, 2.0f);
+    if (ui::ghost_button(">##StepNext", ImVec2(btn_w, frame_h), true)) {
+        delta = 1;
+    }
+    ImGui::EndDisabled();
+    ImGui::PopID();
+    return delta;
+}
+
+bool draw_fighter_portrait_card_picker(
+    const char* id_scope,
+    sim::CharacterId& selected_cid,
+    const LabUiState& ui,
+    float card_w,
+    float card_h,
+    bool show_custom_pills) {
+    bool changed = false;
+    ImGui::PushID(id_scope);
+    const float gap = 4.0f;
+    const float avail_w = std::max(card_w, ImGui::GetContentRegionAvail().x);
+    const int cols = std::clamp(
+        static_cast<int>(std::floor((avail_w + gap) / (card_w + gap))), 2, 7);
+    const float eff_w = std::max(44.0f, std::floor((avail_w - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols)));
+    const float label_h = 15.0f;
+    const float full_h = card_h + label_h;
+
+    for (std::size_t ci = 0u; ci < 7u; ++ci) {
+        if (ci > 0u && (static_cast<int>(ci) % cols) != 0) {
+            ImGui::SameLine(0.0f, gap);
+        }
+        const auto cid = static_cast<sim::CharacterId>(ci);
+        const FighterProfileMeta& meta = fighter_profile_meta(cid);
+        const bool sel = (selected_cid == cid);
+        const ui::UiColor acc{meta.accent_rgb[0], meta.accent_rgb[1], meta.accent_rgb[2], 1.0f};
+
+        ImGui::PushID(static_cast<int>(ci));
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        const ImVec2 p1(p0.x + eff_w, p0.y + full_h);
+        if (ImGui::InvisibleButton("##FPBtn", ImVec2(eff_w, full_h))) {
+            selected_cid = cid;
+            changed = true;
+        }
+        const bool hov = ImGui::IsItemHovered();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(
+            p0, p1,
+            ui::to_col32(sel ? ui::rgba_hex(0x232A38u) : (hov ? ui::kBgCardHover : ui::kBgVoid)),
+            4.0f);
+
+        const uint32_t tex = ui.fighter_portrait_tex[ci];
+        const ImVec2 ip0(p0.x + 2.0f, p0.y + 2.0f);
+        const ImVec2 ip1(p1.x - 2.0f, p0.y + card_h);
+        if (tex != 0u) {
+            dl->AddImage(gl_tex_to_imgui(tex), ip0, ip1, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+        } else {
+            dl->AddRectFilled(ip0, ip1, ui::to_col32(acc.with_alpha(0.24f)), 3.0f);
+            char init[2]{meta.name[0], '\0'};
+            ImFont* bf = (ui.fonts.heading != nullptr) ? ui.fonts.heading : ImGui::GetFont();
+            const float bpx = std::min(card_h * 0.52f, bf->FontSize * 1.25f);
+            const ImVec2 isz = bf->CalcTextSizeA(bpx, FLT_MAX, 0.0f, init, nullptr);
+            dl->AddText(
+                bf, bpx,
+                ImVec2(ip0.x + ((ip1.x - ip0.x) - isz.x) * 0.5f, ip0.y + ((ip1.y - ip0.y) - isz.y) * 0.5f),
+                ui::to_col32(acc), init);
+        }
+
+        // Bottom signature accent strip + fighter short name
+        dl->AddRectFilled(
+            ImVec2(p0.x + 1.0f, p1.y - label_h),
+            ImVec2(p1.x - 1.0f, p1.y - 1.0f),
+            ui::to_col32(sel ? acc.with_alpha(0.28f) : ui::kBgPanel.with_alpha(0.95f)),
+            2.0f);
+        ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
+        const float npx = std::max(9.5f, mf->FontSize * 0.78f);
+        const std::string short_n = truncate_ui_label(meta.name, eff_w < 56.0f ? 6u : 9u);
+        const ImVec2 tsz = mf->CalcTextSizeA(npx, FLT_MAX, 0.0f, short_n.c_str(), nullptr);
+        dl->AddText(
+            mf, npx,
+            ImVec2(p0.x + std::max(2.0f, (eff_w - tsz.x) * 0.5f), p1.y - label_h + (label_h - tsz.y) * 0.5f),
+            ui::to_col32(sel ? ui::kTextPrimary : ui::kTextSecondary),
+            short_n.c_str());
+
+        const ui::UiColor rim = sel ? acc : (hov ? acc.with_alpha(0.75f) : ui::kBorderSubtle);
+        dl->AddRect(p0, p1, ui::to_col32(rim), 4.0f, 0, sel ? 2.2f : 1.0f);
+        ImGui::PopID();
+    }
+
+    if (show_custom_pills && sim::kCharacterCount > 7u) {
+        for (std::size_t ci = 7u; ci < sim::kCharacterCount; ++ci) {
+            if (ci > 7u) {
+                ImGui::SameLine(0.0f, 4.0f);
+            }
+            const auto cid = static_cast<sim::CharacterId>(ci);
+            char clbl[32]{};
+            std::snprintf(clbl, sizeof(clbl), "C%zu##CustF%zu", ci - 6u, ci);
+            if (ui::toggle_pill(clbl, selected_cid == cid, true)) {
+                selected_cid = cid;
+                changed = true;
+            }
+        }
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+bool draw_stage_thumb_card_picker(
+    const char* id_scope,
+    int& selected_stage,
+    const LabUiState& ui,
+    int columns,
+    float thumb_h,
+    bool show_custom_pills) {
+    bool changed = false;
+    ImGui::PushID(id_scope);
+    const int cols = std::clamp(columns, 1, 8);
+    const float gap = 5.0f;
+    const float avail_w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
+    const float card_w = std::max(84.0f, std::floor((avail_w - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols)));
+    const float footer_h = 28.0f;
+    const float card_h = thumb_h + footer_h;
+
+    for (int s = 0; s < 8; ++s) {
+        if (s > 0 && (s % cols) != 0) {
+            ImGui::SameLine(0.0f, gap);
+        }
+        const auto sid = static_cast<sim::StageId>(s);
+        const StageProfileMeta& meta = stage_profile_meta(sid);
+        const bool sel = (selected_stage == s);
+
+        ImGui::PushID(s);
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        const ImVec2 p1(p0.x + card_w, p0.y + card_h);
+        if (ImGui::InvisibleButton("##STBtn", ImVec2(card_w, card_h))) {
+            selected_stage = s;
+            changed = true;
+        }
+        const bool hov = ImGui::IsItemHovered();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(
+            p0, p1,
+            ui::to_col32(sel ? ui::rgba_hex(0x28231Au) : (hov ? ui::kBgCardHover : ui::kBgVoid)),
+            4.0f);
+
+        const uint32_t tex = ui.stage_thumb_tex[static_cast<std::size_t>(s)];
+        const ImVec2 ip0(p0.x + 2.0f, p0.y + 2.0f);
+        const ImVec2 ip1(p1.x - 2.0f, p0.y + thumb_h);
+        if (tex != 0u) {
+            dl->AddImage(gl_tex_to_imgui(tex), ip0, ip1, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+        } else {
+            dl->AddRectFilledMultiColor(
+                ip0, ip1,
+                ui::to_col32(ui::rgba_hex(0x162436u)), ui::to_col32(ui::rgba_hex(0x1C3248u)),
+                ui::to_col32(ui::rgba_hex(0x0D1520u)), ui::to_col32(ui::rgba_hex(0x121B28u)));
+        }
+
+        // Stage name + compact hazard badge below thumbnail
+        ImFont* bf = (ui.fonts.body != nullptr) ? ui.fonts.body : ImGui::GetFont();
+        ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
+        const float bpx = std::max(10.0f, bf->FontSize * 0.74f);
+        const float mpx = std::max(8.5f, mf->FontSize * 0.66f);
+        const std::string short_name = truncate_ui_label(meta.name, card_w < 130.0f ? 14u : 20u);
+        const std::string short_hz = truncate_ui_label(meta.hazard_badge, card_w < 130.0f ? 13u : 20u);
+        dl->PushClipRect(ImVec2(p0.x + 3.0f, p0.y + thumb_h), ImVec2(p1.x - 3.0f, p1.y - 1.0f), true);
+        dl->AddText(
+            bf, bpx,
+            ImVec2(p0.x + 5.0f, p0.y + thumb_h + 2.0f),
+            ui::to_col32(sel ? ui::kTextPrimary : ui::kTextSecondary),
+            short_name.c_str());
+        dl->AddText(
+            mf, mpx,
+            ImVec2(p0.x + 5.0f, p0.y + thumb_h + 15.0f),
+            ui::to_col32(sel ? ui::kAccentAmber : ui::kTextMuted),
+            short_hz.c_str());
+        dl->PopClipRect();
+
+        const ui::UiColor rim = sel ? ui::kAccentOrange : (hov ? ui::kAccentAmber.with_alpha(0.75f) : ui::kBorderSubtle);
+        dl->AddRect(p0, p1, ui::to_col32(rim), 4.0f, 0, sel ? 2.2f : 1.0f);
+        if (hov) {
+            ImGui::SetTooltip("%s\n%s", meta.name, meta.blurb);
+        }
+        ImGui::PopID();
+    }
+
+    if (show_custom_pills && sim::kStageCount > 8u) {
+        for (int s = 8; s < static_cast<int>(sim::kStageCount); ++s) {
+            if (s > 8) {
+                ImGui::SameLine(0.0f, 4.0f);
+            }
+            const std::string sname = format_combo_slot_label(
+                ui.content_meta.stage_names.data(),
+                ui.content_meta.stage_names.size(),
+                static_cast<std::size_t>(s));
+            char slbl[64]{};
+            std::snprintf(slbl, sizeof(slbl), "%s##CustStg%d", sname.c_str(), s);
+            if (ui::toggle_pill(slbl, selected_stage == s, true)) {
+                selected_stage = s;
+                changed = true;
+            }
+        }
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+void draw_move_list_panel(
+    sim::CharacterId& preview_cid,
+    const ControlsConfig& cfg,
+    std::size_t slot,
+    bool is_gamepad,
+    const LabUiState& ui,
+    bool allow_cycle_fighter) {
+    const FighterProfileMeta& meta = fighter_profile_meta(preview_cid);
+    const ui::UiColor acc{meta.accent_rgb[0], meta.accent_rgb[1], meta.accent_rgb[2], 1.0f};
+
+    // Header: Portrait + Name + Archetype + Blurb + optional < Fighter > cycler
+    const float top_y = ImGui::GetCursorPosY();
+    draw_fighter_portrait_widget(preview_cid, 64.0f, 64.0f, ui, true);
+    ImGui::SameLine(0.0f, 12.0f);
+    ImGui::BeginGroup();
+    {
+        ui::ScopedFont hf(ui.fonts.heading);
+        ImGui::TextColored(ui::to_imvec4(acc), "%s", meta.name);
+    }
+    ImGui::SameLine(0.0f, 8.0f);
+    ui::badge_pill(meta.archetype, ui::kBgInput, acc, &ui.fonts, true, false);
+    ImGui::SameLine(0.0f, 8.0f);
+    ui::badge_pill(is_gamepad ? "GAMEPAD" : "KEYBOARD", ui::kBgInput, ui::kTextSecondary, &ui.fonts, true, false);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(220.0f, ImGui::GetContentRegionAvail().x - (allow_cycle_fighter ? 176.0f : 8.0f)));
+    ImGui::TextColored(ui::to_imvec4(ui::kTextSecondary), "%s", meta.blurb);
+    ImGui::PopTextWrapPos();
+    ImGui::EndGroup();
+
+    if (allow_cycle_fighter) {
+        const float cyc_w = 160.0f;
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 12.0f, ImGui::GetWindowContentRegionMax().x - cyc_w));
+        ImGui::SetCursorPosY(top_y + 18.0f);
+        const int cur_i = (static_cast<int>(preview_cid) < 7) ? static_cast<int>(preview_cid) : 0;
+        const int d = draw_cyber_stepper("MLCharCycle", meta.name, cyc_w, true);
+        if (d != 0) {
+            const int next_i = (cur_i + d + 7) % 7;
+            preview_cid = static_cast<sim::CharacterId>(next_i);
+        }
+    }
+
+    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), top_y + 70.0f));
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    const std::vector<MoveListEntry> entries = get_fighter_move_list(preview_cid, cfg, slot, is_gamepad);
+    const float tbl_h = std::max(140.0f, ImGui::GetContentRegionAvail().y - 4.0f);
+    if (ImGui::BeginTable(
+            "##MoveListTable", 3,
+            ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY,
+            ImVec2(0.0f, tbl_h))) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("MOVE", ImGuiTableColumnFlags_WidthFixed, 178.0f);
+        ImGui::TableSetupColumn("INPUT", ImGuiTableColumnFlags_WidthFixed, 168.0f);
+        ImGui::TableSetupColumn("NOTES", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableHeadersRow();
+
+        bool has_prev_cat = false;
+        MoveListCategory prev_cat = MoveListCategory::Normals;
+        for (const MoveListEntry& e : entries) {
+            if (!has_prev_cat || e.category != prev_cat) {
+                has_prev_cat = true;
+                prev_cat = e.category;
+                ImGui::TableNextRow();
+                ImGui::TableSetBgColor(
+                    ImGuiTableBgTarget_RowBg0,
+                    ui::to_col32(move_category_color(e.category).with_alpha(0.14f)));
+                ImGui::TableSetColumnIndex(0);
+                {
+                    ui::ScopedFont mf(ui.fonts.mono);
+                    ImGui::TextColored(ui::to_imvec4(move_category_color(e.category)), "%s", move_category_label(e.category));
+                }
+            }
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextColored(ui::to_imvec4(ui::kTextPrimary), "%s", e.name.c_str());
+
+            ImGui::TableSetColumnIndex(1);
+            {
+                ui::ScopedFont mf(ui.fonts.mono);
+                ImGui::TextColored(ui::to_imvec4(ui::kAccentAmber), "%s", e.input_combo.c_str());
+            }
+
+            ImGui::TableSetColumnIndex(2);
+            ImGui::TextWrapped("%s", e.tip.c_str());
+        }
+        ImGui::EndTable();
+    }
+}
+
+void draw_controller_hotswap_panel(
+    InputDriver& input,
+    LabUiState& ui,
+    std::size_t focus_slot,
+    SessionMode mode,
+    int player_count,
+    SessionController* session) {
+    static bool s_prev_claiming = false;
+    const bool claiming_now = input.is_claiming_controller();
+    const bool claim_finished = (s_prev_claiming && !claiming_now);
+    s_prev_claiming = claiming_now;
+    if (claim_finished && session != nullptr && mode == SessionMode::LocalVersus) {
+        sync_input_slots_to_session_cpu(input.slots(), *session);
+    }
+
+    // Connected gamepads live list
+    {
+        ui::section_label("CONNECTED GAMEPADS", &ui.fonts);
+        std::size_t found = 0u;
+        for (std::size_t gp = 0u; gp < GamepadSlotTable::kMaxSlots; ++gp) {
+            if (!input.is_gamepad_slot_connected(gp)) {
+                continue;
+            }
+            ++found;
+            char badge[80]{};
+            std::snprintf(badge, sizeof(badge), "GP %zu: %s", gp + 1u, input.gamepad_name(gp));
+            ui::badge_pill(badge, ui::rgba_hex(0x13261Bu), ui::kStatusSuccess, &ui.fonts, true, false);
+            if ((found % 2u) == 1u) {
+                ImGui::SameLine(0.0f, 8.0f);
+            }
+        }
+        if (found == 0u) {
+            ImGui::TextColored(
+                ui::to_imvec4(ui::kTextMuted),
+                "No gamepads connected. Turn on a controller to hot-swap live with zero restart.");
+        } else {
+            ImGui::NewLine();
+        }
+    }
+
+    ImGui::Spacing();
+    if (input.is_claiming_controller()) {
+        ui::status_banner("Press any button on the controller you want to use... (Esc to cancel)");
+        if (ui::ghost_button("Cancel Claim (Esc)##CancelClaim", ImVec2(0.0f, 0.0f), false)) {
+            input.cancel_claim_controller();
+        }
+        ImGui::Spacing();
+    }
+
+    const int max_slots = (mode == SessionMode::OnlineMatch) ? 1 : std::clamp(player_count, 1, static_cast<int>(sim::kMaxPlayers));
+    ui::section_label("LIVE PLAYER ASSIGNMENTS", &ui.fonts);
+    for (int i = 0; i < max_slots; ++i) {
+        const std::size_t ps = (mode == SessionMode::OnlineMatch) ? 0u : static_cast<std::size_t>(i);
+        ImGui::PushID(static_cast<int>(ps) + 1200);
+        const auto acc = player_accent_color(static_cast<uint8_t>(ps % sim::kMaxPlayers));
+        const ui::UiColor acc_col{acc[0], acc[1], acc[2], 1.0f};
+        const bool is_focus = (ps == focus_slot);
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ui::to_imvec4(acc_col), "P%zu%s", ps + 1u, is_focus ? "*" : " ");
+        ImGui::SameLine(46.0f);
+        const int src_idx = source_slot_to_stepper_idx(input.slots()[ps]);
+        const std::string src_lbl = format_input_source_label(input.slots()[ps], input);
+        const int d = draw_cyber_stepper("HSSrc", src_lbl.c_str(), 196.0f, true);
+        if (d != 0) {
+            apply_stepper_idx_to_slot(input, ps, src_idx + d);
+            if (session != nullptr && mode == SessionMode::LocalVersus) {
+                sync_input_slots_to_session_cpu(input.slots(), *session);
+            }
+        }
+        ImGui::SameLine(0.0f, 8.0f);
+        char clm_lbl[48]{};
+        std::snprintf(clm_lbl, sizeof(clm_lbl), "CLAIM CONTROLLER FOR P%zu##Clm%zu", ps + 1u, ps);
+        if (ui::primary_button(clm_lbl, ImVec2(0.0f, 0.0f), true)) {
+            input.begin_claim_controller_for_slot(ps);
+        }
+        ImGui::PopID();
+    }
+}
+
+void draw_countdown_overlay(
+    const SessionController& session,
+    const LabUiState& ui) {
+    if (ui.frontend.screen != FrontEndScreen::InMatch || session.is_move_preview_active()) {
+        return;
+    }
+    const uint8_t cd = session.state().stage.countdown_frames;
+    if (cd == 0u) {
+        return;
+    }
+
+    const char* digit = "1";
+    ui::UiColor accent = ui::kAccentOrange;
+    if (cd > 120u) {
+        digit = "3";
+        accent = ui::kAccentAmber;
+    } else if (cd > 60u) {
+        digit = "2";
+        accent = ui::rgba_hex(0x36F0FFu);
+    }
+    const float beat_pos = 1.0f - static_cast<float>((cd - 1u) % 60u) / 59.0f;  // 0 at beat start -> 1 at beat end
+    const float ease_pop = (1.0f - beat_pos) * (1.0f - beat_pos);
+    const float scale = 1.0f + 0.52f * ease_pop;
+    const float alpha = std::clamp(0.45f + 0.55f * (1.0f - beat_pos * 0.65f), 0.0f, 1.0f);
+
+    float pf_x = 0.0f;
+    float pf_y = 0.0f;
+    float disp_w = 0.0f;
+    float disp_h = 0.0f;
+    resolve_ui_playfield(ui, pf_x, pf_y, disp_w, disp_h);
+    const ImVec2 center(pf_x + disp_w * 0.5f, pf_y + disp_h * 0.36f);
+
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    ImFont* hf = (ui.fonts.hero != nullptr) ? ui.fonts.hero : ImGui::GetFont();
+    ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
+
+    // Subtle glowing chamfer ribbon behind countdown digit
+    const float rx = 112.0f + 30.0f * ease_pop;
+    const float ry = 56.0f + 10.0f * ease_pop;
+    ui::draw_chamfer_panel(
+        fg,
+        ImVec2(center.x - rx, center.y - ry),
+        ImVec2(center.x + rx, center.y + ry),
+        ui::kBgVoid.with_alpha(0.76f * alpha),
+        accent.with_alpha(0.92f * alpha),
+        14.0f, 0.0f, 14.0f, 0.0f,
+        accent.with_alpha(alpha), 4.0f);
+
+    const float dpx = std::max(54.0f, hf->FontSize * 1.48f * scale);
+    const ImVec2 dsz = hf->CalcTextSizeA(dpx, FLT_MAX, 0.0f, digit, nullptr);
+    const ImVec2 dpos(center.x - dsz.x * 0.5f, center.y - dsz.y * 0.56f);
+    fg->AddText(hf, dpx, ImVec2(dpos.x + 3.0f, dpos.y + 4.0f), ui::to_col32(ui::kBgVoid.with_alpha(0.9f * alpha)), digit);
+    fg->AddText(hf, dpx, dpos, ui::to_col32(accent.with_alpha(alpha)), digit);
+
+    const char* sub = "GET READY";
+    const float spx = mf->FontSize * 1.0f;
+    const ImVec2 ssz = mf->CalcTextSizeA(spx, FLT_MAX, 0.0f, sub, nullptr);
+    fg->AddText(
+        mf, spx,
+        ImVec2(center.x - ssz.x * 0.5f, center.y + ry - ssz.y - 10.0f),
+        ui::to_col32(ui::kTextPrimary.with_alpha(0.92f * alpha)), sub);
+}
 
 bool draw_frontend_and_pause_overlays(
     SessionController& session,
@@ -1028,10 +1708,12 @@ bool draw_frontend_and_pause_overlays(
             return draw_settings_screen(session, input, audio, ui);
         case FrontEndScreen::Online:
             return false;
-        case FrontEndScreen::InMatch:
-            draw_pause_overlay(session, ui);
-            draw_online_match_overlay(session, input, ui, now_ms);
-            return false;
+        case FrontEndScreen::InMatch: {
+            bool vsync_changed = false;
+            vsync_changed |= draw_pause_overlay(session, input, audio, ui, now_ms);
+            vsync_changed |= draw_online_match_overlay(session, input, audio, ui, now_ms);
+            return vsync_changed;
+        }
     }
     return false;
 }

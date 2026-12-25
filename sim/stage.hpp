@@ -386,10 +386,10 @@ namespace detail {
     s.ledges[0] = LedgeDef{Vec2{F::from_int(-14), F::zero()}, Vec2{F::from_int(-13), F::zero()}, 1};
     s.ledges[1] = LedgeDef{Vec2{F::from_int(14), F::zero()}, Vec2{F::from_int(13), F::zero()}, -1};
 
-    s.blast_x_min = F::from_int(-32);
-    s.blast_x_max = F::from_int(32);
-    s.blast_y_min = F::from_int(-18);
-    s.blast_y_max = F::from_int(28);
+    s.blast_x_min = F::from_int(-38);
+    s.blast_x_max = F::from_int(38);
+    s.blast_y_min = F::from_int(-23);
+    s.blast_y_max = F::from_int(33);
     s.respawn_pos = Vec2{F::zero(), F::from_int(10)};
     return s;
 }
@@ -413,10 +413,10 @@ namespace detail {
     s.ledges[0] = LedgeDef{Vec2{F::from_int(-16), F::zero()}, Vec2{F::from_int(-15), F::zero()}, 1};
     s.ledges[1] = LedgeDef{Vec2{F::from_int(16), F::zero()}, Vec2{F::from_int(15), F::zero()}, -1};
 
-    s.blast_x_min = F::from_int(-36);
-    s.blast_x_max = F::from_int(36);
-    s.blast_y_min = F::from_int(-20);
-    s.blast_y_max = F::from_int(32);
+    s.blast_x_min = F::from_int(-42);
+    s.blast_x_max = F::from_int(42);
+    s.blast_y_min = F::from_int(-25);
+    s.blast_y_max = F::from_int(37);
     s.respawn_pos = Vec2{F::zero(), F::from_int(12)};
     return s;
 }
@@ -436,10 +436,10 @@ namespace detail {
     s.ledges[0] = LedgeDef{Vec2{s.floor_x_min, F::zero()}, Vec2{F::from_ratio(-145, 10), F::zero()}, 1};
     s.ledges[1] = LedgeDef{Vec2{s.floor_x_max, F::zero()}, Vec2{F::from_ratio(145, 10), F::zero()}, -1};
 
-    s.blast_x_min = F::from_int(-32);
-    s.blast_x_max = F::from_int(32);
-    s.blast_y_min = F::from_int(-18);
-    s.blast_y_max = F::from_int(27);
+    s.blast_x_min = F::from_int(-38);
+    s.blast_x_max = F::from_int(38);
+    s.blast_y_min = F::from_int(-23);
+    s.blast_y_max = F::from_int(32);
     s.respawn_pos = Vec2{F::zero(), F::from_int(9)};
     return s;
 }
@@ -463,13 +463,11 @@ namespace detail {
     s.solids[3] = SolidBlockDef{F::from_ratio(-175, 10), F::zero(), F::from_ratio(-56, 10), F::from_ratio(-66, 10), F::from_ratio(-92, 10), 3u};
     s.solids[4] = SolidBlockDef{F::zero(), F::from_ratio(175, 10), F::from_ratio(-66, 10), F::from_ratio(-56, 10), F::from_ratio(-92, 10), 3u};
 
-    s.platform_count = 6u;
+    s.platform_count = 4u;
     s.platforms[0] = PlatformDef{F::from_ratio(-122, 10), F::from_ratio(-68, 10), F::from_int(5)};
     s.platforms[1] = PlatformDef{F::from_ratio(68, 10), F::from_ratio(122, 10), F::from_int(5)};
     s.platforms[2] = PlatformDef{F::from_ratio(-42, 10), F::from_ratio(42, 10), F::from_ratio(85, 10)};
     s.platforms[3] = PlatformDef{F::from_int(-4), F::from_int(4), F::from_ratio(-45, 10)};
-    s.platforms[4] = PlatformDef{F::from_ratio(-192, 10), F::from_ratio(-154, 10), F::from_ratio(-24, 10)};
-    s.platforms[5] = PlatformDef{F::from_ratio(154, 10), F::from_ratio(192, 10), F::from_ratio(-24, 10)};
 
     s.ledge_count = 4u;
     s.ledges[0] = LedgeDef{Vec2{F::from_int(-15), F::from_int(1)},
@@ -481,10 +479,10 @@ namespace detail {
     s.ledges[3] = LedgeDef{Vec2{F::from_ratio(175, 10), F::from_ratio(-56, 10)},
                            Vec2{F::from_ratio(165, 10), sample_solid_top_y(s.solids[4], F::from_ratio(165, 10))}, -1};
 
-    s.blast_x_min = F::from_int(-38);
-    s.blast_x_max = F::from_int(38);
-    s.blast_y_min = F::from_int(-22);
-    s.blast_y_max = F::from_int(34);
+    s.blast_x_min = F::from_int(-44);
+    s.blast_x_max = F::from_int(44);
+    s.blast_y_min = F::from_int(-27);
+    s.blast_y_max = F::from_int(39);
     s.respawn_pos = Vec2{F::zero(), F::from_int(12)};
     return s;
 }
@@ -537,10 +535,10 @@ namespace detail {
         F::zero(), F::zero(),
     };
 
-    s.blast_x_min = F::from_int(-38);
-    s.blast_x_max = F::from_int(38);
-    s.blast_y_min = F::from_int(-20);
-    s.blast_y_max = F::from_int(32);
+    s.blast_x_min = F::from_int(-44);
+    s.blast_x_max = F::from_int(44);
+    s.blast_y_min = F::from_int(-25);
+    s.blast_y_max = F::from_int(37);
     s.respawn_pos = Vec2{F::from_int(-2), F::from_int(12)};
     return s;
 }
@@ -595,10 +593,10 @@ namespace detail {
         F::zero(), F::zero(),
     };
 
-    s.blast_x_min = F::from_int(-36);
-    s.blast_x_max = F::from_int(36);
-    s.blast_y_min = F::from_int(-19);
-    s.blast_y_max = F::from_int(30);
+    s.blast_x_min = F::from_int(-42);
+    s.blast_x_max = F::from_int(42);
+    s.blast_y_min = F::from_int(-24);
+    s.blast_y_max = F::from_int(35);
     s.respawn_pos = Vec2{F::zero(), F::from_int(11)};
     return s;
 }
@@ -653,10 +651,10 @@ namespace detail {
         F::zero(), F::zero(),
     };
 
-    s.blast_x_min = F::from_int(-36);
-    s.blast_x_max = F::from_int(36);
-    s.blast_y_min = F::from_int(-20);
-    s.blast_y_max = F::from_int(30);
+    s.blast_x_min = F::from_int(-42);
+    s.blast_x_max = F::from_int(42);
+    s.blast_y_min = F::from_int(-25);
+    s.blast_y_max = F::from_int(35);
     s.respawn_pos = Vec2{F::from_ratio(-85, 10), F::from_int(10)};
     return s;
 }
@@ -704,10 +702,10 @@ namespace detail {
         F::zero(), F::from_ratio(-20, 1000),
     };
 
-    s.blast_x_min = F::from_int(-36);
-    s.blast_x_max = F::from_int(36);
-    s.blast_y_min = F::from_int(-20);
-    s.blast_y_max = F::from_int(32);
+    s.blast_x_min = F::from_int(-42);
+    s.blast_x_max = F::from_int(42);
+    s.blast_y_min = F::from_int(-25);
+    s.blast_y_max = F::from_int(37);
     s.respawn_pos = Vec2{F::from_int(-8), F::from_int(11)};
     return s;
 }

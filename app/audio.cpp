@@ -185,6 +185,7 @@ void FeelAudio::set_settings(const AudioSettings& settings) noexcept {
     if (settings_.master_muted) {
         smooth_master_gain_ = 0.0f;
         voice_.clear();
+        callout_voice_.clear();
     } else if (was_muted) {
         // Unmute ramps smoothly up from 0 over ~8 ms.
         smooth_master_gain_ = 0.0f;
@@ -195,6 +196,10 @@ void FeelAudio::set_settings(const AudioSettings& settings) noexcept {
     if (!settings_.announcer_enabled) {
         voice_.clear();
         smooth_announcer_gain_ = 0.0f;
+    }
+    if (!settings_.voice_callouts_enabled) {
+        callout_voice_.clear();
+        smooth_callout_gain_ = 0.0f;
     }
 }
 
@@ -209,6 +214,7 @@ void FeelAudio::set_muted(bool muted) noexcept {
     settings_.master_muted = muted;
     if (muted) {
         voice_.clear();
+        callout_voice_.clear();
     }
     if (muted || was_muted) {
         smooth_master_gain_ = 0.0f;
@@ -236,6 +242,34 @@ void FeelAudio::trigger_announcer(AnnouncerCue cue) noexcept {
         return;
     }
     voice_.trigger(cue);
+}
+
+void FeelAudio::trigger_callout(FighterCalloutCue cue) noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (settings_.master_muted || !settings_.voice_callouts_enabled || cue == FighterCalloutCue::None) {
+        return;
+    }
+    callout_voice_.trigger_callout(cue);
+}
+
+bool FeelAudio::is_announcer_active() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return voice_.is_active();
+}
+
+bool FeelAudio::is_callout_active() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return callout_voice_.is_active();
+}
+
+AnnouncerCue FeelAudio::active_announcer_cue() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return voice_.active_cue();
+}
+
+FighterCalloutCue FeelAudio::active_callout_cue() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return callout_voice_.active_callout();
 }
 
 void FeelAudio::set_music_playing(bool playing) noexcept {
@@ -840,6 +874,148 @@ void FeelAudio::trigger_cue(SoundCue cue, float intensity, float pan) {
             v.attack_samples = 56u;
             v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.36f);
             break;
+
+        case SoundCue::CountdownTick:
+            v.wave_a = SfxWave::Triangle;
+            v.wave_b = SfxWave::Sine;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 523.25f * clamped;
+            v.end_freq = 659.25f * clamped;
+            v.osc_b_ratio = 1.50f;
+            v.osc_b_mix = 0.45f;
+            v.filter_start_hz = 2200.0f * clamped;
+            v.filter_end_hz = 3800.0f * clamped;
+            v.filter_q = 2.0f;
+            v.gain = 0.46f;
+            v.noise_mix = 0.03f;
+            v.stereo_spread = 0.28f;
+            v.decay_power = 1.9f;
+            v.attack_samples = 48u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.22f);
+            break;
+
+        case SoundCue::CountdownGo:
+            v.wave_a = SfxWave::Saw;
+            v.wave_b = SfxWave::Square;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 440.0f;
+            v.end_freq = 587.33f;
+            v.osc_b_ratio = 1.50f;
+            v.osc_b_mix = 0.50f;
+            v.sub_start_freq = 146.83f;
+            v.sub_end_freq = 110.0f;
+            v.sub_mix = 0.42f;
+            v.filter_start_hz = 5200.0f;
+            v.filter_end_hz = 1900.0f;
+            v.filter_q = 1.7f;
+            v.gain = std::min(0.76f, 0.58f * clamped);
+            v.noise_mix = 0.12f;
+            v.stereo_spread = 0.44f;
+            v.decay_power = 1.5f;
+            v.attack_samples = 64u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.42f);
+            break;
+
+        case SoundCue::StrongCharge:
+            v.wave_a = SfxWave::Saw;
+            v.wave_b = SfxWave::Triangle;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 190.0f * clamped;
+            v.end_freq = 540.0f * clamped;
+            v.osc_b_ratio = 1.50f;
+            v.osc_b_mix = 0.44f;
+            v.sub_start_freq = 95.0f;
+            v.sub_end_freq = 155.0f;
+            v.sub_mix = 0.24f;
+            v.filter_start_hz = 780.0f;
+            v.filter_end_hz = 3200.0f;
+            v.filter_q = 2.1f;
+            v.gain = std::min(0.62f, 0.36f * clamped);
+            v.noise_mix = 0.14f;
+            v.stereo_spread = 0.30f;
+            v.decay_power = 1.35f;
+            v.attack_samples = 192u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.34f);
+            break;
+
+        case SoundCue::BlasterCharge:
+            v.wave_a = SfxWave::Square;
+            v.wave_b = SfxWave::Saw;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 420.0f;
+            v.end_freq = 1680.0f;
+            v.osc_b_ratio = 1.015f;
+            v.osc_b_mix = 0.48f;
+            v.filter_start_hz = 1100.0f;
+            v.filter_end_hz = 5400.0f;
+            v.filter_q = 2.8f;
+            v.gain = std::min(0.56f, 0.40f * clamped);
+            v.noise_mix = 0.10f;
+            v.stereo_spread = 0.32f;
+            v.decay_power = 1.30f;
+            v.attack_samples = 144u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.30f);
+            break;
+
+        case SoundCue::HolsterToggle:
+            v.wave_a = SfxWave::Triangle;
+            v.wave_b = SfxWave::Square;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = (clamped < 1.0f) ? 1480.0f : 980.0f;
+            v.end_freq = (clamped < 1.0f) ? 620.0f : 1760.0f;
+            v.osc_b_ratio = 1.50f;
+            v.osc_b_mix = 0.32f;
+            v.filter_start_hz = 2800.0f;
+            v.filter_end_hz = 1600.0f;
+            v.filter_q = 2.6f;
+            v.gain = 0.38f;
+            v.noise_mix = 0.28f;
+            v.stereo_spread = 0.16f;
+            v.decay_power = 2.6f;
+            v.attack_samples = 24u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.055f);
+            break;
+
+        case SoundCue::PsiEnergy:
+            v.wave_a = SfxWave::Sine;
+            v.wave_b = SfxWave::Triangle;
+            v.filter_mode = SfxFilterMode::BandPass;
+            v.start_freq = 660.0f * std::min(1.35f, clamped);
+            v.end_freq = 1320.0f * std::min(1.35f, clamped);
+            v.osc_b_ratio = 1.498f;
+            v.osc_b_mix = 0.56f;
+            v.filter_start_hz = 1800.0f;
+            v.filter_end_hz = 5600.0f;
+            v.filter_q = 3.1f;
+            v.gain = std::min(0.60f, 0.42f * clamped);
+            v.noise_mix = 0.12f;
+            v.stereo_spread = 0.46f;
+            v.decay_power = 1.55f;
+            v.attack_samples = 96u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.26f);
+            break;
+
+        case SoundCue::SuperFlash:
+            v.wave_a = SfxWave::Saw;
+            v.wave_b = SfxWave::Square;
+            v.filter_mode = SfxFilterMode::LowPass;
+            v.start_freq = 280.0f;
+            v.end_freq = 44.0f;
+            v.osc_b_ratio = 1.498f;
+            v.osc_b_mix = 0.50f;
+            v.sub_start_freq = 165.0f;
+            v.sub_end_freq = 32.0f;
+            v.sub_mix = 0.80f;
+            v.filter_start_hz = 6200.0f;
+            v.filter_end_hz = 420.0f;
+            v.filter_q = 2.0f;
+            v.gain = std::min(0.92f, 0.72f * clamped);
+            v.noise_mix = 0.34f;
+            v.stereo_spread = 0.50f;
+            v.decay_power = 1.40f;
+            v.attack_samples = 48u;
+            v.duration_samples = static_cast<uint32_t>(kSampleRate * 0.46f);
+            break;
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
@@ -868,14 +1044,72 @@ void FeelAudio::on_state_step(
     last_triggered_count_ = 0u;
     const sim::StageDef& stage = rules.stage(static_cast<sim::StageId>(curr.stage.stage_id));
 
+    auto ultimate_callout_for = [&](sim::CharacterId cid) noexcept -> FighterCalloutCue {
+        switch (cid) {
+            case sim::CharacterId::Base:    return FighterCalloutCue::VanguardUltimate;
+            case sim::CharacterId::Striker: return FighterCalloutCue::StrikerUltimate;
+            case sim::CharacterId::Blitz:   return FighterCalloutCue::BlitzUltimate;
+            case sim::CharacterId::Zephyr:  return FighterCalloutCue::ZephyrUltimate;
+            case sim::CharacterId::Titan:   return FighterCalloutCue::TitanUltimate;
+            case sim::CharacterId::Quake:   return FighterCalloutCue::QuakeUltimate;
+            case sim::CharacterId::Esper:   return FighterCalloutCue::EsperUltimate;
+            default: {
+                switch (rules.character(cid).anim_style) {
+                    case sim::AnimStyle::Rushdown: return FighterCalloutCue::StrikerUltimate;
+                    case sim::AnimStyle::Spacie:   return FighterCalloutCue::BlitzUltimate;
+                    case sim::AnimStyle::Floaty:   return FighterCalloutCue::ZephyrUltimate;
+                    case sim::AnimStyle::Heavy:    return FighterCalloutCue::TitanUltimate;
+                    case sim::AnimStyle::Siege:    return FighterCalloutCue::QuakeUltimate;
+                    case sim::AnimStyle::Psychic:  return FighterCalloutCue::EsperUltimate;
+                    case sim::AnimStyle::Balanced:
+                    default:                       return FighterCalloutCue::VanguardUltimate;
+                }
+            }
+        }
+    };
+
+    // Global 3-2-1-FIGHT! countdown chimes & announcer cues
+    const uint8_t p_cd = prev.stage.countdown_frames;
+    const uint8_t c_cd = curr.stage.countdown_frames;
+    if (p_cd >= 180u && c_cd < 180u) {
+        trigger_announcer(AnnouncerCue::Three);
+        trigger_cue(SoundCue::CountdownTick, 0.85f, 0.0f);
+        ++last_triggered_count_;
+    } else if (p_cd >= 120u && c_cd < 120u && c_cd > 60u) {
+        trigger_announcer(AnnouncerCue::Two);
+        trigger_cue(SoundCue::CountdownTick, 1.00f, 0.0f);
+        ++last_triggered_count_;
+    } else if (p_cd >= 60u && c_cd < 60u && c_cd > 0u) {
+        trigger_announcer(AnnouncerCue::One);
+        trigger_cue(SoundCue::CountdownTick, 1.20f, 0.0f);
+        ++last_triggered_count_;
+    } else if (p_cd > 0u && c_cd == 0u) {
+        trigger_announcer(AnnouncerCue::Fight);
+        trigger_cue(SoundCue::CountdownGo, 1.15f, 0.0f);
+        ++last_triggered_count_;
+    }
+
+    // Global Super-Flash activation stinger
+    if (prev.stage.super_flash_frames == 0u && curr.stage.super_flash_frames > 0u) {
+        trigger_cue(SoundCue::SuperFlash, 1.15f, 0.0f);
+        ++last_triggered_count_;
+    }
+
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         const sim::FighterState& p = prev.fighters[i];
         const sim::FighterState& c = curr.fighters[i];
 
+        const bool entered_ko_delay =
+            (c.action_state == sim::ActionState::KoDelay && p.action_state != sim::ActionState::KoDelay);
+        const bool entered_respawn_direct =
+            (c.action_state == sim::ActionState::Respawn &&
+             p.action_state != sim::ActionState::Respawn &&
+             p.action_state != sim::ActionState::KoDelay);
         const bool ko_triggered =
             (p.active != 0u && c.active == 0u) ||
-            (p.active != 0u && c.stocks < p.stocks) ||
-            (c.action_state == sim::ActionState::Respawn && p.action_state != sim::ActionState::Respawn);
+            (p.active != 0u && c.stocks < p.stocks && p.action_state != sim::ActionState::KoDelay) ||
+            entered_ko_delay ||
+            entered_respawn_direct;
         if (ko_triggered) {
             const float ko_x = (c.active == 0u)
                                    ? to_f(c.pos.x)
@@ -884,11 +1118,110 @@ void FeelAudio::on_state_step(
             ++last_triggered_count_;
             continue;
         }
-        if (c.active == 0u) {
+        if (c.active == 0u || c.action_state == sim::ActionState::KoDelay) {
             continue;
         }
 
         const float pan = compute_stage_pan(to_f(c.pos.x), stage);
+
+        // Ultimate activation callout (dedicated 2nd voice channel)
+        if (c.action_state == sim::ActionState::Ultimate && p.action_state != sim::ActionState::Ultimate) {
+            trigger_callout(ultimate_callout_for(c.character_id));
+            ++last_triggered_count_;
+        }
+
+        // Weapon holster magnetic stow/draw click
+        if (p.weapon_holstered != c.weapon_holstered) {
+            trigger_cue(SoundCue::HolsterToggle, (c.weapon_holstered != 0u) ? 0.90f : 1.05f, pan);
+            ++last_triggered_count_;
+        }
+
+        // Strong charge anticipation turbine, threshold pulses & release emphasis
+        if (c.action_state == sim::ActionState::StrongCharge &&
+            p.action_state != sim::ActionState::StrongCharge) {
+            trigger_cue(SoundCue::StrongCharge, 0.85f, pan);
+            ++last_triggered_count_;
+        } else if (c.action_state == sim::ActionState::StrongCharge) {
+            if (p.strong_charge < 30u && c.strong_charge >= 30u) {
+                trigger_cue(SoundCue::StrongCharge, 1.15f, pan);
+                ++last_triggered_count_;
+            } else if (p.strong_charge < 60u && c.strong_charge >= 60u) {
+                trigger_cue(SoundCue::ChargeReady, 1.10f, pan);
+                ++last_triggered_count_;
+            }
+        } else if (p.action_state == sim::ActionState::StrongCharge &&
+                   c.action_state == sim::ActionState::Attack) {
+            const float rel_i = std::clamp(1.10f + static_cast<float>(c.strong_charge) * 0.008f, 1.10f, 1.60f);
+            trigger_cue(SoundCue::StrongCharge, rel_i, pan);
+            ++last_triggered_count_;
+        }
+
+        // BlasterChargeOrMelee Phase 1 anticipation whine
+        if (c.action_state == sim::ActionState::SpecialCharge &&
+            c.special_phase == 1u &&
+            (p.action_state != sim::ActionState::SpecialCharge || p.special_phase != 1u)) {
+            const sim::MoveId chg_mid = static_cast<sim::MoveId>(c.active_move_id);
+            const sim::CharacterId chg_cid = sim::effective_move_character(c, chg_mid, rules);
+            if (rules.move(chg_cid, chg_mid).special_behavior == sim::SpecialBehavior::BlasterChargeOrMelee) {
+                trigger_cue(SoundCue::BlasterCharge, 1.0f, pan);
+                ++last_triggered_count_;
+            }
+        }
+
+        // Signature special callouts & psychic energy SFX (honors copied specials via effective_move_character)
+        const bool resumed_same_attack_from_hitlag =
+            (p.action_state == sim::ActionState::Hitlag &&
+             p.active_move_id == c.active_move_id);
+        const bool entered_special_attack =
+            (c.action_state == sim::ActionState::Attack) &&
+            (p.action_state != sim::ActionState::Attack || p.active_move_id != c.active_move_id) &&
+            !resumed_same_attack_from_hitlag;
+        if (entered_special_attack) {
+            const sim::MoveId sp_mid = static_cast<sim::MoveId>(c.active_move_id);
+            const sim::CharacterId eff_cid = sim::effective_move_character(c, sp_mid, rules);
+            const sim::SpecialBehavior sp_b = rules.move(eff_cid, sp_mid).special_behavior;
+            if (eff_cid == sim::CharacterId::Striker && sp_mid == sim::MoveId::NeutralSpecial) {
+                trigger_callout(FighterCalloutCue::StrikerPowerPunch);
+            } else if (eff_cid == sim::CharacterId::Blitz && sp_mid == sim::MoveId::SideSpecial) {
+                trigger_callout(FighterCalloutCue::BlitzRush);
+            } else {
+                switch (sp_b) {
+                    case sim::SpecialBehavior::MultiHitRise:
+                        trigger_callout(FighterCalloutCue::VanguardAegis);
+                        break;
+                    case sim::SpecialBehavior::MonolithDrop:
+                        trigger_callout(FighterCalloutCue::ZephyrDrop);
+                        break;
+                    case sim::SpecialBehavior::ChargePunch:
+                        trigger_callout(FighterCalloutCue::TitanMegaton);
+                        break;
+                    case sim::SpecialBehavior::CitadelAnchor:
+                        trigger_callout(FighterCalloutCue::QuakeAnchor);
+                        break;
+                    case sim::SpecialBehavior::PsiFlash:
+                        trigger_callout(FighterCalloutCue::EsperPsiFlash);
+                        trigger_cue(SoundCue::PsiEnergy, 1.00f, pan);
+                        ++last_triggered_count_;
+                        break;
+                    case sim::SpecialBehavior::PsiBurn:
+                        trigger_callout(FighterCalloutCue::EsperPsiBurn);
+                        trigger_cue(SoundCue::PsiEnergy, 0.95f, pan);
+                        ++last_triggered_count_;
+                        break;
+                    case sim::SpecialBehavior::PsiRocket:
+                        trigger_callout(FighterCalloutCue::EsperPsiRocket);
+                        trigger_cue(SoundCue::PsiEnergy, 1.05f, pan);
+                        ++last_triggered_count_;
+                        break;
+                    case sim::SpecialBehavior::PsiMagnet:
+                        trigger_cue(SoundCue::PsiEnergy, 0.90f, pan);
+                        ++last_triggered_count_;
+                        break;
+                    default:
+                        break;
+                }
+            }
+        }
 
         const bool entered_hitlag =
             (c.action_state == sim::ActionState::Hitlag) &&
@@ -986,6 +1319,12 @@ void FeelAudio::on_state_step(
         }
         if ((c.special_flags & sim::kSpecialFlagReflectBurst) != 0u) {
             trigger_cue(SoundCue::Reflect, 1.0f, pan);
+            const sim::MoveId ref_mid = static_cast<sim::MoveId>(c.active_move_id);
+            if (c.action_state == sim::ActionState::Attack &&
+                rules.move(sim::effective_move_character(c, ref_mid, rules), ref_mid).special_behavior ==
+                    sim::SpecialBehavior::PsiMagnet) {
+                trigger_cue(SoundCue::PsiEnergy, 1.15f, pan);
+            }
             ++last_triggered_count_;
         }
         if ((c.special_flags & sim::kSpecialFlagCopyBurst) != 0u) {
@@ -1013,6 +1352,7 @@ void FeelAudio::on_state_step(
                         ? rules.move(sim::effective_move_character(c, sp_mid, rules), sp_mid).special_behavior
                         : sim::SpecialBehavior::Standard;
                 SoundCue burst_cue = SoundCue::Hit;
+                bool emit_burst = true;
                 switch (sp_b) {
                     case sim::SpecialBehavior::CounterRiposte:
                         burst_cue = SoundCue::CounterTrigger;
@@ -1035,12 +1375,25 @@ void FeelAudio::on_state_step(
                     case sim::SpecialBehavior::ArcPlungeWave:
                         burst_cue = SoundCue::SeismicSlam;
                         break;
+                    case sim::SpecialBehavior::PsiFlash:
+                    case sim::SpecialBehavior::PsiBurn:
+                    case sim::SpecialBehavior::PsiRocket:
+                    case sim::SpecialBehavior::PsiMagnet:
+                        burst_cue = SoundCue::PsiEnergy;
+                        break;
+                    case sim::SpecialBehavior::BlasterChargeOrMelee:
+                        // Charged shots emit tier-scaled ArcBlaster + callout on projectile spawn;
+                        // holstered melee (special_phase == 2u) also skips the mismatched GrappleBlast burst.
+                        emit_burst = false;
+                        break;
                     default:
                         burst_cue = SoundCue::GrappleBlast;
                         break;
                 }
-                trigger_cue(burst_cue, 1.0f, pan);
-                ++last_triggered_count_;
+                if (emit_burst) {
+                    trigger_cue(burst_cue, 1.0f, pan);
+                    ++last_triggered_count_;
+                }
             }
         }
 
@@ -1067,9 +1420,39 @@ void FeelAudio::on_state_step(
         if (curr.projectiles[p].active != 0u && prev.projectiles[p].active == 0u) {
             const sim::ProjectileState& proj = curr.projectiles[p];
             const float ppan = compute_stage_pan(to_f(proj.pos.x), stage);
-            // Guard ArcBlaster sentinel move_id BEFORE any rules.move(...) lookup!
+            // Guard ALL sentinel move_ids (>= 0x8000u) BEFORE any rules.move(...) lookup!
             if (sim::proj_is_arc_bolt(proj)) {
                 trigger_cue(SoundCue::ArcBlaster, 1.0f, ppan);
+                ++last_triggered_count_;
+                continue;
+            }
+            if (sim::proj_is_charged_blast(proj)) {
+                const bool high_tier = (proj.move_id == sim::kProjMoveIdChargedBlast);
+                const sim::CharacterId src_cid = sim::proj_source_char(proj);
+                trigger_cue(SoundCue::ArcBlaster, high_tier ? 1.55f : 1.25f, ppan);
+                trigger_callout((src_cid == sim::CharacterId::Blitz)
+                                    ? FighterCalloutCue::BlitzRush
+                                    : FighterCalloutCue::VanguardAegis);
+                ++last_triggered_count_;
+                continue;
+            }
+            if (proj.move_id == sim::kProjMoveIdPsiFlash ||
+                proj.move_id == sim::kProjMoveIdPsiFire ||
+                proj.move_id == sim::kProjMoveIdPsiFirePillar ||
+                proj.move_id == sim::kProjMoveIdPsiThunder) {
+                const float psi_i = (proj.move_id == sim::kProjMoveIdPsiFirePillar) ? 1.25f
+                                  : ((proj.move_id == sim::kProjMoveIdPsiThunder) ? 1.15f : 1.00f);
+                trigger_cue(SoundCue::PsiEnergy, psi_i, ppan);
+                ++last_triggered_count_;
+                continue;
+            }
+            if (proj.move_id == sim::kProjMoveIdUltimate) {
+                trigger_cue(SoundCue::SingularityBurst, 0.95f, ppan);
+                ++last_triggered_count_;
+                continue;
+            }
+            if (proj.move_id >= 0x8000u) {
+                trigger_cue(SoundCue::Projectile, 1.0f, ppan);
                 ++last_triggered_count_;
                 continue;
             }
@@ -1127,6 +1510,9 @@ void FeelAudio::mix_stereo_locked(float* out_interleaved, std::size_t frame_coun
         if (voice_.is_active()) {
             voice_.clear();
         }
+        if (callout_voice_.is_active()) {
+            callout_voice_.clear();
+        }
         for (std::size_t s = 0u; s < frame_count * 2u; ++s) {
             out_interleaved[s] = 0.0f;
         }
@@ -1147,6 +1533,7 @@ void FeelAudio::mix_stereo_locked(float* out_interleaved, std::size_t frame_coun
     const float target_sfx = settings_.sfx_volume;
     const float target_music = (settings_.music_enabled && music_playing_) ? settings_.music_volume : 0.0f;
     const float target_announcer = settings_.announcer_enabled ? settings_.announcer_volume : 0.0f;
+    const float target_callout = settings_.voice_callouts_enabled ? settings_.announcer_volume : 0.0f;
 
     for (std::size_t s = 0u; s < frame_count; ++s) {
         const float master_step = (smooth_master_gain_ < target_master) ? kUnmuteSlew : kMasterSlew;
@@ -1154,6 +1541,7 @@ void FeelAudio::mix_stereo_locked(float* out_interleaved, std::size_t frame_coun
         smooth_sfx_gain_ += (target_sfx - smooth_sfx_gain_) * std::min(1.0f, kMasterSlew * 4.0f);
         smooth_music_gain_ += (target_music - smooth_music_gain_) * std::min(1.0f, kMasterSlew * 4.0f);
         smooth_announcer_gain_ += (target_announcer - smooth_announcer_gain_) * std::min(1.0f, kMasterSlew * 4.0f);
+        smooth_callout_gain_ += (target_callout - smooth_callout_gain_) * std::min(1.0f, kMasterSlew * 4.0f);
         if (ko_duck_ > 0.0f) {
             ko_duck_ = std::max(0.0f, ko_duck_ - kKoDuckDecay);
         }
@@ -1222,21 +1610,31 @@ void FeelAudio::mix_stereo_locked(float* out_interleaved, std::size_t frame_coun
             voice_.render_frame(voice_l, voice_r);
         }
 
+        float callout_l = 0.0f;
+        float callout_r = 0.0f;
+        if (settings_.voice_callouts_enabled &&
+            (callout_voice_.is_active() || callout_voice_.music_duck() > 0.0001f)) {
+            callout_voice_.render_frame(callout_l, callout_r);
+        }
+
         float music_l = 0.0f;
         float music_r = 0.0f;
         if (music_playing_ && settings_.music_enabled && smooth_music_gain_ > 0.0001f) {
             music_.render_frame(music_l, music_r);
         }
-        const float music_duck = 1.0f - std::max(voice_.music_duck(), ko_duck_);
+        const float voice_duck = std::max(voice_.music_duck(), callout_voice_.music_duck());
+        const float music_duck = 1.0f - std::max(voice_duck, ko_duck_);
 
         const float mix_l =
             (sfx_l * smooth_sfx_gain_ +
              voice_l * smooth_announcer_gain_ +
+             callout_l * smooth_callout_gain_ +
              music_l * smooth_music_gain_ * music_duck) *
             smooth_master_gain_;
         const float mix_r =
             (sfx_r * smooth_sfx_gain_ +
              voice_r * smooth_announcer_gain_ +
+             callout_r * smooth_callout_gain_ +
              music_r * smooth_music_gain_ * music_duck) *
             smooth_master_gain_;
         const float out_l = std::isfinite(mix_l) ? std::clamp(std::tanh(mix_l) * 0.95f, -1.0f, 1.0f) : 0.0f;
@@ -1276,12 +1674,14 @@ void MatchAudioDirector::reset() noexcept {
     initialized_ = false;
     peak_alive_count_ = 0u;
     fight_announced_ = false;
+    saw_countdown_ = false;
     final_two_announced_ = false;
     last_stock_announced_ = false;
     game_announced_ = false;
     prev_active_.fill(0u);
     prev_stocks_.fill(0u);
     prev_respawn_.fill(0u);
+    prev_ko_delay_.fill(0u);
     fired_this_update_ = false;
 }
 
@@ -1292,6 +1692,7 @@ void MatchAudioDirector::reset_match_latches(const sim::GameState& state, Sessio
     last_frame_ = state.frame;
     peak_alive_count_ = 0u;
     fight_announced_ = false;
+    saw_countdown_ = (state.stage.countdown_frames > 0u);
     final_two_announced_ = false;
     last_stock_announced_ = false;
     game_announced_ = false;
@@ -1304,6 +1705,7 @@ void MatchAudioDirector::reset_match_latches(const sim::GameState& state, Sessio
         prev_active_[i] = alive ? 1u : 0u;
         prev_stocks_[i] = f.stocks;
         prev_respawn_[i] = (f.action_state == sim::ActionState::Respawn) ? 1u : 0u;
+        prev_ko_delay_[i] = (f.action_state == sim::ActionState::KoDelay) ? 1u : 0u;
     }
 }
 
@@ -1335,11 +1737,18 @@ void MatchAudioDirector::update(
         const sim::FighterState& f = state.fighters[i];
         const bool alive = (f.active != 0u && f.action_state != sim::ActionState::Inactive);
         const bool in_respawn = (f.action_state == sim::ActionState::Respawn);
+        const bool in_ko_delay = (f.action_state == sim::ActionState::KoDelay);
 
         if (!new_match) {
-            if ((prev_active_[i] != 0u && !alive) ||
-                (prev_active_[i] != 0u && f.stocks < prev_stocks_[i]) ||
-                (in_respawn && prev_respawn_[i] == 0u)) {
+            const bool entered_ko_delay = (in_ko_delay && prev_ko_delay_[i] == 0u);
+            const bool entered_respawn_direct =
+                (in_respawn && prev_respawn_[i] == 0u && prev_ko_delay_[i] == 0u);
+            const bool stock_lost_outside_ko =
+                (prev_active_[i] != 0u && f.stocks < prev_stocks_[i] && prev_ko_delay_[i] == 0u);
+            if ((prev_active_[i] != 0u && !alive && prev_ko_delay_[i] == 0u) ||
+                stock_lost_outside_ko ||
+                entered_ko_delay ||
+                entered_respawn_direct) {
                 ko_detected = true;
             }
         }
@@ -1358,6 +1767,7 @@ void MatchAudioDirector::update(
         prev_active_[i] = alive ? 1u : 0u;
         prev_stocks_[i] = f.stocks;
         prev_respawn_[i] = in_respawn ? 1u : 0u;
+        prev_ko_delay_[i] = in_ko_delay ? 1u : 0u;
     }
 
     peak_alive_count_ = std::max(peak_alive_count_, alive_count);
@@ -1443,6 +1853,16 @@ void MatchAudioDirector::update(
             emit(AnnouncerCue::Game);
         }
         return;
+    }
+
+    // Wait for pre-match countdown to finish; on_state_step owns the 1->0 Fight transition.
+    if (state.stage.countdown_frames > 0u) {
+        saw_countdown_ = true;
+        return;
+    }
+    if (saw_countdown_) {
+        saw_countdown_ = false;
+        fight_announced_ = true;
     }
 
     if (!fight_announced_ && state.frame >= 1u && state.frame <= 30u) {

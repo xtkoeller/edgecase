@@ -77,8 +77,10 @@ struct PerceivedFighter {
 struct PerceivedProjectile {
     Vec2 pos{};
     Vec2 vel{};
+    uint16_t move_id{0u};
     int8_t owner{-1};
     uint8_t active{0u};
+    uint8_t flags{0u};
 };
 
 struct PerceivedItem {

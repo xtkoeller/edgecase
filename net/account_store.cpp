@@ -640,12 +640,31 @@ bool AccountStore::load_accounts() {
         if (!parse_u32(cols[8], rec.draws)) continue;
         if (!parse_u32(cols[9], rec.matches_played)) continue;
         bool picks_ok = true;
-        const std::size_t pick_cols =
-            std::min<std::size_t>(sim::kCharacterCount, cols.size() - 10u);
-        for (std::size_t c = 0; c < pick_cols; ++c) {
-            if (!parse_u32(cols[10u + c], rec.char_picks[c])) {
-                picks_ok = false;
-                break;
+        const std::size_t raw_pick_cols = cols.size() - 10u;
+        if (raw_pick_cols == 12u) {
+            // Legacy pre-v0.7.0 12-slot row: preserve 0..5, insert Esper=0 at slot 6, shift 6..11 -> 7..12.
+            for (std::size_t c = 0; c < 6u; ++c) {
+                if (!parse_u32(cols[10u + c], rec.char_picks[c])) {
+                    picks_ok = false;
+                    break;
+                }
+            }
+            rec.char_picks[6u] = 0u;
+            if (picks_ok) {
+                for (std::size_t c = 6u; c < 12u; ++c) {
+                    if (!parse_u32(cols[10u + c], rec.char_picks[c + 1u])) {
+                        picks_ok = false;
+                        break;
+                    }
+                }
+            }
+        } else {
+            const std::size_t pick_cols = std::min<std::size_t>(sim::kCharacterCount, raw_pick_cols);
+            for (std::size_t c = 0; c < pick_cols; ++c) {
+                if (!parse_u32(cols[10u + c], rec.char_picks[c])) {
+                    picks_ok = false;
+                    break;
+                }
             }
         }
         if (!picks_ok) continue;
@@ -676,6 +695,7 @@ bool AccountStore::load_matches() {
 
     std::string line;
     bool first_line = true;
+    bool schema_v2 = false;
     while (std::getline(ifs, line)) {
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
@@ -688,8 +708,15 @@ bool AccountStore::load_matches() {
             if (line == kMatchesHeader) {
                 continue;
             }
+            if (line.find("#schema=2") != std::string::npos) {
+                schema_v2 = true;
+                continue;
+            }
         }
         if (line[0] == '#') {
+            if (line.find("#schema=2") != std::string::npos) {
+                schema_v2 = true;
+            }
             continue;
         }
 
@@ -734,6 +761,10 @@ bool AccountStore::load_matches() {
             if (!parse_i32(cols[base + 4u], m.slots[i].elo_before)) { slots_ok = false; break; }
             if (!parse_i32(cols[base + 5u], delta_i32)) { slots_ok = false; break; }
             if (!parse_u32(cols[base + 6u], rem_s)) { slots_ok = false; break; }
+            if (!schema_v2 && cid >= static_cast<uint32_t>(sim::CharacterId::Esper) &&
+                cid + 1u < sim::kCharacterCount) {
+                cid += 1u;
+            }
             m.slots[i].character_id = static_cast<uint8_t>(cid);
             m.slots[i].placement = static_cast<uint8_t>(place);
             m.slots[i].elo_delta = static_cast<int16_t>(delta_i32);
@@ -774,7 +805,7 @@ bool AccountStore::save_accounts() const {
 
 bool AccountStore::save_matches() const {
     std::ostringstream oss;
-    oss << kMatchesHeader << '\n';
+    oss << kMatchesHeader << '\n' << "#schema=2\n";
     for (const MatchHistoryRecord& m : matches_) {
         oss << m.match_seq << '\t'
             << m.timestamp_unix_s << '\t'

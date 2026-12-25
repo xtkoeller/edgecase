@@ -1927,7 +1927,7 @@ EDGECASE_TEST(test_protocol_mismatch_hello_handshake) {
 }
 
 EDGECASE_TEST(test_protocol_v3_hazards_enabled_roundtrip_lobby_sync_and_v2_rejection) {
-    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(8u));
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(9u));
 
     // 1. Wire round-trip for hazards_enabled = 0u and 1u across all 5 room/match messages
     for (uint8_t hz = 0u; hz <= 1u; ++hz) {
@@ -2400,6 +2400,204 @@ EDGECASE_TEST(test_pass63_protocol_v5_items_mode_roundtrip_lobby_and_ranked_lock
     }));
     EXPECT_EQ(host.current_room().ranked, static_cast<uint8_t>(1u));
     EXPECT_EQ(host.current_room().items_mode, static_cast<uint8_t>(0u));
+}
+
+EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) {
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(9u));
+
+    // 1. ultimates_enabled wire round-trip across all 5 room/match messages
+    for (uint8_t ult = 0u; ult <= 1u; ++ult) {
+        CreateRoomReqMsg cr{};
+        cr.client_id = 1u;
+        cr.req_id = 2u;
+        cr.room_name = "Ult Room";
+        cr.stage_id = 0u;
+        cr.stocks = 3u;
+        cr.max_players = 4u;
+        cr.input_delay = 2u;
+        cr.rules_checksum = 0x1234ULL;
+        cr.ranked = 0u;
+        cr.hazards_enabled = 1u;
+        cr.items_mode = 2u;
+        cr.ultimates_enabled = ult;
+        CreateRoomReqMsg cr_out{};
+        const auto cr_w = encode_create_room_req(cr);
+        EXPECT_TRUE(decode_create_room_req(cr_w.data(), cr_w.size(), cr_out));
+        EXPECT_EQ(cr_out.ultimates_enabled, ult);
+
+        RoomListRespMsg rl{};
+        rl.req_id = 3u;
+        RoomSummary rs{};
+        rs.room_id = 10u;
+        rs.room_name = "Ult List";
+        rs.host_name = "Host";
+        rs.ultimates_enabled = ult;
+        rl.rooms.push_back(rs);
+        RoomListRespMsg rl_out{};
+        const auto rl_w = encode_room_list_resp(rl);
+        EXPECT_TRUE(decode_room_list_resp(rl_w.data(), rl_w.size(), rl_out));
+        EXPECT_EQ(rl_out.rooms.size(), static_cast<std::size_t>(1u));
+        EXPECT_EQ(rl_out.rooms[0].ultimates_enabled, ult);
+
+        RoomSettingsReqMsg rset{};
+        rset.client_id = 1u;
+        rset.room_id = 10u;
+        rset.ultimates_enabled = ult;
+        RoomSettingsReqMsg rset_out{};
+        const auto rset_w = encode_room_settings_req(rset);
+        EXPECT_TRUE(decode_room_settings_req(rset_w.data(), rset_w.size(), rset_out));
+        EXPECT_EQ(rset_out.ultimates_enabled, ult);
+
+        RoomSnapshotMsg snap{};
+        snap.room_id = 10u;
+        snap.ultimates_enabled = ult;
+        RoomSnapshotMsg snap_out{};
+        const auto snap_w = encode_room_snapshot(snap);
+        EXPECT_TRUE(decode_room_snapshot(snap_w.data(), snap_w.size(), snap_out));
+        EXPECT_EQ(snap_out.ultimates_enabled, ult);
+
+        MatchStartMsg ms{};
+        ms.room_id = 10u;
+        ms.match_id = 1u;
+        ms.ultimates_enabled = ult;
+        MatchStartMsg ms_out{};
+        const auto ms_w = encode_match_start(ms);
+        EXPECT_TRUE(decode_match_start(ms_w.data(), ms_w.size(), ms_out));
+        EXPECT_EQ(ms_out.ultimates_enabled, ult);
+    }
+
+    // 2. Ranked locks hazards_enabled=0, items_mode=0, ultimates_enabled=0; lobby accepts Esper(6) & Custom6(12)
+    OnlineServer srv{};
+    OnlineServerConfig cfg{};
+    cfg.port = 0u;
+    cfg.bind_host = "127.0.0.1";
+    EXPECT_TRUE(srv.start(cfg));
+    const std::string addr = "127.0.0.1:" + std::to_string(srv.bound_port());
+    const uint64_t def_chk = edgecase::sim::checksum_rules(edgecase::sim::default_rules());
+
+    OnlineClient host{};
+    OnlineClient peer{};
+    std::vector<OnlineClient*> both = {&host, &peer};
+    uint64_t now_ms = 9000u;
+    EXPECT_TRUE(host.connect_register(addr, "UltHost", "Pass1234", def_chk, now_ms));
+    EXPECT_TRUE(peer.connect_register(addr, "UltPeer", "Pass5678", def_chk, now_ms));
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 120, [&] {
+        return host.state() == OnlineClientState::InBrowser &&
+               peer.state() == OnlineClientState::InBrowser;
+    }));
+
+    host.create_room("Ranked Lock", "", 0u, 3u, 2u, 2u, true, true, 3u, true, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.state() == OnlineClientState::InLobby && host.current_room().room_id != 0u;
+    }));
+    EXPECT_EQ(host.current_room().ranked, static_cast<uint8_t>(1u));
+    EXPECT_EQ(host.current_room().hazards_enabled, static_cast<uint8_t>(0u));
+    EXPECT_EQ(host.current_room().items_mode, static_cast<uint8_t>(0u));
+    EXPECT_EQ(host.current_room().ultimates_enabled, static_cast<uint8_t>(0u));
+
+    // Switch to unranked with all three enabled and wait for a fresh snapshot + RoomListResp
+    const uint32_t rev_ranked_create = host.current_room().revision;
+    host.update_room_settings(0u, 3u, 2u, 2u, false, true, 2u, true, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.current_room().revision > rev_ranked_create &&
+               host.current_room().ranked == 0u &&
+               host.current_room().hazards_enabled == 1u &&
+               host.current_room().items_mode == 2u &&
+               host.current_room().ultimates_enabled == 1u;
+    }));
+    peer.request_room_list(now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return !peer.rooms().empty();
+    }));
+    EXPECT_EQ(peer.rooms()[0].ultimates_enabled, static_cast<uint8_t>(1u));
+
+    // Switch back to ranked while requesting hazards=true, items=3, ultimates=true; wait for fresh snapshot
+    const uint32_t rev_unranked = host.current_room().revision;
+    host.update_room_settings(0u, 3u, 2u, 2u, true, true, 3u, true, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.current_room().revision > rev_unranked &&
+               host.current_room().ranked == 1u;
+    }));
+    EXPECT_EQ(host.current_room().hazards_enabled, static_cast<uint8_t>(0u));
+    EXPECT_EQ(host.current_room().items_mode, static_cast<uint8_t>(0u));
+    EXPECT_EQ(host.current_room().ultimates_enabled, static_cast<uint8_t>(0u));
+
+    peer.join_room(host.current_room().room_id, "", now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return peer.state() == OnlineClientState::InLobby && peer.current_room().members.size() == 2u;
+    }));
+    host.update_member(static_cast<uint8_t>(edgecase::sim::CharacterId::Esper), 0u, false, now_ms);
+    peer.update_member(static_cast<uint8_t>(edgecase::sim::CharacterId::Custom6), 1u, true, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.current_room().members.size() == 2u &&
+               host.current_room().members[0].character_id == 6u &&
+               host.current_room().members[1].character_id == 12u;
+    }));
+
+    // 3. Legacy 12->13 slot migration in accounts.tsv and matches.tsv (#schema=2)
+    const std::filesystem::path tmp_dir =
+        std::filesystem::temp_directory_path() / "edgecase_test_account_store_pass70";
+    std::error_code ec{};
+    std::filesystem::remove_all(tmp_dir, ec);
+    std::filesystem::create_directories(tmp_dir, ec);
+
+    const std::string hex16(32u, 'a');
+    const std::string hex32(64u, 'b');
+    const std::string hex32_zero(64u, '0');
+    {
+        std::ofstream ofs(tmp_dir / "accounts.tsv", std::ios::binary | std::ios::trunc);
+        ofs << "#EDGECASE_ACCOUNTS_V1\n";
+        // 10 core cols + 12 legacy char_picks cols (indices 0..11)
+        ofs << "1\tOldCustom\t" << hex16 << "\t" << hex32 << "\t" << hex32_zero
+            << "\t1200\t3\t1\t0\t4\t1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t12\n";
+    }
+    {
+        std::ofstream ofs(tmp_dir / "matches.tsv", std::ios::binary | std::ios::trunc);
+        ofs << "#EDGECASE_MATCHES_V1\n";
+        // Legacy match without #schema=2: char 5 stays 5 (Quake), char 6 (old Custom1) shifts -> 7!
+        ofs << "1\t1700000000\t0\t3\t0\t2\t0\t300"
+            << "\t1\tOldCustom\t6\t1\t1200\t0\t2"
+            << "\t0\tGuest\t5\t2\t1000\t0\t0\n";
+    }
+
+    AccountStore store{};
+    EXPECT_TRUE(store.init(tmp_dir.string()));
+    const AccountRecord* acc = store.find_by_username("OldCustom");
+    EXPECT_TRUE(acc != nullptr);
+    if (acc != nullptr) {
+        EXPECT_EQ(acc->char_picks[0], 1u);
+        EXPECT_EQ(acc->char_picks[5], 6u);
+        EXPECT_EQ(acc->char_picks[6], 0u);  // Esper inserted as 0!
+        EXPECT_EQ(acc->char_picks[7], 7u);  // old Custom1 -> Custom1 (7)
+        EXPECT_EQ(acc->char_picks[12], 12u); // old Custom6 -> Custom6 (12)
+    }
+    StoreProfileSummary prof{};
+    std::vector<StoreRecentMatch> recent{};
+    EXPECT_TRUE(store.get_profile("OldCustom", prof, recent, 5u));
+    EXPECT_EQ(recent.size(), static_cast<std::size_t>(1u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(7u));
+
+    // Recording a new match with Esper (6) writes #schema=2 so reload MUST NOT shift Esper!
+    MatchRecordInput nm{};
+    nm.timestamp_unix_s = 1700000010u;
+    nm.stage_id = 0u;
+    nm.stocks = 3u;
+    nm.ranked = 0u;
+    nm.player_count = 2u;
+    nm.winner_slot = 0u;
+    nm.final_frame = 200u;
+    nm.slots[0] = MatchRecordSlotInput{0u, acc->account_id, "OldCustom", 6u, 1u, 1u};
+    nm.slots[1] = MatchRecordSlotInput{1u, 0u, "Guest", 5u, 2u, 0u};
+    MatchRatedBroadcastData rated{};
+    EXPECT_TRUE(store.record_completed_match(nm, rated));
+
+    AccountStore reloaded{};
+    EXPECT_TRUE(reloaded.init(tmp_dir.string()));
+    EXPECT_TRUE(reloaded.get_profile("OldCustom", prof, recent, 5u));
+    EXPECT_EQ(recent.size(), static_cast<std::size_t>(2u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(6u));  // Esper stayed 6!
+    EXPECT_EQ(recent[1].character_id, static_cast<uint8_t>(7u));  // Legacy Custom1 stayed 7!
+    std::filesystem::remove_all(tmp_dir, ec);
 }
 
 int main() {

@@ -21,6 +21,9 @@ void apply_external_fighter_pull(
     const CharacterDef& def,
     const StageDef& stage) noexcept;
 
+bool try_trigger_ultimates(GameState& state, const FrameInputs& inputs, const SimRules& rules) noexcept;
+void step_super_flash(GameState& state, const SimRules& rules) noexcept;
+
 void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const SimRules& rules) noexcept;
 void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexcept;
 
