@@ -80,6 +80,7 @@ int main(int argc, char** argv) {
     std::string capture_roster_path{};
     std::string capture_items_dir{};
     std::string capture_stages_dir{};
+    std::string capture_thumbnails_dir{};
     std::string capture_angle = "threequarter";
     int capture_slot = -1;
     std::string cli_server_override{};
@@ -104,6 +105,8 @@ int main(int argc, char** argv) {
             capture_items_dir = argv[++i];
         } else if (std::strcmp(argv[i], "--capture-stages-showcase") == 0 && i + 1 < argc) {
             capture_stages_dir = argv[++i];
+        } else if (std::strcmp(argv[i], "--capture-thumbnails") == 0 && i + 1 < argc) {
+            capture_thumbnails_dir = argv[++i];
         } else if (std::strcmp(argv[i], "--capture-angle") == 0 && i + 1 < argc) {
             capture_angle = argv[++i];
         } else if (std::strcmp(argv[i], "--capture-slot") == 0 && i + 1 < argc) {
@@ -120,7 +123,8 @@ int main(int argc, char** argv) {
     }
 
     const bool headless_cli =
-        (smoke_test_frames > 0 || !capture_roster_path.empty() || !capture_items_dir.empty() || !capture_stages_dir.empty());
+        (smoke_test_frames > 0 || !capture_roster_path.empty() || !capture_items_dir.empty() ||
+         !capture_stages_dir.empty() || !capture_thumbnails_dir.empty());
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "[edgecase] SDL_Init failed: %s\n", SDL_GetError());
@@ -529,6 +533,57 @@ int main(int argc, char** argv) {
         return (gl_err == GL_NO_ERROR) ? 0 : 1;
     }
 
+    if (!capture_thumbnails_dir.empty()) {
+        auto save_gl_tex_bmp = [&](uint32_t tex_id, int w, int h, const std::string& filename) -> bool {
+            if (tex_id == 0u || w <= 0 || h <= 0) {
+                return false;
+            }
+            const std::size_t row_bytes = static_cast<std::size_t>(w) * 4u;
+            std::vector<uint8_t> raw(row_bytes * static_cast<std::size_t>(h));
+            glBindTexture(GL_TEXTURE_2D, tex_id);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, raw.data());
+            glBindTexture(GL_TEXTURE_2D, 0u);
+            SDL_Surface* surf = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
+            if (surf == nullptr) {
+                return false;
+            }
+            uint8_t* dst_base = static_cast<uint8_t*>(surf->pixels);
+            for (int y = 0; y < h; ++y) {
+                const uint8_t* src_row = raw.data() + static_cast<std::size_t>(h - 1 - y) * row_bytes;
+                uint8_t* dst_row = dst_base + static_cast<std::size_t>(y) * static_cast<std::size_t>(surf->pitch);
+                std::memcpy(dst_row, src_row, row_bytes);
+            }
+            const std::string full_path = capture_thumbnails_dir + "/" + filename;
+            const bool ok = SDL_SaveBMP(surf, full_path.c_str());
+            SDL_DestroySurface(surf);
+            return ok;
+        };
+
+        bool all_ok = renderer.thumbnails_ready();
+        for (std::size_t i = 0u; i < TelemetryRenderer::kPortraitCount; ++i) {
+            const uint32_t tex = renderer.fighter_portrait_gl_tex(static_cast<CharacterId>(i));
+            all_ok = save_gl_tex_bmp(tex, 256, 256, "portrait_" + std::to_string(i) + ".bmp") && all_ok;
+        }
+        for (std::size_t i = 0u; i < TelemetryRenderer::kStageThumbCount; ++i) {
+            const uint32_t tex = renderer.stage_thumb_gl_tex(static_cast<StageId>(i));
+            all_ok = save_gl_tex_bmp(tex, 320, 180, "stage_" + std::to_string(i) + ".bmp") && all_ok;
+        }
+        glFinish();
+        const GLenum gl_err = glGetError();
+        std::printf("[edgecase] thumbnails captured to %s (ok=%d gl_err=%u)\n",
+                    capture_thumbnails_dir.c_str(), all_ok ? 1 : 0, static_cast<unsigned>(gl_err));
+        std::fflush(stdout);
+        renderer.shutdown();
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+        SDL_GL_DestroyContext(gl_ctx);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return (all_ok && gl_err == GL_NO_ERROR) ? 0 : 1;
+    }
+
     if (!capture_roster_path.empty()) {
         const SimRules& cap_rules = default_rules();
         GameState cap_state{};
@@ -547,40 +602,79 @@ int main(int argc, char** argv) {
         static constexpr std::array<int, 6> kShowcaseX100 = {{-650, -390, -130, 130, 390, 650}};
 
         const bool ledgehang_shot = (capture_angle == "ledgehang");
-        const bool single_slot = (capture_slot >= 0 && capture_slot < 6);
+        const bool holster_shot = (capture_angle == "holster");
+        const bool esper_slot = (capture_slot == 6);
+        const bool single_slot = (capture_slot >= 0 && capture_slot < 6) || esper_slot;
         const StageDef& cap_arena = cap_rules.stage(StageId::Arena);
-        for (std::size_t idx = 0u; idx < 6u; ++idx) {
-            if (single_slot && static_cast<int>(idx) != capture_slot) {
-                continue;
-            }
-            if (!single_slot && ledgehang_shot && idx != 4u) {
-                continue;
-            }
-            FighterState& f = cap_state.fighters[idx];
-            f.active = 1u;
-            f.stocks = 3u;
-            f.character_id = kShowcaseChars[idx];
-            if (ledgehang_shot) {
-                f.grounded = 0u;
-                f.facing = cap_arena.ledges[0].facing;
-                f.action_state = ActionState::LedgeHang;
-                f.state_frame = 0u;
-                f.grabbed_ledge = 0;
-                f.pos = cap_arena.ledges[0].grab_pos;
-                cap_state.stage.ledge_occupant[0] = static_cast<int8_t>(idx);
-            } else {
+        if (holster_shot) {
+            static constexpr std::array<CharacterId, 4> kHolsterChars = {{
+                CharacterId::Base,
+                CharacterId::Base,
+                CharacterId::Blitz,
+                CharacterId::Blitz,
+            }};
+            static constexpr std::array<uint8_t, 4> kHolsterFlags = {{0u, 1u, 0u, 1u}};
+            static constexpr std::array<int, 4> kHolsterX100 = {{-270, -90, 90, 270}};
+            for (std::size_t idx = 0u; idx < 4u; ++idx) {
+                FighterState& f = cap_state.fighters[idx];
+                f.active = 1u;
+                f.stocks = 3u;
+                f.character_id = kHolsterChars[idx];
                 f.grounded = 1u;
                 f.facing = 1;
                 f.action_state = ActionState::Idle;
-                f.pos = Vec2{
-                    single_slot ? Fixed32::zero() : Fixed32::from_ratio(kShowcaseX100[idx], 100),
-                    Fixed32::zero(),
-                };
+                f.weapon_holstered = kHolsterFlags[idx];
+                f.pos = Vec2{Fixed32::from_ratio(kHolsterX100[idx], 100), Fixed32::zero()};
+            }
+        } else if (esper_slot) {
+            FighterState& f = cap_state.fighters[0];
+            f.active = 1u;
+            f.stocks = 3u;
+            f.character_id = CharacterId::Esper;
+            f.grounded = 1u;
+            f.facing = 1;
+            f.action_state = ActionState::Idle;
+            f.pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        } else {
+            for (std::size_t idx = 0u; idx < 6u; ++idx) {
+                if (single_slot && static_cast<int>(idx) != capture_slot) {
+                    continue;
+                }
+                if (!single_slot && ledgehang_shot && idx != 4u) {
+                    continue;
+                }
+                FighterState& f = cap_state.fighters[idx];
+                f.active = 1u;
+                f.stocks = 3u;
+                f.character_id = kShowcaseChars[idx];
+                if (ledgehang_shot) {
+                    f.grounded = 0u;
+                    f.facing = cap_arena.ledges[0].facing;
+                    f.action_state = ActionState::LedgeHang;
+                    f.state_frame = 0u;
+                    f.grabbed_ledge = 0;
+                    f.pos = cap_arena.ledges[0].grab_pos;
+                    cap_state.stage.ledge_occupant[0] = static_cast<int8_t>(idx);
+                } else {
+                    f.grounded = 1u;
+                    f.facing = 1;
+                    f.action_state = ActionState::Idle;
+                    f.pos = Vec2{
+                        single_slot ? Fixed32::zero() : Fixed32::from_ratio(kShowcaseX100[idx], 100),
+                        Fixed32::zero(),
+                    };
+                }
             }
         }
 
         EditorVisualHighlights cap_hi{};
-        cap_hi.player_color_slots = {1u, 5u, 0u, 2u, 1u, 4u};  // Amber, Coral, Cyan, Magenta, Gold/Amber, Violet
+        if (holster_shot) {
+            cap_hi.player_color_slots = {1u, 1u, 0u, 0u, 4u, 3u};  // Amber Vanguard pair, Cyan Blitz pair
+        } else if (esper_slot) {
+            cap_hi.player_color_slots = {3u, 5u, 0u, 2u, 1u, 4u};  // Slot 3 green accent for Esper
+        } else {
+            cap_hi.player_color_slots = {1u, 5u, 0u, 2u, 1u, 4u};  // Amber, Coral, Cyan, Magenta, Gold/Amber, Violet
+        }
 
         CameraConfig cap_cam_cfg{};
         cap_cam_cfg.orbit_mode = true;
@@ -595,6 +689,11 @@ int main(int argc, char** argv) {
             cap_cam_cfg.orbit_yaw_rad = -0.18f;
             cap_cam_cfg.orbit_pitch_rad = 0.06f;
             cap_cam_cfg.orbit_distance = 5.6f;
+        } else if (holster_shot) {
+            cap_cam_cfg.orbit_target = Vec3f{0.0f, 0.92f, 0.0f};
+            cap_cam_cfg.orbit_yaw_rad = 0.36f;
+            cap_cam_cfg.orbit_pitch_rad = 0.08f;
+            cap_cam_cfg.orbit_distance = 8.4f;
         } else if (capture_angle == "side") {
             cap_cam_cfg.orbit_yaw_rad = 0.0f;
             cap_cam_cfg.orbit_distance = single_slot ? 4.2f : 14.5f;
