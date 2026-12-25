@@ -132,6 +132,19 @@ void step_frame(GameState& state, const FrameInputs& inputs, const SimRules& rul
         }
         return;
     }
+    if (state.stage.super_flash_frames > 0u) {
+        step_super_flash(state, rules);
+        return;
+    }
+    if (try_trigger_ultimates(state, inputs, rules)) {
+        for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+            FighterState& f = state.fighters[i];
+            if (f.active != 0u && f.action_state == ActionState::Ultimate && f.special_phase == 0u) {
+                f.prev_input = inputs.players[i];
+            }
+        }
+        return;
+    }
     ++state.stage.stage_timer;
 
     step_physics_pre_combat(state, inputs, rules);

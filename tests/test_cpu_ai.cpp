@@ -1270,6 +1270,223 @@ EDGECASE_TEST(test_pass69_review_fixes_cascade_starship_latch_and_offstage) {
     }
 }
 
+EDGECASE_TEST(test_pass70_esper_cpu_and_citadel_7_fighters_no_edge_plats) {
+    const SimRules rules = SimRules::defaults();
+
+    // 1. Esper offstage CPU steers Psi Thunder back into Esper to trigger Psi Rocket Launch & recover
+    {
+        const auto roster = make_roster(CharacterId::Esper, CharacterId::Base);
+        GameState gs = init_game_state(0x7050u, 2u, roster, 3u, StageId::Arena, rules, false);
+        gs.fighters[0].pos = Vec2{Fixed32::from_int(-20), Fixed32::from_int(-6)};
+        gs.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-10, 100)};
+        gs.fighters[0].grounded = 0u;
+        gs.fighters[0].jumps_remaining = 0u;
+        gs.fighters[0].facing = 1;
+        gs.fighters[0].action_state = ActionState::Fall;
+
+        gs.fighters[1].pos = Vec2{Fixed32::from_int(4), Fixed32::zero()};
+        gs.fighters[1].grounded = 1u;
+        gs.fighters[1].action_state = ActionState::Idle;
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x7051u);
+        bool saw_thunder = false;
+        bool saw_rocket_launch = false;
+        for (int f = 0; f < 180; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 8u, rules);
+            gs.fighters[1].pos = Vec2{Fixed32::from_int(4), Fixed32::zero()};
+            gs.fighters[1].vel = Vec2::zero();
+            step_frame(gs, in, rules);
+            for (const ProjectileState& pr : gs.projectiles) {
+                if (pr.active != 0u && pr.move_id == kProjMoveIdPsiThunder) {
+                    saw_thunder = true;
+                }
+            }
+            if (gs.fighters[0].action_state == ActionState::Attack &&
+                gs.fighters[0].active_move_id == static_cast<uint16_t>(MoveId::UpSpecial) &&
+                gs.fighters[0].special_phase == 1u) {
+                saw_rocket_launch = true;
+            }
+            if (gs.fighters[0].pos.x >= Fixed32::from_int(-15) &&
+                gs.fighters[0].pos.y >= Fixed32::from_ratio(-100, 100)) {
+                break;
+            }
+        }
+        EXPECT_TRUE(saw_thunder);
+        EXPECT_TRUE(saw_rocket_launch);
+        EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+        EXPECT_TRUE(gs.fighters[0].pos.y >= Fixed32::from_ratio(-100, 100));
+    }
+
+    // 2. Esper neutral/defensive AI: PsiBurn (3.5-8.0u), PsiFlash (5.0-10.5u), PsiMagnet vs energy proj
+    {
+        const auto roster = make_roster(CharacterId::Esper, CharacterId::Base);
+        bool saw_burn = false;
+        bool saw_flash = false;
+        bool saw_magnet = false;
+
+        GameState gs_b = init_game_state(0x7052u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        gs_b.fighters[0].pos = Vec2{Fixed32::from_int(-3), Fixed32::zero()};
+        gs_b.fighters[0].facing = 1;
+        gs_b.fighters[1].pos = Vec2{Fixed32::from_int(2), Fixed32::zero()};  // dx = 5.0u
+        CpuBrain cb{};
+        cb.reset(0x7053u);
+        for (int f = 0; f < 120 && !saw_burn; ++f) {
+            FrameInputs in{};
+            in.players[0] = cb.compute_input(gs_b, 0u, 9u, rules);
+            gs_b.fighters[0].pos = Vec2{Fixed32::from_int(-3), Fixed32::zero()};
+            gs_b.fighters[1].pos = Vec2{Fixed32::from_int(2), Fixed32::zero()};
+            step_frame(gs_b, in, rules);
+            if (gs_b.fighters[0].active_move_id == static_cast<uint16_t>(MoveId::SideSpecial)) {
+                saw_burn = true;
+            }
+        }
+        EXPECT_TRUE(saw_burn);
+
+        GameState gs_f = init_game_state(0x7054u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        gs_f.fighters[0].pos = Vec2{Fixed32::from_int(-5), Fixed32::zero()};
+        gs_f.fighters[0].facing = 1;
+        gs_f.fighters[1].pos = Vec2{Fixed32::from_int(4), Fixed32::zero()};  // dx = 9.0u
+        CpuBrain cf{};
+        cf.reset(0x7055u);
+        for (int f = 0; f < 140 && !saw_flash; ++f) {
+            FrameInputs in{};
+            in.players[0] = cf.compute_input(gs_f, 0u, 9u, rules);
+            gs_f.fighters[0].pos = Vec2{Fixed32::from_int(-5), Fixed32::zero()};
+            gs_f.fighters[1].pos = Vec2{Fixed32::from_int(4), Fixed32::zero()};
+            step_frame(gs_f, in, rules);
+            if (gs_f.fighters[0].active_move_id == static_cast<uint16_t>(MoveId::NeutralSpecial)) {
+                saw_flash = true;
+            }
+        }
+        EXPECT_TRUE(saw_flash);
+
+        int magnet_triggers = 0;
+        for (uint32_t seed = 0x7057u; seed < 0x7061u; ++seed) {
+            GameState gs_m = init_game_state(seed, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+            gs_m.fighters[0].pos = Vec2::zero();
+            gs_m.fighters[0].facing = 1;
+            gs_m.fighters[1].pos = Vec2{Fixed32::from_int(9), Fixed32::zero()};
+            gs_m.projectiles[0].active = 1u;
+            gs_m.projectiles[0].owner = 1;
+            gs_m.projectiles[0].facing = -1;
+            gs_m.projectiles[0].move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+            gs_m.projectiles[0].pos = Vec2{Fixed32::from_ratio(450, 100), Fixed32::from_ratio(95, 100)};
+            gs_m.projectiles[0].vel = Vec2{Fixed32::from_ratio(-25, 100), Fixed32::zero()};
+            gs_m.projectiles[0].lifetime_frames = 60u;
+            gs_m.projectiles[0].flags = make_proj_flags(CharacterId::Base, 0u);
+            CpuBrain cm{};
+            cm.reset(seed);
+            for (int f = 0; f < 30; ++f) {
+                FrameInputs in{};
+                in.players[0] = cm.compute_input(gs_m, 0u, 9u, rules);
+                step_frame(gs_m, in, rules);
+                if (gs_m.fighters[0].active_move_id == static_cast<uint16_t>(MoveId::DownSpecial)) {
+                    ++magnet_triggers;
+                    break;
+                }
+            }
+        }
+        EXPECT_TRUE(magnet_triggers >= 6);
+        saw_magnet = (magnet_triggers >= 6);
+        EXPECT_TRUE(saw_magnet);
+
+        // Verify Esper does NOT pull PsiMagnet against a physical seismic wave
+        GameState gs_phys = init_game_state(0x7058u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        gs_phys.fighters[0].pos = Vec2::zero();
+        gs_phys.fighters[0].facing = 1;
+        gs_phys.fighters[1].pos = Vec2{Fixed32::from_int(9), Fixed32::zero()};
+        gs_phys.projectiles[0].active = 1u;
+        gs_phys.projectiles[0].owner = 1;
+        gs_phys.projectiles[0].facing = -1;
+        gs_phys.projectiles[0].move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+        gs_phys.projectiles[0].pos = Vec2{Fixed32::from_ratio(450, 100), Fixed32::from_ratio(35, 100)};
+        gs_phys.projectiles[0].vel = Vec2{Fixed32::from_ratio(-25, 100), Fixed32::zero()};
+        gs_phys.projectiles[0].lifetime_frames = 60u;
+        gs_phys.projectiles[0].flags = make_proj_flags(CharacterId::Quake, kProjFlagSeismicWave);
+        CpuBrain cp{};
+        cp.reset(0x7058u);
+        bool magnet_on_seismic = false;
+        for (int f = 0; f < 10; ++f) {
+            FrameInputs in{};
+            in.players[0] = cp.compute_input(gs_phys, 0u, 9u, rules);
+            step_frame(gs_phys, in, rules);
+            if (gs_phys.fighters[0].active_move_id == static_cast<uint16_t>(MoveId::DownSpecial)) {
+                magnet_on_seismic = true;
+            }
+        }
+        EXPECT_TRUE(!magnet_on_seismic);
+    }
+
+    // 3. Obsidian Citadel without platforms[4..5]: ALL 7 built-in fighters climb cleanly from x=-1.0 to upper battlements
+    {
+        const StageDef& spire = rules.stage(StageId::Spire);
+        EXPECT_EQ(spire.platform_count, static_cast<uint8_t>(4u));
+        const std::array<CharacterId, 7> chars = {
+            CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
+            CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake, CharacterId::Esper,
+        };
+        for (CharacterId cid : chars) {
+            const auto roster = make_roster(cid, CharacterId::Base);
+            GameState gs = init_game_state(0x7060u + static_cast<uint32_t>(cid), 2u, roster, 3u, StageId::Spire, rules, false);
+            const Fixed32 start_x = Fixed32::from_int(-1);
+            gs.fighters[0].pos = Vec2{start_x, sample_solid_top_y(spire.solids[3], start_x)};
+            gs.fighters[0].grounded = 1u;
+            gs.fighters[0].action_state = ActionState::Idle;
+            gs.fighters[1].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+            gs.fighters[1].grounded = 1u;
+            gs.fighters[1].action_state = ActionState::Idle;
+
+            CpuBrain cpu0{};
+            cpu0.reset(0x7070u + static_cast<uint32_t>(cid));
+            bool reached_upper = false;
+            for (int f = 0; f < 360; ++f) {
+                FrameInputs in{};
+                in.players[0] = cpu0.compute_input(gs, 0u, 6u, rules);
+                gs.fighters[1].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+                gs.fighters[1].vel = Vec2::zero();
+                gs.fighters[1].grounded = 1u;
+                gs.fighters[1].action_state = ActionState::Idle;
+                step_frame(gs, in, rules);
+                if (gs.fighters[0].pos.y >= Fixed32::from_ratio(-25, 100) &&
+                    abs(gs.fighters[0].pos.x) <= Fixed32::from_int(15)) {
+                    reached_upper = true;
+                    break;
+                }
+            }
+            EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+            EXPECT_TRUE(reached_upper);
+        }
+    }
+
+    // 4. Smart Ultimate activation (Lv 5+, ultimates_enabled==1, meter==1000, aligned target)
+    {
+        const auto roster = make_roster(CharacterId::Base, CharacterId::Base);
+        GameState gs = init_game_state(0x7080u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, true);
+        gs.fighters[0].overdrive_meter = 1000u;
+        gs.fighters[0].pos = Vec2{Fixed32::from_int(-3), Fixed32::zero()};
+        gs.fighters[0].facing = 1;
+        gs.fighters[1].pos = Vec2{Fixed32::from_int(2), Fixed32::zero()};
+        gs.fighters[1].facing = -1;
+        CpuBrain cpu0{};
+        cpu0.reset(0x7081u);
+        bool triggered_ult = false;
+        for (int f = 0; f < 80; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            gs.fighters[1].pos = Vec2{Fixed32::from_int(2), Fixed32::zero()};
+            gs.fighters[1].vel = Vec2::zero();
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].action_state == ActionState::Ultimate) {
+                triggered_ult = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(triggered_ult);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

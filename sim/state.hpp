@@ -73,6 +73,7 @@ inline constexpr uint16_t kProjMoveIdPsiFire = 0x8004u;
 inline constexpr uint16_t kProjMoveIdPsiThunder = 0x8005u;
 inline constexpr uint16_t kProjMoveIdUltimate = 0x8006u;
 inline constexpr uint16_t kProjMoveIdChargedBlastMid = 0x8007u;
+inline constexpr uint16_t kProjMoveIdPsiFirePillar = 0x8008u;
 
 inline constexpr std::size_t kMaxKoEvents = 24u;
 

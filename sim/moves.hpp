@@ -75,8 +75,10 @@ inline constexpr std::size_t kSpecialBehaviorCount = 21u;
 
 [[nodiscard]] constexpr bool is_state_machine_special_behavior(SpecialBehavior sb) noexcept {
     const uint8_t v = static_cast<uint8_t>(sb);
-    return v >= static_cast<uint8_t>(SpecialBehavior::MultiHitRise) &&
-           v <= static_cast<uint8_t>(SpecialBehavior::CitadelAnchor);
+    return (v >= static_cast<uint8_t>(SpecialBehavior::MultiHitRise) &&
+            v <= static_cast<uint8_t>(SpecialBehavior::CitadelAnchor)) ||
+           (v >= static_cast<uint8_t>(SpecialBehavior::PsiFlash) &&
+            v <= static_cast<uint8_t>(SpecialBehavior::PsiMagnet));
 }
 
 [[nodiscard]] constexpr bool is_recovery_up_behavior(SpecialBehavior sb) noexcept {

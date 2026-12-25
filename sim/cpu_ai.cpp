@@ -569,8 +569,10 @@ void CpuBrain::record_snapshot(const GameState& state) noexcept {
         snap.projectiles[p] = PerceivedProjectile{
             pr.pos,
             pr.vel,
+            pr.move_id,
             pr.owner,
             pr.active,
+            pr.flags,
         };
     }
     for (std::size_t it = 0u; it < kMaxItems; ++it) {
@@ -896,6 +898,44 @@ PlayerInput CpuBrain::compute_input(
         self.active_move_id == static_cast<uint16_t>(MoveId::UpSpecial)) {
         const Vec2 target_ledge = nearest_recovery_target(stage, self.pos);
         const MoveDef& up_m = ch.moves[static_cast<std::size_t>(MoveId::UpSpecial)];
+        if (up_m.special_behavior == SpecialBehavior::PsiRocket) {
+            if (self.special_phase == 0u) {
+                const ProjectileState* orb = nullptr;
+                for (std::size_t p = 0u; p < kMaxProjectiles; ++p) {
+                    const ProjectileState& pr = state.projectiles[p];
+                    if (pr.active != 0u && pr.move_id == kProjMoveIdPsiThunder &&
+                        pr.owner == static_cast<int8_t>(self_slot) && !proj_is_reflected(pr)) {
+                        orb = &pr;
+                        break;
+                    }
+                }
+                const Vec2 body{self.pos.x, self.pos.y + (ch.ecb_height / Fixed32::from_int(2))};
+                const Vec2 to_ledge{target_ledge.x - body.x, target_ledge.y - body.y};
+                Vec2 launch_dir = to_ledge.normalized();
+                if (launch_dir == Vec2::zero()) {
+                    launch_dir = Vec2{Fixed32::zero(), Fixed32::one()};
+                }
+                if (orb == nullptr || self.state_frame < 10u) {
+                    // Brief 6f pull away from target ledge so the loop sets up behind Esper
+                    scale_vector_to_stick(-launch_dir.x, -launch_dir.y, out.stick_x, out.stick_y);
+                } else {
+                    const Vec2 to_body{body.x - orb->pos.x, body.y - orb->pos.y};
+                    const Fixed32 to_body_len = to_body.length();
+                    const Fixed32 aim_dot = (to_body.x * launch_dir.x) + (to_body.y * launch_dir.y);
+                    if (aim_dot >= (to_body_len * Fixed32::from_ratio(75, 100))) {
+                        scale_vector_to_stick(to_body.x, to_body.y, out.stick_x, out.stick_y);
+                    } else {
+                        const Vec2 behind{
+                            body.x - launch_dir.x * Fixed32::from_ratio(240, 100),
+                            body.y - launch_dir.y * Fixed32::from_ratio(240, 100),
+                        };
+                        scale_vector_to_stick(behind.x - orb->pos.x, behind.y - orb->pos.y,
+                                              out.stick_x, out.stick_y);
+                    }
+                }
+            }
+            return out;
+        }
         if (up_m.special_behavior == SpecialBehavior::AimableDashRise) {
             const Fixed32 aim_dx = target_ledge.x - self.pos.x;
             const Fixed32 aim_dy = (target_ledge.y + Fixed32::from_ratio(160, 100)) - self.pos.y;
@@ -903,6 +943,73 @@ PlayerInput CpuBrain::compute_input(
         } else {
             out.stick_x = sign_stick(target_ledge.x - self.pos.x);
             out.stick_y = 64;
+        }
+        return out;
+    }
+
+    // Holdable PsiFlash orb steering & detonation right over target
+    if (self.action_state == ActionState::Attack &&
+        self.active_move_id == static_cast<uint16_t>(MoveId::NeutralSpecial) &&
+        self.special_phase == 0u &&
+        effective_neutral_special_move(self, rules).special_behavior == SpecialBehavior::PsiFlash) {
+        const ProjectileState* orb = nullptr;
+        for (std::size_t p = 0u; p < kMaxProjectiles; ++p) {
+            const ProjectileState& pr = state.projectiles[p];
+            if (pr.active != 0u && pr.move_id == kProjMoveIdPsiFlash &&
+                pr.owner == static_cast<int8_t>(self_slot) && !proj_is_reflected(pr)) {
+                orb = &pr;
+                break;
+            }
+        }
+        Fixed32 best_d = Fixed32::from_int(100);
+        Vec2 aim_pos = self.pos;
+        bool found_t = false;
+        for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+            if (i == self_slot || !fighter_is_vulnerable_target(delayed.fighters[i])) {
+                continue;
+            }
+            const Fixed32 d = abs(delayed.fighters[i].pos.x - self.pos.x);
+            if (d < best_d) {
+                best_d = d;
+                aim_pos = delayed.fighters[i].pos;
+                found_t = true;
+            }
+        }
+        const Fixed32 ref_x = (orb != nullptr) ? orb->pos.x : self.pos.x;
+        if (found_t) {
+            out.stick_x = sign_stick(aim_pos.x - ref_x);
+        }
+        const bool close_det = found_t && self.state_frame >= 14u &&
+                               abs(ref_x - aim_pos.x) <= Fixed32::from_ratio(165, 100);
+        if (!close_det && self.state_frame < 48u) {
+            out.buttons |= InputButton::Special;
+        }
+        return out;
+    }
+
+    // Holdable PsiMagnet sustain while enemy energy projectile approaches
+    if (self.action_state == ActionState::Attack &&
+        self.active_move_id == static_cast<uint16_t>(MoveId::DownSpecial) &&
+        self.special_phase == 0u &&
+        ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior == SpecialBehavior::PsiMagnet) {
+        bool proj_near = false;
+        for (std::size_t pi = 0u; pi < kMaxProjectiles; ++pi) {
+            const PerceivedProjectile& pr = delayed.projectiles[pi];
+            if (pr.active == 0u || pr.owner == static_cast<int8_t>(self_slot)) {
+                continue;
+            }
+            ProjectileState tmp{};
+            tmp.active = pr.active;
+            tmp.move_id = pr.move_id;
+            tmp.flags = pr.flags;
+            if (is_absorbable_energy_projectile(tmp) &&
+                abs(pr.pos.x - self.pos.x) <= Fixed32::from_ratio(350, 100)) {
+                proj_near = true;
+                break;
+            }
+        }
+        if (proj_near && self.state_frame < 30u) {
+            out.buttons |= InputButton::Special;
         }
         return out;
     }
@@ -1193,6 +1300,19 @@ PlayerInput CpuBrain::compute_input(
                         out.stick_y = -127;
                         out.buttons |= InputButton::Special;
                         return out;
+                    }
+                    if (down_m.special_behavior == SpecialBehavior::PsiMagnet &&
+                        !self.prev_input.has_button(InputButton::Special)) {
+                        ProjectileState tmp{};
+                        tmp.active = pr.active;
+                        tmp.move_id = pr.move_id;
+                        tmp.flags = pr.flags;
+                        if (is_absorbable_energy_projectile(tmp) &&
+                            roll_pct(static_cast<uint8_t>(std::min<int>(100, static_cast<int>(prof.special_pct) + 25)))) {
+                            out.stick_y = -127;
+                            out.buttons |= InputButton::Special;
+                            return out;
+                        }
                     }
                     if (self.grounded != 0u && self.shield_hp > Fixed32::from_int(18) && roll_pct(55u)) {
                         shield_hold_frames_ = 12u;
@@ -1867,6 +1987,26 @@ PlayerInput CpuBrain::compute_input(
         return out;
     }
 
+    // Smart Overdrive Ultimate Activation (Lv 5+, ultimates_enabled, aligned grounded/safe target)
+    if (state.stage.ultimates_enabled != 0u &&
+        self.overdrive_meter >= 1000u &&
+        self.helpless == 0u &&
+        level >= 5u &&
+        !target_offstage &&
+        (self.grounded != 0u || over_safe) &&
+        adx <= Fixed32::from_int(9) &&
+        ady <= Fixed32::from_int(3) &&
+        (facing_target || adx <= Fixed32::from_ratio(250, 100)) &&
+        decision_cooldown_ == 0u) {
+        if (roll_pct(prof.kill_confirm_pct)) {
+            out.buttons |= static_cast<uint16_t>(InputButton::Attack | InputButton::Special);
+            out.buttons &= static_cast<uint16_t>(~InputButton::Shield);
+            commit_move(30u);
+            return out;
+        }
+        decision_cooldown_ = prof.action_cooldown_frames;
+    }
+
     // ---- Airborne Combat ----
     if (self.grounded == 0u && decision_cooldown_ == 0u &&
         self.action_state != ActionState::Attack) {
@@ -2067,12 +2207,36 @@ PlayerInput CpuBrain::compute_input(
             }
         }
 
-        // 2. Mid-to-Far Range Specials (Projectiles, SeismicWave, Gap-Closers, ChargePunch)
+        // 2. Mid-to-Far Range Specials (Projectiles, SeismicWave, PsiBurn, PsiFlash, Gap-Closers, ChargePunch)
         if (adx >= Fixed32::from_ratio(320, 100) && adx <= Fixed32::from_ratio(1150, 100) &&
             ady <= Fixed32::from_ratio(240, 100) &&
             !self.prev_input.has_button(InputButton::Special)) {
+            // Esper PsiBurn at mid-range (3.5 - 8.0u)
+            if (side_sp.special_behavior == SpecialBehavior::PsiBurn &&
+                adx >= Fixed32::from_ratio(350, 100) && adx <= Fixed32::from_ratio(800, 100) &&
+                !(last_chosen_move_ == 13u && repeat_count_ >= 2u) &&
+                roll_pct(prof.special_pct)) {
+                out.stick_x = toward_x;
+                out.buttons |= InputButton::Special;
+                commit_move(13u);
+                return out;
+            }
+            // Esper PsiFlash at mid-far range (5.0 - 10.5u)
+            if (neut_sp.special_behavior == SpecialBehavior::PsiFlash &&
+                adx >= Fixed32::from_ratio(500, 100) && adx <= Fixed32::from_ratio(1050, 100) &&
+                !(last_chosen_move_ == 10u && repeat_count_ >= 2u) &&
+                roll_pct(prof.special_pct)) {
+                if (!facing_target) {
+                    out.stick_x = static_cast<int8_t>(toward_dir > 0 ? 75 : -75);
+                    return out;
+                }
+                out.buttons |= InputButton::Special;
+                commit_move(10u);
+                return out;
+            }
             // Projectile / SeismicWave zoning
-            if (has_projectile_sp && adx >= Fixed32::from_ratio(400, 100) &&
+            if (has_projectile_sp && neut_sp.special_behavior != SpecialBehavior::PsiFlash &&
+                adx >= Fixed32::from_ratio(400, 100) &&
                 !(last_chosen_move_ == 10u && repeat_count_ >= 2u) &&
                 roll_pct(prof.special_pct)) {
                 if (!facing_target) {

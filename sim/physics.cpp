@@ -69,6 +69,15 @@ void record_physics_damage(
         def_f.last_hit_by = attacker_idx;
         def_f.last_hit_timer = kLastHitAttribFrames;
         def_f.last_hit_move_id = hit_move_id;
+        if (state.stage.ultimates_enabled != 0u && dmg.raw > 0) {
+            if (atk_f.action_state != ActionState::Ultimate && hit_move_id != kProjMoveIdUltimate) {
+                const int32_t off_raw = static_cast<int32_t>((static_cast<int64_t>(dmg.raw) * 9) >> 16);
+                const uint16_t off_gain = (off_raw < 5) ? static_cast<uint16_t>(5u) : static_cast<uint16_t>(off_raw);
+                add_overdrive(atk_f, off_gain);
+            }
+            const uint16_t def_gain = static_cast<uint16_t>((static_cast<int64_t>(dmg.raw) * 3) >> 16);
+            add_overdrive(def_f, def_gain);
+        }
     }
 }
 
@@ -473,6 +482,71 @@ void spawn_special_wave(
     }
 }
 
+void spawn_custom_projectile(
+    GameState& state,
+    std::size_t owner_idx,
+    CharacterId src_cid,
+    uint16_t move_id,
+    Vec2 pos,
+    Vec2 vel,
+    uint16_t lifetime,
+    uint8_t low_flags) noexcept {
+    const FighterState& owner = state.fighters[owner_idx];
+    for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
+        ProjectileState& proj = state.projectiles[p];
+        if (proj.active != 0u) {
+            continue;
+        }
+        proj = ProjectileState{};
+        proj.pos = pos;
+        proj.vel = vel;
+        proj.lifetime_frames = lifetime;
+        proj.move_id = move_id;
+        proj.owner = static_cast<int8_t>(owner_idx);
+        proj.facing = owner.facing;
+        proj.flags = make_proj_flags(src_cid, low_flags);
+        proj.active = 1u;
+        return;
+    }
+}
+
+void start_ultimate_state(GameState& state, std::size_t idx, bool refund_blade) noexcept {
+    FighterState& f = state.fighters[idx];
+    release_ledge(state, idx);
+    release_grab_pair(state, idx);
+    if (refund_blade &&
+        (f.item_flags & kFighterItemFlagHoldingBlade) != 0u &&
+        f.held_item >= 0 && static_cast<std::size_t>(f.held_item) < kMaxItems) {
+        ItemState& it = state.items[static_cast<std::size_t>(f.held_item)];
+        const uint16_t max_aux = item_initial_aux(ItemKind::PrismBlade);
+        if (it.phase == ItemPhase::Held && it.kind == ItemKind::PrismBlade && it.aux < max_aux) {
+            ++it.aux;
+        }
+    }
+    f.overdrive_meter = 0u;
+    f.action_state = ActionState::Ultimate;
+    f.active_move_id = static_cast<uint16_t>(MoveId::None);
+    f.state_frame = 0u;
+    f.special_phase = 0u;
+    f.special_angle = 0u;
+    f.special_aux = 0u;
+    f.strong_charge = 0u;
+    f.release_charge = 0u;
+    f.hit_targets_mask = 0u;
+    f.invuln_frames = 22u;
+    f.vel = Vec2::zero();
+    f.knockback_vel = Vec2::zero();
+    f.fast_falling = 0u;
+    f.special_flags = static_cast<uint8_t>(
+        (f.special_flags &
+         static_cast<uint8_t>(~(kSpecialFlagReflector | kSpecialFlagArmor |
+                                kSpecialFlagCounterStance | kSpecialFlagUsingCopy))) |
+        kSpecialFlagSpecialBurst);
+    if (state.stage.super_flash_frames < 18u) {
+        state.stage.super_flash_frames = 18u;
+    }
+}
+
 void step_projectiles(GameState& state, const StageDef& stage) noexcept {
     const uint8_t sc = effective_solid_count(stage);
     const Fixed32 kWaveHover = Fixed32::from_ratio(35, 100);
@@ -488,6 +562,89 @@ void step_projectiles(GameState& state, const StageDef& stage) noexcept {
         }
         const Fixed32 prev_y = proj.pos.y;
         proj.pos += proj.vel;
+
+        // PsiFirePillar: stationary planted pillar until lifetime expires
+        if (proj.move_id == kProjMoveIdPsiFirePillar) {
+            if (proj.lifetime_frames > 0u) {
+                --proj.lifetime_frames;
+            }
+            if (proj.lifetime_frames == 0u) {
+                proj = ProjectileState{};
+            }
+            continue;
+        }
+
+        // PsiThunder: passes through ALL solid terrain and pass-through platforms
+        if (proj.move_id == kProjMoveIdPsiThunder) {
+            if (proj.lifetime_frames > 0u) {
+                --proj.lifetime_frames;
+            }
+            const bool out_of_bounds =
+                proj.pos.x < stage.blast_x_min || proj.pos.x > stage.blast_x_max ||
+                proj.pos.y < stage.blast_y_min || proj.pos.y > stage.blast_y_max;
+            if (proj.lifetime_frames == 0u || out_of_bounds) {
+                proj = ProjectileState{};
+            }
+            continue;
+        }
+
+        // Ultimate bespoke projectiles
+        if (proj.move_id == kProjMoveIdUltimate && !proj_is_seismic(proj)) {
+            const CharacterId src = proj_source_char(proj);
+            if (src == CharacterId::Blitz) {
+                // Orbital lasers descend through cavern ceilings and platforms
+                if (proj.lifetime_frames > 0u) {
+                    --proj.lifetime_frames;
+                }
+                if (proj.lifetime_frames == 0u || proj.pos.y < stage.blast_y_min) {
+                    proj = ProjectileState{};
+                }
+                continue;
+            }
+            if (src == CharacterId::Zephyr) {
+                // Supernova bouncing mega-star
+                proj.vel.y -= Fixed32::from_ratio(18, 1000);
+                if (proj.vel.y < Fixed32::from_ratio(-52, 100)) {
+                    proj.vel.y = Fixed32::from_ratio(-52, 100);
+                }
+                for (uint8_t s = 0u; s < sc; ++s) {
+                    const SolidBlockDef blk = effective_solid(stage, s);
+                    if (proj.pos.x >= blk.x_min && proj.pos.x <= blk.x_max) {
+                        const Fixed32 top_y = sample_solid_top_y(blk, proj.pos.x);
+                        if (proj.vel.y < Fixed32::zero() && prev_y >= top_y &&
+                            proj.pos.y <= top_y + Fixed32::from_ratio(90, 100)) {
+                            proj.pos.y = top_y + Fixed32::from_ratio(95, 100);
+                            proj.vel.y = Fixed32::from_ratio(28, 100);
+                            break;
+                        }
+                    }
+                }
+                if (proj.lifetime_frames > 0u) {
+                    --proj.lifetime_frames;
+                }
+                const bool oob =
+                    proj.pos.x < stage.blast_x_min || proj.pos.x > stage.blast_x_max ||
+                    proj.pos.y < stage.blast_y_min || proj.pos.y > stage.blast_y_max;
+                if (proj.lifetime_frames == 0u || oob) {
+                    proj = ProjectileState{};
+                }
+                continue;
+            }
+            if (src == CharacterId::Esper) {
+                // Astral Comet Storm descending from upper sky
+                if (proj.lifetime_frames > 0u) {
+                    --proj.lifetime_frames;
+                }
+                const bool oob =
+                    proj.pos.x < stage.blast_x_min || proj.pos.x > stage.blast_x_max ||
+                    proj.pos.y < stage.blast_y_min;
+                if (proj.lifetime_frames == 0u || oob) {
+                    proj = ProjectileState{};
+                }
+                continue;
+            }
+        }
+
         if (proj.lifetime_frames > 0u) {
             --proj.lifetime_frames;
         }
@@ -497,7 +654,65 @@ void step_projectiles(GameState& state, const StageDef& stage) noexcept {
             proj.pos.y < stage.blast_y_min || proj.pos.y > stage.blast_y_max;
         bool hit_stage = false;
 
-        if (proj_is_seismic(proj) || proj_is_crescent(proj)) {
+        if (proj.move_id == kProjMoveIdPsiFlash) {
+            // Keep PsiFlash orb hovering cleanly above solid floor tops while steered
+            for (uint8_t s = 0u; s < sc; ++s) {
+                const SolidBlockDef blk = effective_solid(stage, s);
+                if (proj.pos.x >= blk.x_min && proj.pos.x <= blk.x_max) {
+                    const Fixed32 top_y = sample_solid_top_y(blk, proj.pos.x);
+                    if (proj.pos.y < top_y + Fixed32::from_ratio(35, 100) &&
+                        proj.pos.y >= blk.bottom_y) {
+                        proj.pos.y = top_y + Fixed32::from_ratio(35, 100);
+                        if (proj.vel.y < Fixed32::zero()) {
+                            proj.vel.y = Fixed32::zero();
+                        }
+                        break;
+                    }
+                }
+            }
+        } else if (proj.move_id == kProjMoveIdPsiFire) {
+            // Transition PsiFire bolt into stationary 5-tick PsiFirePillar on landing on terrain/platforms
+            bool landed_pillar = false;
+            Fixed32 surf_y = proj.pos.y;
+            if (proj.vel.y < Fixed32::zero()) {
+                for (uint8_t pl = 0u; pl < stage.platform_count && pl < kMaxPlatforms; ++pl) {
+                    const PlatformDef& plat = stage.platforms[pl];
+                    if (proj.pos.x >= plat.x_min && proj.pos.x <= plat.x_max &&
+                        prev_y >= plat.y && proj.pos.y <= plat.y) {
+                        landed_pillar = true;
+                        surf_y = plat.y;
+                        break;
+                    }
+                }
+            }
+            if (!landed_pillar) {
+                for (uint8_t s = 0u; s < sc; ++s) {
+                    const SolidBlockDef blk = effective_solid(stage, s);
+                    if (proj.pos.x >= blk.x_min && proj.pos.x <= blk.x_max) {
+                        const Fixed32 top_y = sample_solid_top_y(blk, proj.pos.x);
+                        if (proj.pos.y <= top_y && proj.pos.y >= blk.bottom_y) {
+                            landed_pillar = true;
+                            surf_y = (prev_y >= top_y - Fixed32::from_ratio(20, 100)) ? top_y : proj.pos.y;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (landed_pillar) {
+                proj.pos.y = surf_y + Fixed32::from_ratio(15, 100);
+                proj.vel = Vec2::zero();
+                proj.move_id = kProjMoveIdPsiFirePillar;
+                proj.lifetime_frames = 28u;
+                continue;
+            }
+        } else if (proj_is_seismic(proj) || proj_is_crescent(proj)) {
+            if (proj.move_id == kProjMoveIdUltimate && proj.vel.x.raw == 0 && proj.vel.y.raw == 0) {
+                // Stationary Quake crystalline spire pillar stays planted until expired
+                if (expired || out_of_bounds) {
+                    proj = ProjectileState{};
+                }
+                continue;
+            }
             const Fixed32 prev_foot = prev_y - kWaveHover;
             const Fixed32 curr_foot = proj.pos.y - kWaveHover;
             bool snapped = false;
@@ -878,6 +1093,10 @@ void try_grab_ledge(GameState& state, std::size_t idx, const CharacterDef& def,
                     break;
                 case SpecialBehavior::ArcPlungeWave:
                     valid_state = (f.special_phase == 0u) ? (f.state_frame >= 4u) : (f.special_phase == 1u);
+                    break;
+                case SpecialBehavior::PsiRocket:
+                    valid_state = (f.special_phase == 1u) ||
+                                  (f.state_frame >= 12u && f.vel.y <= Fixed32::zero());
                     break;
                 default:
                     valid_state = (f.state_frame >= 3u);
@@ -1554,6 +1773,104 @@ void apply_external_fighter_pull(
     } else {
         tgt.pos.y += dy;
         clamp_fighter_out_of_solids(tgt, before_pull, def, stage);
+    }
+}
+
+bool try_trigger_ultimates(GameState& state, const FrameInputs& inputs, const SimRules& rules) noexcept {
+    if (state.stage.ultimates_enabled == 0u) {
+        return false;
+    }
+    std::array<bool, kMaxPlayers> fire{};
+    std::array<bool, kMaxPlayers> refund{};
+    bool any_fired = false;
+
+    for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+        const FighterState& f = state.fighters[i];
+        if (f.active == 0u || f.overdrive_meter < 1000u || f.helpless != 0u || f.hitlag_frames > 0u) {
+            continue;
+        }
+        const PlayerInput& in = inputs.players[i];
+        if (in.has_button(InputButton::Shield)) {
+            continue;
+        }
+        const bool attack_pressed = in.pressed(f.prev_input, InputButton::Attack);
+        const bool special_pressed = in.pressed(f.prev_input, InputButton::Special);
+
+        bool actionable = false;
+        switch (f.action_state) {
+            case ActionState::Idle:
+            case ActionState::Walk:
+            case ActionState::Run:
+            case ActionState::Crouch:
+            case ActionState::Jump:
+            case ActionState::Fall:
+                actionable = true;
+                break;
+            default:
+                break;
+        }
+        if (actionable) {
+            if (attack_pressed && special_pressed) {
+                fire[i] = true;
+                any_fired = true;
+            }
+            continue;
+        }
+
+        const bool cancel_state =
+            f.action_state == ActionState::Attack ||
+            f.action_state == ActionState::StrongCharge ||
+            f.action_state == ActionState::Grab;
+        if (cancel_state && f.state_frame <= 2u) {
+            const MoveId mid = static_cast<MoveId>(f.active_move_id);
+            const bool is_throw =
+                mid == MoveId::ForwardThrow || mid == MoveId::BackThrow ||
+                mid == MoveId::UpThrow || mid == MoveId::DownThrow;
+            if (!is_throw &&
+                ((in.has_button(InputButton::Attack) && special_pressed) ||
+                 (in.has_button(InputButton::Special) && attack_pressed))) {
+                fire[i] = true;
+                refund[i] = (f.action_state == ActionState::Attack ||
+                             f.action_state == ActionState::StrongCharge) &&
+                            is_prism_blade_boosted_move(mid);
+                any_fired = true;
+            }
+        }
+    }
+
+    if (!any_fired) {
+        return false;
+    }
+    for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+        if (fire[i]) {
+            start_ultimate_state(state, i, refund[i]);
+        }
+    }
+    (void)rules;
+    return true;
+}
+
+void step_super_flash(GameState& state, const SimRules& /*rules*/) noexcept {
+    if (state.stage.super_flash_frames == 0u) {
+        return;
+    }
+    --state.stage.super_flash_frames;
+    const bool ending = (state.stage.super_flash_frames == 0u);
+    for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+        FighterState& f = state.fighters[i];
+        if (f.active == 0u || f.action_state != ActionState::Ultimate || f.special_phase != 0u) {
+            continue;
+        }
+        f.special_flags = static_cast<uint8_t>(
+            f.special_flags & static_cast<uint8_t>(~kSpecialFlagSpecialBurst));
+        inc_state_frame(f);
+        if (f.invuln_frames > 0u) {
+            --f.invuln_frames;
+        }
+        if (ending) {
+            f.special_phase = 1u;
+            f.state_frame = 0u;
+        }
     }
 }
 
@@ -2963,6 +3280,224 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                             }
                             break;
                         }
+                        case SpecialBehavior::PsiFlash: {
+                            if (f.special_phase == 0u) {
+                                const bool releasing = !in.has_button(InputButton::Special) && f.state_frame >= 10u;
+                                if (!releasing && f.special_charge < 75u) {
+                                    ++f.special_charge;
+                                }
+                                if (f.state_frame == 4u) {
+                                    spawn_custom_projectile(
+                                        state, i, eff_cid, kProjMoveIdPsiFlash,
+                                        Vec2{f.pos.x + Fixed32::from_int(f.facing) * Fixed32::from_ratio(65, 100),
+                                             f.pos.y + Fixed32::from_ratio(155, 100)},
+                                        Vec2{Fixed32::from_int(f.facing) * Fixed32::from_ratio(8, 100),
+                                             Fixed32::from_ratio(6, 100)},
+                                        76u, 0u);
+                                }
+                                ProjectileState* owned_orb = nullptr;
+                                for (std::size_t p = 0u; p < kMaxProjectiles; ++p) {
+                                    ProjectileState& pr = state.projectiles[p];
+                                    if (pr.active != 0u && pr.move_id == kProjMoveIdPsiFlash &&
+                                        pr.owner == static_cast<int8_t>(i) && !proj_is_reflected(pr)) {
+                                        owned_orb = &pr;
+                                        break;
+                                    }
+                                }
+                                if (owned_orb != nullptr) {
+                                    if (abs(sx) >= phys.stick_deadzone) {
+                                        const Fixed32 max_vx = Fixed32::from_ratio(95, 1000);
+                                        const Fixed32 target_vx = sx * max_vx;
+                                        const Fixed32 accel = Fixed32::from_ratio(22, 1000);
+                                        if (owned_orb->vel.x < target_vx) {
+                                            owned_orb->vel.x = min(owned_orb->vel.x + accel, target_vx);
+                                        } else {
+                                            owned_orb->vel.x = max(owned_orb->vel.x - accel, target_vx);
+                                        }
+                                    }
+                                    owned_orb->vel.y -= Fixed32::from_ratio(22, 10000);
+                                    if (owned_orb->vel.y < Fixed32::from_ratio(-25, 1000)) {
+                                        owned_orb->vel.y = Fixed32::from_ratio(-25, 1000);
+                                    }
+                                }
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, Fixed32::from_ratio(45, 100));
+                                }
+                                const bool orb_lost = (f.state_frame >= 5u && owned_orb == nullptr);
+                                if (releasing || f.state_frame >= 75u || orb_lost) {
+                                    if (owned_orb != nullptr) {
+                                        const uint8_t chg = (f.special_charge < 10u) ? 10u
+                                                          : ((f.special_charge > 75u) ? 75u : f.special_charge);
+                                        f.release_charge = chg;
+                                        owned_orb->vel = Vec2::zero();
+                                        owned_orb->lifetime_frames = 7u;
+                                        f.special_flags = static_cast<uint8_t>(
+                                            f.special_flags | kSpecialFlagSpecialBurst);
+                                    } else {
+                                        f.release_charge = 0u;
+                                    }
+                                    f.special_charge = 0u;
+                                    f.special_phase = 1u;
+                                    f.state_frame = 0u;
+                                    f.hit_targets_mask = 0u;
+                                }
+                            } else {
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, Fixed32::from_ratio(45, 100));
+                                }
+                                if (f.state_frame >= 18u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::PsiBurn: {
+                            if (f.state_frame == 14u) {
+                                const Fixed32 dir_f = Fixed32::from_int(f.facing);
+                                if (f.grounded != 0u) {
+                                    spawn_custom_projectile(
+                                        state, i, eff_cid, kProjMoveIdPsiFire,
+                                        Vec2{f.pos.x + dir_f * Fixed32::from_ratio(85, 100),
+                                             f.pos.y + Fixed32::from_ratio(72, 100)},
+                                        Vec2{dir_f * Fixed32::from_ratio(50, 100), Fixed32::zero()},
+                                        50u, 0u);
+                                } else {
+                                    const Fixed32 spd = Fixed32::from_ratio(52, 100);
+                                    const Angle16 ang = degrees_to_bam(28);
+                                    spawn_custom_projectile(
+                                        state, i, eff_cid, kProjMoveIdPsiFire,
+                                        Vec2{f.pos.x + dir_f * Fixed32::from_ratio(80, 100),
+                                             f.pos.y + Fixed32::from_ratio(90, 100)},
+                                        Vec2{dir_f * cos_bam(ang) * spd, -sin_bam(ang) * spd},
+                                        50u, 0u);
+                                }
+                            }
+                            if (f.grounded != 0u) {
+                                apply_ground_friction(f, def);
+                            } else {
+                                apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
+                            }
+                            if (f.state_frame >= 38u) {
+                                set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::PsiRocket: {
+                            if (f.special_phase == 0u) {
+                                if (f.state_frame == 4u) {
+                                    f.special_angle = kAngle90;
+                                    spawn_custom_projectile(
+                                        state, i, eff_cid, kProjMoveIdPsiThunder,
+                                        Vec2{f.pos.x, f.pos.y + Fixed32::from_ratio(185, 100)},
+                                        Vec2{Fixed32::zero(), Fixed32::from_ratio(42, 100)},
+                                        70u, 0u);
+                                }
+                                ProjectileState* owned_th = nullptr;
+                                for (std::size_t p = 0u; p < kMaxProjectiles; ++p) {
+                                    ProjectileState& pr = state.projectiles[p];
+                                    if (pr.active != 0u && pr.move_id == kProjMoveIdPsiThunder &&
+                                        pr.owner == static_cast<int8_t>(i) && !proj_is_reflected(pr)) {
+                                        owned_th = &pr;
+                                        break;
+                                    }
+                                }
+                                if (owned_th != nullptr && f.state_frame >= 4u) {
+                                    const Vec2 stick{sx, sy};
+                                    if (stick.length() >= phys.stick_deadzone) {
+                                        const Angle16 target_ang = atan2_bam(sy, sx);
+                                        const int32_t diff = static_cast<int32_t>(
+                                            static_cast<int16_t>(target_ang - f.special_angle));
+                                        const int32_t max_turn = static_cast<int32_t>(degrees_to_bam(12));
+                                        const int32_t step = (diff > max_turn) ? max_turn
+                                                           : ((diff < -max_turn) ? -max_turn : diff);
+                                        f.special_angle = static_cast<Angle16>(
+                                            static_cast<int32_t>(f.special_angle) + step);
+                                    }
+                                    const Fixed32 spd = Fixed32::from_ratio(42, 100);
+                                    owned_th->vel = Vec2{cos_bam(f.special_angle) * spd,
+                                                         sin_bam(f.special_angle) * spd};
+                                }
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    // Hover gravity (25% of Esper gravity) + gentle vertical velocity arrest
+                                    if (abs(sx) >= phys.stick_deadzone) {
+                                        const Fixed32 drift = sx * (def.air_speed / Fixed32::from_int(4));
+                                        const Fixed32 accel = def.air_accel / Fixed32::from_int(4);
+                                        if (f.vel.x < drift) {
+                                            f.vel.x = min(f.vel.x + accel, drift);
+                                        } else {
+                                            f.vel.x = max(f.vel.x - accel, drift);
+                                        }
+                                    } else {
+                                        f.vel.x = f.vel.x * Fixed32::from_ratio(85, 100);
+                                    }
+                                    if (f.vel.y < Fixed32::zero()) {
+                                        f.vel.y = f.vel.y * Fixed32::from_ratio(82, 100);
+                                    }
+                                    f.vel.y -= def.gravity / Fixed32::from_int(4);
+                                    const Fixed32 hover_max_fall = Fixed32::from_ratio(-10, 100);
+                                    if (f.vel.y < hover_max_fall) {
+                                        f.vel.y = hover_max_fall;
+                                    }
+                                }
+                                const bool orb_gone = (f.state_frame >= 5u && owned_th == nullptr);
+                                if (orb_gone || f.state_frame >= 74u) {
+                                    if (f.grounded == 0u) {
+                                        f.helpless = 1u;
+                                    }
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            } else {
+                                // Phase 1: Psi Rocket Launch (22f total, decays smoothly after frame 8)
+                                if (f.state_frame > 8u) {
+                                    f.vel.x = f.vel.x * Fixed32::from_ratio(85, 100);
+                                    f.vel.y = f.vel.y * Fixed32::from_ratio(85, 100);
+                                }
+                                if (f.state_frame >= 22u) {
+                                    if (f.grounded == 0u) {
+                                        f.helpless = 1u;
+                                    }
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::PsiMagnet: {
+                            if (f.special_phase == 0u) {
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
+                                    if (f.state_frame >= 1u && f.state_frame <= 14u &&
+                                        f.vel.y < Fixed32::from_ratio(-5, 100)) {
+                                        f.vel.y = Fixed32::from_ratio(-5, 100);
+                                    }
+                                }
+                                if ((!in.has_button(InputButton::Special) && f.state_frame >= 10u) ||
+                                    f.state_frame >= 120u) {
+                                    f.special_phase = 1u;
+                                    f.state_frame = 0u;
+                                    f.hit_targets_mask = 0u;
+                                    f.special_flags = static_cast<uint8_t>(
+                                        f.special_flags | kSpecialFlagSpecialBurst);
+                                }
+                            } else {
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
+                                }
+                                if (f.state_frame >= 10u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            }
+                            break;
+                        }
                         default:
                             break;
                     }
@@ -3363,6 +3898,212 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 break;
             }
 
+            case ActionState::Ultimate: {
+                inc_state_frame(f);
+                if (f.special_phase == 0u) {
+                    f.vel = Vec2::zero();
+                    if (f.state_frame >= 18u) {
+                        f.special_phase = 1u;
+                        f.state_frame = 0u;
+                    }
+                    break;
+                }
+                const CharacterId cid = f.character_id;
+                const Fixed32 dir_f = Fixed32::from_int(f.facing);
+                switch (cid) {
+                    case CharacterId::Striker: {
+                        // Crimson Overdrive: 10f wind-up, 14f horizontal dash (~9.1u), 5-hit burst if connected
+                        if (f.state_frame <= 10u) {
+                            f.vel = Vec2::zero();
+                        } else if (f.state_frame <= 24u) {
+                            if (f.special_aux == 0u) {
+                                f.vel = Vec2{dir_f * Fixed32::from_ratio(65, 100), Fixed32::zero()};
+                            } else {
+                                f.vel = Vec2::zero();
+                            }
+                        } else if (f.special_aux > 0u) {
+                            f.vel = Vec2::zero();
+                        } else {
+                            if (f.grounded != 0u) {
+                                apply_ground_friction(f, def);
+                            } else {
+                                apply_air_drift_and_gravity(f, def, phys, sx, false);
+                            }
+                        }
+                        const uint16_t end_f = (f.special_aux > 0u) ? 54u : 46u;
+                        if (f.state_frame >= end_f) {
+                            set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                        }
+                        break;
+                    }
+                    case CharacterId::Blitz: {
+                        // Orbital Laser Volley: 10f lock-on, 4 staggered orbital beams at x + facing * 3, 6, 9, 12u
+                        f.vel = Vec2::zero();
+                        if (f.state_frame == 11u || f.state_frame == 17u ||
+                            f.state_frame == 23u || f.state_frame == 29u) {
+                            const int32_t idx = static_cast<int32_t>((f.state_frame - 11u) / 6u);
+                            const Fixed32 off_x = Fixed32::from_int(3 * (idx + 1));
+                            spawn_custom_projectile(
+                                state, i, CharacterId::Blitz, kProjMoveIdUltimate,
+                                Vec2{f.pos.x + dir_f * off_x, f.pos.y + Fixed32::from_int(14)},
+                                Vec2{dir_f * Fixed32::from_ratio(3, 100), Fixed32::from_ratio(-115, 100)},
+                                22u, 0u);
+                            f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                        }
+                        if (f.state_frame >= 56u) {
+                            set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                        }
+                        break;
+                    }
+                    case CharacterId::Zephyr: {
+                        // Supernova Star Cannon: 10f suction pulse (r = 4.5u), then mega bouncing star
+                        f.vel = Vec2::zero();
+                        if (f.state_frame >= 1u && f.state_frame <= 10u) {
+                            const Fixed32 pull_r = Fixed32::from_ratio(450, 100);
+                            const Fixed32 step = Fixed32::from_ratio(12, 100);
+                            for (std::size_t d = 0u; d < kMaxPlayers; ++d) {
+                                if (d == i) {
+                                    continue;
+                                }
+                                FighterState& tgt = state.fighters[d];
+                                if (tgt.active == 0u || tgt.invuln_frames > 0u ||
+                                    tgt.action_state == ActionState::KoDelay ||
+                                    tgt.action_state == ActionState::Respawn ||
+                                    tgt.action_state == ActionState::Shield) {
+                                    continue;
+                                }
+                                const Vec2 diff{f.pos.x - tgt.pos.x, f.pos.y - tgt.pos.y};
+                                if (diff.length() <= pull_r && diff.length().raw > 0) {
+                                    const Vec2 n = diff.normalized();
+                                    apply_external_fighter_pull(
+                                        tgt, n.x * step, n.y * step, rules.character(tgt.character_id), stage);
+                                }
+                            }
+                        } else if (f.state_frame == 11u) {
+                            spawn_custom_projectile(
+                                state, i, CharacterId::Zephyr, kProjMoveIdUltimate,
+                                Vec2{f.pos.x + dir_f * Fixed32::from_ratio(135, 100),
+                                     f.pos.y + Fixed32::from_ratio(125, 100)},
+                                Vec2{dir_f * Fixed32::from_ratio(52, 100), Fixed32::from_ratio(-18, 100)},
+                                110u, 0u);
+                            f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                        }
+                        if (f.state_frame >= 56u) {
+                            set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                        }
+                        break;
+                    }
+                    case CharacterId::Titan: {
+                        // Colossus Tremor: 12f armored leap-and-slam, dual ground shockwaves left & right
+                        if (f.state_frame <= 22u) {
+                            f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagArmor);
+                        } else {
+                            f.special_flags = static_cast<uint8_t>(
+                                f.special_flags & static_cast<uint8_t>(~kSpecialFlagArmor));
+                        }
+                        if (f.state_frame == 2u) {
+                            f.grounded = 0u;
+                            f.vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(36, 100)};
+                        } else if (f.state_frame == 8u) {
+                            f.vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-68, 100)};
+                        } else if (f.state_frame >= 13u && f.special_aux == 0u &&
+                                   (f.grounded != 0u || f.state_frame >= 18u)) {
+                            f.special_aux = 1u;
+                            f.vel = Vec2::zero();
+                            spawn_custom_projectile(
+                                state, i, CharacterId::Titan, kProjMoveIdUltimate,
+                                Vec2{f.pos.x + Fixed32::from_ratio(120, 100),
+                                     f.pos.y + Fixed32::from_ratio(35, 100)},
+                                Vec2{Fixed32::from_ratio(42, 100), Fixed32::zero()},
+                                65u, kProjFlagSeismicWave);
+                            spawn_custom_projectile(
+                                state, i, CharacterId::Titan, kProjMoveIdUltimate,
+                                Vec2{f.pos.x - Fixed32::from_ratio(120, 100),
+                                     f.pos.y + Fixed32::from_ratio(35, 100)},
+                                Vec2{Fixed32::from_ratio(-42, 100), Fixed32::zero()},
+                                65u, kProjFlagSeismicWave);
+                            f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                        } else if (f.grounded == 0u) {
+                            apply_air_drift_and_gravity(f, def, phys, sx, false);
+                        } else {
+                            apply_ground_friction(f, def);
+                        }
+                        if (f.state_frame >= 62u) {
+                            set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                        }
+                        break;
+                    }
+                    case CharacterId::Quake: {
+                        // Tectonic Spire Barrage: 12f wind-up, 5 sequential violet shock-pillars outward
+                        f.vel = Vec2::zero();
+                        if (f.state_frame == 13u || f.state_frame == 18u || f.state_frame == 23u ||
+                            f.state_frame == 28u || f.state_frame == 33u) {
+                            const int32_t idx = static_cast<int32_t>((f.state_frame - 13u) / 5u);
+                            const Fixed32 px = f.pos.x + dir_f * Fixed32::from_ratio(25 * (idx + 1), 10);
+                            Fixed32 py = f.pos.y;
+                            const uint8_t sc = effective_solid_count(stage);
+                            for (uint8_t s = 0u; s < sc; ++s) {
+                                const SolidBlockDef blk = effective_solid(stage, s);
+                                if (px >= blk.x_min && px <= blk.x_max) {
+                                    const Fixed32 ty = sample_solid_top_y(blk, px);
+                                    if (abs(ty - f.pos.y) <= Fixed32::from_int(4)) {
+                                        py = ty;
+                                        break;
+                                    }
+                                }
+                            }
+                            spawn_custom_projectile(
+                                state, i, CharacterId::Quake, kProjMoveIdUltimate,
+                                Vec2{px, py + Fixed32::from_ratio(85, 100)},
+                                Vec2::zero(),
+                                14u, kProjFlagSeismicWave);
+                            f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                        }
+                        if (f.state_frame >= 60u) {
+                            set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                        }
+                        break;
+                    }
+                    case CharacterId::Esper: {
+                        // Astral Comet Storm: 12f Psi-Halo wind-up, 7 angled emerald comets over ~36f
+                        f.vel = Vec2::zero();
+                        if (f.state_frame == 13u || f.state_frame == 19u || f.state_frame == 25u ||
+                            f.state_frame == 31u || f.state_frame == 37u || f.state_frame == 43u ||
+                            f.state_frame == 49u) {
+                            static constexpr std::array<int32_t, 7> kOffsets10 = {-60, -20, 20, 60, -40, 0, 40};
+                            const std::size_t idx = static_cast<std::size_t>((f.state_frame - 13u) / 6u);
+                            const Fixed32 cx = f.pos.x + dir_f * Fixed32::from_int(2) +
+                                               Fixed32::from_ratio(kOffsets10[idx], 10);
+                            spawn_custom_projectile(
+                                state, i, CharacterId::Esper, kProjMoveIdUltimate,
+                                Vec2{cx, f.pos.y + Fixed32::from_ratio(135, 10)},
+                                Vec2{dir_f * Fixed32::from_ratio(24, 100), Fixed32::from_ratio(-68, 100)},
+                                45u, 0u);
+                            f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                        }
+                        if (f.state_frame >= 64u) {
+                            set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                        }
+                        break;
+                    }
+                    case CharacterId::Base:
+                    default: {
+                        // Vanguard: Aegis Hyperbeam (10f wind-up, 11..38 beam handled in combat, 54f total)
+                        f.vel = Vec2::zero();
+                        if (f.state_frame == 12u || f.state_frame == 18u || f.state_frame == 24u ||
+                            f.state_frame == 30u || f.state_frame == 36u) {
+                            f.hit_targets_mask = 0u;
+                            f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                        }
+                        if (f.state_frame >= 54u) {
+                            set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                        }
+                        break;
+                    }
+                }
+                break;
+            }
+
             case ActionState::Hitstun: {
                 inc_state_frame(f);
                 if (f.grounded != 0u) {
@@ -3672,6 +4413,78 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
 
     step_projectiles(state, stage);
 
+    // Esper Psi Rocket Phase 0 -> Phase 1 self-collision launch (after step_projectiles so orb pos is fresh)
+    for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+        FighterState& f = state.fighters[i];
+        if (f.active == 0u || f.action_state != ActionState::Attack || f.special_phase != 0u ||
+            f.state_frame < 10u) {
+            continue;
+        }
+        const MoveId mid = static_cast<MoveId>(f.active_move_id);
+        if (rules.move(effective_move_character(f, mid, rules), mid).special_behavior !=
+            SpecialBehavior::PsiRocket) {
+            continue;
+        }
+        const CharacterDef& def = rules.character(f.character_id);
+        const Vec2 body{f.pos.x, f.pos.y + (def.ecb_height / Fixed32::from_int(2))};
+        for (std::size_t p = 0u; p < kMaxProjectiles; ++p) {
+            ProjectileState& pr = state.projectiles[p];
+            if (pr.active == 0u || pr.move_id != kProjMoveIdPsiThunder ||
+                pr.owner != static_cast<int8_t>(i) || proj_is_reflected(pr)) {
+                continue;
+            }
+            const Vec2 diff{body.x - pr.pos.x, body.y - pr.pos.y};
+            if (diff.length() <= Fixed32::from_ratio(85, 100)) {
+                Vec2 launch_dir = diff.normalized();
+                if (launch_dir == Vec2::zero()) {
+                    launch_dir = (-pr.vel).normalized();
+                }
+                if (launch_dir == Vec2::zero()) {
+                    launch_dir = Vec2{Fixed32::zero(), Fixed32::one()};
+                }
+                const Fixed32 rocket_spd = Fixed32::from_ratio(92, 100);
+                f.vel = launch_dir * rocket_spd;
+                f.special_angle = atan2_bam(f.vel.y, f.vel.x);
+                if (f.vel.x.raw > 0) {
+                    f.facing = 1;
+                } else if (f.vel.x.raw < 0) {
+                    f.facing = -1;
+                }
+                f.special_phase = 1u;
+                f.state_frame = 0u;
+                f.hit_targets_mask = 0u;
+                f.grounded = 0u;
+                f.fast_falling = 0u;
+                f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                pr = ProjectileState{};
+                break;
+            }
+        }
+    }
+
+    // Safety sweep: dissipate orphaned unreflected PsiFlash orbs whose owner stopped channeling
+    for (std::size_t p = 0u; p < kMaxProjectiles; ++p) {
+        ProjectileState& pr = state.projectiles[p];
+        if (pr.active == 0u || pr.move_id != kProjMoveIdPsiFlash || proj_is_reflected(pr)) {
+            continue;
+        }
+        bool keep = false;
+        if (pr.owner >= 0 && static_cast<std::size_t>(pr.owner) < kMaxPlayers) {
+            const FighterState& ow = state.fighters[static_cast<std::size_t>(pr.owner)];
+            if (ow.active != 0u && ow.action_state == ActionState::Attack) {
+                const MoveId mid = static_cast<MoveId>(ow.active_move_id);
+                if (rules.move(effective_move_character(ow, mid, rules), mid).special_behavior ==
+                        SpecialBehavior::PsiFlash &&
+                    (ow.special_phase == 0u || (ow.special_phase == 1u && ow.release_charge > 0u))) {
+                    keep = true;
+                }
+            }
+        }
+        if (!keep) {
+            pr = ProjectileState{};
+        }
+    }
+
     // Symmetric InhaleCopy projectile vortex pull (runs after step_projectiles so pulled projectiles
     // do not prematurely clip stage walls before step_combat checks swallow).
     {
@@ -3747,6 +4560,9 @@ void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
             killer_slot = f.last_hit_by;
             FighterState& killer = state.fighters[static_cast<std::size_t>(killer_slot)];
             killer.kos = sat_inc_u8(killer.kos);
+            if (state.stage.ultimates_enabled != 0u) {
+                add_overdrive(killer, 120u);
+            }
         } else {
             f.self_destructs = sat_inc_u8(f.self_destructs);
             ko_flags = 0x01u;
