@@ -186,11 +186,12 @@ void InputDriver::init() {
 
 void InputDriver::shutdown() {
     stop_all_rumble();
-    for (auto& h : handles_) {
-        if (h != nullptr) {
-            SDL_CloseGamepad(h);
-            h = nullptr;
+    for (std::size_t g = 0u; g < handles_.size(); ++g) {
+        if (handles_[g] != nullptr && !virtual_pad_[g]) {
+            SDL_CloseGamepad(handles_[g]);
         }
+        handles_[g] = nullptr;
+        virtual_pad_[g] = false;
     }
     slot_table_.clear();
     cancel_rebind();
@@ -238,10 +239,12 @@ void InputDriver::open_gamepad(SDL_JoystickID id) {
 void InputDriver::close_gamepad(SDL_JoystickID id) {
     const int removed = slot_table_.remove_device(static_cast<uint32_t>(id));
     if (removed >= 0 && static_cast<std::size_t>(removed) < handles_.size()) {
-        if (handles_[static_cast<std::size_t>(removed)] != nullptr) {
-            SDL_CloseGamepad(handles_[static_cast<std::size_t>(removed)]);
-            handles_[static_cast<std::size_t>(removed)] = nullptr;
+        const std::size_t ridx = static_cast<std::size_t>(removed);
+        if (handles_[ridx] != nullptr && !virtual_pad_[ridx]) {
+            SDL_CloseGamepad(handles_[ridx]);
         }
+        handles_[ridx] = nullptr;
+        virtual_pad_[ridx] = false;
     }
 
     if (rebind_.active && rebind_.is_gamepad && rebind_.gamepad_slot == removed) {
@@ -290,7 +293,7 @@ void InputDriver::handle_event(const SDL_Event& ev) {
         if (gp_slot >= 0) {
             const std::size_t gidx = static_cast<std::size_t>(gp_slot);
             uint16_t mask = sdl_gamepad_button_to_sim_bit(ev.gbutton.button);
-            if (handles_[gidx] != nullptr) {
+            if (handles_[gidx] != nullptr && !virtual_pad_[gidx]) {
                 mask = static_cast<uint16_t>(mask | poll_gamepad_state(handles_[gidx]).buttons);
             }
             complete_claim_with_gamepad(gp_slot, mask);
@@ -470,7 +473,8 @@ void InputDriver::begin_rebind_gamepad(std::size_t slot, ControlAction action, b
         gp_slot = slot_table_.first_connected_slot();
     }
     if (gp_slot < 0 || static_cast<std::size_t>(gp_slot) >= handles_.size() ||
-        handles_[static_cast<std::size_t>(gp_slot)] == nullptr) {
+        handles_[static_cast<std::size_t>(gp_slot)] == nullptr ||
+        virtual_pad_[static_cast<std::size_t>(gp_slot)]) {
         cancel_rebind();
         return;
     }
@@ -584,7 +588,7 @@ void InputDriver::swallow_held_gamepad_buttons_for_gp_slot(int gp_slot) noexcept
         return;
     }
     const std::size_t g = static_cast<std::size_t>(gp_slot);
-    if (slot_table_.is_connected(g) && handles_[g] != nullptr) {
+    if (slot_table_.is_connected(g) && handles_[g] != nullptr && !virtual_pad_[g]) {
         const uint16_t held = poll_gamepad_state(handles_[g]).buttons;
         menu_swallow_masks_[g] = static_cast<uint16_t>(menu_swallow_masks_[g] | held);
     } else if (!slot_table_.is_connected(g)) {
@@ -836,6 +840,21 @@ int InputDriver::register_virtual_gamepad_for_test(uint32_t instance_id, const s
     return slot_table_.add_device(instance_id, name);
 }
 
+void InputDriver::set_virtual_gamepad_handle_for_test(int gp_slot, SDL_Gamepad* handle) noexcept {
+    if (gp_slot < 0 || static_cast<std::size_t>(gp_slot) >= GamepadSlotTable::kMaxSlots) {
+        return;
+    }
+    const std::size_t gidx = static_cast<std::size_t>(gp_slot);
+    if (!slot_table_.is_connected(gidx)) {
+        return;
+    }
+    if (handles_[gidx] != nullptr && !virtual_pad_[gidx]) {
+        SDL_CloseGamepad(handles_[gidx]);
+    }
+    handles_[gidx] = handle;
+    virtual_pad_[gidx] = (handle != nullptr);
+}
+
 void InputDriver::inject_gamepad_button_for_claim_test(int gp_slot, uint16_t button_mask) noexcept {
     if (!claim_active_ || gp_slot < 0 ||
         static_cast<std::size_t>(gp_slot) >= GamepadSlotTable::kMaxSlots ||
@@ -868,7 +887,7 @@ sim::FrameInputs InputDriver::poll_frame_inputs(
     uint8_t suppressed_slot_mask) {
     for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
         SDL_Gamepad* h = handles_[g];
-        const bool connected = slot_table_.is_connected(g) && h != nullptr;
+        const bool connected = slot_table_.is_connected(g) && h != nullptr && !virtual_pad_[g];
         const bool start_down = connected && SDL_GetGamepadButton(h, SDL_GAMEPAD_BUTTON_START);
         const bool cancel_down = connected && SDL_GetGamepadButton(h, SDL_GAMEPAD_BUTTON_EAST);
         if (!rebind_.active && !claim_active_ && start_down && !prev_gp_start_[g]) {
@@ -885,7 +904,7 @@ sim::FrameInputs InputDriver::poll_frame_inputs(
 
     if (claim_active_) {
         for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
-            if (!slot_table_.is_connected(g) || handles_[g] == nullptr) {
+            if (!slot_table_.is_connected(g) || handles_[g] == nullptr || virtual_pad_[g]) {
                 continue;
             }
             const uint16_t curr_mask = poll_gamepad_state(handles_[g]).buttons;
@@ -905,7 +924,8 @@ sim::FrameInputs InputDriver::poll_frame_inputs(
             if (rebind_.gamepad_slot < 0 ||
                 static_cast<std::size_t>(rebind_.gamepad_slot) >= GamepadSlotTable::kMaxSlots ||
                 !slot_table_.is_connected(static_cast<std::size_t>(rebind_.gamepad_slot)) ||
-                handles_[static_cast<std::size_t>(rebind_.gamepad_slot)] == nullptr) {
+                handles_[static_cast<std::size_t>(rebind_.gamepad_slot)] == nullptr ||
+                virtual_pad_[static_cast<std::size_t>(rebind_.gamepad_slot)]) {
                 cancel_rebind();
             } else {
                 const uint16_t curr_mask =
@@ -943,7 +963,7 @@ sim::FrameInputs InputDriver::poll_frame_inputs(
         if (!need_update) {
             continue;
         }
-        if (!slot_table_.is_connected(g) || handles_[g] == nullptr) {
+        if (!slot_table_.is_connected(g) || handles_[g] == nullptr || virtual_pad_[g]) {
             if (swallow_gamepad_slot_ == static_cast<int>(g)) {
                 swallow_gamepad_slot_ = -1;
                 swallow_gamepad_bit_ = 0u;
@@ -970,7 +990,8 @@ sim::FrameInputs InputDriver::poll_frame_inputs(
             case InputSourceKind::Gamepad: {
                 if (slot.gamepad_slot >= 0 &&
                     static_cast<std::size_t>(slot.gamepad_slot) < GamepadSlotTable::kMaxSlots &&
-                    slot_table_.is_connected(static_cast<std::size_t>(slot.gamepad_slot))) {
+                    slot_table_.is_connected(static_cast<std::size_t>(slot.gamepad_slot)) &&
+                    !virtual_pad_[static_cast<std::size_t>(slot.gamepad_slot)]) {
                     sim::GamepadState gs =
                         poll_gamepad_state(handles_[static_cast<std::size_t>(slot.gamepad_slot)]);
                     apply_gamepad_swallow(slot.gamepad_slot, gs);
@@ -1034,7 +1055,7 @@ bool InputDriver::trigger_test_rumble() noexcept {
     }
     bool rumbled = false;
     for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
-        if (slot_table_.is_connected(g) && handles_[g] != nullptr) {
+        if (slot_table_.is_connected(g) && handles_[g] != nullptr && !virtual_pad_[g]) {
             if (SDL_RumbleGamepad(handles_[g], 28000u, 34000u, 160u)) {
                 rumbled = true;
             }
@@ -1044,9 +1065,9 @@ bool InputDriver::trigger_test_rumble() noexcept {
 }
 
 void InputDriver::stop_all_rumble() noexcept {
-    for (SDL_Gamepad* h : handles_) {
-        if (h != nullptr) {
-            (void)SDL_RumbleGamepad(h, 0u, 0u, 0u);
+    for (std::size_t g = 0u; g < handles_.size(); ++g) {
+        if (handles_[g] != nullptr && !virtual_pad_[g]) {
+            (void)SDL_RumbleGamepad(handles_[g], 0u, 0u, 0u);
         }
     }
 }
@@ -1072,7 +1093,8 @@ void InputDriver::apply_rumble_events(
             return;
         }
         const std::size_t gidx = static_cast<std::size_t>(slot.gamepad_slot);
-        if (gidx >= GamepadSlotTable::kMaxSlots || !slot_table_.is_connected(gidx) || handles_[gidx] == nullptr) {
+        if (gidx >= GamepadSlotTable::kMaxSlots || !slot_table_.is_connected(gidx) ||
+            handles_[gidx] == nullptr || virtual_pad_[gidx]) {
             return;
         }
         RumblePulse& dst = per_pad[gidx];
@@ -1093,7 +1115,8 @@ void InputDriver::apply_rumble_events(
 
     for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
         const RumblePulse& p = per_pad[g];
-        if (p.duration_ms > 0u && (p.low_freq > 0u || p.high_freq > 0u) && handles_[g] != nullptr) {
+        if (p.duration_ms > 0u && (p.low_freq > 0u || p.high_freq > 0u) &&
+            handles_[g] != nullptr && !virtual_pad_[g]) {
             (void)SDL_RumbleGamepad(handles_[g], p.low_freq, p.high_freq, p.duration_ms);
         }
     }
@@ -1114,6 +1137,37 @@ bool InputDriver::gamepad_instance_belongs_to_slot(
         return false;
     }
     return slot_table_.instance_id(gp_slot) == instance_id;
+}
+
+int InputDriver::collect_imgui_gamepad_handles(
+    bool non_pausing_local_start,
+    std::size_t owner_slot,
+    std::array<SDL_Gamepad*, GamepadSlotTable::kMaxSlots>& out_handles) const noexcept {
+    out_handles.fill(nullptr);
+    if (non_pausing_local_start) {
+        if (owner_slot >= sim::kMaxPlayers) {
+            return 0;
+        }
+        const PlayerInputSlot& slot = slots_[owner_slot];
+        if (slot.kind != InputSourceKind::Gamepad || slot.gamepad_slot < 0) {
+            return 0;
+        }
+        const std::size_t gp_slot = static_cast<std::size_t>(slot.gamepad_slot);
+        if (gp_slot >= GamepadSlotTable::kMaxSlots ||
+            !slot_table_.is_connected(gp_slot) ||
+            handles_[gp_slot] == nullptr) {
+            return 0;
+        }
+        out_handles[0] = handles_[gp_slot];
+        return 1;
+    }
+    int count = 0;
+    for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
+        if (slot_table_.is_connected(g) && handles_[g] != nullptr) {
+            out_handles[static_cast<std::size_t>(count++)] = handles_[g];
+        }
+    }
+    return count;
 }
 
 NonPausingStartImGuiNavFlags resolve_non_pausing_start_imgui_nav_flags(

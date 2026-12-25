@@ -110,6 +110,7 @@ public:
 
     // Deterministic virtual-device hooks for unit tests without physical gamepads.
     int register_virtual_gamepad_for_test(uint32_t instance_id, const std::string& name);
+    void set_virtual_gamepad_handle_for_test(int gp_slot, SDL_Gamepad* handle) noexcept;
     void inject_gamepad_button_for_claim_test(int gp_slot, uint16_t button_mask) noexcept;
     void inject_gamepad_cancel_for_test(int gp_slot) noexcept;
 
@@ -119,6 +120,10 @@ public:
     [[nodiscard]] bool gamepad_instance_belongs_to_slot(
         uint32_t instance_id,
         std::size_t player_slot) const noexcept;
+    [[nodiscard]] int collect_imgui_gamepad_handles(
+        bool non_pausing_local_start,
+        std::size_t owner_slot,
+        std::array<SDL_Gamepad*, GamepadSlotTable::kMaxSlots>& out_handles) const noexcept;
 
     // Per-player editable control profiles & live interactive rebind capture
     [[nodiscard]] const ControlsConfig& controls() const noexcept { return controls_; }
@@ -170,6 +175,7 @@ private:
 
     GamepadSlotTable slot_table_{};
     std::array<SDL_Gamepad*, GamepadSlotTable::kMaxSlots> handles_{};
+    std::array<bool, GamepadSlotTable::kMaxSlots> virtual_pad_{};
     std::array<PlayerInputSlot, sim::kMaxPlayers> slots_{};
     std::array<bool, sim::kMaxPlayers> slot_manual_{};
     ControlsConfig controls_{ControlsConfig::defaults()};

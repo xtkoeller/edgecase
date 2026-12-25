@@ -8386,6 +8386,36 @@ EDGECASE_TEST(test_final_fix_wave_non_pausing_start_imgui_isolation) {
     EXPECT_TRUE(!should_forward_event_to_imgui_during_non_pausing_start(gp1_btn, drv, true, 0u, false));
     EXPECT_TRUE(should_forward_event_to_imgui_during_non_pausing_start(kb_down, drv, true, 0u, false));
     EXPECT_TRUE(!drv.gamepad_instance_belongs_to_slot(201u, 0u));
+
+    // Manual ImGui SDL3 gamepad handle collection (prevents AutoFirst polling pad 0)
+    int dummy_pad0 = 0;
+    int dummy_pad1 = 0;
+    auto* const h0 = reinterpret_cast<SDL_Gamepad*>(&dummy_pad0);
+    auto* const h1 = reinterpret_cast<SDL_Gamepad*>(&dummy_pad1);
+    drv.set_virtual_gamepad_handle_for_test(0, h0);
+    drv.set_virtual_gamepad_handle_for_test(1, h1);
+    std::array<SDL_Gamepad*, GamepadSlotTable::kMaxSlots> collected{};
+
+    // Non-pausing local Start owned by P2 (Gamepad GP1) collects ONLY GP1's handle
+    drv.assign_slot_gamepad(0u, 0);
+    drv.assign_slot_gamepad(1u, 1);
+    EXPECT_EQ(drv.collect_imgui_gamepad_handles(true, 1u, collected), 1);
+    EXPECT_EQ(collected[0], h1);
+    EXPECT_TRUE(collected[0] != h0);
+    EXPECT_EQ(collected[1], static_cast<SDL_Gamepad*>(nullptr));
+
+    // Non-pausing local Start owned by KeyboardP1 collects 0 handles
+    drv.assign_slot_source(0u, InputSourceKind::KeyboardP1, 0);
+    EXPECT_EQ(drv.collect_imgui_gamepad_handles(true, 0u, collected), 0);
+    EXPECT_EQ(collected[0], static_cast<SDL_Gamepad*>(nullptr));
+
+    // Non-pausing local Start with out-of-range owner collects 0 handles
+    EXPECT_EQ(drv.collect_imgui_gamepad_handles(true, kMaxPlayers, collected), 0);
+
+    // Other menus (Title/Setup/Lobby/Settings/paused Start) collect ALL connected handles
+    EXPECT_EQ(drv.collect_imgui_gamepad_handles(false, 0u, collected), 2);
+    EXPECT_EQ(collected[0], h0);
+    EXPECT_EQ(collected[1], h1);
 }
 
 int main() {

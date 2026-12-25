@@ -1411,6 +1411,18 @@ int main(int argc, char** argv) {
             } else {
                 nav_cfg_io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
             }
+            // Drive ImGui SDL3 backend in Manual gamepad mode so ImGui_ImplSDL3_UpdateGamepads()
+            // polls ONLY the Start menu owner's live handle during non-pausing local Start menus
+            // (and all connected pads in other menus), instead of AutoFirst locking onto pad 0.
+            std::array<SDL_Gamepad*, GamepadSlotTable::kMaxSlots> imgui_pads{};
+            const int pad_count =
+                (smoke_test_frames == 0)
+                    ? input.collect_imgui_gamepad_handles(non_pausing_start_filter, owner_slot, imgui_pads)
+                    : 0;
+            ImGui_ImplSDL3_SetGamepadMode(
+                ImGui_ImplSDL3_GamepadMode_Manual,
+                pad_count > 0 ? imgui_pads.data() : nullptr,
+                pad_count);
         }
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
@@ -1700,6 +1712,7 @@ int main(int argc, char** argv) {
     }
 
     audio.shutdown();
+    ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
     input.shutdown();
     renderer.shutdown();
     ImGui_ImplOpenGL3_Shutdown();
