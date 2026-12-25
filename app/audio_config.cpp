@@ -24,6 +24,7 @@ bool save_audio_config_file(const std::string& path, const AudioSettings& cfg) {
         {"music_volume", clean.music_volume},
         {"announcer_enabled", clean.announcer_enabled},
         {"announcer_volume", clean.announcer_volume},
+        {"voice_callouts_enabled", clean.voice_callouts_enabled},
     };
     const std::string text = root.dump(2);
 
@@ -101,6 +102,9 @@ bool load_audio_config_file(const std::string& path, AudioSettings& out_cfg) {
         }
         if (auto it = root.find("announcer_volume"); it != root.end() && it->is_number()) {
             out_cfg.announcer_volume = it->get<float>();
+        }
+        if (auto it = root.find("voice_callouts_enabled"); it != root.end() && it->is_boolean()) {
+            out_cfg.voice_callouts_enabled = it->get<bool>();
         }
         sanitize_audio_settings(out_cfg);
         return true;

@@ -7338,6 +7338,471 @@ EDGECASE_TEST(test_pass70_blaster_transform_orthogonality_and_muzzle_alignment) 
     EXPECT_TRUE(std::fabs(muz_flip.z - (-0.06f * mod)) < 1e-4f);
 }
 
+EDGECASE_TEST(test_pass70_voice_callouts_dual_channel_and_countdown_audio) {
+    // 1. AudioSettings::voice_callouts_enabled JSON round-trip (true/false) + legacy fallback -> true
+    {
+        const std::filesystem::path tmp_dir =
+            std::filesystem::temp_directory_path() / "edgecase_test_pass70_audio_cfg";
+        std::error_code ec{};
+        std::filesystem::remove_all(tmp_dir, ec);
+        std::filesystem::create_directories(tmp_dir, ec);
+
+        const std::string cfg_path = (tmp_dir / "audio.json").string();
+        AudioSettings cfg = AudioSettings::defaults();
+        EXPECT_TRUE(cfg.voice_callouts_enabled);
+
+        cfg.voice_callouts_enabled = false;
+        cfg.announcer_enabled = true;
+        cfg.announcer_volume = 0.77f;
+        EXPECT_TRUE(save_audio_config_file(cfg_path, cfg));
+
+        AudioSettings loaded_false{};
+        EXPECT_TRUE(load_audio_config_file(cfg_path, loaded_false));
+        EXPECT_TRUE(!loaded_false.voice_callouts_enabled);
+        EXPECT_TRUE(loaded_false.announcer_enabled);
+        EXPECT_TRUE(std::fabs(loaded_false.announcer_volume - 0.77f) < 1e-4f);
+
+        cfg.voice_callouts_enabled = true;
+        EXPECT_TRUE(save_audio_config_file(cfg_path, cfg));
+        AudioSettings loaded_true{};
+        EXPECT_TRUE(load_audio_config_file(cfg_path, loaded_true));
+        EXPECT_TRUE(loaded_true.voice_callouts_enabled);
+
+        // Legacy audio.json omitting "voice_callouts_enabled" must default to true
+        const std::string legacy_path = (tmp_dir / "legacy_audio.json").string();
+        {
+            std::ofstream ofs(legacy_path, std::ios::binary | std::ios::trunc);
+            ofs << R"({"version":1,"master_muted":false,"master_volume":0.8,"sfx_volume":0.9,"music_enabled":true,"music_volume":0.4,"announcer_enabled":true,"announcer_volume":0.6})";
+        }
+        AudioSettings loaded_legacy{};
+        loaded_legacy.voice_callouts_enabled = false;
+        EXPECT_TRUE(load_audio_config_file(legacy_path, loaded_legacy));
+        EXPECT_TRUE(loaded_legacy.voice_callouts_enabled);
+
+        std::filesystem::remove_all(tmp_dir, ec);
+    }
+
+    // 2. AnnouncerCue countdown labels + all 16 FighterCalloutCue labels & VoiceSynth rendering
+    EXPECT_EQ(std::string(announcer_cue_label(AnnouncerCue::Three)), std::string("THREE!"));
+    EXPECT_EQ(std::string(announcer_cue_label(AnnouncerCue::Two)), std::string("TWO!"));
+    EXPECT_EQ(std::string(announcer_cue_label(AnnouncerCue::One)), std::string("ONE!"));
+    const FighterCalloutCue all_callouts[] = {
+        FighterCalloutCue::VanguardAegis,
+        FighterCalloutCue::VanguardUltimate,
+        FighterCalloutCue::StrikerPowerPunch,
+        FighterCalloutCue::StrikerUltimate,
+        FighterCalloutCue::BlitzRush,
+        FighterCalloutCue::BlitzUltimate,
+        FighterCalloutCue::ZephyrDrop,
+        FighterCalloutCue::ZephyrUltimate,
+        FighterCalloutCue::TitanMegaton,
+        FighterCalloutCue::TitanUltimate,
+        FighterCalloutCue::QuakeAnchor,
+        FighterCalloutCue::QuakeUltimate,
+        FighterCalloutCue::EsperPsiFlash,
+        FighterCalloutCue::EsperPsiBurn,
+        FighterCalloutCue::EsperPsiRocket,
+        FighterCalloutCue::EsperUltimate,
+    };
+    EXPECT_EQ(std::string(fighter_callout_label(FighterCalloutCue::None)), std::string(""));
+    for (FighterCalloutCue cc : all_callouts) {
+        const char* lbl = fighter_callout_label(cc);
+        EXPECT_TRUE(lbl != nullptr && lbl[0] != '\0');
+        VoiceSynth vs{};
+        vs.trigger_callout(cc);
+        EXPECT_TRUE(vs.is_active());
+        EXPECT_EQ(vs.active_callout(), cc);
+        float peak = 0.0f;
+        for (int i = 0; i < 4096; ++i) {
+            float l = 0.0f, r = 0.0f;
+            vs.render_frame(l, r);
+            EXPECT_TRUE(std::isfinite(l) && std::isfinite(r));
+            EXPECT_TRUE(l >= -1.0f && l <= 1.0f && r >= -1.0f && r <= 1.0f);
+            peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
+        }
+        EXPECT_TRUE(peak > 0.01f);
+    }
+
+    // 3. Dual-channel concurrency: fighter callouts NEVER cancel or silence active announcer cues
+    {
+        FeelAudio audio{};
+        audio.trigger_announcer(AnnouncerCue::KO);
+        EXPECT_TRUE(audio.is_announcer_active());
+        EXPECT_EQ(audio.active_announcer_cue(), AnnouncerCue::KO);
+
+        audio.trigger_callout(FighterCalloutCue::StrikerPowerPunch);
+        EXPECT_TRUE(audio.is_announcer_active());
+        EXPECT_EQ(audio.active_announcer_cue(), AnnouncerCue::KO);
+        EXPECT_TRUE(audio.is_callout_active());
+        EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::StrikerPowerPunch);
+
+        audio.trigger_callout(FighterCalloutCue::EsperPsiFlash);
+        EXPECT_TRUE(audio.is_announcer_active());
+        EXPECT_EQ(audio.active_announcer_cue(), AnnouncerCue::KO);
+        EXPECT_TRUE(audio.is_callout_active());
+        EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::EsperPsiFlash);
+
+        std::array<float, 4096 * 2> stereo{};
+        audio.mix_stereo_frames(stereo.data(), 4096u);
+        float peak = 0.0f;
+        for (float s : stereo) {
+            EXPECT_TRUE(std::isfinite(s));
+            EXPECT_TRUE(s >= -1.05f && s <= 1.05f);
+            peak = std::max(peak, std::fabs(s));
+        }
+        EXPECT_TRUE(peak > 0.02f);
+        EXPECT_TRUE(audio.is_announcer_active());
+        EXPECT_TRUE(audio.is_callout_active());
+    }
+
+    // 4. voice_callouts_enabled == false silences callouts while announcer still plays cleanly
+    {
+        FeelAudio audio{};
+        AudioSettings cfg = AudioSettings::defaults();
+        cfg.announcer_enabled = true;
+        cfg.voice_callouts_enabled = false;
+        audio.set_settings(cfg);
+
+        audio.trigger_announcer(AnnouncerCue::KO);
+        audio.trigger_callout(FighterCalloutCue::EsperUltimate);
+        EXPECT_TRUE(audio.is_announcer_active());
+        EXPECT_EQ(audio.active_announcer_cue(), AnnouncerCue::KO);
+        EXPECT_TRUE(!audio.is_callout_active());
+
+        std::array<float, 2048 * 2> stereo{};
+        audio.mix_stereo_frames(stereo.data(), 2048u);
+        float peak = 0.0f;
+        for (float s : stereo) {
+            EXPECT_TRUE(std::isfinite(s));
+            peak = std::max(peak, std::fabs(s));
+        }
+        EXPECT_TRUE(peak > 0.01f);
+
+        // Conversely: announcer_enabled == false while voice_callouts_enabled == true still plays callout!
+        cfg.announcer_enabled = false;
+        cfg.voice_callouts_enabled = true;
+        audio.set_settings(cfg);
+        EXPECT_TRUE(!audio.is_announcer_active());
+        audio.trigger_announcer(AnnouncerCue::KO);
+        audio.trigger_callout(FighterCalloutCue::TitanMegaton);
+        EXPECT_TRUE(!audio.is_announcer_active());
+        EXPECT_TRUE(audio.is_callout_active());
+        EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::TitanMegaton);
+
+        std::array<float, 2048 * 2> stereo2{};
+        audio.mix_stereo_frames(stereo2.data(), 2048u);
+        float peak2 = 0.0f;
+        for (float s : stereo2) {
+            EXPECT_TRUE(std::isfinite(s));
+            peak2 = std::max(peak2, std::fabs(s));
+        }
+        EXPECT_TRUE(peak2 > 0.01f);
+    }
+
+    // 5. FeelAudio::on_state_step transitions (countdown, KoDelay, StrongCharge, holster, BlasterCharge, SuperFlash, Ultimates, Esper, copy)
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Esper, CharacterId::Striker, CharacterId::Blitz,
+        CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake,
+    };
+    const GameState base = init_game_state(1u, 2u, roster, 4u, StageId::Arena, rules);
+
+    // 5a. Countdown 180->179 (Three), 120->119 (Two), 60->59 (One), 1->0 (Fight)
+    {
+        FeelAudio audio{};
+        auto step_cd = [&](uint8_t p_cd, uint8_t c_cd, AnnouncerCue expected) {
+            GameState prev = base;
+            GameState curr = base;
+            prev.stage.countdown_frames = p_cd;
+            curr.stage.countdown_frames = c_cd;
+            audio.on_state_step(prev, curr, rules);
+            EXPECT_TRUE(audio.last_triggered_count() >= 1u);
+            EXPECT_TRUE(audio.is_announcer_active());
+            EXPECT_EQ(audio.active_announcer_cue(), expected);
+        };
+        step_cd(180u, 179u, AnnouncerCue::Three);
+        step_cd(120u, 119u, AnnouncerCue::Two);
+        step_cd(60u, 59u, AnnouncerCue::One);
+        step_cd(1u, 0u, AnnouncerCue::Fight);
+    }
+
+    // 5b. MatchAudioDirector::update with countdown_frames == 180u does NOT prematurely announce Fight on frame 1
+    {
+        FeelAudio audio{};
+        MatchAudioDirector dir{};
+        GameState st = init_game_state(1u, 2u, roster, 4u, StageId::Arena, rules, true, ItemsMode::Off, true, 180u);
+        AudioDirectorContext ctx{};
+        ctx.mode = SessionMode::LocalVersus;
+        ctx.starting_stocks = 4u;
+        dir.update(st, ctx, audio);
+        EXPECT_TRUE(!dir.fired_announcer_this_update());
+        st.frame = 1u;
+        st.stage.countdown_frames = 179u;
+        dir.update(st, ctx, audio);
+        EXPECT_TRUE(!dir.fired_announcer_this_update());
+        st.frame = 180u;
+        st.stage.countdown_frames = 0u;
+        dir.update(st, ctx, audio);
+        EXPECT_TRUE(!dir.fired_announcer_this_update());  // on_state_step owns 1->0 Fight!
+    }
+
+    // 5c. KoDelay fires KO once and does NOT double-fire on KoDelay -> Respawn
+    {
+        FeelAudio audio{};
+        GameState s0 = base;
+        GameState s1 = base;
+        s1.fighters[1].stocks = 3u;
+        s1.fighters[1].action_state = ActionState::KoDelay;
+        audio.on_state_step(s0, s1, rules);
+        EXPECT_EQ(audio.last_triggered_count(), 1u);
+
+        GameState s2 = s1;
+        s2.fighters[1].action_state = ActionState::Respawn;
+        audio.on_state_step(s1, s2, rules);
+        EXPECT_EQ(audio.last_triggered_count(), 0u);
+    }
+
+    // 5d. StrongCharge entry triggers SFX
+    {
+        FeelAudio audio{};
+        GameState curr = base;
+        curr.fighters[0].action_state = ActionState::StrongCharge;
+        curr.fighters[0].strong_charge = 1u;
+        audio.on_state_step(base, curr, rules);
+        EXPECT_TRUE(audio.last_triggered_count() >= 1u);
+    }
+
+    // 5e. weapon_holstered 0 -> 1 triggers HolsterToggle SFX
+    {
+        FeelAudio audio{};
+        GameState curr = base;
+        curr.fighters[0].weapon_holstered = 1u;
+        audio.on_state_step(base, curr, rules);
+        EXPECT_TRUE(audio.last_triggered_count() >= 1u);
+    }
+
+    // 5f. BlasterChargeOrMelee Phase 1 entry triggers SFX + kProjMoveIdChargedBlast fires callout
+    {
+        const std::array<CharacterId, kMaxPlayers> vb_roster = {
+            CharacterId::Base, CharacterId::Blitz, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        const GameState vb_base = init_game_state(1u, 2u, vb_roster, 4u, StageId::Arena, rules);
+        FeelAudio audio{};
+        GameState chg = vb_base;
+        chg.fighters[0].action_state = ActionState::SpecialCharge;
+        chg.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        chg.fighters[0].special_phase = 1u;
+        chg.fighters[0].special_charge = 1u;
+        audio.on_state_step(vb_base, chg, rules);
+        EXPECT_TRUE(audio.last_triggered_count() >= 1u);
+
+        GameState blast = vb_base;
+        blast.projectiles[0].active = 1u;
+        blast.projectiles[0].owner = 0;
+        blast.projectiles[0].move_id = kProjMoveIdChargedBlast;
+        blast.projectiles[0].flags = make_proj_flags(CharacterId::Base, 0u);
+        audio.on_state_step(vb_base, blast, rules);
+        EXPECT_TRUE(audio.last_triggered_count() >= 1u);
+        EXPECT_TRUE(audio.is_callout_active());
+        EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::VanguardAegis);
+
+        FeelAudio blitz_audio{};
+        GameState blitz_blast = vb_base;
+        blitz_blast.projectiles[0].active = 1u;
+        blitz_blast.projectiles[0].owner = 1;
+        blitz_blast.projectiles[0].move_id = kProjMoveIdChargedBlastMid;
+        blitz_blast.projectiles[0].flags = make_proj_flags(CharacterId::Blitz, 0u);
+        blitz_audio.on_state_step(vb_base, blitz_blast, rules);
+        EXPECT_TRUE(blitz_audio.last_triggered_count() >= 1u);
+        EXPECT_TRUE(blitz_audio.is_callout_active());
+        EXPECT_EQ(blitz_audio.active_callout_cue(), FighterCalloutCue::BlitzRush);
+    }
+
+    // 5g. SuperFlash 0 -> 18 + Ultimate activation triggers SFX + matching FighterCalloutCue (Esper & Striker)
+    {
+        FeelAudio audio{};
+        GameState curr = base;
+        curr.stage.super_flash_frames = 18u;
+        curr.fighters[0].action_state = ActionState::Ultimate;
+        audio.on_state_step(base, curr, rules);
+        EXPECT_TRUE(audio.last_triggered_count() >= 1u);
+        EXPECT_TRUE(audio.is_callout_active());
+        EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::EsperUltimate);
+
+        std::array<float, 4096 * 2> mix{};
+        audio.mix_stereo_frames(mix.data(), 4096u);
+        float peak = 0.0f;
+        for (float s : mix) {
+            EXPECT_TRUE(std::isfinite(s));
+            EXPECT_TRUE(s >= -1.0f && s <= 1.0f);
+            peak = std::max(peak, std::fabs(s));
+        }
+        EXPECT_TRUE(peak > 0.02f);
+
+        FeelAudio striker_audio{};
+        GameState s_curr = base;
+        s_curr.stage.super_flash_frames = 18u;
+        s_curr.fighters[1].action_state = ActionState::Ultimate;
+        striker_audio.on_state_step(base, s_curr, rules);
+        EXPECT_TRUE(striker_audio.last_triggered_count() >= 1u);
+        EXPECT_TRUE(striker_audio.is_callout_active());
+        EXPECT_EQ(striker_audio.active_callout_cue(), FighterCalloutCue::StrikerUltimate);
+    }
+
+    // 5h. Signature special callouts (incl. Esper PsiFlash & Zephyr copied Striker PowerPunch)
+    {
+        FeelAudio audio{};
+        GameState curr = base;
+        curr.fighters[0].action_state = ActionState::Attack;
+        curr.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        audio.on_state_step(base, curr, rules);
+        EXPECT_TRUE(audio.last_triggered_count() >= 1u);
+        EXPECT_TRUE(audio.is_callout_active());
+        EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::EsperPsiFlash);
+
+        // Zephyr copying Striker PowerPunch via effective_move_character
+        const std::array<CharacterId, kMaxPlayers> z_roster = {
+            CharacterId::Zephyr, CharacterId::Striker, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        const GameState z_base = init_game_state(1u, 2u, z_roster, 4u, StageId::Arena, rules);
+        GameState z_curr = z_base;
+        z_curr.fighters[0].action_state = ActionState::Attack;
+        z_curr.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        z_curr.fighters[0].copied_character = static_cast<int8_t>(CharacterId::Striker);
+        z_curr.fighters[0].special_flags = kSpecialFlagUsingCopy;
+        FeelAudio z_audio{};
+        z_audio.on_state_step(z_base, z_curr, rules);
+        EXPECT_TRUE(z_audio.is_callout_active());
+        EXPECT_EQ(z_audio.active_callout_cue(), FighterCalloutCue::StrikerPowerPunch);
+
+        // Remaining signature specials across all 7 fighters
+        auto check_special = [&](CharacterId cid, MoveId mid, FighterCalloutCue expected) {
+            const std::array<CharacterId, kMaxPlayers> r = {
+                cid, CharacterId::Base, CharacterId::Base,
+                CharacterId::Base, CharacterId::Base, CharacterId::Base,
+            };
+            const GameState s0 = init_game_state(1u, 2u, r, 4u, StageId::Arena, rules);
+            GameState s1 = s0;
+            s1.fighters[0].action_state = ActionState::Attack;
+            s1.fighters[0].active_move_id = static_cast<uint16_t>(mid);
+            FeelAudio a{};
+            a.on_state_step(s0, s1, rules);
+            EXPECT_TRUE(a.is_callout_active());
+            EXPECT_EQ(a.active_callout_cue(), expected);
+        };
+        check_special(CharacterId::Base, MoveId::UpSpecial, FighterCalloutCue::VanguardAegis);
+        check_special(CharacterId::Blitz, MoveId::SideSpecial, FighterCalloutCue::BlitzRush);
+        check_special(CharacterId::Zephyr, MoveId::DownSpecial, FighterCalloutCue::ZephyrDrop);
+        check_special(CharacterId::Titan, MoveId::NeutralSpecial, FighterCalloutCue::TitanMegaton);
+        check_special(CharacterId::Quake, MoveId::DownSpecial, FighterCalloutCue::QuakeAnchor);
+        check_special(CharacterId::Esper, MoveId::SideSpecial, FighterCalloutCue::EsperPsiBurn);
+        check_special(CharacterId::Esper, MoveId::UpSpecial, FighterCalloutCue::EsperPsiRocket);
+
+        // PsiMagnet enter & absorb
+        {
+            GameState m0 = base;
+            GameState m1 = base;
+            m1.fighters[0].action_state = ActionState::Attack;
+            m1.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::DownSpecial);
+            FeelAudio a{};
+            a.on_state_step(m0, m1, rules);
+            EXPECT_TRUE(a.last_triggered_count() >= 1u);
+            GameState m2 = m1;
+            m2.fighters[0].special_flags = kSpecialFlagReflectBurst;
+            a.on_state_step(m1, m2, rules);
+            EXPECT_TRUE(a.last_triggered_count() >= 1u);
+        }
+
+        // Remaining 5 Ultimates
+        auto check_ult = [&](CharacterId cid, FighterCalloutCue expected) {
+            const std::array<CharacterId, kMaxPlayers> r = {
+                cid, CharacterId::Base, CharacterId::Base,
+                CharacterId::Base, CharacterId::Base, CharacterId::Base,
+            };
+            const GameState s0 = init_game_state(1u, 2u, r, 4u, StageId::Arena, rules);
+            GameState s1 = s0;
+            s1.fighters[0].action_state = ActionState::Ultimate;
+            FeelAudio a{};
+            a.on_state_step(s0, s1, rules);
+            EXPECT_TRUE(a.is_callout_active());
+            EXPECT_EQ(a.active_callout_cue(), expected);
+        };
+        check_ult(CharacterId::Base, FighterCalloutCue::VanguardUltimate);
+        check_ult(CharacterId::Blitz, FighterCalloutCue::BlitzUltimate);
+        check_ult(CharacterId::Zephyr, FighterCalloutCue::ZephyrUltimate);
+        check_ult(CharacterId::Titan, FighterCalloutCue::TitanUltimate);
+        check_ult(CharacterId::Quake, FighterCalloutCue::QuakeUltimate);
+
+        // 5i. All 7 new anticipation SoundCues render finite non-zero stereo audio
+        const SoundCue new_cues[] = {
+            SoundCue::CountdownTick,
+            SoundCue::CountdownGo,
+            SoundCue::StrongCharge,
+            SoundCue::BlasterCharge,
+            SoundCue::HolsterToggle,
+            SoundCue::PsiEnergy,
+            SoundCue::SuperFlash,
+        };
+        for (SoundCue sc : new_cues) {
+            FeelAudio a{};
+            a.trigger_cue(sc, 1.0f, 0.0f);
+            std::array<float, 2048 * 2> st{};
+            a.mix_stereo_frames(st.data(), 2048u);
+            float peak = 0.0f;
+            for (float s : st) {
+                EXPECT_TRUE(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+                peak = std::max(peak, std::fabs(s));
+            }
+            EXPECT_TRUE(peak > 0.01f);
+        }
+
+        // 5j. announcer_volume scales callout channel, and voice_callouts_enabled=false blocks on_state_step callouts
+        {
+            FeelAudio a{};
+            AudioSettings cfg = AudioSettings::defaults();
+            cfg.voice_callouts_enabled = false;
+            a.set_settings(cfg);
+            GameState s1 = base;
+            s1.fighters[0].action_state = ActionState::Ultimate;
+            a.on_state_step(base, s1, rules);
+            EXPECT_TRUE(!a.is_callout_active());
+
+            cfg.voice_callouts_enabled = true;
+            cfg.announcer_volume = 0.0f;
+            a.set_settings(cfg);
+            a.trigger_callout(FighterCalloutCue::EsperUltimate);
+            std::array<float, 2048 * 2> st{};
+            a.mix_stereo_frames(st.data(), 2048u);
+            float peak = 0.0f;
+            for (float s : st) {
+                peak = std::max(peak, std::fabs(s));
+            }
+            EXPECT_TRUE(peak < 0.001f);
+        }
+
+        // 5k. Distinct per-fighter voice character: Esper has higher spectral brightness (ZCR) than Titan
+        auto measure_zcr = [](FighterCalloutCue cc) {
+            VoiceSynth vs{};
+            vs.trigger_callout(cc);
+            int crossings = 0;
+            float prev = 0.0f;
+            for (int i = 0; i < 16000; ++i) {
+                float l = 0.0f, r = 0.0f;
+                vs.render_frame(l, r);
+                if (i >= 2400 && ((prev < 0.0f && l >= 0.0f) || (prev >= 0.0f && l < 0.0f))) {
+                    ++crossings;
+                }
+                prev = l;
+            }
+            return crossings;
+        };
+        EXPECT_TRUE(measure_zcr(FighterCalloutCue::EsperUltimate) >
+                    measure_zcr(FighterCalloutCue::TitanUltimate));
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }
