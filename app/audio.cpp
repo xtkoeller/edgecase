@@ -1169,9 +1169,13 @@ void FeelAudio::on_state_step(
         }
 
         // Signature special callouts & psychic energy SFX (honors copied specials via effective_move_character)
+        const bool resumed_same_attack_from_hitlag =
+            (p.action_state == sim::ActionState::Hitlag &&
+             p.active_move_id == c.active_move_id);
         const bool entered_special_attack =
             (c.action_state == sim::ActionState::Attack) &&
-            (p.action_state != sim::ActionState::Attack || p.active_move_id != c.active_move_id);
+            (p.action_state != sim::ActionState::Attack || p.active_move_id != c.active_move_id) &&
+            !resumed_same_attack_from_hitlag;
         if (entered_special_attack) {
             const sim::MoveId sp_mid = static_cast<sim::MoveId>(c.active_move_id);
             const sim::CharacterId eff_cid = sim::effective_move_character(c, sp_mid, rules);
@@ -1348,6 +1352,7 @@ void FeelAudio::on_state_step(
                         ? rules.move(sim::effective_move_character(c, sp_mid, rules), sp_mid).special_behavior
                         : sim::SpecialBehavior::Standard;
                 SoundCue burst_cue = SoundCue::Hit;
+                bool emit_burst = true;
                 switch (sp_b) {
                     case sim::SpecialBehavior::CounterRiposte:
                         burst_cue = SoundCue::CounterTrigger;
@@ -1376,12 +1381,19 @@ void FeelAudio::on_state_step(
                     case sim::SpecialBehavior::PsiMagnet:
                         burst_cue = SoundCue::PsiEnergy;
                         break;
+                    case sim::SpecialBehavior::BlasterChargeOrMelee:
+                        // Charged shots emit tier-scaled ArcBlaster + callout on projectile spawn;
+                        // holstered melee (special_phase == 2u) also skips the mismatched GrappleBlast burst.
+                        emit_burst = false;
+                        break;
                     default:
                         burst_cue = SoundCue::GrappleBlast;
                         break;
                 }
-                trigger_cue(burst_cue, 1.0f, pan);
-                ++last_triggered_count_;
+                if (emit_burst) {
+                    trigger_cue(burst_cue, 1.0f, pan);
+                    ++last_triggered_count_;
+                }
             }
         }
 

@@ -1099,4 +1099,68 @@ void InputDriver::apply_rumble_events(
     }
 }
 
+bool InputDriver::gamepad_instance_belongs_to_slot(
+    uint32_t instance_id,
+    std::size_t player_slot) const noexcept {
+    if (player_slot >= sim::kMaxPlayers) {
+        return false;
+    }
+    const PlayerInputSlot& slot = slots_[player_slot];
+    if (slot.kind != InputSourceKind::Gamepad || slot.gamepad_slot < 0) {
+        return false;
+    }
+    const std::size_t gp_slot = static_cast<std::size_t>(slot.gamepad_slot);
+    if (gp_slot >= GamepadSlotTable::kMaxSlots || !slot_table_.is_connected(gp_slot)) {
+        return false;
+    }
+    return slot_table_.instance_id(gp_slot) == instance_id;
+}
+
+NonPausingStartImGuiNavFlags resolve_non_pausing_start_imgui_nav_flags(
+    bool filter_active,
+    InputSourceKind owner_kind) noexcept {
+    if (!filter_active) {
+        return NonPausingStartImGuiNavFlags{true, true};
+    }
+    const bool owner_is_gamepad = (owner_kind == InputSourceKind::Gamepad);
+    const bool owner_is_keyboard =
+        (owner_kind == InputSourceKind::KeyboardP1 || owner_kind == InputSourceKind::KeyboardP2);
+    return NonPausingStartImGuiNavFlags{
+        /*enable_gamepad=*/!owner_is_keyboard,
+        /*enable_keyboard=*/!owner_is_gamepad,
+    };
+}
+
+bool should_forward_event_to_imgui_during_non_pausing_start(
+    const SDL_Event& ev,
+    const InputDriver& input,
+    bool filter_active,
+    std::size_t owner_slot,
+    bool want_text_input) noexcept {
+    if (!filter_active) {
+        return true;
+    }
+    const InputSourceKind owner_kind =
+        (owner_slot < sim::kMaxPlayers) ? input.slots()[owner_slot].kind : InputSourceKind::None;
+    switch (ev.type) {
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            return owner_kind == InputSourceKind::Gamepad &&
+                   input.gamepad_instance_belongs_to_slot(static_cast<uint32_t>(ev.gaxis.which), owner_slot);
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            return owner_kind == InputSourceKind::Gamepad &&
+                   input.gamepad_instance_belongs_to_slot(static_cast<uint32_t>(ev.gbutton.which), owner_slot);
+        case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
+        case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
+        case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
+            return owner_kind == InputSourceKind::Gamepad &&
+                   input.gamepad_instance_belongs_to_slot(static_cast<uint32_t>(ev.gtouchpad.which), owner_slot);
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP:
+            return want_text_input || (owner_kind != InputSourceKind::Gamepad);
+        default:
+            return true;
+    }
+}
+
 }  // namespace edgecase::app

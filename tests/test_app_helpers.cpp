@@ -7604,26 +7604,53 @@ EDGECASE_TEST(test_pass70_voice_callouts_dual_channel_and_countdown_audio) {
         audio.on_state_step(vb_base, chg, rules);
         EXPECT_TRUE(audio.last_triggered_count() >= 1u);
 
-        GameState blast = vb_base;
+        GameState blast_prev = vb_base;
+        blast_prev.fighters[0].action_state = ActionState::Attack;
+        blast_prev.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        blast_prev.fighters[0].special_phase = 1u;
+        blast_prev.fighters[0].state_frame = 1u;
+        GameState blast = blast_prev;
+        blast.fighters[0].state_frame = 2u;
+        blast.fighters[0].special_flags = kSpecialFlagSpecialBurst;
         blast.projectiles[0].active = 1u;
         blast.projectiles[0].owner = 0;
         blast.projectiles[0].move_id = kProjMoveIdChargedBlast;
         blast.projectiles[0].flags = make_proj_flags(CharacterId::Base, 0u);
-        audio.on_state_step(vb_base, blast, rules);
-        EXPECT_TRUE(audio.last_triggered_count() >= 1u);
+        audio.on_state_step(blast_prev, blast, rules);
+        // Must emit ONLY ArcBlaster + callout (no stacked GrappleBlast from kSpecialFlagSpecialBurst).
+        EXPECT_EQ(audio.last_triggered_count(), 1u);
         EXPECT_TRUE(audio.is_callout_active());
         EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::VanguardAegis);
 
         FeelAudio blitz_audio{};
-        GameState blitz_blast = vb_base;
+        GameState blitz_prev = vb_base;
+        blitz_prev.fighters[1].action_state = ActionState::Attack;
+        blitz_prev.fighters[1].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        blitz_prev.fighters[1].special_phase = 1u;
+        blitz_prev.fighters[1].state_frame = 1u;
+        GameState blitz_blast = blitz_prev;
+        blitz_blast.fighters[1].state_frame = 2u;
+        blitz_blast.fighters[1].special_flags = kSpecialFlagSpecialBurst;
         blitz_blast.projectiles[0].active = 1u;
         blitz_blast.projectiles[0].owner = 1;
         blitz_blast.projectiles[0].move_id = kProjMoveIdChargedBlastMid;
         blitz_blast.projectiles[0].flags = make_proj_flags(CharacterId::Blitz, 0u);
-        blitz_audio.on_state_step(vb_base, blitz_blast, rules);
-        EXPECT_TRUE(blitz_audio.last_triggered_count() >= 1u);
+        blitz_audio.on_state_step(blitz_prev, blitz_blast, rules);
+        EXPECT_EQ(blitz_audio.last_triggered_count(), 1u);
         EXPECT_TRUE(blitz_audio.is_callout_active());
         EXPECT_EQ(blitz_audio.active_callout_cue(), FighterCalloutCue::BlitzRush);
+
+        // Holstered melee (special_phase == 2u) also skips GrappleBlast burst SFX cleanly.
+        FeelAudio melee_audio{};
+        GameState melee_prev = vb_base;
+        melee_prev.fighters[0].action_state = ActionState::Attack;
+        melee_prev.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        melee_prev.fighters[0].weapon_holstered = 1u;
+        melee_prev.fighters[0].special_phase = 2u;
+        GameState melee_curr = melee_prev;
+        melee_curr.fighters[0].special_flags = kSpecialFlagSpecialBurst;
+        melee_audio.on_state_step(melee_prev, melee_curr, rules);
+        EXPECT_EQ(melee_audio.last_triggered_count(), 0u);
     }
 
     // 5g. SuperFlash 0 -> 18 + Ultimate activation triggers SFX + matching FighterCalloutCue (Esper & Striker)
@@ -7720,6 +7747,22 @@ EDGECASE_TEST(test_pass70_voice_callouts_dual_channel_and_countdown_audio) {
             m2.fighters[0].special_flags = kSpecialFlagReflectBurst;
             a.on_state_step(m1, m2, rules);
             EXPECT_TRUE(a.last_triggered_count() >= 1u);
+        }
+
+        // Multi-hit Hitlag -> Attack with the same active_move_id must NOT re-trigger PsiEnergy or callout
+        {
+            GameState hl_prev = base;
+            hl_prev.fighters[0].action_state = ActionState::Hitlag;
+            hl_prev.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+            hl_prev.fighters[0].hitlag_frames = 1u;
+            GameState hl_curr = base;
+            hl_curr.fighters[0].action_state = ActionState::Attack;
+            hl_curr.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+            hl_curr.fighters[0].hitlag_frames = 0u;
+            FeelAudio hl_audio{};
+            hl_audio.on_state_step(hl_prev, hl_curr, rules);
+            EXPECT_EQ(hl_audio.last_triggered_count(), 0u);
+            EXPECT_TRUE(!hl_audio.is_callout_active());
         }
 
         // Remaining 5 Ultimates
@@ -8238,6 +8281,111 @@ EDGECASE_TEST(test_pass70_endgame_breakdown_stats_ko_feed_and_medals) {
         sync_input_slots_to_session_cpu(drv.slots(), hs_sess);
         EXPECT_EQ(hs_sess.cpu_level(1u), static_cast<uint8_t>(0u));
     }
+}
+
+EDGECASE_TEST(test_final_fix_wave_non_pausing_start_imgui_isolation) {
+    InputDriver drv{};
+    const int gp0 = drv.register_virtual_gamepad_for_test(201u, "Pad P1");
+    const int gp1 = drv.register_virtual_gamepad_for_test(202u, "Pad P2");
+    EXPECT_EQ(gp0, 0);
+    EXPECT_EQ(gp1, 1);
+    drv.assign_slot_gamepad(0u, 0);
+    drv.assign_slot_gamepad(1u, 1);
+
+    // Ownership lookup by SDL instance ID
+    EXPECT_TRUE(drv.gamepad_instance_belongs_to_slot(201u, 0u));
+    EXPECT_TRUE(!drv.gamepad_instance_belongs_to_slot(202u, 0u));
+    EXPECT_TRUE(drv.gamepad_instance_belongs_to_slot(202u, 1u));
+    EXPECT_TRUE(!drv.gamepad_instance_belongs_to_slot(201u, 1u));
+    EXPECT_TRUE(!drv.gamepad_instance_belongs_to_slot(999u, 1u));
+    EXPECT_TRUE(!drv.gamepad_instance_belongs_to_slot(201u, kMaxPlayers));
+
+    SDL_Event gp0_btn{};
+    gp0_btn.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    gp0_btn.gbutton.which = 201u;
+    SDL_Event gp0_btn_up{};
+    gp0_btn_up.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+    gp0_btn_up.gbutton.which = 201u;
+    SDL_Event gp0_axis{};
+    gp0_axis.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    gp0_axis.gaxis.which = 201u;
+    SDL_Event gp0_touch{};
+    gp0_touch.type = SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN;
+    gp0_touch.gtouchpad.which = 201u;
+
+    SDL_Event gp1_btn{};
+    gp1_btn.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    gp1_btn.gbutton.which = 202u;
+    SDL_Event gp1_axis{};
+    gp1_axis.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    gp1_axis.gaxis.which = 202u;
+    SDL_Event gp1_touch{};
+    gp1_touch.type = SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION;
+    gp1_touch.gtouchpad.which = 202u;
+
+    SDL_Event kb_down{};
+    kb_down.type = SDL_EVENT_KEY_DOWN;
+    SDL_Event kb_up{};
+    kb_up.type = SDL_EVENT_KEY_UP;
+    SDL_Event gp_added{};
+    gp_added.type = SDL_EVENT_GAMEPAD_ADDED;
+    gp_added.gdevice.which = 203u;
+    SDL_Event gp_removed{};
+    gp_removed.type = SDL_EVENT_GAMEPAD_REMOVED;
+    gp_removed.gdevice.which = 201u;
+    SDL_Event mouse_btn{};
+    mouse_btn.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+
+    // Filter active, P2 (Gamepad GP1, instance 202) owns non-pausing Start Menu
+    EXPECT_TRUE(!should_forward_event_to_imgui_during_non_pausing_start(gp0_btn, drv, true, 1u, false));
+    EXPECT_TRUE(!should_forward_event_to_imgui_during_non_pausing_start(gp0_btn_up, drv, true, 1u, false));
+    EXPECT_TRUE(!should_forward_event_to_imgui_during_non_pausing_start(gp0_axis, drv, true, 1u, false));
+    EXPECT_TRUE(!should_forward_event_to_imgui_during_non_pausing_start(gp0_touch, drv, true, 1u, false));
+    EXPECT_TRUE(!should_forward_event_to_imgui_during_non_pausing_start(kb_down, drv, true, 1u, false));
+    EXPECT_TRUE(!should_forward_event_to_imgui_during_non_pausing_start(kb_up, drv, true, 1u, false));
+
+    EXPECT_TRUE(should_forward_event_to_imgui_during_non_pausing_start(gp1_btn, drv, true, 1u, false));
+    EXPECT_TRUE(should_forward_event_to_imgui_during_non_pausing_start(gp1_axis, drv, true, 1u, false));
+    EXPECT_TRUE(should_forward_event_to_imgui_during_non_pausing_start(gp1_touch, drv, true, 1u, false));
+    EXPECT_TRUE(should_forward_event_to_imgui_during_non_pausing_start(kb_down, drv, true, 1u, true));
+    EXPECT_TRUE(should_forward_event_to_imgui_during_non_pausing_start(gp_added, drv, true, 1u, false));
+    EXPECT_TRUE(should_forward_event_to_imgui_during_non_pausing_start(gp_removed, drv, true, 1u, false));
+    EXPECT_TRUE(should_forward_event_to_imgui_during_non_pausing_start(mouse_btn, drv, true, 1u, false));
+
+    // When filter is inactive, all events pass through
+    EXPECT_TRUE(should_forward_event_to_imgui_during_non_pausing_start(gp0_btn, drv, false, 1u, false));
+    EXPECT_TRUE(should_forward_event_to_imgui_during_non_pausing_start(kb_down, drv, false, 1u, false));
+
+    // Nav flag resolution for Gamepad owner vs Keyboard owner vs None/Cpu/Dummy vs inactive filter
+    const auto f_gp = resolve_non_pausing_start_imgui_nav_flags(true, InputSourceKind::Gamepad);
+    EXPECT_TRUE(f_gp.enable_gamepad);
+    EXPECT_TRUE(!f_gp.enable_keyboard);
+
+    const auto f_kb = resolve_non_pausing_start_imgui_nav_flags(true, InputSourceKind::KeyboardP1);
+    EXPECT_TRUE(!f_kb.enable_gamepad);
+    EXPECT_TRUE(f_kb.enable_keyboard);
+
+    const auto f_kb2 = resolve_non_pausing_start_imgui_nav_flags(true, InputSourceKind::KeyboardP2);
+    EXPECT_TRUE(!f_kb2.enable_gamepad);
+    EXPECT_TRUE(f_kb2.enable_keyboard);
+
+    const auto f_cpu = resolve_non_pausing_start_imgui_nav_flags(true, InputSourceKind::Cpu);
+    EXPECT_TRUE(f_cpu.enable_gamepad);
+    EXPECT_TRUE(f_cpu.enable_keyboard);
+
+    const auto f_none = resolve_non_pausing_start_imgui_nav_flags(true, InputSourceKind::None);
+    EXPECT_TRUE(f_none.enable_gamepad);
+    EXPECT_TRUE(f_none.enable_keyboard);
+
+    const auto f_off = resolve_non_pausing_start_imgui_nav_flags(false, InputSourceKind::Gamepad);
+    EXPECT_TRUE(f_off.enable_gamepad);
+    EXPECT_TRUE(f_off.enable_keyboard);
+
+    // Keyboard owner blocks ALL gamepads from forwarding while allowing keys
+    drv.assign_slot_source(0u, InputSourceKind::KeyboardP1, 0);
+    EXPECT_TRUE(!should_forward_event_to_imgui_during_non_pausing_start(gp1_btn, drv, true, 0u, false));
+    EXPECT_TRUE(should_forward_event_to_imgui_during_non_pausing_start(kb_down, drv, true, 0u, false));
+    EXPECT_TRUE(!drv.gamepad_instance_belongs_to_slot(201u, 0u));
 }
 
 int main() {

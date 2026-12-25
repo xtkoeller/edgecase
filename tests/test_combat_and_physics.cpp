@@ -6105,7 +6105,7 @@ EDGECASE_TEST(test_pass70_countdown_respawn_ko_stats_and_fluidity) {
         EXPECT_EQ(st.fighters[1].pos, fg.respawn_pos);
         EXPECT_EQ(st.fighters[1].invuln_frames, 120u);
 
-        // Respawn min wait 24f: stick held at frames 1..23 stays in Respawn, frame 24 exits keeping invuln
+        // Respawn min wait 24f: stick held at frames 1..23 stays in Respawn, frame 24 exits keeping full 120f invuln
         FrameInputs left{};
         left.players[1].stick_x = -127;
         for (int f = 0; f < 23; ++f) {
@@ -6114,9 +6114,11 @@ EDGECASE_TEST(test_pass70_countdown_respawn_ko_stats_and_fluidity) {
         }
         step_frame(st, left, rules);
         EXPECT_EQ(st.fighters[1].action_state, ActionState::Fall);
-        EXPECT_TRUE(st.fighters[1].invuln_frames >= 90u);
+        EXPECT_EQ(st.fighters[1].invuln_frames, static_cast<uint16_t>(120u));
+        step_frame(st, FrameInputs{}, rules);
+        EXPECT_EQ(st.fighters[1].invuln_frames, static_cast<uint16_t>(119u));
 
-        // Respawn max wait 150f with neutral inputs
+        // Respawn max wait 150f with neutral inputs still exits into Fall retaining full 120f invuln
         GameState mr = init_game_state(7003u, 1u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
         mr.fighters[0].action_state = ActionState::Respawn;
         mr.fighters[0].pos = fg.respawn_pos;
@@ -6128,6 +6130,9 @@ EDGECASE_TEST(test_pass70_countdown_respawn_ko_stats_and_fluidity) {
         }
         step_frame(mr, FrameInputs{}, rules);
         EXPECT_EQ(mr.fighters[0].action_state, ActionState::Fall);
+        EXPECT_EQ(mr.fighters[0].invuln_frames, static_cast<uint16_t>(120u));
+        step_frame(mr, FrameInputs{}, rules);
+        EXPECT_EQ(mr.fighters[0].invuln_frames, static_cast<uint16_t>(119u));
 
         // Unattributed SD off bottom blast zone & final-stock KO logs event
         GameState sd = init_game_state(7004u, 2u, roster, 1u, StageId::FinalGrid, rules, false, ItemsMode::Off);

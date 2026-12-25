@@ -116,6 +116,9 @@ public:
     [[nodiscard]] std::size_t connected_gamepad_count() const noexcept { return slot_table_.connected_count(); }
     [[nodiscard]] bool is_gamepad_slot_connected(std::size_t idx) const noexcept { return slot_table_.is_connected(idx); }
     [[nodiscard]] const char* gamepad_name(std::size_t idx) const noexcept { return slot_table_.name(idx); }
+    [[nodiscard]] bool gamepad_instance_belongs_to_slot(
+        uint32_t instance_id,
+        std::size_t player_slot) const noexcept;
 
     // Per-player editable control profiles & live interactive rebind capture
     [[nodiscard]] const ControlsConfig& controls() const noexcept { return controls_; }
@@ -186,5 +189,21 @@ private:
     bool pending_cancel_press_{false};
     int pending_cancel_gp_slot_{-1};
 };
+
+struct NonPausingStartImGuiNavFlags {
+    bool enable_gamepad{false};
+    bool enable_keyboard{false};
+};
+
+[[nodiscard]] NonPausingStartImGuiNavFlags resolve_non_pausing_start_imgui_nav_flags(
+    bool filter_active,
+    InputSourceKind owner_kind) noexcept;
+
+[[nodiscard]] bool should_forward_event_to_imgui_during_non_pausing_start(
+    const SDL_Event& ev,
+    const InputDriver& input,
+    bool filter_active,
+    std::size_t owner_slot,
+    bool want_text_input) noexcept;
 
 }  // namespace edgecase::app

@@ -907,7 +907,20 @@ int main(int argc, char** argv) {
         while (SDL_PollEvent(&ev)) {
             const bool was_rebinding_or_claiming =
                 input.is_rebinding() || input.is_claiming_controller();
-            ImGui_ImplSDL3_ProcessEvent(&ev);
+            const bool non_pausing_start_filter =
+                (ui.frontend.screen == FrontEndScreen::InMatch) &&
+                ui.frontend.pause_menu_open &&
+                !ui.frontend.local_sim_paused &&
+                !ui.online.modal_open &&
+                !was_rebinding_or_claiming;
+            if (should_forward_event_to_imgui_during_non_pausing_start(
+                    ev,
+                    input,
+                    non_pausing_start_filter,
+                    static_cast<std::size_t>(ui.frontend.start_menu_owner_slot),
+                    ImGui::GetIO().WantTextInput)) {
+                ImGui_ImplSDL3_ProcessEvent(&ev);
+            }
             input.handle_event(ev);
 
             if (ev.type == SDL_EVENT_QUIT) {
@@ -960,19 +973,27 @@ int main(int argc, char** argv) {
                             if (ui.frontend.screen == FrontEndScreen::Settings) {
                                 close_settings(ui.frontend);
                             } else if (ui.frontend.screen == FrontEndScreen::LocalSetup) {
-                                ui.frontend.screen = FrontEndScreen::Title;
+                                if (ui.show_setup_move_list) {
+                                    ui.show_setup_move_list = false;
+                                } else {
+                                    ui.frontend.screen = FrontEndScreen::Title;
+                                }
                             } else if (ui.frontend.screen == FrontEndScreen::Online || ui.online.modal_open) {
-                                const OnlineEscapeAction act = evaluate_online_escape(ui.online.client.state());
-                                if (act == OnlineEscapeAction::CloseToTitleWipePassword) {
-                                    wipe_all_online_passwords(ui.online);
-                                    leave_online_screen(ui.frontend, ui.online.modal_open);
-                                } else if (act == OnlineEscapeAction::DisconnectAndCloseToTitle) {
-                                    wipe_all_online_passwords(ui.online);
-                                    ui.online.client.disconnect();
-                                    leave_online_screen(ui.frontend, ui.online.modal_open);
-                                } else if (act == OnlineEscapeAction::CloseToTitleKeepConnection) {
-                                    wipe_all_online_passwords(ui.online);
-                                    leave_online_screen(ui.frontend, ui.online.modal_open);
+                                if (ui.online.modal_open && ui.online.show_lobby_move_list) {
+                                    ui.online.show_lobby_move_list = false;
+                                } else {
+                                    const OnlineEscapeAction act = evaluate_online_escape(ui.online.client.state());
+                                    if (act == OnlineEscapeAction::CloseToTitleWipePassword) {
+                                        wipe_all_online_passwords(ui.online);
+                                        leave_online_screen(ui.frontend, ui.online.modal_open);
+                                    } else if (act == OnlineEscapeAction::DisconnectAndCloseToTitle) {
+                                        wipe_all_online_passwords(ui.online);
+                                        ui.online.client.disconnect();
+                                        leave_online_screen(ui.frontend, ui.online.modal_open);
+                                    } else if (act == OnlineEscapeAction::CloseToTitleKeepConnection) {
+                                        wipe_all_online_passwords(ui.online);
+                                        leave_online_screen(ui.frontend, ui.online.modal_open);
+                                    }
                                 }
                             } else if (in_match_screen) {
                                 const bool results_visible =
@@ -1368,11 +1389,27 @@ int main(int argc, char** argv) {
             const bool enable_nav = (smoke_test_frames == 0) && should_enable_imgui_gamepad_nav(
                 ui.frontend, ui.online.modal_open, results_vis_nav,
                 input.is_rebinding() || input.is_claiming_controller());
+            const bool non_pausing_start_filter =
+                (ui.frontend.screen == FrontEndScreen::InMatch) &&
+                ui.frontend.pause_menu_open &&
+                !ui.frontend.local_sim_paused &&
+                !ui.online.modal_open &&
+                !(input.is_rebinding() || input.is_claiming_controller());
+            const std::size_t owner_slot = static_cast<std::size_t>(ui.frontend.start_menu_owner_slot);
+            const InputSourceKind owner_kind =
+                (owner_slot < kMaxPlayers) ? input.slots()[owner_slot].kind : InputSourceKind::None;
+            const NonPausingStartImGuiNavFlags nav_flags =
+                resolve_non_pausing_start_imgui_nav_flags(non_pausing_start_filter, owner_kind);
             ImGuiIO& nav_cfg_io = ImGui::GetIO();
-            if (enable_nav) {
-                nav_cfg_io.ConfigFlags |= (ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
+            if (enable_nav && nav_flags.enable_gamepad) {
+                nav_cfg_io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
             } else {
-                nav_cfg_io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard);
+                nav_cfg_io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
+            }
+            if (enable_nav && nav_flags.enable_keyboard) {
+                nav_cfg_io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+            } else {
+                nav_cfg_io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
             }
         }
         ImGui_ImplOpenGL3_NewFrame();

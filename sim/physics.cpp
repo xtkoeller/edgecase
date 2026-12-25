@@ -1985,7 +1985,9 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
 
         update_flick_taps(f, sx, sy);
 
-        if (f.invuln_frames > 0u && f.action_state != ActionState::KoDelay) {
+        if (f.invuln_frames > 0u &&
+            f.action_state != ActionState::KoDelay &&
+            f.action_state != ActionState::Respawn) {
             --f.invuln_frames;
         }
         if (f.last_hit_timer > 0u) {
@@ -2085,6 +2087,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                      jump_pressed || attack_pressed || special_pressed);
                 if (f.state_frame >= kRespawnDurationFrames || has_exit_input) {
                     f.grounded = 0u;
+                    f.invuln_frames = kRespawnInvulnFrames;
                     set_state(f, ActionState::Fall);
                 }
                 break;
