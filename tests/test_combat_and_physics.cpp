@@ -444,16 +444,21 @@ EDGECASE_TEST(test_single_occupant_ledges_and_four_options) {
 EDGECASE_TEST(test_blast_zones_stocks_and_respawn) {
     const StageDef& arena = get_stage_def(StageId::Arena);
 
-    // Side KO decrements stock and enters Respawn at respawn_pos with invuln
+    // Side KO decrements stock, enters KoDelay (48f), then Respawn at respawn_pos with invuln (120f)
     GameState s = make_test_match(1, 3);
     s.fighters[0].pos = Vec2{arena.blast_x_max + Fixed32::from_int(3), Fixed32::zero()};
     s.fighters[0].grounded = 0;
     s.fighters[0].action_state = ActionState::Fall;
     step_frame(s, FrameInputs{});
     EXPECT_EQ(s.fighters[0].stocks, static_cast<uint8_t>(2));
+    EXPECT_EQ(s.fighters[0].action_state, ActionState::KoDelay);
+    EXPECT_EQ(s.fighters[0].ko_respawn_delay, 48u);
+    for (int f = 0; f < 48; ++f) {
+        step_frame(s, FrameInputs{});
+    }
     EXPECT_EQ(s.fighters[0].action_state, ActionState::Respawn);
     EXPECT_EQ(s.fighters[0].pos, arena.respawn_pos);
-    EXPECT_TRUE(s.fighters[0].invuln_frames > 0u);
+    EXPECT_EQ(s.fighters[0].invuln_frames, 120u);
 
     // Top blast zone in Jump/Fall SURVIVES (no star KO without Hitstun/Hitlag)
     GameState top_safe = make_test_match(1, 3);
@@ -471,6 +476,10 @@ EDGECASE_TEST(test_blast_zones_stocks_and_respawn) {
     top_ko.fighters[0].hitstun_frames = 30;
     step_frame(top_ko, FrameInputs{});
     EXPECT_EQ(top_ko.fighters[0].stocks, static_cast<uint8_t>(2));
+    EXPECT_EQ(top_ko.fighters[0].action_state, ActionState::KoDelay);
+    for (int f = 0; f < 48; ++f) {
+        step_frame(top_ko, FrameInputs{});
+    }
     EXPECT_EQ(top_ko.fighters[0].action_state, ActionState::Respawn);
 
     // Last stock (1 -> 0) eliminates fighter
@@ -483,7 +492,7 @@ EDGECASE_TEST(test_blast_zones_stocks_and_respawn) {
     EXPECT_EQ(last.fighters[0].active, static_cast<uint8_t>(0));
     EXPECT_EQ(last.fighters[0].action_state, ActionState::Inactive);
 
-    // Infinite-stock training mode (stocks == 0) respawns cleanly
+    // Infinite-stock training mode (stocks == 0) respawns cleanly after KoDelay
     GameState inf = make_test_match(1, 0);
     inf.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(-25)};
     inf.fighters[0].grounded = 0;
@@ -491,6 +500,10 @@ EDGECASE_TEST(test_blast_zones_stocks_and_respawn) {
     step_frame(inf, FrameInputs{});
     EXPECT_EQ(inf.fighters[0].stocks, static_cast<uint8_t>(0));
     EXPECT_EQ(inf.fighters[0].active, static_cast<uint8_t>(1));
+    EXPECT_EQ(inf.fighters[0].action_state, ActionState::KoDelay);
+    for (int f = 0; f < 48; ++f) {
+        step_frame(inf, FrameInputs{});
+    }
     EXPECT_EQ(inf.fighters[0].action_state, ActionState::Respawn);
 }
 
@@ -5951,6 +5964,513 @@ EDGECASE_TEST(test_pass69_balanced_item_pickup_reach_and_crate_smash) {
         atk.players[0].buttons = InputButton::Attack;
         step_frame(vp, atk, rules);
         EXPECT_EQ(vp.fighters[0].held_item, vs);
+    }
+}
+
+EDGECASE_TEST(test_pass70_countdown_respawn_ko_stats_and_fluidity) {
+    const SimRules& rules = default_rules();
+    const StageDef& fg = rules.stage(StageId::FinalGrid);
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. 3-2-1-FIGHT! countdown freezes fighters, stage_timer, and item_spawn_timer
+    {
+        GameState st = init_game_state(
+            7001u, 2u, roster, 3u, StageId::FinalGrid, rules, true, ItemsMode::Med, true, 180u);
+        const Vec2 sp0 = st.fighters[0].pos;
+        const Vec2 sp1 = st.fighters[1].pos;
+        const uint16_t init_item_timer = st.stage.item_spawn_timer;
+
+        FrameInputs mash{};
+        mash.players[0].stick_x = 127;
+        mash.players[0].buttons = InputButton::Attack | InputButton::Jump;
+        for (int f = 0; f < 179; ++f) {
+            step_frame(st, mash, rules);
+        }
+        EXPECT_EQ(st.frame, 179u);
+        EXPECT_EQ(st.stage.countdown_frames, static_cast<uint8_t>(1u));
+        EXPECT_EQ(st.stage.stage_timer, 0u);
+        EXPECT_EQ(st.stage.item_spawn_timer, init_item_timer);
+        EXPECT_EQ(st.fighters[0].pos, sp0);
+        EXPECT_EQ(st.fighters[1].pos, sp1);
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Idle);
+        EXPECT_EQ(st.fighters[1].action_state, ActionState::Idle);
+
+        // 180th tick drops countdown_frames to 0u, still frozen
+        step_frame(st, mash, rules);
+        EXPECT_EQ(st.frame, 180u);
+        EXPECT_EQ(st.stage.countdown_frames, static_cast<uint8_t>(0u));
+        EXPECT_EQ(st.stage.stage_timer, 0u);
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Idle);
+
+        // 181st tick runs full normal simulation seamlessly
+        step_frame(st, mash, rules);
+        EXPECT_EQ(st.frame, 181u);
+        EXPECT_EQ(st.stage.stage_timer, 1u);
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Attack);
+    }
+
+    // 2. Damage stats, last_hit attribution, grounded unhit 180f clear, KoDelay(48f), Respawn(24f/150f/120f)
+    {
+        GameState st = init_game_state(7002u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        st.fighters[0].pos = Vec2{Fixed32::from_ratio(-100, 100), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(40, 100), Fixed32::zero()};
+        st.fighters[1].facing = -1;
+        st.fighters[1].overdrive_meter = 550u;
+        st.fighters[1].weapon_holstered = 1u;
+        st.fighters[1].strong_charge = 12u;
+
+        // P0 hits P1 with ForwardTilt (6f startup)
+        FrameInputs ftilt{};
+        ftilt.players[0].stick_x = 64;
+        ftilt.players[0].buttons = InputButton::Attack;
+        step_frame(st, ftilt, rules);
+        bool hit_landed = false;
+        for (int f = 0; f < 16; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.fighters[1].damage > Fixed32::zero()) {
+                hit_landed = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(hit_landed);
+        EXPECT_TRUE(st.fighters[0].damage_dealt_x10 > 0u);
+        EXPECT_EQ(st.fighters[1].damage_taken_x10, st.fighters[0].damage_dealt_x10);
+        EXPECT_EQ(st.fighters[1].peak_damage_x10, st.fighters[1].damage_taken_x10);
+        EXPECT_EQ(st.fighters[1].last_hit_by, static_cast<int8_t>(0));
+        EXPECT_EQ(st.fighters[1].last_hit_timer, 360u);
+        EXPECT_EQ(st.fighters[1].last_hit_move_id, static_cast<uint16_t>(MoveId::ForwardTilt));
+
+        // Let P1 settle grounded unhit for 180f -> attribution clears
+        st.fighters[1].pos = Vec2{Fixed32::from_int(6), Fixed32::zero()};
+        st.fighters[1].vel = Vec2::zero();
+        st.fighters[1].knockback_vel = Vec2::zero();
+        st.fighters[1].grounded = 1u;
+        st.fighters[1].hitlag_frames = 0u;
+        st.fighters[1].hitstun_frames = 0u;
+        st.fighters[1].action_state = ActionState::Idle;
+        st.fighters[1].last_hit_timer = 360u;
+        st.fighters[1].last_hit_by = 0;
+        for (int f = 0; f < 180; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[1].last_hit_timer, 0u);
+        EXPECT_EQ(st.fighters[1].last_hit_by, static_cast<int8_t>(-1));
+
+        // Re-attribute P1 to P0 and send P1 past right blast zone
+        st.fighters[1].last_hit_by = 0;
+        st.fighters[1].last_hit_timer = 200u;
+        st.fighters[1].last_hit_move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+        st.fighters[1].damage = Fixed32::from_int(115);
+        st.fighters[1].pos = Vec2{fg.blast_x_max + Fixed32::from_int(2), Fixed32::zero()};
+        st.fighters[1].grounded = 0u;
+        st.fighters[1].action_state = ActionState::Hitstun;
+        st.fighters[1].hitstun_frames = 40u;
+        st.fighters[1].strong_charge = 20u;
+        step_frame(st, FrameInputs{}, rules);
+
+        EXPECT_EQ(st.fighters[1].stocks, static_cast<uint8_t>(2u));
+        EXPECT_EQ(st.fighters[1].action_state, ActionState::KoDelay);
+        EXPECT_EQ(st.fighters[1].ko_respawn_delay, 48u);
+        EXPECT_EQ(st.fighters[1].falls, static_cast<uint8_t>(1u));
+        EXPECT_EQ(st.fighters[0].kos, static_cast<uint8_t>(1u));
+        EXPECT_EQ(st.fighters[1].self_destructs, static_cast<uint8_t>(0u));
+        EXPECT_EQ(st.ko_log_count, static_cast<uint8_t>(1u));
+        EXPECT_EQ(st.ko_log[0].killer_slot, static_cast<int8_t>(0));
+        EXPECT_EQ(st.ko_log[0].victim_slot, static_cast<uint8_t>(1u));
+        EXPECT_EQ(st.ko_log[0].blast_zone, static_cast<uint8_t>(2u));
+        EXPECT_EQ(st.ko_log[0].flags, static_cast<uint8_t>(0u));
+        EXPECT_EQ(st.ko_log[0].victim_damage_x10, 1150u);
+        EXPECT_EQ(st.ko_log[0].move_id, static_cast<uint16_t>(MoveId::ForwardStrong));
+        // Persists overdrive_meter & weapon_holstered across stocks; clears last_hit & strong_charge
+        EXPECT_EQ(st.fighters[1].overdrive_meter, 550u);
+        EXPECT_EQ(st.fighters[1].weapon_holstered, static_cast<uint8_t>(1u));
+        EXPECT_EQ(st.fighters[1].strong_charge, static_cast<uint8_t>(0u));
+        EXPECT_EQ(st.fighters[1].last_hit_by, static_cast<int8_t>(-1));
+        EXPECT_EQ(st.fighters[1].last_hit_timer, 0u);
+        EXPECT_EQ(st.fighters[1].damage.raw, 0);
+
+        // No double-KO during KoDelay even if moved outside blast zone; transitions to Respawn on tick 48
+        st.fighters[1].pos = Vec2{fg.blast_x_max + Fixed32::from_int(5), Fixed32::zero()};
+        for (int f = 0; f < 47; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            EXPECT_EQ(st.fighters[1].action_state, ActionState::KoDelay);
+            EXPECT_EQ(st.fighters[1].stocks, static_cast<uint8_t>(2u));
+        }
+        step_frame(st, FrameInputs{}, rules);
+        EXPECT_EQ(st.fighters[1].action_state, ActionState::Respawn);
+        EXPECT_EQ(st.fighters[1].pos, fg.respawn_pos);
+        EXPECT_EQ(st.fighters[1].invuln_frames, 120u);
+
+        // Respawn min wait 24f: stick held at frames 1..23 stays in Respawn, frame 24 exits keeping invuln
+        FrameInputs left{};
+        left.players[1].stick_x = -127;
+        for (int f = 0; f < 23; ++f) {
+            step_frame(st, left, rules);
+            EXPECT_EQ(st.fighters[1].action_state, ActionState::Respawn);
+        }
+        step_frame(st, left, rules);
+        EXPECT_EQ(st.fighters[1].action_state, ActionState::Fall);
+        EXPECT_TRUE(st.fighters[1].invuln_frames >= 90u);
+
+        // Respawn max wait 150f with neutral inputs
+        GameState mr = init_game_state(7003u, 1u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        mr.fighters[0].action_state = ActionState::Respawn;
+        mr.fighters[0].pos = fg.respawn_pos;
+        mr.fighters[0].grounded = 0u;
+        mr.fighters[0].invuln_frames = 120u;
+        for (int f = 0; f < 149; ++f) {
+            step_frame(mr, FrameInputs{}, rules);
+            EXPECT_EQ(mr.fighters[0].action_state, ActionState::Respawn);
+        }
+        step_frame(mr, FrameInputs{}, rules);
+        EXPECT_EQ(mr.fighters[0].action_state, ActionState::Fall);
+
+        // Unattributed SD off bottom blast zone & final-stock KO logs event
+        GameState sd = init_game_state(7004u, 2u, roster, 1u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        sd.fighters[1].pos = Vec2{Fixed32::zero(), fg.blast_y_min - Fixed32::from_int(2)};
+        sd.fighters[1].grounded = 0u;
+        sd.fighters[1].action_state = ActionState::Fall;
+        step_frame(sd, FrameInputs{}, rules);
+        EXPECT_EQ(sd.fighters[1].active, static_cast<uint8_t>(0u));
+        EXPECT_EQ(sd.fighters[1].action_state, ActionState::Inactive);
+        EXPECT_EQ(sd.fighters[1].falls, static_cast<uint8_t>(1u));
+        EXPECT_EQ(sd.fighters[1].self_destructs, static_cast<uint8_t>(1u));
+        EXPECT_EQ(sd.fighters[0].kos, static_cast<uint8_t>(0u));
+        EXPECT_EQ(sd.ko_log_count, static_cast<uint8_t>(1u));
+        EXPECT_EQ(sd.ko_log[0].killer_slot, static_cast<int8_t>(-1));
+        EXPECT_EQ(sd.ko_log[0].blast_zone, static_cast<uint8_t>(0u));
+        EXPECT_EQ(sd.ko_log[0].flags, static_cast<uint8_t>(0x01u));
+    }
+
+    // 3. ~30% grounded light-attack & grab movement fluidity + critical edge clamp
+    {
+        const CharacterDef& vdef = rules.character(CharacterId::Base);
+        // Grab entry preserves up to 35% run_speed instead of slamming to zero
+        GameState gr = init_game_state(7005u, 1u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        gr.fighters[0].pos = Vec2::zero();
+        gr.fighters[0].vel.x = vdef.run_speed;
+        gr.fighters[0].action_state = ActionState::Run;
+        FrameInputs grab_in{};
+        grab_in.players[0].buttons = InputButton::Grab;
+        grab_in.players[0].stick_x = 127;
+        step_frame(gr, grab_in, rules);
+        EXPECT_EQ(gr.fighters[0].action_state, ActionState::Grab);
+        const Fixed32 max_entry = (vdef.run_speed * Fixed32::from_int(35)) / Fixed32::from_int(100);
+        EXPECT_TRUE(gr.fighters[0].vel.x > Fixed32::zero());
+        EXPECT_TRUE(gr.fighters[0].vel.x <= max_entry);
+
+        // Standing Jab with stick held Right advances forward smoothly
+        GameState jb = init_game_state(7006u, 1u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        jb.fighters[0].pos = Vec2::zero();
+        FrameInputs jab_in{};
+        jab_in.players[0].buttons = InputButton::Attack;
+        step_frame(jb, jab_in, rules);
+        EXPECT_EQ(jb.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::Jab));
+        FrameInputs steer_r{};
+        steer_r.players[0].stick_x = 127;
+        for (int f = 0; f < 6; ++f) {
+            step_frame(jb, steer_r, rules);
+        }
+        EXPECT_TRUE(jb.fighters[0].pos.x > Fixed32::from_ratio(5, 100));
+
+        // Edge clamp: Jabbing right at floor_x_max never slides off ledge
+        GameState ed = init_game_state(7007u, 1u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        ed.fighters[0].pos = Vec2{fg.floor_x_max - Fixed32::from_ratio(5, 100), Fixed32::zero()};
+        step_frame(ed, jab_in, rules);
+        for (int f = 0; f < 10; ++f) {
+            step_frame(ed, steer_r, rules);
+        }
+        EXPECT_EQ(ed.fighters[0].grounded, static_cast<uint8_t>(1u));
+        EXPECT_TRUE(ed.fighters[0].pos.x <= fg.floor_x_max);
+        EXPECT_EQ(ed.fighters[0].vel.x.raw, 0);
+
+        // Heavy move (ForwardStrong) keeps firm ground friction (no 30% walk-steer)
+        GameState hv = init_game_state(7008u, 1u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        hv.fighters[0].pos = Vec2::zero();
+        FrameInputs fs_tap{};
+        fs_tap.players[0].stick_x = 127;
+        fs_tap.players[0].buttons = InputButton::Attack;
+        step_frame(hv, fs_tap, rules);
+        EXPECT_EQ(hv.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::ForwardStrong));
+        for (int f = 0; f < 6; ++f) {
+            step_frame(hv, steer_r, rules);
+        }
+        EXPECT_EQ(hv.fighters[0].vel.x.raw, 0);
+        EXPECT_EQ(hv.fighters[0].pos.x.raw, 0);
+    }
+}
+
+EDGECASE_TEST(test_pass70_chargeable_strongs_and_holsterable_blasters) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> v_roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const std::array<CharacterId, kMaxPlayers> b_roster = {
+        CharacterId::Blitz, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Chargeable Heavy Strongs (tap vs 60f full charge, +40% dmg/kb, +6f extra hitlag)
+    auto measure_fstrong_hit = [&](int hold_ticks, Fixed32& out_dmg, uint16_t& out_hl) {
+        GameState s = init_game_state(7010u, 2u, v_roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        s.fighters[0].pos = Vec2{Fixed32::from_ratio(-100, 100), Fixed32::zero()};
+        s.fighters[0].facing = 1;
+        s.fighters[1].pos = Vec2{Fixed32::from_ratio(40, 100), Fixed32::zero()};
+        s.fighters[1].facing = -1;
+        FrameInputs tap{};
+        tap.players[0].stick_x = 127;
+        tap.players[0].buttons = InputButton::Attack;
+        step_frame(s, tap, rules);
+        EXPECT_EQ(s.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::ForwardStrong));
+
+        FrameInputs hold{};
+        hold.players[0].buttons = InputButton::Attack;
+        for (int f = 0; f < hold_ticks; ++f) {
+            step_frame(s, hold, rules);
+            if (f == 1 && hold_ticks >= 2) {
+                EXPECT_EQ(s.fighters[0].action_state, ActionState::StrongCharge);
+            }
+        }
+        out_dmg = Fixed32::zero();
+        out_hl = 0u;
+        for (int f = 0; f < 25; ++f) {
+            step_frame(s, FrameInputs{}, rules);
+            if (s.fighters[1].damage > Fixed32::zero()) {
+                out_dmg = s.fighters[1].damage;
+                out_hl = s.fighters[1].hitlag_frames;
+                break;
+            }
+        }
+    };
+
+    Fixed32 base_dmg{}, full_dmg{};
+    uint16_t base_hl = 0u, full_hl = 0u;
+    measure_fstrong_hit(0, base_dmg, base_hl);
+    measure_fstrong_hit(65, full_dmg, full_hl);
+    EXPECT_TRUE(base_dmg > Fixed32::zero());
+    // 1.40x damage (16 -> 22.4) and noticeably higher hitlag (+6f extra plus scaled base hitlag)
+    EXPECT_TRUE(full_dmg > (base_dmg * Fixed32::from_ratio(138, 100)));
+    EXPECT_TRUE(full_dmg < (base_dmg * Fixed32::from_ratio(142, 100)));
+    EXPECT_TRUE(full_hl >= static_cast<uint16_t>(base_hl + 6u));
+
+    // UpStrong and DownStrong enter StrongCharge on hold
+    for (int dir = 0; dir < 2; ++dir) {
+        GameState us = init_game_state(7011u, 1u, v_roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        FrameInputs in{};
+        in.players[0].stick_y = (dir == 0) ? 127 : -127;
+        in.players[0].buttons = InputButton::Attack;
+        step_frame(us, in, rules);
+        FrameInputs hold{};
+        hold.players[0].buttons = InputButton::Attack;
+        step_frame(us, hold, rules);
+        step_frame(us, hold, rules);
+        EXPECT_EQ(us.fighters[0].action_state, ActionState::StrongCharge);
+        EXPECT_EQ(us.fighters[0].active_move_id,
+                  static_cast<uint16_t>(dir == 0 ? MoveId::UpStrong : MoveId::DownStrong));
+    }
+
+    // 2. StrongCharge poses distinct & tremble; all 7 AnimStyles have distinct directional aerial poses
+    {
+        FighterState f_fs{};
+        f_fs.action_state = ActionState::StrongCharge;
+        f_fs.active_move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+        f_fs.strong_charge = 10u;
+        FighterState f_us = f_fs;
+        f_us.active_move_id = static_cast<uint16_t>(MoveId::UpStrong);
+        FighterState f_ds = f_fs;
+        f_ds.active_move_id = static_cast<uint16_t>(MoveId::DownStrong);
+        FighterState f_fs_t = f_fs;
+        f_fs_t.strong_charge = 11u;
+        auto world_poses_differ = [](const SkeletonWorldPose& a, const SkeletonWorldPose& b) {
+            for (std::size_t bn = 0; bn < kBoneCount; ++bn) {
+                if (a.bones[bn].pos != b.bones[bn].pos) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        EXPECT_TRUE(world_poses_differ(sample_fighter_pose(f_fs, rules), sample_fighter_pose(f_us, rules)));
+        EXPECT_TRUE(world_poses_differ(sample_fighter_pose(f_fs, rules), sample_fighter_pose(f_ds, rules)));
+        EXPECT_TRUE(world_poses_differ(sample_fighter_pose(f_fs, rules), sample_fighter_pose(f_fs_t, rules)));
+
+        const std::array<AnimStyle, 7> styles = {
+            AnimStyle::Balanced, AnimStyle::Rushdown, AnimStyle::Spacie,
+            AnimStyle::Floaty, AnimStyle::Heavy, AnimStyle::Siege, AnimStyle::Psychic,
+        };
+        const std::array<MoveId, 5> aerials = {
+            MoveId::NeutralAir, MoveId::ForwardAir, MoveId::BackAir, MoveId::UpAir, MoveId::DownAir,
+        };
+        for (MoveId air : aerials) {
+            for (std::size_t a = 0; a < styles.size(); ++a) {
+                const SkeletonLocalPose pa = sample_local_pose(styles[a], ActionState::Attack, air, 9u);
+                for (std::size_t b = a + 1u; b < styles.size(); ++b) {
+                    const SkeletonLocalPose pb = sample_local_pose(styles[b], ActionState::Attack, air, 9u);
+                    bool diff = false;
+                    for (std::size_t bn = 0; bn < kBoneCount; ++bn) {
+                        if (pa.bones[bn].rx != pb.bones[bn].rx ||
+                            pa.bones[bn].ry != pb.bones[bn].ry ||
+                            pa.bones[bn].rz != pb.bones[bn].rz) {
+                            diff = true;
+                            break;
+                        }
+                    }
+                    EXPECT_TRUE(diff);
+                }
+            }
+        }
+    }
+
+    // 3. Vanguard & Blitz holster toggle (Shield + Special non-Down), 10f lockout, persists across KO
+    {
+        GameState h = init_game_state(7012u, 2u, v_roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        // Shield + Down + Special does NOT toggle
+        FrameInputs sds{};
+        sds.players[0].buttons = InputButton::Shield | InputButton::Special;
+        sds.players[0].stick_y = -127;
+        step_frame(h, sds, rules);
+        EXPECT_EQ(h.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+
+        // Shield + Special (non-Down) toggles 0 -> 1 with burst pulse (release Special 1f first)
+        step_frame(h, FrameInputs{}, rules);
+        h.fighters[0].action_state = ActionState::Idle;
+        h.fighters[0].shieldstun_frames = 0u;
+        FrameInputs tog{};
+        tog.players[0].buttons = InputButton::Shield | InputButton::Special;
+        step_frame(h, tog, rules);
+        EXPECT_EQ(h.fighters[0].weapon_holstered, static_cast<uint8_t>(1u));
+        EXPECT_TRUE((h.fighters[0].special_flags & kSpecialFlagSpecialBurst) != 0u);
+        // Immediate re-press during 10f lockout does NOT re-toggle
+        step_frame(h, FrameInputs{}, rules);
+        step_frame(h, tog, rules);
+        EXPECT_EQ(h.fighters[0].weapon_holstered, static_cast<uint8_t>(1u));
+
+        // Holstered Vanguard NeutralSpecial runs Aegis Palm Surge (no projectile, 26f, 11% dmg)
+        for (int f = 0; f < 12; ++f) {
+            step_frame(h, FrameInputs{}, rules);
+        }
+        h.fighters[0].pos = Vec2{Fixed32::from_ratio(-80, 100), Fixed32::zero()};
+        h.fighters[0].facing = 1;
+        h.fighters[1].pos = Vec2{Fixed32::from_ratio(50, 100), Fixed32::zero()};
+        h.fighters[1].facing = -1;
+        FrameInputs sp{};
+        sp.players[0].buttons = InputButton::Special;
+        step_frame(h, sp, rules);
+        EXPECT_EQ(h.fighters[0].special_phase, static_cast<uint8_t>(2u));
+        bool hit_palm = false;
+        for (int f = 0; f < 28; ++f) {
+            step_frame(h, FrameInputs{}, rules);
+            EXPECT_EQ(h.projectiles[0].active, static_cast<uint8_t>(0u));
+            if (!hit_palm && h.fighters[1].damage > Fixed32::zero()) {
+                hit_palm = true;
+                EXPECT_EQ(h.fighters[1].damage, Fixed32::from_int(11));
+            }
+        }
+        EXPECT_TRUE(hit_palm);
+
+        // Blitz holstered Pulse Knee Burst (short-hop vel.y = 0.22, no projectile, 9% dmg)
+        GameState bh = init_game_state(7013u, 2u, b_roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        bh.fighters[0].weapon_holstered = 1u;
+        bh.fighters[0].pos = Vec2{Fixed32::from_ratio(-80, 100), Fixed32::zero()};
+        bh.fighters[0].facing = 1;
+        bh.fighters[1].pos = Vec2{Fixed32::from_ratio(40, 100), Fixed32::zero()};
+        bh.fighters[1].facing = -1;
+        step_frame(bh, sp, rules);
+        EXPECT_EQ(bh.fighters[0].special_phase, static_cast<uint8_t>(2u));
+        bool lifted = false;
+        bool hit_knee = false;
+        for (int f = 0; f < 26; ++f) {
+            step_frame(bh, FrameInputs{}, rules);
+            EXPECT_EQ(bh.projectiles[0].active, static_cast<uint8_t>(0u));
+            if (bh.fighters[0].grounded == 0u) {
+                lifted = true;
+            }
+            if (!hit_knee && bh.fighters[1].damage > Fixed32::zero()) {
+                hit_knee = true;
+                EXPECT_EQ(bh.fighters[1].damage, Fixed32::from_int(9));
+            }
+        }
+        EXPECT_TRUE(lifted);
+        EXPECT_TRUE(hit_knee);
+    }
+
+    // 4. Unholstered hold-to-charge blaster (kProjMoveIdChargedBlast), cancel discards, Zephyr copy works
+    {
+        GameState ch = init_game_state(7014u, 2u, v_roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        ch.fighters[0].pos = Vec2{Fixed32::from_int(-3), Fixed32::zero()};
+        ch.fighters[0].facing = 1;
+        ch.fighters[1].pos = Vec2{Fixed32::from_int(3), Fixed32::zero()};
+        ch.fighters[1].facing = -1;
+
+        // Hold Special past frame 6 -> enters SpecialCharge (special_phase == 1u)
+        FrameInputs sp{};
+        sp.players[0].buttons = InputButton::Special;
+        for (int f = 0; f < 8; ++f) {
+            step_frame(ch, sp, rules);
+        }
+        EXPECT_EQ(ch.fighters[0].action_state, ActionState::SpecialCharge);
+        EXPECT_EQ(ch.fighters[0].special_phase, static_cast<uint8_t>(1u));
+
+        // Charge to full (45f) then release -> spawns kProjMoveIdChargedBlast with >1.2x speed & ~2.2x dmg
+        for (int f = 0; f < 46; ++f) {
+            step_frame(ch, sp, rules);
+        }
+        EXPECT_EQ(ch.fighters[0].special_charge, static_cast<uint8_t>(45u));
+        step_frame(ch, FrameInputs{}, rules);
+        bool saw_charged = false;
+        const Fixed32 base_spd = rules.move(CharacterId::Base, MoveId::NeutralSpecial).proj_speed;
+        for (int f = 0; f < 40; ++f) {
+            step_frame(ch, FrameInputs{}, rules);
+            if (!saw_charged && ch.projectiles[0].active != 0u) {
+                saw_charged = true;
+                EXPECT_EQ(ch.projectiles[0].move_id, kProjMoveIdChargedBlast);
+                EXPECT_TRUE(abs(ch.projectiles[0].vel.x) > (base_spd * Fixed32::from_ratio(120, 100)));
+            }
+            if (ch.fighters[1].damage > Fixed32::zero()) {
+                break;
+            }
+        }
+        EXPECT_TRUE(saw_charged);
+        EXPECT_TRUE(ch.fighters[1].damage > Fixed32::from_int(12));
+
+        // Shield cancel discards charge (no banking!)
+        GameState cc = init_game_state(7015u, 1u, v_roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        for (int f = 0; f < 15; ++f) {
+            step_frame(cc, sp, rules);
+        }
+        EXPECT_EQ(cc.fighters[0].action_state, ActionState::SpecialCharge);
+        EXPECT_TRUE(cc.fighters[0].special_charge > 0u);
+        FrameInputs sh{};
+        sh.players[0].buttons = InputButton::Shield;
+        step_frame(cc, sh, rules);
+        EXPECT_EQ(cc.fighters[0].action_state, ActionState::Shield);
+        EXPECT_EQ(cc.fighters[0].special_charge, static_cast<uint8_t>(0u));
+
+        // Zephyr copying Vanguard cannot holster, CAN charge blaster
+        const std::array<CharacterId, kMaxPlayers> z_roster = {
+            CharacterId::Zephyr, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState zc = init_game_state(7016u, 2u, z_roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off);
+        zc.fighters[0].copied_character = static_cast<int8_t>(CharacterId::Base);
+        FrameInputs tog{};
+        tog.players[0].buttons = InputButton::Shield | InputButton::Special;
+        step_frame(zc, tog, rules);
+        EXPECT_EQ(zc.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+
+        step_frame(zc, FrameInputs{}, rules);
+        zc.fighters[0].action_state = ActionState::Idle;
+        zc.fighters[0].shieldstun_frames = 0u;
+        for (int f = 0; f < 10; ++f) {
+            step_frame(zc, sp, rules);
+        }
+        EXPECT_EQ(zc.fighters[0].action_state, ActionState::SpecialCharge);
+        EXPECT_EQ(zc.fighters[0].special_phase, static_cast<uint8_t>(1u));
+        EXPECT_TRUE((zc.fighters[0].special_flags & kSpecialFlagUsingCopy) != 0u);
     }
 }
 

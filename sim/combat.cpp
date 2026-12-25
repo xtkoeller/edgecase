@@ -15,12 +15,65 @@ namespace edgecase::sim {
 
 namespace {
 
+inline constexpr uint16_t kLastHitAttribFrames = 360u;
+
+[[nodiscard]] constexpr uint16_t fixed_dmg_to_x10(Fixed32 dmg) noexcept {
+    if (dmg.raw <= 0) {
+        return 0u;
+    }
+    const int64_t val = (static_cast<int64_t>(dmg.raw) * 10 + 32768) >> 16;
+    if (val <= 0) {
+        return 0u;
+    }
+    return (val >= 65535) ? static_cast<uint16_t>(65535u) : static_cast<uint16_t>(val);
+}
+
+[[nodiscard]] constexpr uint16_t sat_add_u16(uint16_t a, uint16_t b) noexcept {
+    const uint32_t sum = static_cast<uint32_t>(a) + static_cast<uint32_t>(b);
+    return (sum > 65535u) ? static_cast<uint16_t>(65535u) : static_cast<uint16_t>(sum);
+}
+
+void record_damage_stats(
+    GameState& state,
+    std::size_t defender_idx,
+    int8_t attacker_idx,
+    Fixed32 dmg,
+    uint16_t hit_move_id) noexcept {
+    const uint16_t d_x10 = fixed_dmg_to_x10(dmg);
+    if (d_x10 == 0u) {
+        return;
+    }
+    FighterState& def_f = state.fighters[defender_idx];
+    def_f.damage_taken_x10 = sat_add_u16(def_f.damage_taken_x10, d_x10);
+    const uint16_t cur_x10 = fixed_dmg_to_x10(def_f.damage);
+    if (cur_x10 > def_f.peak_damage_x10) {
+        def_f.peak_damage_x10 = cur_x10;
+    }
+    if (attacker_idx >= 0 &&
+        static_cast<std::size_t>(attacker_idx) < kMaxPlayers &&
+        static_cast<std::size_t>(attacker_idx) != defender_idx) {
+        FighterState& atk_f = state.fighters[static_cast<std::size_t>(attacker_idx)];
+        atk_f.damage_dealt_x10 = sat_add_u16(atk_f.damage_dealt_x10, d_x10);
+        def_f.last_hit_by = attacker_idx;
+        def_f.last_hit_timer = kLastHitAttribFrames;
+        def_f.last_hit_move_id = hit_move_id;
+    }
+}
+
+[[nodiscard]] constexpr bool is_chargeable_strong_move(MoveId id) noexcept {
+    return id == MoveId::ForwardStrong ||
+           id == MoveId::UpStrong ||
+           id == MoveId::DownStrong;
+}
+
 struct PendingHit {
     bool valid{false};
     int8_t attacker{-1};
     int8_t attacker_facing{1};
     int8_t projectile_slot{-1};
     uint16_t min_def_hitlag{0};
+    uint16_t move_id{0};
+    uint8_t extra_hitlag{0};
     HitboxDef hitbox{};
 };
 
@@ -128,6 +181,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         vulnerable[i] =
             f.invuln_frames == 0u &&
             f.action_state != ActionState::Respawn &&
+            f.action_state != ActionState::KoDelay &&
             f.action_state != ActionState::Inactive &&
             f.action_state != ActionState::Swallowed;
     }
@@ -165,7 +219,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         }
         atk.hit_targets_mask = static_cast<uint8_t>(atk.hit_targets_mask | mask);
         pending[victim] = PendingHit{
-            true, static_cast<int8_t>(i), atk.facing, -1, 0u, m.hitboxes[0]};
+            true, static_cast<int8_t>(i), atk.facing, -1, 0u, static_cast<uint16_t>(move_id), 0u, m.hitboxes[0]};
     }
 
     // 3. Active projectile reflector deflection (runs before InhaleCopy & projectile hits).
@@ -465,6 +519,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             vic.special_phase = 0u;
             vic.special_aux = 0u;
             vic.special_flags = static_cast<uint8_t>(vic.special_flags & kClearInhaleSpecialFlags);
+            vic.strong_charge = 0u;
             vulnerable[d] = false;
         }
     }
@@ -632,7 +687,8 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             blast_hb.launch_angle = degrees_to_bam(52);
             blast_hb.unblockable = 1u;
             pending[d] = PendingHit{
-                true, static_cast<int8_t>(i), atk.facing, -1, 10u, blast_hb};
+                true, static_cast<int8_t>(i), atk.facing, -1, 10u,
+                static_cast<uint16_t>(atk.active_move_id), 0u, blast_hb};
         }
     }
 
@@ -669,7 +725,8 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                     star.hit_targets_mask = static_cast<uint8_t>(star.hit_targets_mask | bit);
                     const int8_t atk_credit = (spitter >= 0) ? spitter : static_cast<int8_t>(i);
                     pending[d] = PendingHit{
-                        true, atk_credit, star.facing, 0, 0u, bowl_hb};
+                        true, atk_credit, star.facing, 0, 0u,
+                        static_cast<uint16_t>(MoveId::NeutralSpecial), 0u, bowl_hb};
                 }
             }
         }
@@ -804,8 +861,13 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                     const CharacterDef& def_char = rules.character(def_f.character_id);
                     if (hitbox_overlaps_defender(hb_pos.x, hb_pos.y, hb.radius, def_f, def_char, poses[d])) {
                         atk.hit_targets_mask = static_cast<uint8_t>(atk.hit_targets_mask | bit);
+                        const uint8_t extra_hl =
+                            (atk.strong_charge > 0u && is_chargeable_strong_move(move_id) && hb.is_grab == 0u)
+                                ? static_cast<uint8_t>(3u + (static_cast<uint32_t>(atk.strong_charge) * 3u) / 60u)
+                                : static_cast<uint8_t>(0u);
                         pending[d] = PendingHit{
-                            true, static_cast<int8_t>(i), atk.facing, -1, 0u, hb};
+                            true, static_cast<int8_t>(i), atk.facing, -1, 0u,
+                            static_cast<uint16_t>(move_id), extra_hl, hb};
                     }
                 }
             }
@@ -903,7 +965,8 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             const CharacterDef& def_char = rules.character(state.fighters[d].character_id);
             if (hitbox_overlaps_defender(proj.pos.x, proj.pos.y, hb.radius, state.fighters[d], def_char, poses[d])) {
                 pending[d] = PendingHit{
-                    true, proj.owner, proj.facing, static_cast<int8_t>(p), 0u, hb};
+                    true, proj.owner, proj.facing, static_cast<int8_t>(p), 0u,
+                    proj.move_id, 0u, hb};
                 consume_proj[p] = true;
                 break;
             }
@@ -952,7 +1015,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                     (def_f.pos.y + def_char.ecb_height) >= hrs.cur_y_min &&
                     def_f.pos.y <= hrs.cur_y_max;
                 if (overlaps) {
-                    pending[d] = PendingHit{true, -1, hazard_facing, -1, 0u, hazard_hb};
+                    pending[d] = PendingHit{true, -1, hazard_facing, -1, 0u, 0u, 0u, hazard_hb};
                 }
             }
         }
@@ -1056,7 +1119,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             it.vel = Vec2{Fixed32::from_int(-hit_face) * Fixed32::from_ratio(14, 100), Fixed32::from_ratio(20, 100)};
         }
 
-        pending[d] = PendingHit{true, throw_owner, hit_face, 0, 0u, ihb};
+        pending[d] = PendingHit{true, throw_owner, hit_face, 0, 0u, 0u, 0u, ihb};
     }
 
     // 5d. Symmetric ItemPhase::Exploding blast pass (interacts with Shield, CounterRiposte & Armor)
@@ -1120,7 +1183,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 }
             }
             it.hit_targets_mask = static_cast<uint8_t>(it.hit_targets_mask | static_cast<uint8_t>(1u << d));
-            pending[d] = PendingHit{true, hits_all ? static_cast<int8_t>(-1) : it.owner, blast_face, 0, 0u, local_hb};
+            pending[d] = PendingHit{true, hits_all ? static_cast<int8_t>(-1) : it.owner, blast_face, 0, 0u, 0u, 0u, local_hb};
         }
     }
 
@@ -1210,6 +1273,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 def_f.special_phase = 0u;
                 def_f.special_aux = 0u;
                 def_f.special_flags = static_cast<uint8_t>(def_f.special_flags & kClearActiveSpecialFlags);
+                def_f.strong_charge = 0u;
                 drop_held_item(state, d, true);
             }
             continue;
@@ -1250,6 +1314,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 def_f.special_phase = 0u;
                 def_f.special_aux = 0u;
                 def_f.special_flags = static_cast<uint8_t>(def_f.special_flags & kClearActiveSpecialFlags);
+                def_f.strong_charge = 0u;
                 drop_held_item(state, d, true);
             } else {
                 int32_t stun_i = floor_int(hb.damage * Fixed32::from_ratio(6, 10)) + 3;
@@ -1281,9 +1346,11 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         if ((def_f.special_flags & kSpecialFlagArmor) != 0u &&
             hb.unblockable == 0u &&
             kb < Fixed32::from_int(150)) {
+            const Fixed32 armor_dmg = hb.damage / Fixed32::from_int(2);
             def_f.damage = clamp(
-                def_f.damage + (hb.damage / Fixed32::from_int(2)),
+                def_f.damage + armor_dmg,
                 Fixed32::zero(), Fixed32::from_int(999));
+            record_damage_stats(state, d, hit.attacker, armor_dmg, hit.move_id);
             def_f.special_flags = static_cast<uint8_t>(def_f.special_flags | kSpecialFlagArmorHit);
             if (def_f.hitlag_frames < 3u) {
                 def_f.hitlag_frames = 3u;
@@ -1299,6 +1366,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         }
 
         def_f.damage = post_hit_dmg;
+        record_damage_stats(state, d, hit.attacker, hb.damage, hit.move_id);
         if (kb >= Fixed32::from_int(55)) {
             drop_held_item(state, d, true);
         }
@@ -1312,6 +1380,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         def_f.special_phase = 0u;
         def_f.special_aux = 0u;
         def_f.special_flags = static_cast<uint8_t>(def_f.special_flags & kClearActiveSpecialFlags);
+        def_f.strong_charge = 0u;
 
         int32_t stun_i = floor_int(kb * phys.hitstun_multiplier);
         if (stun_i < 1) {
@@ -1321,6 +1390,9 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         }
 
         uint16_t hl = compute_hitlag_frames(hb.damage, phys.hitlag_scale);
+        if (hit.extra_hitlag > 0u) {
+            hl = sat_add_u16(hl, static_cast<uint16_t>(hit.extra_hitlag));
+        }
         if (hl < hit.min_def_hitlag) {
             hl = hit.min_def_hitlag;
         }

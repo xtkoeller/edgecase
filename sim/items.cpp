@@ -46,6 +46,7 @@ namespace {
         case ActionState::LedgeAttack:
         case ActionState::LedgeRoll:
         case ActionState::Respawn:
+        case ActionState::KoDelay:
         case ActionState::Inactive:
             return false;
         default:
@@ -878,6 +879,7 @@ void step_items_pre_combat(GameState& state, const SimRules& rules) noexcept {
                             const FighterState& tf = state.fighters[p];
                             if (tf.active == 0u || tf.invuln_frames > 0u ||
                                 tf.action_state == ActionState::Respawn ||
+                                tf.action_state == ActionState::KoDelay ||
                                 tf.action_state == ActionState::Inactive) {
                                 continue;
                             }

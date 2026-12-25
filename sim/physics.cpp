@@ -19,9 +19,95 @@ inline constexpr uint16_t kAirDodgeFrames = 26u;
 inline constexpr uint16_t kSpotDodgeFrames = 22u;
 inline constexpr uint16_t kWavedashLandingLag = 10u;
 inline constexpr uint16_t kShieldBreakFrames = 180u;
-inline constexpr uint16_t kRespawnDurationFrames = 45u;
-inline constexpr uint16_t kRespawnMinWaitFrames = 10u;
+inline constexpr uint16_t kKoRespawnDelayFrames = 48u;
+inline constexpr uint16_t kRespawnDurationFrames = 150u;
+inline constexpr uint16_t kRespawnMinWaitFrames = 24u;
 inline constexpr uint16_t kRespawnInvulnFrames = 120u;
+inline constexpr uint16_t kLastHitAttribFrames = 360u;
+
+[[nodiscard]] constexpr uint16_t fixed_dmg_to_x10_phys(Fixed32 dmg) noexcept {
+    if (dmg.raw <= 0) {
+        return 0u;
+    }
+    const int64_t val = (static_cast<int64_t>(dmg.raw) * 10 + 32768) >> 16;
+    if (val <= 0) {
+        return 0u;
+    }
+    return (val >= 65535) ? static_cast<uint16_t>(65535u) : static_cast<uint16_t>(val);
+}
+
+[[nodiscard]] constexpr uint16_t sat_add_u16_phys(uint16_t a, uint16_t b) noexcept {
+    const uint32_t sum = static_cast<uint32_t>(a) + static_cast<uint32_t>(b);
+    return (sum > 65535u) ? static_cast<uint16_t>(65535u) : static_cast<uint16_t>(sum);
+}
+
+[[nodiscard]] constexpr uint8_t sat_inc_u8(uint8_t v) noexcept {
+    return (v < 255u) ? static_cast<uint8_t>(v + 1u) : static_cast<uint8_t>(255u);
+}
+
+void record_physics_damage(
+    GameState& state,
+    std::size_t defender_idx,
+    int8_t attacker_idx,
+    Fixed32 dmg,
+    uint16_t hit_move_id) noexcept {
+    const uint16_t d_x10 = fixed_dmg_to_x10_phys(dmg);
+    if (d_x10 == 0u) {
+        return;
+    }
+    FighterState& def_f = state.fighters[defender_idx];
+    def_f.damage_taken_x10 = sat_add_u16_phys(def_f.damage_taken_x10, d_x10);
+    const uint16_t cur_x10 = fixed_dmg_to_x10_phys(def_f.damage);
+    if (cur_x10 > def_f.peak_damage_x10) {
+        def_f.peak_damage_x10 = cur_x10;
+    }
+    if (attacker_idx >= 0 &&
+        static_cast<std::size_t>(attacker_idx) < kMaxPlayers &&
+        static_cast<std::size_t>(attacker_idx) != defender_idx) {
+        FighterState& atk_f = state.fighters[static_cast<std::size_t>(attacker_idx)];
+        atk_f.damage_dealt_x10 = sat_add_u16_phys(atk_f.damage_dealt_x10, d_x10);
+        def_f.last_hit_by = attacker_idx;
+        def_f.last_hit_timer = kLastHitAttribFrames;
+        def_f.last_hit_move_id = hit_move_id;
+    }
+}
+
+[[nodiscard]] constexpr bool is_strong_move(MoveId id) noexcept {
+    return id == MoveId::ForwardStrong ||
+           id == MoveId::UpStrong ||
+           id == MoveId::DownStrong;
+}
+
+[[nodiscard]] bool is_fluid_grounded_move(
+    const FighterState& f,
+    MoveId move_id,
+    const SimRules& rules) noexcept {
+    switch (move_id) {
+        case MoveId::Jab:
+        case MoveId::ForwardTilt:
+        case MoveId::UpTilt:
+        case MoveId::DownTilt:
+        case MoveId::Grab:
+            return true;
+        case MoveId::NeutralSpecial: {
+            if (f.special_phase != 0u) {
+                return false;
+            }
+            const CharacterId eff_cid = effective_move_character(f, move_id, rules);
+            const MoveDef& m = rules.move(eff_cid, move_id);
+            return m.spawns_projectile != 0u &&
+                   (m.special_behavior == SpecialBehavior::Standard ||
+                    m.special_behavior == SpecialBehavior::BlasterChargeOrMelee);
+        }
+        default:
+            return false;
+    }
+}
+
+void clamp_fluid_entry_vel(FighterState& f, const CharacterDef& def) noexcept {
+    const Fixed32 max_entry_vx = (def.run_speed * Fixed32::from_int(35)) / Fixed32::from_int(100);
+    f.vel.x = clamp(f.vel.x, -max_entry_vx, max_entry_vx);
+}
 
 inline constexpr uint8_t kLCancelledFlag = 0x80u;
 inline constexpr uint8_t kWavedashLandingFlag = 0x40u;  // Shared 10f lag (Wavedash & Neutral Tech-Stand)
@@ -41,12 +127,20 @@ void clear_transient_special_state(FighterState& f) noexcept {
 }
 
 void set_state(FighterState& f, ActionState next) noexcept {
+    const bool leaving_blaster_charge =
+        (f.action_state == ActionState::SpecialCharge && f.special_phase == 1u && next != ActionState::Attack);
     f.action_state = next;
     f.state_frame = 0u;
     if (next != ActionState::Attack && next != ActionState::LedgeAttack &&
         next != ActionState::Grab && next != ActionState::Landing &&
-        next != ActionState::SpecialCharge) {
+        next != ActionState::SpecialCharge && next != ActionState::StrongCharge) {
         f.active_move_id = static_cast<uint16_t>(MoveId::None);
+    }
+    if (next != ActionState::Attack && next != ActionState::StrongCharge) {
+        f.strong_charge = 0u;
+    }
+    if (leaving_blaster_charge) {
+        f.special_charge = 0u;
     }
     if (next != ActionState::Landing) {
         f.tech_window = static_cast<uint8_t>(f.tech_window & kTechTimerMask);
@@ -117,6 +211,7 @@ void start_move(FighterState& f, ActionState state_kind, MoveId move) noexcept {
     f.active_move_id = static_cast<uint16_t>(move);
     f.state_frame = 0u;
     f.hit_targets_mask = 0u;
+    f.strong_charge = 0u;
     f.special_angle = 0u;
     f.special_phase = 0u;
     f.special_aux = 0u;
@@ -150,6 +245,11 @@ void start_special_move(FighterState& f, MoveId sp, const SimRules& rules) noexc
         } else {
             start_move(f, ActionState::SpecialCharge, sp);
         }
+    } else if (sm.special_behavior == SpecialBehavior::BlasterChargeOrMelee &&
+               f.weapon_holstered != 0u &&
+               (f.special_flags & kSpecialFlagUsingCopy) == 0u) {
+        start_move(f, ActionState::Attack, sp);
+        f.special_phase = 2u;
     } else {
         start_move(f, ActionState::Attack, sp);
         switch (sm.special_behavior) {
@@ -307,6 +407,36 @@ void spawn_projectile(
         proj.move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
         proj.owner = static_cast<int8_t>(owner_idx);
         proj.facing = owner.facing;
+        proj.active = 1u;
+        return;
+    }
+}
+
+void spawn_charged_blast_projectile(
+    GameState& state,
+    std::size_t owner_idx,
+    CharacterId src_cid,
+    const MoveDef& move,
+    uint8_t release_charge) noexcept {
+    const FighterState& owner = state.fighters[owner_idx];
+    for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
+        ProjectileState& proj = state.projectiles[p];
+        if (proj.active != 0u) {
+            continue;
+        }
+        const bool high_tier = (release_charge >= 30u);
+        const int32_t spd_pct = high_tier ? 135 : 112;
+        const Fixed32 spd = (move.proj_speed * Fixed32::from_int(spd_pct)) / Fixed32::from_int(100);
+        proj.pos = Vec2{
+            owner.pos.x + (Fixed32::from_ratio(82, 100) * Fixed32::from_int(owner.facing)),
+            owner.pos.y + Fixed32::from_ratio(115, 100),
+        };
+        proj.vel = Vec2{spd * Fixed32::from_int(owner.facing), Fixed32::zero()};
+        proj.lifetime_frames = static_cast<uint16_t>(move.proj_lifetime + (high_tier ? 20u : 10u));
+        proj.move_id = kProjMoveIdChargedBlast;
+        proj.owner = static_cast<int8_t>(owner_idx);
+        proj.facing = owner.facing;
+        proj.flags = make_proj_flags(src_cid, 0u);
         proj.active = 1u;
         return;
     }
@@ -1221,6 +1351,87 @@ void apply_ground_friction(FighterState& f, const CharacterDef& def) noexcept {
     }
 }
 
+void apply_grounded_fluid_or_friction(
+    FighterState& f,
+    MoveId move_id,
+    const CharacterDef& def,
+    const PhysicsTuning& phys,
+    Fixed32 sx,
+    const SimRules& rules) noexcept {
+    if (!is_fluid_grounded_move(f, move_id, rules)) {
+        apply_ground_friction(f, def);
+        return;
+    }
+    if (abs(sx) >= phys.stick_deadzone) {
+        const Fixed32 max_vx = (def.walk_speed * Fixed32::from_int(30)) / Fixed32::from_int(100);
+        const Fixed32 target_vx = sx * max_vx;
+        const Fixed32 accel = def.ground_accel / Fixed32::from_int(2);
+        if (f.vel.x < target_vx) {
+            f.vel.x = min(f.vel.x + accel, target_vx);
+        } else if (f.vel.x > target_vx) {
+            f.vel.x = max(f.vel.x - accel, target_vx);
+        }
+    } else {
+        const Fixed32 gentle = def.ground_friction / Fixed32::from_int(2);
+        if (f.vel.x > gentle) {
+            f.vel.x -= gentle;
+        } else if (f.vel.x < -gentle) {
+            f.vel.x += gentle;
+        } else {
+            f.vel.x = Fixed32::zero();
+        }
+    }
+}
+
+[[nodiscard]] bool support_x_bounds(
+    const StageDef& stage,
+    const FighterState& f,
+    Fixed32& out_min,
+    Fixed32& out_max) noexcept {
+    const Fixed32 tol = Fixed32::from_ratio(15, 100);
+    const uint8_t sc = effective_solid_count(stage);
+    for (uint8_t s = 0u; s < sc; ++s) {
+        const SolidBlockDef blk = effective_solid(stage, s);
+        if (f.pos.x >= blk.x_min && f.pos.x <= blk.x_max &&
+            abs(f.pos.y - sample_solid_top_y(blk, f.pos.x)) <= tol) {
+            out_min = blk.x_min;
+            out_max = blk.x_max;
+            Fixed32 out_min_y = blk.top_y_left;
+            Fixed32 out_max_y = blk.top_y_right;
+            const Fixed32 seam_tol = Fixed32::from_ratio(8, 100);
+            bool grew = true;
+            while (grew) {
+                grew = false;
+                for (uint8_t j = 0u; j < sc; ++j) {
+                    const SolidBlockDef nb = effective_solid(stage, j);
+                    if (nb.x_min < out_min && abs(nb.x_max - out_min) <= seam_tol &&
+                        abs(nb.top_y_right - out_min_y) <= Fixed32::from_ratio(60, 100)) {
+                        out_min = nb.x_min;
+                        out_min_y = nb.top_y_left;
+                        grew = true;
+                    }
+                    if (nb.x_max > out_max && abs(nb.x_min - out_max) <= seam_tol &&
+                        abs(nb.top_y_left - out_max_y) <= Fixed32::from_ratio(60, 100)) {
+                        out_max = nb.x_max;
+                        out_max_y = nb.top_y_right;
+                        grew = true;
+                    }
+                }
+            }
+            return true;
+        }
+    }
+    for (uint8_t p = 0u; p < stage.platform_count && p < kMaxPlatforms; ++p) {
+        const PlatformDef& pl = stage.platforms[p];
+        if (abs(f.pos.y - pl.y) <= tol && f.pos.x >= pl.x_min && f.pos.x <= pl.x_max) {
+            out_min = pl.x_min;
+            out_max = pl.x_max;
+            return true;
+        }
+    }
+    return false;
+}
+
 void apply_air_drift_and_gravity(
     FighterState& f,
     const CharacterDef& def,
@@ -1456,8 +1667,22 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
 
         update_flick_taps(f, sx, sy);
 
-        if (f.invuln_frames > 0u) {
+        if (f.invuln_frames > 0u && f.action_state != ActionState::KoDelay) {
             --f.invuln_frames;
+        }
+        if (f.last_hit_timer > 0u) {
+            const bool grounded_unhit =
+                f.grounded != 0u &&
+                f.action_state != ActionState::Hitlag &&
+                f.action_state != ActionState::Hitstun;
+            const uint16_t decay = grounded_unhit ? 2u : 1u;
+            f.last_hit_timer = (f.last_hit_timer > decay)
+                                   ? static_cast<uint16_t>(f.last_hit_timer - decay)
+                                   : static_cast<uint16_t>(0u);
+            if (f.last_hit_timer == 0u) {
+                f.last_hit_by = -1;
+                f.last_hit_move_id = 0u;
+            }
         }
         if (f.ledge_cooldown > 0u) {
             --f.ledge_cooldown;
@@ -1487,6 +1712,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
         // Regenerate shield HP whenever not shielding or shield-broken.
         if (f.action_state != ActionState::Shield &&
             f.action_state != ActionState::ShieldBreak &&
+            f.action_state != ActionState::KoDelay &&
             f.shield_hp < kShieldMaxHp) {
             f.shield_hp = min(kShieldMaxHp, f.shield_hp + phys.shield_regen_per_frame);
         }
@@ -1515,6 +1741,22 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
         }
 
         switch (f.action_state) {
+            case ActionState::KoDelay: {
+                inc_state_frame(f);
+                f.vel = Vec2::zero();
+                f.knockback_vel = Vec2::zero();
+                f.grounded = 0u;
+                if (f.ko_respawn_delay > 0u) {
+                    --f.ko_respawn_delay;
+                }
+                if (f.ko_respawn_delay == 0u) {
+                    f.pos = stage.respawn_pos;
+                    f.invuln_frames = kRespawnInvulnFrames;
+                    set_state(f, ActionState::Respawn);
+                }
+                break;
+            }
+
             case ActionState::Respawn: {
                 inc_state_frame(f);
                 f.vel = Vec2::zero();
@@ -1540,11 +1782,23 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     break;
                 }
                 if (grab_pressed || (shield_held && attack_pressed)) {
-                    f.vel.x = Fixed32::zero();
+                    clamp_fluid_entry_vel(f, def);
                     start_move(f, ActionState::Grab, MoveId::Grab);
+                } else if (shield_held && special_pressed &&
+                           sy > Fixed32::from_ratio(-50, 100) &&
+                           rules.move(f.character_id, MoveId::NeutralSpecial).special_behavior ==
+                               SpecialBehavior::BlasterChargeOrMelee) {
+                    f.weapon_holstered = (f.weapon_holstered == 0u) ? 1u : 0u;
+                    f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                    apply_ground_friction(f, def);
+                    f.shieldstun_frames = 10u;
+                    set_state(f, ActionState::Shield);
                 } else if (special_pressed) {
                     const MoveId sp = select_special(f, sx, sy, phys);
                     start_special_move(f, sp, rules);
+                    if (is_fluid_grounded_move(f, sp, rules)) {
+                        clamp_fluid_entry_vel(f, def);
+                    }
                 } else if (attack_pressed) {
                     if (f.action_state == ActionState::Run && abs(sy) < Fixed32::from_ratio(25, 100)) {
                         start_move(f, ActionState::Attack, MoveId::DashAttack);
@@ -1552,6 +1806,9 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     } else {
                         const MoveId atk = select_ground_attack(f, sx, sy, phys);
                         start_move(f, ActionState::Attack, atk);
+                        if (is_fluid_grounded_move(f, atk, rules)) {
+                            clamp_fluid_entry_vel(f, def);
+                        }
                         consume_prism_blade_swing(state, f, atk);
                     }
                 } else if (shield_held) {
@@ -1752,8 +2009,15 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagCopyBurst);
                     set_state(f, ActionState::Idle);
                     break;
+                } else if (special_pressed && sy > Fixed32::from_ratio(-50, 100) &&
+                           rules.move(f.character_id, MoveId::NeutralSpecial).special_behavior ==
+                               SpecialBehavior::BlasterChargeOrMelee) {
+                    f.weapon_holstered = (f.weapon_holstered == 0u) ? 1u : 0u;
+                    f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                    f.shieldstun_frames = 10u;
+                    break;
                 } else if (attack_pressed || grab_pressed) {
-                    f.vel.x = Fixed32::zero();
+                    clamp_fluid_entry_vel(f, def);
                     start_move(f, ActionState::Grab, MoveId::Grab);
                     break;
                 } else if (jump_pressed || tap_jump) {
@@ -1816,7 +2080,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             }
 
             case ActionState::Grab: {
-                apply_ground_friction(f, def);
+                apply_grounded_fluid_or_friction(f, MoveId::Grab, def, phys, sx, rules);
                 inc_state_frame(f);
                 const MoveDef& m = rules.move(f.character_id, MoveId::Grab);
                 if (f.state_frame >= m.total_frames) {
@@ -1986,12 +2250,92 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 break;
             }
 
+            case ActionState::StrongCharge: {
+                inc_state_frame(f);
+                apply_ground_friction(f, def);
+                if (f.grounded == 0u) {
+                    set_state(f, ActionState::Fall);
+                    break;
+                }
+                if (!in.has_button(InputButton::Attack) || f.strong_charge >= 60u) {
+                    f.action_state = ActionState::Attack;
+                    f.state_frame = 3u;
+                    break;
+                }
+                if (f.strong_charge < 60u) {
+                    ++f.strong_charge;
+                }
+                break;
+            }
+
             case ActionState::SpecialCharge: {
                 inc_state_frame(f);
                 if (f.grounded != 0u) {
                     apply_ground_friction(f, def);
                 } else {
                     apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
+                }
+                if (f.special_phase == 1u) {
+                    if (f.special_charge < 45u) {
+                        ++f.special_charge;
+                    }
+                    if (f.state_frame >= 1u) {
+                        if (f.grounded != 0u && shield_pressed && abs(sx) >= phys.strong_stick_threshold) {
+                            f.facing = sx > Fixed32::zero() ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+                            f.special_charge = 0u;
+                            set_state(f, ActionState::Roll);
+                            break;
+                        }
+                        if (shield_pressed) {
+                            f.special_charge = 0u;
+                            if (f.grounded != 0u) {
+                                set_state(f, ActionState::Shield);
+                            } else if (phys.air_dodge_enabled != 0u) {
+                                const Fixed32 ad_speed = Fixed32::from_ratio(62, 100);
+                                const Vec2 stick{sx, sy};
+                                const Fixed32 slen = stick.length();
+                                if (slen >= phys.stick_deadzone && slen.raw > 0) {
+                                    f.vel.x = Fixed32::from_raw(
+                                        detail::clamp_to_i32((static_cast<int64_t>(sx.raw) * ad_speed.raw) / slen.raw));
+                                    f.vel.y = Fixed32::from_raw(
+                                        detail::clamp_to_i32((static_cast<int64_t>(sy.raw) * ad_speed.raw) / slen.raw));
+                                } else {
+                                    f.vel = Vec2::zero();
+                                }
+                                f.fast_falling = 0u;
+                                set_state(f, ActionState::AirDodge);
+                            } else {
+                                set_state(f, ActionState::Fall);
+                            }
+                            break;
+                        }
+                        if (jump_pressed || tap_jump) {
+                            if (f.grounded != 0u) {
+                                f.special_charge = 0u;
+                                set_state(f, ActionState::Jumpsquat);
+                                break;
+                            }
+                            if (f.jumps_remaining > 0u) {
+                                --f.jumps_remaining;
+                                f.vel.y = def.double_jump_vel;
+                                if (abs(sx) >= phys.stick_deadzone) {
+                                    f.vel.x = sx * def.air_speed;
+                                }
+                                f.fast_falling = 0u;
+                                f.special_charge = 0u;
+                                set_state(f, ActionState::Jump);
+                                break;
+                            }
+                        }
+                    }
+                    if (!in.has_button(InputButton::Special) || f.state_frame >= 90u) {
+                        f.release_charge = f.special_charge;
+                        f.special_charge = 0u;
+                        f.action_state = ActionState::Attack;
+                        f.state_frame = 0u;
+                        f.special_phase = 1u;
+                    }
+                    break;
                 }
                 if (f.special_charge < 100u) {
                     ++f.special_charge;
@@ -2059,6 +2403,68 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 const MoveId move_id = static_cast<MoveId>(f.active_move_id);
                 const CharacterId eff_cid = effective_move_character(f, move_id, rules);
                 const MoveDef& m = rules.move(eff_cid, move_id);
+
+                if (f.action_state == ActionState::Attack &&
+                    f.grounded != 0u &&
+                    f.strong_charge == 0u &&
+                    f.state_frame == 2u &&
+                    is_strong_move(move_id) &&
+                    in.has_button(InputButton::Attack)) {
+                    f.action_state = ActionState::StrongCharge;
+                    f.state_frame = 0u;
+                    f.strong_charge = 1u;
+                    break;
+                }
+
+                if (m.special_behavior == SpecialBehavior::BlasterChargeOrMelee) {
+                    f.special_flags = static_cast<uint8_t>(
+                        f.special_flags & static_cast<uint8_t>(~(kSpecialFlagReflector | kSpecialFlagArmor)));
+                    if (f.special_phase == 2u) {
+                        const bool is_blitz = (eff_cid == CharacterId::Blitz);
+                        if (is_blitz) {
+                            if (f.state_frame == 3u) {
+                                f.grounded = 0u;
+                                f.fast_falling = 0u;
+                                f.vel.x = Fixed32::from_int(f.facing) * Fixed32::from_ratio(28, 100);
+                                f.vel.y = Fixed32::from_ratio(22, 100);
+                            }
+                        } else if (f.state_frame == 5u) {
+                            f.vel.x = Fixed32::from_int(f.facing) * Fixed32::from_ratio(24, 100);
+                        }
+                        if (f.grounded != 0u) {
+                            apply_ground_friction(f, def);
+                        } else {
+                            apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
+                        }
+                        const uint16_t end_f = is_blitz ? 24u : 26u;
+                        if (f.state_frame >= end_f) {
+                            set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                        }
+                        break;
+                    }
+                    if (f.special_phase == 1u) {
+                        if (f.state_frame == 2u) {
+                            spawn_charged_blast_projectile(state, i, eff_cid, m, f.release_charge);
+                            f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagSpecialBurst);
+                        }
+                        if (f.grounded != 0u) {
+                            apply_ground_friction(f, def);
+                        } else {
+                            apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
+                        }
+                        if (f.state_frame >= 16u) {
+                            set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                        }
+                        break;
+                    }
+                    if (f.state_frame == 6u && in.has_button(InputButton::Special)) {
+                        f.action_state = ActionState::SpecialCharge;
+                        f.state_frame = 0u;
+                        f.special_phase = 1u;
+                        f.special_charge = 1u;
+                        break;
+                    }
+                }
 
                 if (is_state_machine_special_behavior(m.special_behavior)) {
                     f.special_flags = static_cast<uint8_t>(
@@ -2675,7 +3081,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     }
                 }
                 if (f.grounded != 0u) {
-                    apply_ground_friction(f, def);
+                    apply_grounded_fluid_or_friction(f, move_id, def, phys, sx, rules);
                 } else {
                     apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
                     if (m.special_behavior == SpecialBehavior::Reflector &&
@@ -2772,6 +3178,9 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                             f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagCopyBurst);
                             vic.damage = clamp(
                                 vic.damage + Fixed32::from_int(5), Fixed32::zero(), Fixed32::from_int(999));
+                            record_physics_damage(
+                                state, vic_idx, static_cast<int8_t>(i),
+                                Fixed32::from_int(5), static_cast<uint16_t>(MoveId::NeutralSpecial));
 
                             f.grab_partner = -1;
                             f.grab_timer = 0u;
@@ -2812,6 +3221,9 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                             vic.grab_partner = -1;
                             vic.damage = clamp(
                                 vic.damage + Fixed32::from_int(10), Fixed32::zero(), Fixed32::from_int(999));
+                            record_physics_damage(
+                                state, vic_idx, static_cast<int8_t>(i),
+                                Fixed32::from_int(10), static_cast<uint16_t>(MoveId::NeutralSpecial));
                             vic.pos = Vec2{
                                 f.pos.x + (Fixed32::from_ratio(95, 100) * Fixed32::from_int(f.facing)),
                                 f.pos.y + Fixed32::from_ratio(45, 100),
@@ -2975,6 +3387,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
 
         // Linear knockback decay & position integration for non-pinned states
         if (f.action_state != ActionState::Respawn &&
+            f.action_state != ActionState::KoDelay &&
             f.action_state != ActionState::LedgeHang &&
             f.action_state != ActionState::LedgeClimb &&
             f.action_state != ActionState::Grabbed &&
@@ -3008,7 +3421,25 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 }
             }
 
-            f.pos += f.vel + f.knockback_vel;
+            bool edge_clamped_fluid = false;
+            if (f.grounded != 0u &&
+                f.knockback_vel.x.raw == 0 &&
+                (f.action_state == ActionState::Grab || f.action_state == ActionState::Attack) &&
+                is_fluid_grounded_move(f, static_cast<MoveId>(f.active_move_id), rules)) {
+                Fixed32 sup_min{}, sup_max{};
+                if (support_x_bounds(stage, f, sup_min, sup_max)) {
+                    const Fixed32 next_x = f.pos.x + f.vel.x;
+                    if (next_x < sup_min || next_x > sup_max) {
+                        f.pos.x = clamp(next_x, sup_min, sup_max);
+                        f.vel.x = Fixed32::zero();
+                        edge_clamped_fluid = true;
+                    }
+                }
+            }
+            if (!edge_clamped_fluid) {
+                f.pos.x += f.vel.x + f.knockback_vel.x;
+            }
+            f.pos.y += f.vel.y + f.knockback_vel.y;
             apply_linear_knockback_decay(f, phys.launch_decay_per_frame);
 
             if (f.grounded == 0u) {
@@ -3056,6 +3487,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             switch (f.action_state) {
                 case ActionState::Inactive:
                 case ActionState::Respawn:
+                case ActionState::KoDelay:
                 case ActionState::LedgeHang:
                 case ActionState::LedgeClimb:
                 case ActionState::LedgeDrop:
@@ -3073,52 +3505,6 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                 default:
                     return true;
             }
-        };
-
-        auto support_x_bounds = [&](const FighterState& f, Fixed32& out_min, Fixed32& out_max) noexcept -> bool {
-            const Fixed32 tol = Fixed32::from_ratio(15, 100);
-            const uint8_t sc = effective_solid_count(stage);
-            for (uint8_t s = 0u; s < sc; ++s) {
-                const SolidBlockDef blk = effective_solid(stage, s);
-                if (f.pos.x >= blk.x_min && f.pos.x <= blk.x_max &&
-                    abs(f.pos.y - sample_solid_top_y(blk, f.pos.x)) <= tol) {
-                    out_min = blk.x_min;
-                    out_max = blk.x_max;
-                    Fixed32 out_min_y = blk.top_y_left;
-                    Fixed32 out_max_y = blk.top_y_right;
-                    // Expand continuously across adjacent connected solid seams tracking running edge Y
-                    const Fixed32 seam_tol = Fixed32::from_ratio(8, 100);
-                    bool grew = true;
-                    while (grew) {
-                        grew = false;
-                        for (uint8_t j = 0u; j < sc; ++j) {
-                            const SolidBlockDef nb = effective_solid(stage, j);
-                            if (nb.x_min < out_min && abs(nb.x_max - out_min) <= seam_tol &&
-                                abs(nb.top_y_right - out_min_y) <= Fixed32::from_ratio(60, 100)) {
-                                out_min = nb.x_min;
-                                out_min_y = nb.top_y_left;
-                                grew = true;
-                            }
-                            if (nb.x_max > out_max && abs(nb.x_min - out_max) <= seam_tol &&
-                                abs(nb.top_y_left - out_max_y) <= Fixed32::from_ratio(60, 100)) {
-                                out_max = nb.x_max;
-                                out_max_y = nb.top_y_right;
-                                grew = true;
-                            }
-                        }
-                    }
-                    return true;
-                }
-            }
-            for (uint8_t p = 0u; p < stage.platform_count && p < kMaxPlatforms; ++p) {
-                const PlatformDef& pl = stage.platforms[p];
-                if (abs(f.pos.y - pl.y) <= tol && f.pos.x >= pl.x_min && f.pos.x <= pl.x_max) {
-                    out_min = pl.x_min;
-                    out_max = pl.x_max;
-                    return true;
-                }
-            }
-            return false;
         };
 
         std::array<Fixed32, kMaxPlayers> push_dx{};
@@ -3171,7 +3557,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             }
             FighterState& f = state.fighters[i];
             Fixed32 sup_min{}, sup_max{};
-            if (support_x_bounds(f, sup_min, sup_max)) {
+            if (support_x_bounds(stage, f, sup_min, sup_max)) {
                 const Vec2 before_push = f.pos;
                 f.pos.x = clamp(f.pos.x + push_dx[i], sup_min, sup_max);
                 clamp_grounded_against_cliff_walls(f, before_push, rules.character(f.character_id), stage);
@@ -3243,6 +3629,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     tgt.action_state == ActionState::LedgeHang ||
                     tgt.action_state == ActionState::LedgeClimb ||
                     tgt.action_state == ActionState::Respawn ||
+                    tgt.action_state == ActionState::KoDelay ||
                     tgt.action_state == ActionState::Inactive ||
                     (inh.hit_targets_mask & static_cast<uint8_t>(1u << d)) != 0u) {
                     continue;
@@ -3343,11 +3730,42 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs) noexce
 void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
     const StageDef& stage = rules.stage(static_cast<StageId>(state.stage.stage_id));
 
-    auto apply_fighter_ko = [&](std::size_t i) noexcept {
+    auto apply_fighter_ko = [&](std::size_t i, uint8_t blast_zone) noexcept {
         FighterState& f = state.fighters[i];
+        const uint16_t victim_dmg_x10 = fixed_dmg_to_x10_phys(f.damage);
         release_ledge(state, i);
         release_grab_pair(state, i, rules);
         clear_fighter_held_item_on_ko(state, i);
+
+        f.falls = sat_inc_u8(f.falls);
+        int8_t killer_slot = -1;
+        uint8_t ko_flags = 0u;
+        if (f.last_hit_by >= 0 &&
+            static_cast<std::size_t>(f.last_hit_by) < kMaxPlayers &&
+            static_cast<std::size_t>(f.last_hit_by) != i &&
+            f.last_hit_timer > 0u) {
+            killer_slot = f.last_hit_by;
+            FighterState& killer = state.fighters[static_cast<std::size_t>(killer_slot)];
+            killer.kos = sat_inc_u8(killer.kos);
+        } else {
+            f.self_destructs = sat_inc_u8(f.self_destructs);
+            ko_flags = 0x01u;
+        }
+        if (state.ko_log_count < static_cast<uint8_t>(kMaxKoEvents)) {
+            state.ko_log[state.ko_log_count++] = KoEvent{
+                state.frame,
+                f.last_hit_move_id,
+                victim_dmg_x10,
+                killer_slot,
+                static_cast<uint8_t>(i),
+                blast_zone,
+                ko_flags,
+            };
+        }
+        f.last_hit_by = -1;
+        f.last_hit_timer = 0u;
+        f.last_hit_move_id = 0u;
+        f.strong_charge = 0u;
 
         const bool infinite_stocks = (f.stocks == 0u);
         if (!infinite_stocks) {
@@ -3376,7 +3794,8 @@ void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
         f.hitlag_frames = 0u;
         f.hitstun_frames = 0u;
         f.shieldstun_frames = 0u;
-        f.invuln_frames = kRespawnInvulnFrames;
+        f.invuln_frames = 0u;
+        f.ko_respawn_delay = kKoRespawnDelayFrames;
         f.ledge_cooldown = 0u;
         f.drop_through_timer = 0u;
         f.fast_falling = 0u;
@@ -3388,7 +3807,20 @@ void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
         f.release_charge = 0u;
         f.copied_character = -1;
         f.special_flags = 0u;
-        set_state(f, ActionState::Respawn);
+        set_state(f, ActionState::KoDelay);
+    };
+
+    auto classify_blast_zone = [&](const FighterState& f) noexcept -> uint8_t {
+        if (f.pos.y < stage.blast_y_min) {
+            return 0u;
+        }
+        if (f.pos.x < stage.blast_x_min) {
+            return 1u;
+        }
+        if (f.pos.x > stage.blast_x_max) {
+            return 2u;
+        }
+        return 3u;
     };
 
     // Pass 1: Swallowed victims KO first on frame T, sparing their InhaleCarry holder for frame T
@@ -3419,7 +3851,7 @@ void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
                 f.grab_timer = 0u;
             }
         }
-        apply_fighter_ko(i);
+        apply_fighter_ko(i, classify_blast_zone(f));
     }
 
     // Pass 2: All remaining fighters (skipping spared holders for frame T).
@@ -3427,6 +3859,7 @@ void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
         FighterState& f = state.fighters[i];
         if (spared_holder[i] || f.active == 0u ||
             f.action_state == ActionState::Respawn ||
+            f.action_state == ActionState::KoDelay ||
             f.action_state == ActionState::Swallowed) {
             continue;
         }
@@ -3445,7 +3878,7 @@ void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
             continue;
         }
 
-        apply_fighter_ko(i);
+        apply_fighter_ko(i, classify_blast_zone(f));
     }
 }
 

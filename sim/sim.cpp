@@ -117,6 +117,21 @@ GameState init_game_state(
 
 void step_frame(GameState& state, const FrameInputs& inputs, const SimRules& rules) noexcept {
     ++state.frame;
+    if (state.stage.countdown_frames > 0u) {
+        --state.stage.countdown_frames;
+        for (std::size_t i = 0; i < kMaxPlayers; ++i) {
+            FighterState& f = state.fighters[i];
+            if (f.active == 0u) {
+                continue;
+            }
+            if (f.action_state == ActionState::Idle &&
+                f.state_frame < std::numeric_limits<uint16_t>::max()) {
+                ++f.state_frame;
+            }
+            f.prev_input = PlayerInput{};
+        }
+        return;
+    }
     ++state.stage.stage_timer;
 
     step_physics_pre_combat(state, inputs, rules);

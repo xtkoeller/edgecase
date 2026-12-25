@@ -161,6 +161,22 @@ static_assert(sizeof(SimRules) <= 64u * 1024u);
             Fixed32::from_ratio(42, 100), 1, 60,
             Fixed32::from_int(9), Fixed32::from_int(24), Fixed32::from_ratio(68, 100),
             degrees_to_bam(48), 0, 0, 0};
+    } else if (proj.move_id == kProjMoveIdChargedBlast) {
+        const CharacterId src = proj_source_char(proj);
+        const MoveDef& nm = rules.move(src, MoveId::NeutralSpecial);
+        const MoveDef& pm = rules.move(src, MoveId::NeutralSpecialProjectile);
+        if (pm.hitbox_count == 0u) {
+            return false;
+        }
+        out_hb = pm.hitboxes[0];
+        const Fixed32 abs_vx = abs(proj.vel.x);
+        const Fixed32 tier_thresh =
+            (nm.proj_speed * Fixed32::from_int(120)) / Fixed32::from_int(100);
+        const int32_t scale_pct = (abs_vx > tier_thresh) ? 220 : 150;
+        out_hb.radius = (out_hb.radius * Fixed32::from_int(scale_pct)) / Fixed32::from_int(100);
+        out_hb.damage = (out_hb.damage * Fixed32::from_int(scale_pct)) / Fixed32::from_int(100);
+        out_hb.kb_base = (out_hb.kb_base * Fixed32::from_int(scale_pct)) / Fixed32::from_int(100);
+        out_hb.kb_scaling = (out_hb.kb_scaling * Fixed32::from_int(scale_pct)) / Fixed32::from_int(100);
     } else if (proj_is_seismic(proj) &&
                rules.move(proj_source_char(proj), static_cast<MoveId>(proj.move_id)).special_behavior ==
                    SpecialBehavior::CitadelAnchor) {
@@ -594,11 +610,50 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
             }
             break;
 
+        case SpecialBehavior::BlasterChargeOrMelee:
+            if (ph == 2u) {
+                if (eff_cid == CharacterId::Blitz) {
+                    if (fr >= 5u && fr <= 9u) {
+                        out_hitboxes[0] = HitboxDef{
+                            BoneId::KneeR, Vec3{F::from_ratio(16, 100), F::zero(), F::zero()},
+                            F::from_ratio(46, 100), 5u, 9u,
+                            F::from_int(9), F::from_int(24), F::from_ratio(70, 100),
+                            degrees_to_bam(72), 0u, 0u, 0u};
+                        out_hitboxes[1] = HitboxDef{
+                            BoneId::Pelvis, Vec3{F::from_ratio(12, 100), F::from_ratio(10, 100), F::zero()},
+                            F::from_ratio(40, 100), 5u, 9u,
+                            F::from_int(8), F::from_int(22), F::from_ratio(64, 100),
+                            degrees_to_bam(72), 1u, 0u, 0u};
+                        return 2u;
+                    }
+                } else if (fr >= 7u && fr <= 11u) {
+                    out_hitboxes[0] = HitboxDef{
+                        BoneId::HandR, Vec3{F::from_ratio(22, 100), F::zero(), F::zero()},
+                        F::from_ratio(48, 100), 7u, 11u,
+                        F::from_int(11), F::from_int(34), F::from_ratio(92, 100),
+                        degrees_to_bam(32), 0u, 0u, 0u};
+                    out_hitboxes[1] = HitboxDef{
+                        BoneId::Chest, Vec3{F::from_ratio(18, 100), F::zero(), F::zero()},
+                        F::from_ratio(44, 100), 7u, 11u,
+                        F::from_int(10), F::from_int(30), F::from_ratio(86, 100),
+                        degrees_to_bam(32), 1u, 0u, 0u};
+                    return 2u;
+                }
+            }
+            return 0u;
+
         default:
             break;
     }
 
     uint8_t count = 0u;
+    const bool strong_boost =
+        f.strong_charge > 0u &&
+        (move_id == MoveId::ForwardStrong ||
+         move_id == MoveId::UpStrong ||
+         move_id == MoveId::DownStrong);
+    const int32_t strong_pct =
+        strong_boost ? (100 + (static_cast<int32_t>(f.strong_charge) * 40) / 60) : 100;
     const bool blade_boost =
         ((f.item_flags & kFighterItemFlagHoldingBlade) != 0u) && is_prism_blade_boosted_move(move_id);
     for (uint8_t h = 0u; h < m.hitbox_count && h < kMaxHitboxesPerMove; ++h) {
@@ -610,6 +665,11 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
             (m.special_behavior == SpecialBehavior::ChargePunch && f.release_charge > 0u)
                 ? scale_charge_punch_hitbox(raw_hb, f.release_charge)
                 : raw_hb;
+        if (strong_boost && hb.is_grab == 0u) {
+            hb.damage = (hb.damage * F::from_int(strong_pct)) / F::from_int(100);
+            hb.kb_base = (hb.kb_base * F::from_int(strong_pct)) / F::from_int(100);
+            hb.kb_scaling = (hb.kb_scaling * F::from_int(strong_pct)) / F::from_int(100);
+        }
         if (blade_boost && hb.is_grab == 0u) {
             hb.radius += F::from_ratio(28, 100);
             hb.damage += F::from_int(5);
