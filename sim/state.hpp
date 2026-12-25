@@ -72,6 +72,7 @@ inline constexpr uint16_t kProjMoveIdPsiFlash = 0x8003u;
 inline constexpr uint16_t kProjMoveIdPsiFire = 0x8004u;
 inline constexpr uint16_t kProjMoveIdPsiThunder = 0x8005u;
 inline constexpr uint16_t kProjMoveIdUltimate = 0x8006u;
+inline constexpr uint16_t kProjMoveIdChargedBlastMid = 0x8007u;
 
 inline constexpr std::size_t kMaxKoEvents = 24u;
 
@@ -235,6 +236,10 @@ struct ProjectileState {
 
 [[nodiscard]] constexpr bool proj_is_arc_bolt(const ProjectileState& p) noexcept {
     return p.move_id == kProjMoveIdArcBolt;
+}
+
+[[nodiscard]] constexpr bool proj_is_charged_blast(const ProjectileState& p) noexcept {
+    return p.move_id == kProjMoveIdChargedBlast || p.move_id == kProjMoveIdChargedBlastMid;
 }
 
 static_assert(sizeof(ProjectileState) == 24);

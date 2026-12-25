@@ -426,14 +426,14 @@ void spawn_charged_blast_projectile(
         }
         const bool high_tier = (release_charge >= 30u);
         const int32_t spd_pct = high_tier ? 135 : 112;
-        const Fixed32 spd = (move.proj_speed * Fixed32::from_int(spd_pct)) / Fixed32::from_int(100);
+        const Fixed32 spd = scale_fixed_pct(move.proj_speed, spd_pct);
         proj.pos = Vec2{
             owner.pos.x + (Fixed32::from_ratio(82, 100) * Fixed32::from_int(owner.facing)),
             owner.pos.y + Fixed32::from_ratio(115, 100),
         };
         proj.vel = Vec2{spd * Fixed32::from_int(owner.facing), Fixed32::zero()};
         proj.lifetime_frames = static_cast<uint16_t>(move.proj_lifetime + (high_tier ? 20u : 10u));
-        proj.move_id = kProjMoveIdChargedBlast;
+        proj.move_id = high_tier ? kProjMoveIdChargedBlast : kProjMoveIdChargedBlastMid;
         proj.owner = static_cast<int8_t>(owner_idx);
         proj.facing = owner.facing;
         proj.flags = make_proj_flags(src_cid, 0u);

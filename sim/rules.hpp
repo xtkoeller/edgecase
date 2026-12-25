@@ -135,6 +135,11 @@ static_assert(sizeof(SimRules) <= 64u * 1024u);
     return out;
 }
 
+[[nodiscard]] constexpr Fixed32 scale_fixed_pct(Fixed32 v, int32_t pct) noexcept {
+    return Fixed32::from_raw(
+        detail::clamp_to_i32((static_cast<int64_t>(v.raw) * static_cast<int64_t>(pct)) / 100));
+}
+
 [[nodiscard]] constexpr bool resolve_projectile_hitbox(
     const ProjectileState& proj,
     const SimRules& rules,
@@ -161,22 +166,18 @@ static_assert(sizeof(SimRules) <= 64u * 1024u);
             Fixed32::from_ratio(42, 100), 1, 60,
             Fixed32::from_int(9), Fixed32::from_int(24), Fixed32::from_ratio(68, 100),
             degrees_to_bam(48), 0, 0, 0};
-    } else if (proj.move_id == kProjMoveIdChargedBlast) {
+    } else if (proj_is_charged_blast(proj)) {
         const CharacterId src = proj_source_char(proj);
-        const MoveDef& nm = rules.move(src, MoveId::NeutralSpecial);
         const MoveDef& pm = rules.move(src, MoveId::NeutralSpecialProjectile);
         if (pm.hitbox_count == 0u) {
             return false;
         }
         out_hb = pm.hitboxes[0];
-        const Fixed32 abs_vx = abs(proj.vel.x);
-        const Fixed32 tier_thresh =
-            (nm.proj_speed * Fixed32::from_int(120)) / Fixed32::from_int(100);
-        const int32_t scale_pct = (abs_vx > tier_thresh) ? 220 : 150;
-        out_hb.radius = (out_hb.radius * Fixed32::from_int(scale_pct)) / Fixed32::from_int(100);
-        out_hb.damage = (out_hb.damage * Fixed32::from_int(scale_pct)) / Fixed32::from_int(100);
-        out_hb.kb_base = (out_hb.kb_base * Fixed32::from_int(scale_pct)) / Fixed32::from_int(100);
-        out_hb.kb_scaling = (out_hb.kb_scaling * Fixed32::from_int(scale_pct)) / Fixed32::from_int(100);
+        const int32_t scale_pct = (proj.move_id == kProjMoveIdChargedBlast) ? 220 : 150;
+        out_hb.radius = scale_fixed_pct(out_hb.radius, scale_pct);
+        out_hb.damage = scale_fixed_pct(out_hb.damage, scale_pct);
+        out_hb.kb_base = scale_fixed_pct(out_hb.kb_base, scale_pct);
+        out_hb.kb_scaling = scale_fixed_pct(out_hb.kb_scaling, scale_pct);
     } else if (proj_is_seismic(proj) &&
                rules.move(proj_source_char(proj), static_cast<MoveId>(proj.move_id)).special_behavior ==
                    SpecialBehavior::CitadelAnchor) {
@@ -666,9 +667,9 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
                 ? scale_charge_punch_hitbox(raw_hb, f.release_charge)
                 : raw_hb;
         if (strong_boost && hb.is_grab == 0u) {
-            hb.damage = (hb.damage * F::from_int(strong_pct)) / F::from_int(100);
-            hb.kb_base = (hb.kb_base * F::from_int(strong_pct)) / F::from_int(100);
-            hb.kb_scaling = (hb.kb_scaling * F::from_int(strong_pct)) / F::from_int(100);
+            hb.damage = scale_fixed_pct(hb.damage, strong_pct);
+            hb.kb_base = scale_fixed_pct(hb.kb_base, strong_pct);
+            hb.kb_scaling = scale_fixed_pct(hb.kb_scaling, strong_pct);
         }
         if (blade_boost && hb.is_grab == 0u) {
             hb.radius += F::from_ratio(28, 100);
