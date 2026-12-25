@@ -1836,8 +1836,8 @@ ArchetypeMeshKitData build_esper_kit() {
         std::vector<MeshVertex> ring_acc;
         append_segmented_halo_ring(
             ring_obs, ring_emi, ring_acc,
-            P3{0.0f, -0.105f, 0.0f}, 0.128f, 8, 0.026f, 0.026f,
-            false, 0.16f, 0.18f);
+            P3{0.0f, 0.105f, 0.0f}, 0.114f, 8, 0.024f, 0.024f,
+            false, 0.12f, 0.14f);
         // Backhand glowing emitter gem on +X
         append_beveled_block(ring_emi, 0.090f, 0.005f, 0.0f, 0.024f, 0.052f, 0.052f, 0.28f);
         append_submesh(kit.hand, std::move(ring_emi), ArmorMaterialRole::Emissive, 0.96f, 0.94f);

@@ -2666,6 +2666,8 @@ void TelemetryRenderer::generate_thumbnails() {
     const bool prev_blend = (glIsEnabled(GL_BLEND) != GL_FALSE);
 
     glDisable(GL_SCISSOR_TEST);
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
 
     uint32_t thumb_fbo = 0u;
     uint32_t thumb_rbo = 0u;
@@ -3472,6 +3474,8 @@ void TelemetryRenderer::render_scene(
     const bool use_bloom = (!use_bound_fbo) && ensure_bloom_targets(viewport_w, viewport_h);
     if (use_bound_fbo) {
         glViewport(0, 0, viewport_w, viewport_h);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
         glClearColor(theme.clear_color[0], theme.clear_color[1], theme.clear_color[2], 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     } else if (use_bloom) {
@@ -6514,12 +6518,12 @@ void TelemetryRenderer::render_scene(
         glDisable(GL_SCISSOR_TEST);
     }
 
+    glDepthMask(GL_TRUE);
+    glEnable(GL_DEPTH_TEST);
+    gl::UseProgram(0);
     if (!use_bound_fbo) {
         // Restore full backbuffer viewport so Dear ImGui renders cleanly across the entire window
         glViewport(0, 0, full_w, full_h);
-        glDepthMask(GL_TRUE);
-        glEnable(GL_DEPTH_TEST);
-        gl::UseProgram(0);
     }
 }
 
