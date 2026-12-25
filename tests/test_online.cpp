@@ -2495,9 +2495,28 @@ EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) 
     EXPECT_EQ(host.current_room().items_mode, static_cast<uint8_t>(0u));
     EXPECT_EQ(host.current_room().ultimates_enabled, static_cast<uint8_t>(0u));
 
+    // Switch to unranked with all three enabled and wait for a fresh snapshot + RoomListResp
+    const uint32_t rev_ranked_create = host.current_room().revision;
+    host.update_room_settings(0u, 3u, 2u, 2u, false, true, 2u, true, now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.current_room().revision > rev_ranked_create &&
+               host.current_room().ranked == 0u &&
+               host.current_room().hazards_enabled == 1u &&
+               host.current_room().items_mode == 2u &&
+               host.current_room().ultimates_enabled == 1u;
+    }));
+    peer.request_room_list(now_ms);
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return !peer.rooms().empty();
+    }));
+    EXPECT_EQ(peer.rooms()[0].ultimates_enabled, static_cast<uint8_t>(1u));
+
+    // Switch back to ranked while requesting hazards=true, items=3, ultimates=true; wait for fresh snapshot
+    const uint32_t rev_unranked = host.current_room().revision;
     host.update_room_settings(0u, 3u, 2u, 2u, true, true, 3u, true, now_ms);
-    EXPECT_TRUE(pump_until(srv, both, now_ms, 40, [&] {
-        return host.current_room().ranked == 1u;
+    EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
+        return host.current_room().revision > rev_unranked &&
+               host.current_room().ranked == 1u;
     }));
     EXPECT_EQ(host.current_room().hazards_enabled, static_cast<uint8_t>(0u));
     EXPECT_EQ(host.current_room().items_mode, static_cast<uint8_t>(0u));
