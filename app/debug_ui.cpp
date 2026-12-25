@@ -714,6 +714,11 @@ bool draw_match_hud_and_lab_ui(
         return vsync_changed;
     }
 
+    if (ui.potg_player.is_active()) {
+        draw_potg_overlay(session, ui);
+        return vsync_changed;
+    }
+
     const sim::GameState& st = session.state();
     const uint64_t chk = sim::checksum(st);
     const ImGuiIO& io = ImGui::GetIO();

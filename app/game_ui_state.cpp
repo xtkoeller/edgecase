@@ -54,18 +54,99 @@ bool is_frontend_blocking_gameplay(
            (fe.pause_menu_open && fe.local_sim_paused);
 }
 
+void ScreenFocusTracker::update(
+    FrontEndScreen screen,
+    bool pause_open,
+    bool online_menu_open,
+    bool results_visible,
+    bool setup_ml_open,
+    bool lobby_ml_open,
+    bool online_in_browser) noexcept {
+    reset_title = false;
+    reset_local_setup = false;
+    reset_settings = false;
+    reset_online = false;
+    reset_start_menu = false;
+    reset_results = false;
+    reset_move_list_modal = false;
+
+    const bool screen_changed = !initialized || (screen != last_screen);
+    if (screen_changed) {
+        switch (screen) {
+            case FrontEndScreen::Title: reset_title = true; break;
+            case FrontEndScreen::LocalSetup: reset_local_setup = true; break;
+            case FrontEndScreen::Settings: reset_settings = true; break;
+            case FrontEndScreen::Online: reset_online = true; break;
+            case FrontEndScreen::InMatch: break;
+        }
+    }
+    if ((online_in_browser && !last_online_in_browser) && screen == FrontEndScreen::Online) {
+        reset_online = true;
+    }
+    if ((pause_open && !last_pause_open) || (online_menu_open && !last_online_menu_open)) {
+        reset_start_menu = true;
+    }
+    if (results_visible && !last_results_visible) {
+        reset_results = true;
+    }
+    if ((setup_ml_open && !last_setup_ml_open) || (lobby_ml_open && !last_lobby_ml_open)) {
+        reset_move_list_modal = true;
+    }
+
+    last_screen = screen;
+    last_pause_open = pause_open;
+    last_online_menu_open = online_menu_open;
+    last_results_visible = results_visible;
+    last_setup_ml_open = setup_ml_open;
+    last_lobby_ml_open = lobby_ml_open;
+    last_online_in_browser = online_in_browser;
+    initialized = true;
+}
+
+int cycle_tab_index(int current, int delta, int tab_count) noexcept {
+    if (tab_count <= 0) {
+        return 0;
+    }
+    const int step = delta % tab_count;
+    return (((current % tab_count) + tab_count + step) % tab_count);
+}
+
 bool should_enable_imgui_gamepad_nav(
     const FrontEndState& fe,
     bool online_modal_open,
     bool results_visible,
-    bool rebinding_active) noexcept {
-    if (rebinding_active) {
+    bool rebinding_active,
+    bool potg_active) noexcept {
+    if (rebinding_active || potg_active) {
         return false;
     }
     if (fe.screen != FrontEndScreen::InMatch) {
         return true;
     }
     return fe.pause_menu_open || fe.online_match_menu_open || online_modal_open || results_visible;
+}
+
+bool should_abort_online_potg(
+    SessionMode mode,
+    net::OnlineClientState client_state) noexcept {
+    return (mode == SessionMode::OnlineMatch) &&
+           (client_state != net::OnlineClientState::InMatch);
+}
+
+void reset_potg_lifecycle_state(
+    PotgRecorder& recorder,
+    PotgPlayer& player,
+    bool& auto_played_for_match,
+    bool& replay_requested,
+    uint32_t& last_online_frame,
+    bool& has_prev_online_state) noexcept {
+    // Always stop PotgPlayer BEFORE resetting PotgRecorder so its non-owning pointer never sees reset state.
+    player.stop();
+    recorder.reset();
+    auto_played_for_match = false;
+    replay_requested = false;
+    last_online_frame = 0u;
+    has_prev_online_state = false;
 }
 
 GamepadCancelAction evaluate_gamepad_cancel_action(
@@ -591,14 +672,16 @@ bool should_draw_offscreen_indicators(
     bool online_modal_open,
     bool results_visible,
     bool anim_editor_active,
-    bool music_editor_active) noexcept {
+    bool music_editor_active,
+    bool potg_active) noexcept {
     return (screen == FrontEndScreen::InMatch) &&
            !pause_menu_open &&
            !move_preview_active &&
            !online_modal_open &&
            !results_visible &&
            !anim_editor_active &&
-           !music_editor_active;
+           !music_editor_active &&
+           !potg_active;
 }
 
 OffscreenIndicator compute_offscreen_indicator(

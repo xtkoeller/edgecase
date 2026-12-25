@@ -7626,6 +7626,132 @@ EDGECASE_TEST(test_pass70_esper_special_kit_and_overdrive_ultimates) {
     }
 }
 
+EDGECASE_TEST(test_pass71_striker_ult_finishes_cleanly_and_all_ults_terminate) {
+    const SimRules& rules = default_rules();
+    constexpr uint16_t kOverdriveMax = 1000u;
+
+    // 1. Striker hitting P1 right in front on StageId::Arena:
+    //    exits ActionState::Ultimate <= 90 frames, deals exactly 36% (5+5+5+5+16), and launches skyward on finisher.
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Striker, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(7101u, 2u, roster, 3u, StageId::Arena, rules, false, ItemsMode::Off, true);
+        st.fighters[0].pos = Vec2{Fixed32::from_ratio(-150, 100), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[0].overdrive_meter = kOverdriveMax;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(150, 100), Fixed32::zero()};
+        st.fighters[1].facing = -1;
+
+        FrameInputs trig{};
+        trig.players[0].buttons = InputButton::Attack | InputButton::Special;
+        step_frame(st, trig, rules);
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Ultimate);
+
+        bool exited_ult = false;
+        int exit_frame = -1;
+        Fixed32 max_damage = Fixed32::zero();
+        Fixed32 peak_upward_vel = Fixed32::zero();
+        for (int f = 1; f <= 120; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.fighters[1].damage > max_damage) {
+                max_damage = st.fighters[1].damage;
+            }
+            if (st.fighters[1].knockback_vel.y > peak_upward_vel) {
+                peak_upward_vel = st.fighters[1].knockback_vel.y;
+            }
+            if (st.fighters[1].vel.y > peak_upward_vel) {
+                peak_upward_vel = st.fighters[1].vel.y;
+            }
+            if (!exited_ult && st.fighters[0].action_state != ActionState::Ultimate) {
+                exited_ult = true;
+                exit_frame = f;
+            }
+        }
+        EXPECT_TRUE(exited_ult);
+        EXPECT_TRUE(exit_frame > 0 && exit_frame <= 90);
+        EXPECT_EQ(max_damage, Fixed32::from_int(36));
+        EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(36));
+        EXPECT_TRUE(peak_upward_vel > Fixed32::zero());
+    }
+
+    // 2. Mid-flurry escape/KO safety: victim starts at 950% so an early flurry hit launches/KOs them out.
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Striker, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(7102u, 2u, roster, 3u, StageId::Arena, rules, false, ItemsMode::Off, true);
+        st.fighters[0].pos = Vec2{Fixed32::from_ratio(-150, 100), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[0].overdrive_meter = kOverdriveMax;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(150, 100), Fixed32::zero()};
+        st.fighters[1].facing = -1;
+        st.fighters[1].damage = Fixed32::from_int(950);
+
+        FrameInputs trig{};
+        trig.players[0].buttons = InputButton::Attack | InputButton::Special;
+        step_frame(st, trig, rules);
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Ultimate);
+
+        bool exited_ult = false;
+        int exit_frame = -1;
+        for (int f = 1; f <= 120; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (!exited_ult && st.fighters[0].action_state != ActionState::Ultimate) {
+                exited_ult = true;
+                exit_frame = f;
+            }
+        }
+        EXPECT_TRUE(exited_ult);
+        EXPECT_TRUE(exit_frame > 0 && exit_frame <= 90);
+    }
+
+    // 3. All 7 built-in fighters (Base..Esper) exit ActionState::Ultimate <= 120 ticks with victim damage < 200%.
+    {
+        const std::array<CharacterId, 7> chars = {
+            CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
+            CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake, CharacterId::Esper,
+        };
+        for (CharacterId cid : chars) {
+            const std::array<CharacterId, kMaxPlayers> roster = {
+                cid, CharacterId::Base, CharacterId::Base,
+                CharacterId::Base, CharacterId::Base, CharacterId::Base,
+            };
+            GameState st = init_game_state(7110u + static_cast<uint32_t>(cid), 2u, roster, 3u,
+                                           StageId::Arena, rules, false, ItemsMode::Off, true);
+            st.fighters[0].pos = Vec2{Fixed32::from_ratio(-150, 100), Fixed32::zero()};
+            st.fighters[0].facing = 1;
+            st.fighters[0].overdrive_meter = kOverdriveMax;
+            st.fighters[1].pos = Vec2{Fixed32::from_ratio(150, 100), Fixed32::zero()};
+            st.fighters[1].facing = -1;
+
+            FrameInputs trig{};
+            trig.players[0].buttons = InputButton::Attack | InputButton::Special;
+            step_frame(st, trig, rules);
+            EXPECT_EQ(st.fighters[0].action_state, ActionState::Ultimate);
+
+            bool exited_ult = false;
+            int exit_frame = -1;
+            Fixed32 max_damage = Fixed32::zero();
+            for (int f = 1; f <= 140; ++f) {
+                step_frame(st, FrameInputs{}, rules);
+                if (st.fighters[1].damage > max_damage) {
+                    max_damage = st.fighters[1].damage;
+                }
+                if (!exited_ult && st.fighters[0].action_state != ActionState::Ultimate) {
+                    exited_ult = true;
+                    exit_frame = f;
+                }
+            }
+            EXPECT_TRUE(exited_ult);
+            EXPECT_TRUE(exit_frame > 0 && exit_frame <= 120);
+            EXPECT_TRUE(max_damage < Fixed32::from_int(200));
+        }
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

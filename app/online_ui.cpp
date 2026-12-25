@@ -184,7 +184,11 @@ void draw_update_banner_block(LabUiState& ui) {
     ImGui::Spacing();
 }
 
-void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint64_t now_ms) {
+void draw_match_results_overlay(
+    SessionController& session,
+    InputDriver& input,
+    LabUiState& ui,
+    uint64_t now_ms) {
     const MatchResult& mr = session.match_result();
     if (!mr.match_over || mr.dismissed) {
         return;
@@ -211,6 +215,9 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
 
+    if (ui.frontend.focus_tracker.reset_results) {
+        ImGui::SetNextWindowFocus();
+    }
     if (ImGui::Begin("##EdgecaseMatchResults", nullptr, flags)) {
         const ImVec2 wpos = ImGui::GetWindowPos();
         const ImVec2 wsz = ImGui::GetWindowSize();
@@ -494,6 +501,7 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
             }
             ImGui::Spacing();
             if (ui::cyber_button("RETURN TO LOBBY##ResLob", ImVec2(196.0f, 40.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+                reset_potg_for_new_match(ui);
                 session.end_online_match();
                 reset_presentation_to_defaults(ui);
                 ui.online.client.return_to_lobby(now_ms);
@@ -502,12 +510,23 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
                 ui.online.leaderboard_fetched = false;
                 ui.online.profile_fetched = false;
             }
+            if (ui.frontend.focus_tracker.reset_results) {
+                ImGui::SetItemDefaultFocus();
+            }
+            if (ui.potg_recorder.has_highlight() &&
+                !should_abort_online_potg(session.mode(), ui.online.client.state())) {
+                ImGui::SameLine(0.0f, 10.0f);
+                if (ui::cyber_button("REPLAY POTG##ResPotgOn", ImVec2(146.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+                    ui.potg_replay_requested = true;
+                }
+            }
             ImGui::SameLine(0.0f, 10.0f);
             if (ui::cyber_button("LEAVE ROOM##ResLeave", ImVec2(146.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
                 leave_online_match_to_hub(session, ui, now_ms);
             }
             ImGui::SameLine(0.0f, 10.0f);
             if (ui::cyber_button("MAIN MENU##ResMainOn", ImVec2(142.0f, 40.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
+                reset_potg_for_new_match(ui);
                 session.end_online_match();
                 reset_presentation_to_defaults(ui);
                 ui.online.client.leave_room(now_ms);
@@ -520,28 +539,41 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
         } else {
             ImGui::Spacing();
             if (ui::cyber_button("REMATCH##ResRematch", ImVec2(170.0f, 40.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+                reset_potg_for_new_match(ui);
                 session.reset_match(session.mode(), session.player_count(), session.starting_stocks());
                 session.set_paused(false);
                 ui.frontend.pause_menu_open = false;
                 ui.hud_impact.reset();
                 ui.callout_splash.clear();
             }
+            if (ui.frontend.focus_tracker.reset_results) {
+                ImGui::SetItemDefaultFocus();
+            }
             ImGui::SameLine(0.0f, 10.0f);
-            if (ui::cyber_button("MATCH SETUP##ResSetup", ImVec2(158.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+            if (ui::cyber_button("CHANGE FIGHTERS##ResSetup", ImVec2(178.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
                 session.dismiss_local_match_result();
-                session.set_paused(false);
-                ui.frontend.pause_menu_open = false;
-                ui.show_lab_drawer = false;
-                ui.frontend.screen = FrontEndScreen::LocalSetup;
+                enter_local_setup_screen(session, input, ui);
+            }
+            if (ui.potg_recorder.has_highlight()) {
+                ImGui::SameLine(0.0f, 10.0f);
+                if (ui::cyber_button("REPLAY POTG##ResPotgLoc", ImVec2(146.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+                    ui.potg_replay_requested = true;
+                }
             }
             ImGui::SameLine(0.0f, 10.0f);
             if (ui::cyber_button("MAIN MENU##ResMainLoc", ImVec2(142.0f, 40.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
+                reset_potg_for_new_match(ui);
                 session.dismiss_local_match_result();
                 session.set_paused(false);
                 ui.frontend.pause_menu_open = false;
                 ui.show_lab_drawer = false;
                 ui.frontend.screen = FrontEndScreen::Title;
             }
+        }
+        ImGui::Spacing();
+        {
+            ui::ScopedFont mf(ui.fonts.mono);
+            ImGui::TextColored(ui::to_imvec4(ui::kTextMuted), "%s", "[A] Confirm   [D-Pad] Select Action");
         }
     }
     ImGui::End();
@@ -575,6 +607,9 @@ void draw_auth_gate_view(
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 
+    if (ui.frontend.focus_tracker.reset_online) {
+        ImGui::SetNextWindowFocus();
+    }
     if (ImGui::Begin("##EdgecaseOnlineAuthGate", nullptr, mflags)) {
         const ImVec2 wpos = ImGui::GetWindowPos();
         const ImVec2 wsz = ImGui::GetWindowSize();
@@ -723,7 +758,11 @@ void draw_auth_gate_view(
                     ui::to_imvec4(ui::kTextMuted),
                     "Guest sessions play Casual matches immediately (no password needed).");
                 ImGui::Spacing();
-                if (enter_guest || ui::cyber_button("CONNECT AS GUEST##GuestCta", ImVec2(-1.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+                const bool guest_clicked = ui::cyber_button("CONNECT AS GUEST##GuestCta", ImVec2(-1.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts);
+                if (ui.frontend.focus_tracker.reset_online) {
+                    ImGui::SetItemDefaultFocus();
+                }
+                if (enter_guest || guest_clicked) {
                     sanitize_online_config(ui.online.config);
                     ui.online.config_dirty = true;
                     ui.online.status_banner_msg.clear();
@@ -751,7 +790,11 @@ void draw_auth_gate_view(
 
                 ImGui::Spacing();
                 const char* cta_lbl = (ui.online.auth_mode == 0) ? "SIGN IN##AuthSubmit" : "CREATE ACCOUNT##AuthSubmit";
-                if (enter_pw || ui::cyber_button(cta_lbl, ImVec2(-1.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts)) {
+                const bool submit_clicked = ui::cyber_button(cta_lbl, ImVec2(-1.0f, 44.0f), ui::CyberButtonStyle::Primary, &ui.fonts);
+                if (ui.frontend.focus_tracker.reset_online) {
+                    ImGui::SetItemDefaultFocus();
+                }
+                if (enter_pw || submit_clicked) {
                     ui.online.status_banner_msg.clear();
                     std::string pw_copy(ui.online.auth_password);
                     wipe_password_buf(ui.online.auth_password, sizeof(ui.online.auth_password));
@@ -1207,6 +1250,7 @@ void sync_online_client_and_session(
         }
 
         session.start_online_match(mp, ui.online.client.relay_transport());
+        reset_potg_for_new_match(ui);
         ui.hud_impact.reset();
         ui.callout_splash.clear();
         ui.online.modal_open = false;
@@ -1223,6 +1267,7 @@ void sync_online_client_and_session(
     if (ui.online.client.consume_peer_disconnected_event(dc_reason)) {
         const bool was_in_online_match = (session.mode() == SessionMode::OnlineMatch);
         if (was_in_online_match) {
+            reset_potg_for_new_match(ui);
             session.end_online_match();
             reset_presentation_to_defaults(ui);
         }
@@ -1256,6 +1301,7 @@ void leave_online_match_to_hub(
     SessionController& session,
     LabUiState& ui,
     uint64_t now_ms) {
+    reset_potg_for_new_match(ui);
     session.end_online_match();
     reset_presentation_to_defaults(ui);
     reset_online_leave_match_flags(
@@ -1281,9 +1327,12 @@ void draw_online_overlay_and_results(
     LabUiState& ui,
     uint64_t now_ms) {
     (void)audio;
+    if (ui.potg_player.is_active()) {
+        return;
+    }
     // 1. Match Results Overlay (both OnlineMatch and LocalVersus stock matches)
     if (session.match_result().match_over && !session.match_result().dismissed) {
-        draw_match_results_overlay(session, ui, now_ms);
+        draw_match_results_overlay(session, input, ui, now_ms);
         return;
     }
 
@@ -1335,6 +1384,9 @@ void draw_online_overlay_and_results(
         ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 
+    if (ui.frontend.focus_tracker.reset_online && !ui.online.show_lobby_move_list) {
+        ImGui::SetNextWindowFocus();
+    }
     if (ImGui::Begin("##EdgecaseOnlineModal", nullptr, mflags)) {
         const ImVec2 wpos = ImGui::GetWindowPos();
         const ImVec2 wsz = ImGui::GetWindowSize();
@@ -1980,21 +2032,49 @@ void draw_online_overlay_and_results(
         } else {
             // ---- VIEW 1: ONLINE HUB (Open Games | Leaderboard | Profile & History) ----
             const bool in_browser = (cstate == net::OnlineClientState::InBrowser);
+            if (in_browser && !io.WantTextInput) {
+                const int tab_delta =
+                    (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) ? 1 : 0) -
+                    (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) ? 1 : 0);
+                if (tab_delta != 0) {
+                    ui.online.browser_tab = cycle_tab_index(ui.online.browser_tab, tab_delta, 3);
+                    if (ui.online.browser_tab == 0) {
+                        oc.request_room_list(now_ms);
+                    } else if (ui.online.browser_tab == 1) {
+                        ui.online.leaderboard_fetched = false;
+                    } else if (ui.online.browser_tab == 2) {
+                        ui.online.profile_fetched = false;
+                    }
+                }
+            }
 
-            if (ui::toggle_pill("OPEN GAMES", ui.online.browser_tab == 0, false)) {
+            ui::badge_pill("[LB]", ui::kBgInput, ui::kTextMuted, &ui.fonts, true, true);
+            ImGui::SameLine(0.0f, 6.0f);
+            if (ui::toggle_pill("OPEN GAMES##TabGames", ui.online.browser_tab == 0, false)) {
                 ui.online.browser_tab = 0;
                 if (in_browser) {
                     oc.request_room_list(now_ms);
                 }
             }
+            if (ui.frontend.focus_tracker.reset_online && ui.online.browser_tab == 0) {
+                ImGui::SetItemDefaultFocus();
+            }
             ImGui::SameLine(0.0f, 8.0f);
             if (ui::toggle_pill("LEADERBOARD", ui.online.browser_tab == 1, false)) {
                 ui.online.browser_tab = 1;
+            }
+            if (ui.frontend.focus_tracker.reset_online && ui.online.browser_tab == 1) {
+                ImGui::SetItemDefaultFocus();
             }
             ImGui::SameLine(0.0f, 8.0f);
             if (ui::toggle_pill("PROFILE & HISTORY", ui.online.browser_tab == 2, false)) {
                 ui.online.browser_tab = 2;
             }
+            if (ui.frontend.focus_tracker.reset_online && ui.online.browser_tab == 2) {
+                ImGui::SetItemDefaultFocus();
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            ui::badge_pill("[RB]", ui::kBgInput, ui::kTextMuted, &ui.fonts, true, true);
             ImGui::Spacing();
 
             // Auto-fetch once whenever entering/re-entering InBrowser on Leaderboard or Profile
@@ -2424,15 +2504,18 @@ void draw_online_overlay_and_results(
 
     // Optional Move List Modal triggered from Online Lobby "View Moves"
     if (cstate == net::OnlineClientState::InLobby && ui.online.show_lobby_move_list) {
-        const float mw = std::min(760.0f, std::max(460.0f, pf.w - 48.0f));
-        const float mh = std::min(560.0f, std::max(380.0f, pf.h - 48.0f));
+        const float mw = std::min(940.0f, std::max(640.0f, pf.w - 36.0f));
+        const float mh = std::min(600.0f, std::max(440.0f, pf.h - 36.0f));
         ImGui::SetNextWindowPos(
             ImVec2(pf.x + pf.w * 0.5f, pf.y + pf.h * 0.5f),
             ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(mw, mh), ImGuiCond_Always);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 14.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 12.0f));
+        if (ui.frontend.focus_tracker.reset_move_list_modal) {
+            ImGui::SetNextWindowFocus();
+        }
         if (ImGui::Begin("##EdgecaseLobbyMoveListModal", nullptr, mflags)) {
             const ImVec2 wpos = ImGui::GetWindowPos();
             const ImVec2 wsz = ImGui::GetWindowSize();
@@ -2454,6 +2537,9 @@ void draw_online_overlay_and_results(
             ImGui::SetCursorPosY(hdr_y);
             if (ui::cyber_button("CLOSE##LobMLClose", ImVec2(cl_w, 28.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
                 ui.online.show_lobby_move_list = false;
+            }
+            if (ui.frontend.focus_tracker.reset_move_list_modal) {
+                ImGui::SetItemDefaultFocus();
             }
             ImGui::Spacing();
             const bool p1_gp = (input.slots()[0].kind == InputSourceKind::Gamepad);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(edgecase VERSION 0.6.2 LANGUAGES CXX)
+project(edgecase VERSION 0.7.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -193,6 +193,7 @@ if(EDGECASE_BUILD_APP)
         app/anim_gizmo.cpp
         app/app_icon.cpp
         app/dummy_driver.cpp
+        app/potg.cpp
         app/session_controller.cpp
     )
     target_include_directories(edgecase_app_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

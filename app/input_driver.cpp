@@ -5,12 +5,60 @@
 #include <SDL3/SDL_stdinc.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace edgecase::app {
 
 namespace {
 
 constexpr int16_t kTriggerPressThreshold = 8000;
+constexpr float kCouchStickEnterThreshold = 0.55f;
+constexpr float kCouchStickExitThreshold = 0.20f;
+constexpr int kBuiltInFighterCount = 7;
+constexpr uint16_t kPotgSkipButtonMask = kCouchBtnSouth | kCouchBtnEast | kCouchBtnStart;
+
+[[nodiscard]] uint16_t read_sdl_couch_buttons(SDL_Gamepad* handle) noexcept {
+    if (handle == nullptr) {
+        return 0u;
+    }
+    uint16_t mask = 0u;
+    if (SDL_GetGamepadButton(handle, SDL_GAMEPAD_BUTTON_SOUTH)) {
+        mask = static_cast<uint16_t>(mask | kCouchBtnSouth);
+    }
+    if (SDL_GetGamepadButton(handle, SDL_GAMEPAD_BUTTON_EAST)) {
+        mask = static_cast<uint16_t>(mask | kCouchBtnEast);
+    }
+    if (SDL_GetGamepadButton(handle, SDL_GAMEPAD_BUTTON_WEST)) {
+        mask = static_cast<uint16_t>(mask | kCouchBtnWest);
+    }
+    if (SDL_GetGamepadButton(handle, SDL_GAMEPAD_BUTTON_NORTH)) {
+        mask = static_cast<uint16_t>(mask | kCouchBtnNorth);
+    }
+    if (SDL_GetGamepadButton(handle, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) {
+        mask = static_cast<uint16_t>(mask | kCouchBtnLB);
+    }
+    if (SDL_GetGamepadButton(handle, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) {
+        mask = static_cast<uint16_t>(mask | kCouchBtnRB);
+    }
+    if (SDL_GetGamepadButton(handle, SDL_GAMEPAD_BUTTON_START)) {
+        mask = static_cast<uint16_t>(mask | kCouchBtnStart);
+    }
+    if (SDL_GetGamepadButton(handle, SDL_GAMEPAD_BUTTON_DPAD_LEFT)) {
+        mask = static_cast<uint16_t>(mask | kCouchBtnDLeft);
+    }
+    if (SDL_GetGamepadButton(handle, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) {
+        mask = static_cast<uint16_t>(mask | kCouchBtnDRight);
+    }
+    return mask;
+}
+
+[[nodiscard]] sim::CharacterId cycle_builtin_fighter(sim::CharacterId cid, int delta) noexcept {
+    const int cur = (static_cast<int>(cid) >= 0 && static_cast<int>(cid) < kBuiltInFighterCount)
+                        ? static_cast<int>(cid)
+                        : 0;
+    const int next = ((cur + delta) % kBuiltInFighterCount + kBuiltInFighterCount) % kBuiltInFighterCount;
+    return static_cast<sim::CharacterId>(next);
+}
 
 [[nodiscard]] sim::KeyCode sdl_scancode_to_keycode(SDL_Scancode sc) noexcept {
     switch (sc) {
@@ -206,6 +254,13 @@ void InputDriver::shutdown() {
     prev_gp_cancel_.fill(false);
     pending_cancel_press_ = false;
     pending_cancel_gp_slot_ = -1;
+    prev_couch_buttons_.fill(0u);
+    prev_potg_skip_buttons_.fill(0u);
+    couch_stick_dir_latched_.fill(0);
+    virtual_couch_active_.fill(false);
+    virtual_couch_buttons_.fill(0u);
+    virtual_couch_stick_x_.fill(0);
+    newly_connected_gp_mask_ = 0u;
 }
 
 void InputDriver::open_gamepad(SDL_JoystickID id) {
@@ -226,6 +281,8 @@ void InputDriver::open_gamepad(SDL_JoystickID id) {
         return;
     }
     handles_[static_cast<std::size_t>(slot)] = handle;
+    newly_connected_gp_mask_ = static_cast<uint8_t>(
+        newly_connected_gp_mask_ | static_cast<uint8_t>(1u << static_cast<unsigned>(slot)));
 
     // Auto-assign newly plugged controller to P1 if user hasn't manually overridden P1.
     if (!slot_manual_[0] &&
@@ -255,10 +312,19 @@ void InputDriver::close_gamepad(SDL_JoystickID id) {
         swallow_gamepad_bit_ = 0u;
     }
     if (removed >= 0 && static_cast<std::size_t>(removed) < GamepadSlotTable::kMaxSlots) {
-        prev_gp_start_[static_cast<std::size_t>(removed)] = false;
-        prev_gp_cancel_[static_cast<std::size_t>(removed)] = false;
-        claim_baseline_masks_[static_cast<std::size_t>(removed)] = 0u;
-        menu_swallow_masks_[static_cast<std::size_t>(removed)] = 0u;
+        const std::size_t ridx = static_cast<std::size_t>(removed);
+        prev_gp_start_[ridx] = false;
+        prev_gp_cancel_[ridx] = false;
+        claim_baseline_masks_[ridx] = 0u;
+        menu_swallow_masks_[ridx] = 0u;
+        prev_couch_buttons_[ridx] = 0u;
+        prev_potg_skip_buttons_[ridx] = 0u;
+        couch_stick_dir_latched_[ridx] = 0;
+        virtual_couch_active_[ridx] = false;
+        virtual_couch_buttons_[ridx] = 0u;
+        virtual_couch_stick_x_[ridx] = 0;
+        newly_connected_gp_mask_ = static_cast<uint8_t>(
+            newly_connected_gp_mask_ & static_cast<uint8_t>(~(1u << static_cast<unsigned>(removed))));
         if (pending_start_gp_slot_ == removed) {
             pending_start_press_ = false;
             pending_start_gp_slot_ = -1;
@@ -375,6 +441,7 @@ void InputDriver::configure_defaults_for_local(uint8_t player_count, bool preser
     for (std::size_t i = 0; i < sim::kMaxPlayers; ++i) {
         if (i >= static_cast<std::size_t>(player_count)) {
             slots_[i] = PlayerInputSlot{InputSourceKind::None, 0, false, sim::kDefaultCpuLevel};
+            slot_manual_[i] = false;
             continue;
         }
         if (preserve_manual && slot_manual_[i]) {
@@ -1049,6 +1116,196 @@ bool InputDriver::consume_gamepad_cancel_pressed() noexcept {
     return consume_gamepad_cancel_pressed_owner(p, g);
 }
 
+int InputDriver::find_player_slot_for_gamepad(int gp_slot) const noexcept {
+    return resolve_player_slot_for_gamepad(gp_slot);
+}
+
+int InputDriver::consume_newly_connected_gp_slot() noexcept {
+    for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
+        const uint8_t bit = static_cast<uint8_t>(1u << g);
+        if ((newly_connected_gp_mask_ & bit) != 0u) {
+            newly_connected_gp_mask_ = static_cast<uint8_t>(newly_connected_gp_mask_ & static_cast<uint8_t>(~bit));
+            if (slot_table_.is_connected(g)) {
+                return static_cast<int>(g);
+            }
+        }
+    }
+    return -1;
+}
+
+void InputDriver::inject_virtual_couch_state_for_test(
+    int gp_slot,
+    uint16_t couch_btn_mask,
+    int8_t stick_x) noexcept {
+    if (gp_slot < 0 || static_cast<std::size_t>(gp_slot) >= GamepadSlotTable::kMaxSlots) {
+        return;
+    }
+    const std::size_t g = static_cast<std::size_t>(gp_slot);
+    virtual_couch_active_[g] = true;
+    virtual_couch_buttons_[g] = couch_btn_mask;
+    virtual_couch_stick_x_[g] = stick_x;
+}
+
+void InputDriver::reset_couch_lobby_latches() noexcept {
+    for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
+        uint16_t curr_mask = 0u;
+        float stick_x_norm = 0.0f;
+        if (slot_table_.is_connected(g)) {
+            if (virtual_couch_active_[g]) {
+                curr_mask = virtual_couch_buttons_[g];
+                stick_x_norm = std::clamp(
+                    static_cast<float>(virtual_couch_stick_x_[g]) / 127.0f, -1.0f, 1.0f);
+            } else if (handles_[g] != nullptr && !virtual_pad_[g]) {
+                curr_mask = read_sdl_couch_buttons(handles_[g]);
+                stick_x_norm = std::clamp(
+                    static_cast<float>(SDL_GetGamepadAxis(handles_[g], SDL_GAMEPAD_AXIS_LEFTX)) / 32767.0f,
+                    -1.0f, 1.0f);
+            }
+        }
+        prev_couch_buttons_[g] = curr_mask;
+        if (stick_x_norm >= kCouchStickEnterThreshold) {
+            couch_stick_dir_latched_[g] = 1;
+        } else if (stick_x_norm <= -kCouchStickEnterThreshold) {
+            couch_stick_dir_latched_[g] = -1;
+        } else {
+            couch_stick_dir_latched_[g] = 0;
+        }
+    }
+}
+
+void InputDriver::reset_potg_skip_latches() noexcept {
+    for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
+        uint16_t curr_mask = 0u;
+        if (slot_table_.is_connected(g)) {
+            if (virtual_couch_active_[g]) {
+                curr_mask = virtual_couch_buttons_[g];
+            } else if (handles_[g] != nullptr && !virtual_pad_[g]) {
+                curr_mask = read_sdl_couch_buttons(handles_[g]);
+            }
+        }
+        prev_potg_skip_buttons_[g] = static_cast<uint16_t>(curr_mask & kPotgSkipButtonMask);
+    }
+}
+
+bool InputDriver::consume_potg_skip_pressed() noexcept {
+    bool triggered = false;
+    for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
+        if (!slot_table_.is_connected(g)) {
+            prev_potg_skip_buttons_[g] = 0u;
+            continue;
+        }
+        const bool use_virtual = virtual_couch_active_[g];
+        SDL_Gamepad* h = handles_[g];
+        if (!use_virtual && (h == nullptr || virtual_pad_[g])) {
+            prev_potg_skip_buttons_[g] = 0u;
+            continue;
+        }
+        const uint16_t raw_mask = use_virtual ? virtual_couch_buttons_[g] : read_sdl_couch_buttons(h);
+        const uint16_t curr_mask = static_cast<uint16_t>(raw_mask & kPotgSkipButtonMask);
+        const uint16_t fresh =
+            static_cast<uint16_t>(curr_mask & static_cast<uint16_t>(~prev_potg_skip_buttons_[g]));
+        prev_potg_skip_buttons_[g] = curr_mask;
+        if (fresh != 0u) {
+            triggered = true;
+        }
+    }
+    return triggered;
+}
+
+bool InputDriver::has_any_menu_swallowed_button() const noexcept {
+    for (uint16_t m : menu_swallow_masks_) {
+        if (m != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool InputDriver::has_any_potg_skip_swallowed_button() const noexcept {
+    const uint16_t skip_mask = static_cast<uint16_t>(
+        sim::gamepad_bit(sim::GamepadButton::South) |
+        sim::gamepad_bit(sim::GamepadButton::East) |
+        sim::gamepad_bit(sim::GamepadButton::Start));
+    for (uint16_t m : menu_swallow_masks_) {
+        if ((m & skip_mask) != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::array<CouchPadAction, GamepadSlotTable::kMaxSlots> InputDriver::poll_couch_lobby_actions() noexcept {
+    std::array<CouchPadAction, GamepadSlotTable::kMaxSlots> out{};
+    for (std::size_t g = 0u; g < GamepadSlotTable::kMaxSlots; ++g) {
+        if (!slot_table_.is_connected(g)) {
+            prev_couch_buttons_[g] = 0u;
+            couch_stick_dir_latched_[g] = 0;
+            continue;
+        }
+        const bool use_virtual = virtual_couch_active_[g];
+        SDL_Gamepad* h = handles_[g];
+        if (!use_virtual && (h == nullptr || virtual_pad_[g])) {
+            prev_couch_buttons_[g] = 0u;
+            couch_stick_dir_latched_[g] = 0;
+            continue;
+        }
+
+        uint16_t curr_mask = 0u;
+        float stick_x_norm = 0.0f;
+        if (use_virtual) {
+            curr_mask = virtual_couch_buttons_[g];
+            stick_x_norm = std::clamp(static_cast<float>(virtual_couch_stick_x_[g]) / 127.0f, -1.0f, 1.0f);
+        } else {
+            curr_mask = read_sdl_couch_buttons(h);
+            stick_x_norm = std::clamp(
+                static_cast<float>(SDL_GetGamepadAxis(h, SDL_GAMEPAD_AXIS_LEFTX)) / 32767.0f,
+                -1.0f, 1.0f);
+        }
+
+        const uint16_t fresh = static_cast<uint16_t>(curr_mask & static_cast<uint16_t>(~prev_couch_buttons_[g]));
+        prev_couch_buttons_[g] = curr_mask;
+
+        int8_t stick_edge = 0;
+        if (couch_stick_dir_latched_[g] == 0) {
+            if (stick_x_norm >= kCouchStickEnterThreshold) {
+                couch_stick_dir_latched_[g] = 1;
+                stick_edge = 1;
+            } else if (stick_x_norm <= -kCouchStickEnterThreshold) {
+                couch_stick_dir_latched_[g] = -1;
+                stick_edge = -1;
+            }
+        } else if (std::fabs(stick_x_norm) <= kCouchStickExitThreshold) {
+            couch_stick_dir_latched_[g] = 0;
+        }
+
+        CouchPadAction act{};
+        act.gp_slot = static_cast<int>(g);
+        act.assigned_player_slot = resolve_player_slot_for_gamepad(static_cast<int>(g));
+        act.confirm_or_join = (fresh & kCouchBtnSouth) != 0u;
+        act.start_pressed = (fresh & kCouchBtnStart) != 0u;
+
+        if (act.assigned_player_slot >= 0) {
+            act.cycle_color = (fresh & kCouchBtnNorth) != 0u;
+            act.toggle_moves = (fresh & kCouchBtnWest) != 0u;
+            act.back_or_unready = (fresh & kCouchBtnEast) != 0u;
+
+            int delta = 0;
+            if (act.assigned_player_slot == 0) {
+                // P1 keeps D-Pad & stick dedicated to ImGui navigation; bumpers cycle P1 fighter.
+                if ((fresh & kCouchBtnRB) != 0u) ++delta;
+                if ((fresh & kCouchBtnLB) != 0u) --delta;
+            } else {
+                if ((fresh & (kCouchBtnRB | kCouchBtnDRight)) != 0u || stick_edge > 0) ++delta;
+                if ((fresh & (kCouchBtnLB | kCouchBtnDLeft)) != 0u || stick_edge < 0) --delta;
+            }
+            act.fighter_delta = static_cast<int8_t>(std::clamp(delta, -1, 1));
+        }
+
+        out[g] = act;
+    }
+    return out;
+}
+
 bool InputDriver::trigger_test_rumble() noexcept {
     if (!controls_.rumble_enabled) {
         return false;
@@ -1215,6 +1472,198 @@ bool should_forward_event_to_imgui_during_non_pausing_start(
         default:
             return true;
     }
+}
+
+bool should_forward_event_to_imgui_during_local_setup(
+    const SDL_Event& ev,
+    const InputDriver& input,
+    bool local_setup_active,
+    bool want_text_input) noexcept {
+    (void)want_text_input;
+    if (!local_setup_active) {
+        return true;
+    }
+    const bool p1_is_gamepad = (input.slots()[0].kind == InputSourceKind::Gamepad);
+    switch (ev.type) {
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            return p1_is_gamepad &&
+                   input.gamepad_instance_belongs_to_slot(static_cast<uint32_t>(ev.gaxis.which), 0u);
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            return p1_is_gamepad &&
+                   input.gamepad_instance_belongs_to_slot(static_cast<uint32_t>(ev.gbutton.which), 0u);
+        case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
+        case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
+        case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
+            return p1_is_gamepad &&
+                   input.gamepad_instance_belongs_to_slot(static_cast<uint32_t>(ev.gtouchpad.which), 0u);
+        default:
+            return true;
+    }
+}
+
+bool auto_assign_gamepad_to_local_lobby(
+    InputDriver& input,
+    int gp_slot,
+    int& local_player_count,
+    std::array<bool, sim::kMaxPlayers>& local_player_ready) noexcept {
+    if (gp_slot < 0 || static_cast<std::size_t>(gp_slot) >= GamepadSlotTable::kMaxSlots) {
+        return false;
+    }
+    if (!input.is_gamepad_slot_connected(static_cast<std::size_t>(gp_slot))) {
+        return false;
+    }
+    if (input.find_player_slot_for_gamepad(gp_slot) >= 0) {
+        return false;
+    }
+
+    const int cur_count = std::clamp(local_player_count, 2, static_cast<int>(sim::kMaxPlayers));
+    local_player_count = cur_count;
+
+    auto& slots = input.slots();
+    int target_slot = -1;
+    for (int i = 0; i < cur_count; ++i) {
+        const InputSourceKind k = slots[static_cast<std::size_t>(i)].kind;
+        if (k == InputSourceKind::None || k == InputSourceKind::Dummy) {
+            target_slot = i;
+            break;
+        }
+    }
+    if (target_slot < 0 && cur_count < static_cast<int>(sim::kMaxPlayers)) {
+        target_slot = cur_count;
+        local_player_count = cur_count + 1;
+    }
+    if (target_slot < 0) {
+        return false;
+    }
+
+    const std::size_t ts = static_cast<std::size_t>(target_slot);
+    input.assign_slot_gamepad(ts, gp_slot);
+    local_player_ready[ts] = false;
+    return true;
+}
+
+CouchLobbyApplyResult apply_couch_lobby_actions(
+    const std::array<CouchPadAction, GamepadSlotTable::kMaxSlots>& actions,
+    InputDriver& input,
+    int& local_player_count,
+    std::array<sim::CharacterId, sim::kMaxPlayers>& roster,
+    std::array<uint8_t, sim::kMaxPlayers>& local_color_slots,
+    std::array<bool, sim::kMaxPlayers>& local_player_ready,
+    bool& show_setup_move_list,
+    uint8_t& move_list_owner_slot,
+    sim::CharacterId& move_list_preview_char) noexcept {
+    CouchLobbyApplyResult res{};
+    local_player_count = std::clamp(local_player_count, 2, static_cast<int>(sim::kMaxPlayers));
+
+    if (show_setup_move_list) {
+        for (const CouchPadAction& act : actions) {
+            if (act.gp_slot < 0 || act.assigned_player_slot < 0 ||
+                act.assigned_player_slot >= static_cast<int>(sim::kMaxPlayers)) {
+                continue;
+            }
+            const std::size_t ps = static_cast<std::size_t>(act.assigned_player_slot);
+            if (act.toggle_moves) {
+                if (ps == static_cast<std::size_t>(move_list_owner_slot)) {
+                    show_setup_move_list = false;
+                    res.opened_or_toggled_move_list = true;
+                } else {
+                    move_list_owner_slot = static_cast<uint8_t>(ps);
+                    move_list_preview_char = roster[ps];
+                    res.opened_or_toggled_move_list = true;
+                    res.move_list_owner_slot = move_list_owner_slot;
+                    res.move_list_char = move_list_preview_char;
+                }
+                break;
+            }
+            if (act.back_or_unready &&
+                (ps == 0u || ps == static_cast<std::size_t>(move_list_owner_slot))) {
+                show_setup_move_list = false;
+                res.opened_or_toggled_move_list = true;
+                break;
+            }
+        }
+        return res;
+    }
+
+    for (const CouchPadAction& act : actions) {
+        if (act.gp_slot < 0) {
+            continue;
+        }
+        if (act.assigned_player_slot < 0) {
+            if (act.confirm_or_join || act.start_pressed) {
+                if (auto_assign_gamepad_to_local_lobby(input, act.gp_slot, local_player_count, local_player_ready)) {
+                    res.roster_or_rules_changed = true;
+                }
+            }
+            continue;
+        }
+        if (act.assigned_player_slot >= local_player_count) {
+            continue;
+        }
+
+        const std::size_t ps = static_cast<std::size_t>(act.assigned_player_slot);
+        if (act.toggle_moves) {
+            show_setup_move_list = true;
+            move_list_owner_slot = static_cast<uint8_t>(ps);
+            move_list_preview_char = roster[ps];
+            res.opened_or_toggled_move_list = true;
+            res.move_list_owner_slot = move_list_owner_slot;
+            res.move_list_char = move_list_preview_char;
+            continue;
+        }
+
+        if (ps == 0u) {
+            // P1 uses A for ImGui widgets, LB/RB for fighter, Y for color, Start for FIGHT!, B for Back.
+            if (act.fighter_delta != 0) {
+                roster[0] = cycle_builtin_fighter(roster[0], static_cast<int>(act.fighter_delta));
+                res.roster_or_rules_changed = true;
+            }
+            if (act.cycle_color) {
+                local_color_slots[0] = static_cast<uint8_t>((local_color_slots[0] + 1u) % sim::kMaxPlayers);
+                res.colors_changed = true;
+            }
+            if (act.start_pressed) {
+                int active_combatants = 0;
+                for (int i = 0; i < local_player_count; ++i) {
+                    const InputSourceKind k = input.slots()[static_cast<std::size_t>(i)].kind;
+                    if (k != InputSourceKind::None && k != InputSourceKind::Dummy) {
+                        ++active_combatants;
+                    }
+                }
+                if (active_combatants >= 2) {
+                    res.request_launch_fight = true;
+                }
+            }
+            if (act.back_or_unready) {
+                res.request_back_to_title = true;
+            }
+        } else {
+            // P2..P6 soft-lock with A and unlock with B; B NEVER exits LocalSetup.
+            if (local_player_ready[ps]) {
+                if (act.back_or_unready) {
+                    local_player_ready[ps] = false;
+                }
+            } else {
+                if (act.fighter_delta != 0) {
+                    roster[ps] = cycle_builtin_fighter(roster[ps], static_cast<int>(act.fighter_delta));
+                    res.roster_or_rules_changed = true;
+                }
+                if (act.cycle_color) {
+                    local_color_slots[ps] = static_cast<uint8_t>((local_color_slots[ps] + 1u) % sim::kMaxPlayers);
+                    res.colors_changed = true;
+                }
+                if (act.confirm_or_join) {
+                    local_player_ready[ps] = true;
+                }
+            }
+        }
+    }
+
+    if (res.request_launch_fight) {
+        res.request_back_to_title = false;
+    }
+    return res;
 }
 
 }  // namespace edgecase::app

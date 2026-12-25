@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <string>
 
+struct ImGuiContext;
+
 namespace edgecase::app::ui {
 
 struct UiThemeFonts {
@@ -170,5 +172,12 @@ void draw_callout_ribbon(
     ImVec2 center,
     const CalloutSplashSample& sample,
     const UiThemeFonts& fonts) noexcept;
+
+// Permanently disables Dear ImGui Ctrl+Tab / Ctrl+Shift+Tab windowing chords.
+void disable_imgui_nav_windowing_shortcuts(ImGuiContext* ctx) noexcept;
+
+// Strips GamepadFaceLeft (X / West) key events before ImGui::NewFrame() so Dear ImGui's
+// NavUpdateWindowing() cannot open the dimmed 'Untitled' windowing dialog.
+void strip_imgui_nav_windowing_events(ImGuiContext* ctx) noexcept;
 
 }  // namespace edgecase::app::ui

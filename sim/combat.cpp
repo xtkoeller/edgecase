@@ -1052,6 +1052,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                                                  state.fighters[d], dc, poses[d])) {
                         atk.special_aux = static_cast<uint8_t>(d + 1u);
                         atk.state_frame = 25u;
+                        atk.hit_targets_mask = 0u;
                         atk.vel = Vec2::zero();
                         if (atk.invuln_frames < 28u) {
                             atk.invuln_frames = 28u;
@@ -1077,27 +1078,32 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 if (!vic_trapped) {
                     atk.special_aux = 0u;
                 } else if (vulnerable[vic] && !pending[vic].valid) {
-                    const bool final_hit = (atk.state_frame == 41u);
-                    if (!final_hit) {
-                        const Vec2 desired{
-                            atk.pos.x + Fixed32::from_int(atk.facing) * Fixed32::from_ratio(115, 100),
-                            atk.pos.y,
-                        };
-                        const StageDef& st = rules.stage(static_cast<StageId>(state.stage.stage_id));
-                        apply_external_fighter_pull(
-                            state.fighters[vic],
-                            desired.x - state.fighters[vic].pos.x,
-                            desired.y - state.fighters[vic].pos.y,
-                            rules.character(state.fighters[vic].character_id),
-                            st);
+                    const uint8_t flurry_idx = static_cast<uint8_t>((atk.state_frame - 29u) / 4u);
+                    const uint8_t flurry_bit = static_cast<uint8_t>(1u << flurry_idx);
+                    if ((atk.hit_targets_mask & flurry_bit) == 0u) {
+                        atk.hit_targets_mask = static_cast<uint8_t>(atk.hit_targets_mask | flurry_bit);
+                        const bool final_hit = (atk.state_frame == 41u);
+                        if (!final_hit) {
+                            const Vec2 desired{
+                                atk.pos.x + Fixed32::from_int(atk.facing) * Fixed32::from_ratio(115, 100),
+                                atk.pos.y,
+                            };
+                            const StageDef& st = rules.stage(static_cast<StageId>(state.stage.stage_id));
+                            apply_external_fighter_pull(
+                                state.fighters[vic],
+                                desired.x - state.fighters[vic].pos.x,
+                                desired.y - state.fighters[vic].pos.y,
+                                rules.character(state.fighters[vic].character_id),
+                                st);
+                        }
+                        HitboxDef hb{};
+                        hb.damage = Fixed32::from_int(final_hit ? 16 : 5);
+                        hb.kb_base = Fixed32::from_int(final_hit ? 52 : 8);
+                        hb.kb_scaling = Fixed32::from_ratio(final_hit ? 124 : 8, 100);
+                        hb.launch_angle = degrees_to_bam(final_hit ? 72 : 75);
+                        pending[vic] = PendingHit{true, static_cast<int8_t>(i), atk.facing, -1, 4u,
+                                                  kProjMoveIdUltimate, 0u, hb};
                     }
-                    HitboxDef hb{};
-                    hb.damage = Fixed32::from_int(final_hit ? 16 : 5);
-                    hb.kb_base = Fixed32::from_int(final_hit ? 52 : 8);
-                    hb.kb_scaling = Fixed32::from_ratio(final_hit ? 124 : 8, 100);
-                    hb.launch_angle = degrees_to_bam(final_hit ? 72 : 75);
-                    pending[vic] = PendingHit{true, static_cast<int8_t>(i), atk.facing, -1, 4u,
-                                              kProjMoveIdUltimate, 0u, hb};
                 }
             }
         } else if (cid != CharacterId::Blitz && cid != CharacterId::Zephyr &&

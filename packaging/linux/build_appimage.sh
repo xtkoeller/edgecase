@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-VERSION="${VERSION:-0.6.2}"
+VERSION="${VERSION:-0.7.1}"
 VERSION="${VERSION#v}"
 VERSION="${VERSION#V}"
 DEFAULT_SERVER="${DEFAULT_SERVER:-127.0.0.1:7777}"

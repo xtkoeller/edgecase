@@ -1078,6 +1078,18 @@ const sim::GameState& SessionController::latest_confirmed_state() const noexcept
     return current_state_;
 }
 
+uint32_t SessionController::latest_online_confirmed_frame() const noexcept {
+    return (mode_ == SessionMode::OnlineMatch && online_peer_ != nullptr)
+               ? online_peer_->last_synced_state_frame()
+               : 0u;
+}
+
+const sim::GameState* SessionController::online_confirmed_state(uint32_t state_frame) const noexcept {
+    return (mode_ == SessionMode::OnlineMatch && online_peer_ != nullptr)
+               ? online_peer_->confirmed_state(state_frame)
+               : nullptr;
+}
+
 net::RollbackStats SessionController::rollback_stats() const noexcept {
     net::RollbackStats out = accumulated_stats_;
     if (online_peer_ != nullptr) {

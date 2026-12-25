@@ -19,7 +19,9 @@
 #include "app/stage_meshes.hpp"
 #include "app/rumble.hpp"
 #include "app/online_config.hpp"
+#include "app/potg.hpp"
 #include "app/session_controller.hpp"
+#include "net/transport.hpp"
 #include "app/ui_theme_tokens.hpp"
 #include "app/updater.hpp"
 #include "app/user_paths.hpp"
@@ -45,6 +47,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <string_view>
 
 using namespace edgecase::app;
 using namespace edgecase::sim;
@@ -4242,7 +4245,7 @@ EDGECASE_TEST(test_rumble_pulses_thresholds_melee_confirm_online_isolation_and_d
         EXPECT_EQ(ev.pulses[1].duration_ms, 0u);
     }
 
-    // 1b. Jab / light melee hit (4% dmg, 0.30 kb on P1; P0 attacker hitlag 0 -> 3) -> crisp Xbox spin-up pulse
+    // 1b. Jab / light melee hit (4% dmg, 0.30 kb on P1; P0 attacker hitlag 0 -> 3) -> crisp controller spin-up pulse
     {
         GameState prev = base;
         prev.fighters[0].action_state = ActionState::Attack;
@@ -8416,6 +8419,1106 @@ EDGECASE_TEST(test_final_fix_wave_non_pausing_start_imgui_isolation) {
     EXPECT_EQ(drv.collect_imgui_gamepad_handles(false, 0u, collected), 2);
     EXPECT_EQ(collected[0], h0);
     EXPECT_EQ(collected[1], h1);
+}
+
+EDGECASE_TEST(test_pass71_screen_focus_tracker_and_tab_cycling) {
+    FrontEndState fe{};
+    EXPECT_TRUE(fe.focus_tracker.reset_title);
+
+    ScreenFocusTracker ft{};
+    EXPECT_TRUE(ft.reset_title);
+    EXPECT_TRUE(!ft.initialized);
+
+    // First update on Title keeps reset_title true; second frame clears it.
+    ft.update(FrontEndScreen::Title, false, false, false, false, false);
+    EXPECT_TRUE(ft.reset_title);
+    EXPECT_TRUE(ft.initialized);
+    ft.update(FrontEndScreen::Title, false, false, false, false, false);
+    EXPECT_TRUE(!ft.reset_title);
+
+    // Title -> LocalSetup
+    ft.update(FrontEndScreen::LocalSetup, false, false, false, false, false);
+    EXPECT_TRUE(ft.reset_local_setup);
+    ft.update(FrontEndScreen::LocalSetup, false, false, false, false, false);
+    EXPECT_TRUE(!ft.reset_local_setup);
+
+    // Setup move list modal open
+    ft.update(FrontEndScreen::LocalSetup, false, false, false, true, false);
+    EXPECT_TRUE(ft.reset_move_list_modal);
+    ft.update(FrontEndScreen::LocalSetup, false, false, false, true, false);
+    EXPECT_TRUE(!ft.reset_move_list_modal);
+
+    // Settings
+    ft.update(FrontEndScreen::Settings, false, false, false, false, false);
+    EXPECT_TRUE(ft.reset_settings);
+    ft.update(FrontEndScreen::Settings, false, false, false, false, false);
+    EXPECT_TRUE(!ft.reset_settings);
+
+    // Online + lobby move list modal open
+    ft.update(FrontEndScreen::Online, false, false, false, false, false, false);
+    EXPECT_TRUE(ft.reset_online);
+    ft.update(FrontEndScreen::Online, false, false, false, false, true, false);
+    EXPECT_TRUE(ft.reset_move_list_modal);
+    EXPECT_TRUE(!ft.reset_online);
+    ft.update(FrontEndScreen::Online, false, false, false, false, true, false);
+    EXPECT_TRUE(!ft.reset_move_list_modal);
+
+    // Online AuthGate -> InBrowser transition pulses reset_online for one frame
+    ft.update(FrontEndScreen::Online, false, false, false, false, false, true);
+    EXPECT_TRUE(ft.reset_online);
+    ft.update(FrontEndScreen::Online, false, false, false, false, false, true);
+    EXPECT_TRUE(!ft.reset_online);
+
+    // Transitioning online_in_browser true while NOT on Online screen does not pulse reset_online
+    ft.update(FrontEndScreen::InMatch, false, false, false, false, false, false);
+    ft.update(FrontEndScreen::InMatch, false, false, false, false, false, true);
+    EXPECT_TRUE(!ft.reset_online);
+
+    // InMatch with pause_open = true
+    ft.update(FrontEndScreen::InMatch, true, false, false, false, false);
+    EXPECT_TRUE(ft.reset_start_menu);
+    ft.update(FrontEndScreen::InMatch, true, false, false, false, false);
+    EXPECT_TRUE(!ft.reset_start_menu);
+
+    // Online match menu open
+    ft.update(FrontEndScreen::InMatch, false, true, false, false, false);
+    EXPECT_TRUE(ft.reset_start_menu);
+    ft.update(FrontEndScreen::InMatch, false, true, false, false, false);
+    EXPECT_TRUE(!ft.reset_start_menu);
+
+    // Results visible
+    ft.update(FrontEndScreen::InMatch, false, false, true, false, false);
+    EXPECT_TRUE(ft.reset_results);
+    ft.update(FrontEndScreen::InMatch, false, false, true, false, false);
+    EXPECT_TRUE(!ft.reset_results);
+
+    // Return to Title
+    ft.update(FrontEndScreen::Title, false, false, false, false, false);
+    EXPECT_TRUE(ft.reset_title);
+
+    // Tab cycling across Settings (2), Start Menu (4), Online Browser (3), and empty (0)
+    EXPECT_EQ(cycle_tab_index(0, -1, 2), 1);
+    EXPECT_EQ(cycle_tab_index(1, +1, 2), 0);
+    EXPECT_EQ(cycle_tab_index(0, -1, 4), 3);
+    EXPECT_EQ(cycle_tab_index(2, +1, 3), 0);
+    EXPECT_EQ(cycle_tab_index(0, 0, 0), 0);
+    EXPECT_EQ(cycle_tab_index(1, -5, 4), 0);
+
+    // Nav windowing key filter predicate
+    EXPECT_TRUE(should_drop_imgui_nav_windowing_key(42, 42));
+    EXPECT_TRUE(!should_drop_imgui_nav_windowing_key(41, 42));
+}
+
+EDGECASE_TEST(test_pass71_two_column_move_list_split_covers_all_fighters) {
+    const ControlsConfig cfg = ControlsConfig::defaults();
+    for (int ci = static_cast<int>(CharacterId::Base); ci <= static_cast<int>(CharacterId::Esper); ++ci) {
+        const auto cid = static_cast<CharacterId>(ci);
+        const std::vector<MoveListEntry> all = get_fighter_move_list(cid, cfg, 0u, true);
+        const MoveListColumnSplit split = split_move_list_two_columns(all);
+
+        EXPECT_EQ(split.left_specials_and_ult.size() + split.right_normals_strongs_aerials.size(), all.size());
+        EXPECT_TRUE(split.left_specials_and_ult.size() >= 5u && split.left_specials_and_ult.size() <= 7u);
+
+        std::size_t expected_left = 0u;
+        std::size_t expected_normals = 0u;
+        std::size_t expected_throws = 0u;
+        std::size_t expected_strongs = 0u;
+        std::size_t expected_aerials = 0u;
+        for (const MoveListEntry& e : all) {
+            switch (e.category) {
+                case MoveListCategory::Specials:
+                case MoveListCategory::Ultimate:
+                    ++expected_left;
+                    break;
+                case MoveListCategory::Normals:
+                    ++expected_normals;
+                    break;
+                case MoveListCategory::Throws:
+                    ++expected_throws;
+                    break;
+                case MoveListCategory::Strongs:
+                    ++expected_strongs;
+                    break;
+                case MoveListCategory::Aerials:
+                    ++expected_aerials;
+                    break;
+            }
+        }
+        EXPECT_EQ(split.left_specials_and_ult.size(), expected_left);
+        EXPECT_EQ(expected_aerials, static_cast<std::size_t>(5u));
+
+        std::size_t got_specials = 0u;
+        std::size_t got_ult = 0u;
+        for (const MoveListEntry& e : split.left_specials_and_ult) {
+            EXPECT_TRUE(e.category == MoveListCategory::Specials || e.category == MoveListCategory::Ultimate);
+            if (e.category == MoveListCategory::Specials) {
+                ++got_specials;
+            } else {
+                ++got_ult;
+            }
+        }
+        EXPECT_TRUE(got_specials >= 4u);
+        EXPECT_EQ(got_ult, static_cast<std::size_t>(1u));
+
+        std::size_t got_normals = 0u;
+        std::size_t got_throws = 0u;
+        std::size_t got_strongs = 0u;
+        std::size_t got_aerials = 0u;
+        for (const MoveListEntry& e : split.right_normals_strongs_aerials) {
+            EXPECT_TRUE(e.category != MoveListCategory::Specials && e.category != MoveListCategory::Ultimate);
+            if (e.category == MoveListCategory::Normals) ++got_normals;
+            else if (e.category == MoveListCategory::Throws) ++got_throws;
+            else if (e.category == MoveListCategory::Strongs) ++got_strongs;
+            else if (e.category == MoveListCategory::Aerials) ++got_aerials;
+        }
+        EXPECT_EQ(got_normals, expected_normals);
+        EXPECT_EQ(got_throws, expected_throws);
+        EXPECT_EQ(got_strongs, expected_strongs);
+        EXPECT_EQ(got_aerials, expected_aerials);
+    }
+}
+
+EDGECASE_TEST(test_pass71_couch_pad_polling_simultaneous_and_hysteresis) {
+    InputDriver drv{};
+    const int gp0 = drv.register_virtual_gamepad_for_test(301u, "Couch Pad 1");
+    const int gp1 = drv.register_virtual_gamepad_for_test(302u, "Couch Pad 2");
+    const int gp2 = drv.register_virtual_gamepad_for_test(303u, "Couch Pad 3");
+    EXPECT_EQ(gp0, 0);
+    EXPECT_EQ(gp1, 1);
+    EXPECT_EQ(gp2, 2);
+
+    drv.assign_slot_gamepad(0u, 0);
+    drv.assign_slot_gamepad(1u, 1);
+    EXPECT_EQ(drv.find_player_slot_for_gamepad(0), 0);
+    EXPECT_EQ(drv.find_player_slot_for_gamepad(1), 1);
+    EXPECT_EQ(drv.find_player_slot_for_gamepad(2), -1);
+
+    drv.reset_couch_lobby_latches();
+
+    // Frame 1: simultaneous inputs across GP0 (P1 RB + stick right), GP1 (P2 stick right + Y), GP2 (unjoined A)
+    drv.inject_virtual_couch_state_for_test(0, kCouchBtnRB, 120);
+    drv.inject_virtual_couch_state_for_test(1, kCouchBtnNorth, 100);
+    drv.inject_virtual_couch_state_for_test(2, kCouchBtnSouth, 0);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(acts[0].gp_slot, 0);
+        EXPECT_EQ(acts[0].assigned_player_slot, 0);
+        EXPECT_EQ(static_cast<int>(acts[0].fighter_delta), 1);
+        EXPECT_EQ(acts[1].gp_slot, 1);
+        EXPECT_EQ(acts[1].assigned_player_slot, 1);
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 1);
+        EXPECT_TRUE(acts[1].cycle_color);
+        EXPECT_EQ(acts[2].gp_slot, 2);
+        EXPECT_EQ(acts[2].assigned_player_slot, -1);
+        EXPECT_TRUE(acts[2].confirm_or_join);
+    }
+
+    // Frame 2: GP0 releases RB while holding stick_x=+120 (P1 stick must never cycle fighter); GP1 holds stick+Y
+    drv.inject_virtual_couch_state_for_test(0, 0u, 120);
+    drv.inject_virtual_couch_state_for_test(1, kCouchBtnNorth, 100);
+    drv.inject_virtual_couch_state_for_test(2, 0u, 0);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(static_cast<int>(acts[0].fighter_delta), 0);
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 0);
+        EXPECT_TRUE(!acts[1].cycle_color);
+        EXPECT_TRUE(!acts[2].confirm_or_join);
+    }
+
+    // Frame 3: GP1 lowers stick_x=+40 (~0.31 > 0.20 hysteresis reset threshold)
+    drv.inject_virtual_couch_state_for_test(1, 0u, 40);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 0);
+    }
+
+    // Frame 4: GP1 pushes back to +100 without dropping <= 0.20 -> must NOT re-trigger
+    drv.inject_virtual_couch_state_for_test(1, 0u, 100);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 0);
+    }
+
+    // Frame 5: GP1 returns to neutral (0 <= 0.20), clearing latch
+    drv.inject_virtual_couch_state_for_test(1, 0u, 0);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 0);
+    }
+
+    // Frame 6: GP1 pushes left (-100) -> emits -1 edge
+    drv.inject_virtual_couch_state_for_test(1, 0u, -100);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), -1);
+    }
+}
+
+EDGECASE_TEST(test_pass71_couch_lobby_auto_join_ready_and_p1_only_back) {
+    InputDriver drv{};
+    const int gp0 = drv.register_virtual_gamepad_for_test(401u, "Lobby Pad 1");
+    const int gp1 = drv.register_virtual_gamepad_for_test(402u, "Lobby Pad 2");
+    const int gp2 = drv.register_virtual_gamepad_for_test(403u, "Lobby Pad 3");
+    EXPECT_EQ(gp0, 0);
+    EXPECT_EQ(gp1, 1);
+    EXPECT_EQ(gp2, 2);
+
+    int dummy0 = 0;
+    int dummy1 = 0;
+    int dummy2 = 0;
+    auto* const h0 = reinterpret_cast<SDL_Gamepad*>(&dummy0);
+    auto* const h1 = reinterpret_cast<SDL_Gamepad*>(&dummy1);
+    auto* const h2 = reinterpret_cast<SDL_Gamepad*>(&dummy2);
+    drv.set_virtual_gamepad_handle_for_test(0, h0);
+    drv.set_virtual_gamepad_handle_for_test(1, h1);
+    drv.set_virtual_gamepad_handle_for_test(2, h2);
+
+    drv.assign_slot_gamepad(0u, 0);
+    drv.assign_slot_gamepad(1u, 1);
+
+    int local_player_count = 2;
+    std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    std::array<uint8_t, kMaxPlayers> color_slots = {0u, 1u, 2u, 3u, 4u, 5u};
+    FrontEndState fe{};
+    auto& ready = fe.local_player_ready;
+    bool show_setup_ml = false;
+    uint8_t ml_owner = 0u;
+    CharacterId ml_char = CharacterId::Base;
+
+    auto empty_actions = []() {
+        return std::array<CouchPadAction, GamepadSlotTable::kMaxSlots>{};
+    };
+
+    // Unjoined GP2 presses A -> auto-joins into P3, expanding local_player_count 2 -> 3
+    {
+        auto acts = empty_actions();
+        acts[2].gp_slot = 2;
+        acts[2].assigned_player_slot = -1;
+        acts[2].confirm_or_join = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_EQ(local_player_count, 3);
+        EXPECT_EQ(drv.slots()[2].kind, InputSourceKind::Gamepad);
+        EXPECT_EQ(drv.slots()[2].gamepad_slot, 2);
+        EXPECT_TRUE(r.roster_or_rules_changed);
+        EXPECT_TRUE(!ready[2]);
+    }
+
+    // P2 cycles fighter (Base -> Striker) and color (1 -> 2)
+    {
+        auto acts = empty_actions();
+        acts[1].gp_slot = 1;
+        acts[1].assigned_player_slot = 1;
+        acts[1].fighter_delta = 1;
+        acts[1].cycle_color = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_EQ(roster[1], CharacterId::Striker);
+        EXPECT_EQ(static_cast<int>(color_slots[1]), 2);
+        EXPECT_TRUE(r.roster_or_rules_changed);
+        EXPECT_TRUE(r.colors_changed);
+    }
+
+    // P2 locks READY! with A
+    {
+        auto acts = empty_actions();
+        acts[1].gp_slot = 1;
+        acts[1].assigned_player_slot = 1;
+        acts[1].confirm_or_join = true;
+        (void)apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(ready[1]);
+    }
+
+    // While READY!, P2 fighter/color changes are ignored (soft lock)
+    {
+        auto acts = empty_actions();
+        acts[1].gp_slot = 1;
+        acts[1].assigned_player_slot = 1;
+        acts[1].fighter_delta = 1;
+        acts[1].cycle_color = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_EQ(roster[1], CharacterId::Striker);
+        EXPECT_EQ(static_cast<int>(color_slots[1]), 2);
+        EXPECT_TRUE(!r.roster_or_rules_changed);
+        EXPECT_TRUE(!r.colors_changed);
+    }
+
+    // P2 presses B -> unlocks READY!, NEVER backs out to Title
+    {
+        auto acts = empty_actions();
+        acts[1].gp_slot = 1;
+        acts[1].assigned_player_slot = 1;
+        acts[1].back_or_unready = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(!ready[1]);
+        EXPECT_TRUE(!r.request_back_to_title);
+    }
+
+    // P2 presses B again while already unlocked -> STILL never backs out to Title
+    {
+        auto acts = empty_actions();
+        acts[1].gp_slot = 1;
+        acts[1].assigned_player_slot = 1;
+        acts[1].back_or_unready = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(!r.request_back_to_title);
+    }
+
+    // P2 presses X -> opens P2 Move List showing Striker
+    {
+        auto acts = empty_actions();
+        acts[1].gp_slot = 1;
+        acts[1].assigned_player_slot = 1;
+        acts[1].toggle_moves = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(show_setup_ml);
+        EXPECT_EQ(static_cast<int>(ml_owner), 1);
+        EXPECT_EQ(ml_char, CharacterId::Striker);
+        EXPECT_TRUE(r.opened_or_toggled_move_list);
+        EXPECT_EQ(static_cast<int>(r.move_list_owner_slot), 1);
+        EXPECT_EQ(r.move_list_char, CharacterId::Striker);
+    }
+
+    // While Move List modal is open, P1 pressing B closes modal without exiting LocalSetup
+    {
+        auto acts = empty_actions();
+        acts[0].gp_slot = 0;
+        acts[0].assigned_player_slot = 0;
+        acts[0].back_or_unready = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(!show_setup_ml);
+        EXPECT_TRUE(!r.request_back_to_title);
+    }
+
+    // With modal closed, P1 pressing Start launches fight (>= 2 active combatants)
+    {
+        auto acts = empty_actions();
+        acts[0].gp_slot = 0;
+        acts[0].assigned_player_slot = 0;
+        acts[0].start_pressed = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(r.request_launch_fight);
+        EXPECT_TRUE(!r.request_back_to_title);
+    }
+
+    // With modal closed, P1 pressing B returns to Title
+    {
+        auto acts = empty_actions();
+        acts[0].gp_slot = 0;
+        acts[0].assigned_player_slot = 0;
+        acts[0].back_or_unready = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(r.request_back_to_title);
+    }
+
+    // P1-only ImGui gamepad handle isolation and event filtering during LocalSetup
+    {
+        std::array<SDL_Gamepad*, GamepadSlotTable::kMaxSlots> collected{};
+        EXPECT_EQ(drv.collect_imgui_gamepad_handles(true, 0u, collected), 1);
+        EXPECT_EQ(collected[0], h0);
+        EXPECT_EQ(collected[1], static_cast<SDL_Gamepad*>(nullptr));
+
+        SDL_Event gp0_btn{};
+        gp0_btn.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        gp0_btn.gbutton.which = 401u;
+        SDL_Event gp1_btn{};
+        gp1_btn.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        gp1_btn.gbutton.which = 402u;
+        SDL_Event gp1_axis{};
+        gp1_axis.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+        gp1_axis.gaxis.which = 402u;
+        SDL_Event kb_ev{};
+        kb_ev.type = SDL_EVENT_KEY_DOWN;
+        SDL_Event mouse_ev{};
+        mouse_ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+
+        EXPECT_TRUE(should_forward_event_to_imgui_during_local_setup(gp0_btn, drv, true, false));
+        EXPECT_TRUE(!should_forward_event_to_imgui_during_local_setup(gp1_btn, drv, true, false));
+        EXPECT_TRUE(!should_forward_event_to_imgui_during_local_setup(gp1_axis, drv, true, false));
+        EXPECT_TRUE(should_forward_event_to_imgui_during_local_setup(kb_ev, drv, true, false));
+        EXPECT_TRUE(should_forward_event_to_imgui_during_local_setup(mouse_ev, drv, true, false));
+        EXPECT_TRUE(should_forward_event_to_imgui_during_local_setup(gp1_btn, drv, false, false));
+    }
+}
+
+EDGECASE_TEST(test_pass71_couch_lobby_reset_latches_suppresses_held_b_and_a) {
+    InputDriver drv{};
+    const int gp0 = drv.register_virtual_gamepad_for_test(501u, "Return Pad 1");
+    const int gp1 = drv.register_virtual_gamepad_for_test(502u, "Return Pad 2");
+    EXPECT_EQ(gp0, 0);
+    EXPECT_EQ(gp1, 1);
+    drv.assign_slot_gamepad(0u, 0);
+    drv.assign_slot_gamepad(1u, 1);
+
+    // Simulate returning to LocalSetup from Settings while P1 holds B+A and P2 holds B + stick right (+100)
+    drv.inject_virtual_couch_state_for_test(0, static_cast<uint16_t>(kCouchBtnEast | kCouchBtnSouth), 0);
+    drv.inject_virtual_couch_state_for_test(1, kCouchBtnEast, 100);
+    drv.reset_couch_lobby_latches();
+
+    int local_player_count = 2;
+    std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    std::array<uint8_t, kMaxPlayers> color_slots = {0u, 1u, 2u, 3u, 4u, 5u};
+    FrontEndState fe{};
+    fe.local_player_ready[1] = true;
+    bool show_setup_ml = false;
+    uint8_t ml_owner = 0u;
+    CharacterId ml_char = CharacterId::Base;
+
+    // Immediately polling while B, A, and stick right remain held must emit ZERO edges
+    // (no exit to Title, no P2 unlock, no phantom fighter_delta)
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_TRUE(!acts[0].back_or_unready);
+        EXPECT_TRUE(!acts[0].confirm_or_join);
+        EXPECT_TRUE(!acts[1].back_or_unready);
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 0);
+
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, fe.local_player_ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(!r.request_back_to_title);
+        EXPECT_TRUE(fe.local_player_ready[1]);
+    }
+
+    // Releasing B/A and returning stick below 0.20f clears latches; subsequent pushes fire cleanly
+    drv.inject_virtual_couch_state_for_test(0, 0u, 0);
+    drv.inject_virtual_couch_state_for_test(1, 0u, 0);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 0);
+    }
+
+    drv.inject_virtual_couch_state_for_test(0, kCouchBtnEast, 0);
+    drv.inject_virtual_couch_state_for_test(1, 0u, 100);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_TRUE(acts[0].back_or_unready);
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 1);
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, fe.local_player_ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(r.request_back_to_title);
+    }
+}
+
+EDGECASE_TEST(test_pass71_potg_scoring_ranks_multi_ko_and_ult_over_single_ko) {
+    const SimRules rules = SimRules::defaults();
+    const StageDef& st = rules.stage(StageId::Arena);
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    PotgRecorder recorder{};
+    GameState prev = init_game_state(101u, 2u, roster, 4u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+    prev.fighters[0].pos = Vec2{Fixed32::zero(), st.floor_y};
+    prev.fighters[1].pos = Vec2{Fixed32::from_int(2), st.floor_y};
+    prev.frame = 1u;
+
+    auto step_neutral = [&](uint32_t count) {
+        for (uint32_t i = 0u; i < count; ++i) {
+            GameState curr = prev;
+            curr.frame = prev.frame + 1u;
+            recorder.observe_frame(prev, curr, rules);
+            prev = curr;
+        }
+    };
+
+    // Window A: 80 neutral frames + single normal KO by P0 + 60 tail frames
+    step_neutral(80u);
+    {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        KoEvent ev{};
+        ev.frame = curr.frame;
+        ev.move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+        ev.victim_damage_x10 = 1150u;
+        ev.killer_slot = 0;
+        ev.victim_slot = 1u;
+        ev.blast_zone = 2u;
+        ev.flags = 0u;
+        curr.ko_log[curr.ko_log_count++] = ev;
+        curr.fighters[0].kos = 1u;
+        curr.fighters[1].stocks = 3u;
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    step_neutral(60u);
+
+    EXPECT_TRUE(recorder.has_highlight());
+    EXPECT_EQ(static_cast<int>(recorder.meta().star_slot), 0);
+    EXPECT_EQ(static_cast<int>(recorder.meta().ko_count), 1);
+    const uint32_t window_a_score = recorder.meta().score;
+    EXPECT_TRUE(window_a_score >= kPotgMinHighlightScore);
+
+    // Gap long enough to roll Window A completely out of the 270-frame ring
+    step_neutral(270u);
+
+    // Window B: P1 at 125% damage offstage in Ultimate scores 2 KOs + 60 tail frames
+    {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        curr.fighters[1].damage = Fixed32::from_int(125);
+        curr.fighters[1].pos = Vec2{st.floor_x_max + Fixed32::from_int(3), st.floor_y + Fixed32::from_int(1)};
+        curr.fighters[1].action_state = ActionState::Ultimate;
+
+        KoEvent ev1{};
+        ev1.frame = curr.frame;
+        ev1.move_id = kProjMoveIdUltimate;
+        ev1.victim_damage_x10 = 1200u;
+        ev1.killer_slot = 1;
+        ev1.victim_slot = 0u;
+        ev1.blast_zone = 2u;
+        ev1.flags = 0u;
+        curr.ko_log[curr.ko_log_count++] = ev1;
+
+        KoEvent ev2 = ev1;
+        ev2.victim_damage_x10 = 1350u;
+        curr.ko_log[curr.ko_log_count++] = ev2;
+        curr.fighters[1].kos = 2u;
+
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    step_neutral(60u);
+
+    EXPECT_TRUE(recorder.has_highlight());
+    EXPECT_EQ(static_cast<int>(recorder.meta().star_slot), 1);
+    EXPECT_EQ(static_cast<int>(recorder.meta().ko_count), 2);
+    EXPECT_EQ(static_cast<int>(recorder.meta().used_ultimate), 1);
+    EXPECT_EQ(static_cast<int>(recorder.meta().clutch_ko), 1);
+    EXPECT_EQ(static_cast<int>(recorder.meta().offstage_ko), 1);
+    EXPECT_TRUE(recorder.meta().score > window_a_score);
+    EXPECT_TRUE(std::string_view(recorder.meta().headline_cstr()).find("DOUBLE KO") != std::string_view::npos);
+
+    // Grounded center-stage ForwardStrong KO where victim is offstage must NOT set offstage_ko or CLUTCH EDGEGUARD
+    {
+        PotgRecorder rec_grounded{};
+        GameState gp = init_game_state(102u, 2u, roster, 4u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+        gp.fighters[0].pos = Vec2{Fixed32::zero(), st.floor_y};
+        gp.fighters[1].pos = Vec2{st.floor_x_max + Fixed32::from_int(4), st.floor_y};
+        gp.frame = 1u;
+        for (uint32_t i = 0u; i < 60u; ++i) {
+            GameState gc = gp;
+            gc.frame = gp.frame + 1u;
+            rec_grounded.observe_frame(gp, gc, rules);
+            gp = gc;
+        }
+        GameState gc = gp;
+        gc.frame = gp.frame + 1u;
+        KoEvent ev{};
+        ev.frame = gc.frame;
+        ev.move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+        ev.victim_damage_x10 = 1150u;
+        ev.killer_slot = 0;
+        ev.victim_slot = 1u;
+        ev.blast_zone = 2u;
+        ev.flags = 0u;
+        gc.ko_log[gc.ko_log_count++] = ev;
+        gc.fighters[0].kos = 1u;
+        gc.fighters[1].stocks = 3u;
+        rec_grounded.observe_frame(gp, gc, rules);
+        rec_grounded.finalize_at_match_end();
+
+        EXPECT_TRUE(rec_grounded.has_highlight());
+        EXPECT_EQ(static_cast<int>(rec_grounded.meta().offstage_ko), 0);
+        EXPECT_TRUE(std::string_view(rec_grounded.meta().headline_cstr()).find("CLUTCH EDGEGUARD") ==
+                    std::string_view::npos);
+    }
+
+    // DownAir spike KO sets offstage_ko == 1 even when killer is onstage
+    {
+        PotgRecorder rec_spike{};
+        GameState gp = init_game_state(103u, 2u, roster, 4u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+        gp.fighters[0].pos = Vec2{Fixed32::zero(), st.floor_y};
+        gp.fighters[1].pos = Vec2{Fixed32::from_int(1), st.floor_y};
+        gp.frame = 1u;
+        for (uint32_t i = 0u; i < 60u; ++i) {
+            GameState gc = gp;
+            gc.frame = gp.frame + 1u;
+            rec_spike.observe_frame(gp, gc, rules);
+            gp = gc;
+        }
+        GameState gc = gp;
+        gc.frame = gp.frame + 1u;
+        KoEvent ev{};
+        ev.frame = gc.frame;
+        ev.move_id = static_cast<uint16_t>(MoveId::DownAir);
+        ev.victim_damage_x10 = 1150u;
+        ev.killer_slot = 0;
+        ev.victim_slot = 1u;
+        ev.blast_zone = 3u;
+        ev.flags = 0u;
+        gc.ko_log[gc.ko_log_count++] = ev;
+        gc.fighters[0].kos = 1u;
+        gc.fighters[1].stocks = 3u;
+        rec_spike.observe_frame(gp, gc, rules);
+        rec_spike.finalize_at_match_end();
+
+        EXPECT_TRUE(rec_spike.has_highlight());
+        EXPECT_EQ(static_cast<int>(rec_spike.meta().offstage_ko), 1);
+    }
+}
+
+EDGECASE_TEST(test_pass71_potg_final_stock_clincher_and_zero_highlight_skip) {
+    const SimRules rules = SimRules::defaults();
+    const StageDef& st = rules.stage(StageId::Arena);
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    PotgRecorder recorder{};
+
+    // Case A: Zero-highlight match (90 idle/low-damage frames, 0 KOs)
+    {
+        GameState prev = init_game_state(202u, 2u, roster, 4u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+        prev.frame = 1u;
+        for (uint32_t i = 0u; i < 90u; ++i) {
+            GameState curr = prev;
+            curr.frame = prev.frame + 1u;
+            if (i == 30u) {
+                curr.fighters[0].damage_dealt_x10 = 150u;  // 15% poke -> < 100 pts
+            }
+            recorder.observe_frame(prev, curr, rules);
+            prev = curr;
+        }
+        recorder.finalize_at_match_end();
+        EXPECT_TRUE(!recorder.has_highlight());
+    }
+
+    // Case B: Final-stock KO only 12 frames before match end
+    {
+        recorder.reset();
+        GameState prev = init_game_state(203u, 2u, roster, 1u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+        prev.fighters[0].pos = Vec2{Fixed32::zero(), st.floor_y};
+        prev.fighters[1].pos = Vec2{Fixed32::from_int(2), st.floor_y};
+        prev.frame = 1u;
+
+        for (uint32_t i = 0u; i < 80u; ++i) {
+            GameState curr = prev;
+            curr.frame = prev.frame + 1u;
+            recorder.observe_frame(prev, curr, rules);
+            prev = curr;
+        }
+        {
+            GameState curr = prev;
+            curr.frame = prev.frame + 1u;
+            KoEvent ev{};
+            ev.frame = curr.frame;
+            ev.move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+            ev.victim_damage_x10 = 1100u;
+            ev.killer_slot = 0;
+            ev.victim_slot = 1u;
+            ev.blast_zone = 2u;
+            ev.flags = 0u;
+            curr.ko_log[curr.ko_log_count++] = ev;
+            curr.fighters[0].kos = 1u;
+            curr.fighters[1].stocks = 0u;
+            curr.fighters[1].active = 0u;
+            recorder.observe_frame(prev, curr, rules);
+            prev = curr;
+        }
+        for (uint32_t i = 0u; i < 12u; ++i) {
+            GameState curr = prev;
+            curr.frame = prev.frame + 1u;
+            recorder.observe_frame(prev, curr, rules);
+            prev = curr;
+        }
+        recorder.finalize_at_match_end();
+        EXPECT_TRUE(recorder.has_highlight());
+        EXPECT_EQ(static_cast<int>(recorder.meta().final_stock_ko), 1);
+        EXPECT_EQ(static_cast<int>(recorder.meta().star_slot), 0);
+        EXPECT_TRUE(recorder.best_frame_count() >= 12u);
+    }
+
+    // Case C: Countdown & duplicate/rewound frame guard
+    {
+        recorder.reset();
+        GameState prev = init_game_state(204u, 2u, roster, 2u, StageId::Arena, rules, false, ItemsMode::Off, true, 10u);
+        prev.frame = 1u;
+        {
+            // Countdown frame carrying a bogus KO must be ignored
+            GameState cd = prev;
+            cd.frame = 2u;
+            cd.stage.countdown_frames = 5u;
+            KoEvent ev{};
+            ev.frame = 2u;
+            ev.killer_slot = 0;
+            ev.victim_slot = 1u;
+            cd.ko_log[cd.ko_log_count++] = ev;
+            recorder.observe_frame(prev, cd, rules);
+            recorder.finalize_at_match_end();
+            EXPECT_TRUE(!recorder.has_highlight());
+        }
+        {
+            // Valid frame 10 -> duplicate frame 10 -> rewound frame 9 -> valid frame 11
+            GameState f10 = prev;
+            f10.stage.countdown_frames = 0u;
+            f10.frame = 10u;
+            recorder.observe_frame(prev, f10, rules);
+
+            GameState dup = f10;
+            dup.ko_log_count = 1u;
+            dup.ko_log[0].killer_slot = 0;
+            dup.ko_log[0].victim_slot = 1u;
+            recorder.observe_frame(prev, dup, rules);
+
+            GameState rew = f10;
+            rew.frame = 9u;
+            rew.ko_log_count = 1u;
+            rew.ko_log[0].killer_slot = 0;
+            rew.ko_log[0].victim_slot = 1u;
+            recorder.observe_frame(prev, rew, rules);
+
+            recorder.finalize_at_match_end();
+            EXPECT_TRUE(!recorder.has_highlight());
+        }
+    }
+}
+
+EDGECASE_TEST(test_pass71_potg_player_slow_mo_curve_and_camera_zoom) {
+    const SimRules rules = SimRules::defaults();
+    const StageDef& st = rules.stage(StageId::Arena);
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    PotgRecorder recorder{};
+    GameState prev = init_game_state(303u, 2u, roster, 4u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+    prev.fighters[0].pos = Vec2{Fixed32::from_int(-2), st.floor_y};
+    prev.fighters[1].pos = Vec2{Fixed32::from_int(2), st.floor_y};
+    prev.frame = 1u;
+
+    // 130 neutral lead-in + KO at index 130 + 60 tail => frame_count >= 180, peak_offset == 130
+    for (uint32_t i = 0u; i < 130u; ++i) {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        KoEvent ev{};
+        ev.frame = curr.frame;
+        ev.move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+        ev.victim_damage_x10 = 1200u;
+        ev.killer_slot = 0;
+        ev.victim_slot = 1u;
+        ev.blast_zone = 2u;
+        curr.ko_log[curr.ko_log_count++] = ev;
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    for (uint32_t i = 0u; i < 60u; ++i) {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    recorder.finalize_at_match_end();
+    EXPECT_TRUE(recorder.has_highlight());
+    EXPECT_TRUE(recorder.best_frame_count() >= 180u);
+
+    PotgPlayer player{};
+    player.start(recorder);
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::IntroCard));
+    EXPECT_TRUE(player.is_active());
+    EXPECT_TRUE(std::fabs(player.intro_progress() - 0.0f) < 1e-4f);
+
+    bool stepped = false;
+    // Step 0.8s in safe 0.05s increments (tick clamps dt_sec to [0.0f, 0.1f]).
+    for (int i = 0; i < 16; ++i) {
+        player.tick(0.05f, stepped);
+    }
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::IntroCard));
+    EXPECT_TRUE(player.intro_progress() > 0.45f && player.intro_progress() < 0.55f);
+
+    // Finish intro card (remaining 0.8s + safety margin)
+    for (int i = 0; i < 20 && player.phase() == PotgPhase::IntroCard; ++i) {
+        player.tick(0.05f, stepped);
+    }
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::Replaying));
+
+    float min_scale = 2.0f;
+    float early_scale = 0.0f;
+    float late_scale = 0.0f;
+    bool saw_slow_mo = false;
+    bool saw_frac_alpha = false;
+    int ticks = 0;
+    while (player.phase() == PotgPhase::Replaying && ticks < 1000) {
+        player.tick(1.0f / 60.0f, stepped);
+        if (ticks == 2) {
+            early_scale = player.time_scale();
+        }
+        if (player.phase() == PotgPhase::Replaying) {
+            late_scale = player.time_scale();
+            min_scale = std::min(min_scale, player.time_scale());
+            if (player.is_in_slow_mo()) {
+                saw_slow_mo = true;
+                if (player.interp_alpha() > 0.01f && player.interp_alpha() < 0.99f) {
+                    saw_frac_alpha = true;
+                }
+            }
+        }
+        ++ticks;
+    }
+
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::Finished));
+    EXPECT_TRUE(!player.is_active());
+    EXPECT_TRUE(early_scale > 0.98f);
+    EXPECT_TRUE(min_scale <= 0.36f);
+    EXPECT_TRUE(late_scale > 0.98f);
+    EXPECT_TRUE(saw_slow_mo);
+    EXPECT_TRUE(saw_frac_alpha);
+
+    // Skip during IntroCard -> Finished
+    player.start(recorder);
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::IntroCard));
+    player.skip();
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::Finished));
+    EXPECT_TRUE(!player.is_active());
+
+    // Skip during Replaying -> Finished
+    player.start(recorder);
+    for (int i = 0; i < 40 && player.phase() == PotgPhase::IntroCard; ++i) {
+        player.tick(0.05f, stepped);
+    }
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::Replaying));
+    player.skip();
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::Finished));
+    EXPECT_TRUE(!player.is_active());
+
+    // Camera zoom comparison: POTG slow-mo framing vs normal ArenaCamera framing
+    GameState cam_state = init_game_state(304u, 2u, roster, 4u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+    cam_state.fighters[0].pos = Vec2{Fixed32::from_int(-4), st.floor_y};
+    cam_state.fighters[1].pos = Vec2{Fixed32::from_int(4), st.floor_y};
+    ArenaCamera normal_cam{};
+    ArenaCamera potg_cam{};
+    for (int i = 0; i < 60; ++i) {
+        normal_cam.update(cam_state, st, 1.0f / 60.0f);
+        potg_cam.update_potg(cam_state, st, 0u, true, 1.0f / 60.0f);
+    }
+    EXPECT_TRUE(std::isfinite(potg_cam.eye().x) && std::isfinite(potg_cam.eye().y) && std::isfinite(potg_cam.eye().z));
+    EXPECT_TRUE(potg_cam.eye().z >= 10.5f && potg_cam.eye().z <= 34.0f);
+    EXPECT_TRUE(potg_cam.eye().z < normal_cam.eye().z - 1.5f);
+}
+
+EDGECASE_TEST(test_pass71_session_online_confirmed_state_accessor) {
+    SessionController local_ctrl{};
+    EXPECT_EQ(local_ctrl.latest_online_confirmed_frame(), 0u);
+    EXPECT_EQ(local_ctrl.online_confirmed_state(0u), static_cast<const GameState*>(nullptr));
+
+    SessionController p0{};
+    SessionController p1{};
+    edgecase::net::NetworkSimConfig ncfg{};
+    ncfg.one_way_latency_ms = 20u;
+    ncfg.jitter_ms = 0u;
+    edgecase::net::LoopbackNetwork loop(2u, ncfg);
+    edgecase::net::LoopbackPeerTransport t0(loop, 0u);
+    edgecase::net::LoopbackPeerTransport t1(loop, 1u);
+
+    OnlineMatchParams mp{};
+    mp.player_count = 2u;
+    mp.starting_stocks = 4u;
+    mp.input_delay = 2u;
+    mp.stage = StageId::Arena;
+    mp.seed = 0x717171u;
+    mp.roster.fill(CharacterId::Base);
+    mp.use_default_rules = true;
+    mp.countdown_frames = 0u;
+
+    mp.local_slot = 0u;
+    p0.start_online_match(mp, &t0);
+    mp.local_slot = 1u;
+    p1.start_online_match(mp, &t1);
+
+    PlayerInput neutral{};
+    for (int i = 0; i < 12; ++i) {
+        (void)p0.advance_online_tick(neutral);
+        (void)p1.advance_online_tick(neutral);
+        loop.advance_network_tick();
+        p0.poll_online_network();
+        p1.poll_online_network();
+    }
+
+    const uint32_t latest = p0.latest_online_confirmed_frame();
+    EXPECT_TRUE(latest > 0u);
+    for (uint32_t f = 1u; f <= latest; ++f) {
+        const GameState* st = p0.online_confirmed_state(f);
+        EXPECT_TRUE(st != nullptr);
+        if (st != nullptr) {
+            EXPECT_EQ(st->frame, f);
+        }
+    }
+}
+
+EDGECASE_TEST(test_pass71_potg_online_abort_and_nav_suppression) {
+    EXPECT_TRUE(should_abort_online_potg(
+        SessionMode::OnlineMatch, edgecase::net::OnlineClientState::InLobby));
+    EXPECT_TRUE(should_abort_online_potg(
+        SessionMode::OnlineMatch, edgecase::net::OnlineClientState::InBrowser));
+    EXPECT_TRUE(should_abort_online_potg(
+        SessionMode::OnlineMatch, edgecase::net::OnlineClientState::Disconnected));
+    EXPECT_TRUE(!should_abort_online_potg(
+        SessionMode::OnlineMatch, edgecase::net::OnlineClientState::InMatch));
+    EXPECT_TRUE(!should_abort_online_potg(
+        SessionMode::LocalVersus, edgecase::net::OnlineClientState::Disconnected));
+
+    FrontEndState fe_in_match{};
+    fe_in_match.screen = FrontEndScreen::InMatch;
+    EXPECT_TRUE(should_enable_imgui_gamepad_nav(fe_in_match, false, true, false, false));
+    EXPECT_TRUE(!should_enable_imgui_gamepad_nav(fe_in_match, false, true, false, true));
+    EXPECT_TRUE(!should_draw_offscreen_indicators(
+        FrontEndScreen::InMatch, false, false, false, false, false, false, true));
+}
+
+EDGECASE_TEST(test_pass71_potg_skip_latch_and_reset_safety) {
+    InputDriver input{};
+    const int gp0 = input.register_virtual_gamepad_for_test(9001u, "VirtualPad0");
+    EXPECT_EQ(gp0, 0);
+
+    // Button A held at match end must NOT auto-skip on frame 1 after latching
+    input.inject_virtual_couch_state_for_test(gp0, kCouchBtnSouth, 0);
+    input.reset_potg_skip_latches();
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+
+    // Release -> poll false -> fresh press South (A) -> true -> hold -> false
+    input.inject_virtual_couch_state_for_test(gp0, 0u, 0);
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+    input.inject_virtual_couch_state_for_test(gp0, kCouchBtnSouth, 0);
+    EXPECT_TRUE(input.consume_potg_skip_pressed());
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+
+    // Release -> fresh press East (B) -> true
+    input.inject_virtual_couch_state_for_test(gp0, 0u, 0);
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+    input.inject_virtual_couch_state_for_test(gp0, kCouchBtnEast, 0);
+    EXPECT_TRUE(input.consume_potg_skip_pressed());
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+
+    // Release -> fresh press Start -> true
+    input.inject_virtual_couch_state_for_test(gp0, 0u, 0);
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+    input.inject_virtual_couch_state_for_test(gp0, kCouchBtnStart, 0);
+    EXPECT_TRUE(input.consume_potg_skip_pressed());
+    EXPECT_TRUE(!input.consume_potg_skip_pressed());
+
+    // Reset helper stops active PotgPlayer BEFORE resetting PotgRecorder and clears flags
+    const SimRules rules = SimRules::defaults();
+    const StageDef& st = rules.stage(StageId::Arena);
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    PotgRecorder recorder{};
+    GameState prev = init_game_state(777u, 2u, roster, 1u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+    prev.fighters[0].pos = Vec2{Fixed32::zero(), st.floor_y};
+    prev.fighters[1].pos = Vec2{Fixed32::from_int(2), st.floor_y};
+    prev.frame = 1u;
+    for (uint32_t i = 0u; i < 60u; ++i) {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        KoEvent ev{};
+        ev.frame = curr.frame;
+        ev.move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+        ev.victim_damage_x10 = 1200u;
+        ev.killer_slot = 0;
+        ev.victim_slot = 1u;
+        ev.blast_zone = 2u;
+        curr.ko_log[curr.ko_log_count++] = ev;
+        curr.fighters[0].kos = 1u;
+        curr.fighters[1].stocks = 0u;
+        curr.fighters[1].active = 0u;
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    recorder.finalize_at_match_end();
+    EXPECT_TRUE(recorder.has_highlight());
+
+    PotgPlayer player{};
+    player.start(recorder);
+    EXPECT_TRUE(player.is_active());
+
+    bool auto_played = true;
+    bool replay_req = true;
+    uint32_t last_online_f = 42u;
+    bool has_prev_online = true;
+    reset_potg_lifecycle_state(
+        recorder, player, auto_played, replay_req, last_online_f, has_prev_online);
+    EXPECT_TRUE(!player.is_active());
+    EXPECT_EQ(player.phase(), PotgPhase::Inactive);
+    EXPECT_TRUE(!recorder.has_highlight());
+    EXPECT_TRUE(!auto_played);
+    EXPECT_TRUE(!replay_req);
+    EXPECT_EQ(last_online_f, 0u);
+    EXPECT_TRUE(!has_prev_online);
+
+    // has_any_potg_skip_swallowed_button() ignores unrelated buttons/triggers while guarding South/East/Start
+    {
+        const uint16_t unrelated = static_cast<uint16_t>(
+            gamepad_bit(GamepadButton::LeftTrigger) |
+            gamepad_bit(GamepadButton::RightShoulder));
+        input.arm_menu_exit_gamepad_swallow(gp0, unrelated);
+        EXPECT_TRUE(input.has_any_menu_swallowed_button());
+        EXPECT_TRUE(!input.has_any_potg_skip_swallowed_button());
+        input.update_gamepad_swallow(gp0, 0u);
+
+        for (GamepadButton btn : {GamepadButton::South, GamepadButton::East, GamepadButton::Start}) {
+            const uint16_t bit = gamepad_bit(btn);
+            input.arm_menu_exit_gamepad_swallow(gp0, bit);
+            EXPECT_TRUE(input.has_any_potg_skip_swallowed_button());
+            input.update_gamepad_swallow(gp0, 0u);
+            EXPECT_TRUE(!input.has_any_potg_skip_swallowed_button());
+        }
+    }
+}
+
+EDGECASE_TEST(test_pass71_shrink_players_clears_manual_slot_flag) {
+    InputDriver drv{};
+    drv.configure_defaults_for_local(3u, false);
+    drv.assign_slot_source(2u, InputSourceKind::KeyboardP2);
+    EXPECT_EQ(static_cast<int>(drv.slots()[2].kind), static_cast<int>(InputSourceKind::KeyboardP2));
+
+    // Shrink 3P -> 2P clears slot 2 to None AND resets slot_manual_[2]
+    drv.configure_defaults_for_local(2u, true);
+    EXPECT_EQ(static_cast<int>(drv.slots()[2].kind), static_cast<int>(InputSourceKind::None));
+
+    // Expand 2P -> 3P auto-assigns slot 2 instead of leaving it stuck as None
+    drv.configure_defaults_for_local(3u, true);
+    EXPECT_TRUE(drv.slots()[2].kind != InputSourceKind::None);
 }
 
 int main() {

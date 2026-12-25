@@ -1927,7 +1927,7 @@ EDGECASE_TEST(test_protocol_mismatch_hello_handshake) {
 }
 
 EDGECASE_TEST(test_protocol_v3_hazards_enabled_roundtrip_lobby_sync_and_v2_rejection) {
-    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(9u));
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(10u));
 
     // 1. Wire round-trip for hazards_enabled = 0u and 1u across all 5 room/match messages
     for (uint8_t hz = 0u; hz <= 1u; ++hz) {
@@ -2403,7 +2403,7 @@ EDGECASE_TEST(test_pass63_protocol_v5_items_mode_roundtrip_lobby_and_ranked_lock
 }
 
 EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) {
-    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(9u));
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(10u));
 
     // 1. ultimates_enabled wire round-trip across all 5 room/match messages
     for (uint8_t ult = 0u; ult <= 1u; ++ult) {

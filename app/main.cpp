@@ -21,6 +21,7 @@
 #include "app/user_paths.hpp"
 #include "app/version.hpp"
 #include "app/vfx.hpp"
+#include "net/rollback.hpp"
 #include "net/udp_socket.hpp"
 #include "sim/input.hpp"
 #include "sim/sim.hpp"
@@ -126,6 +127,10 @@ int main(int argc, char** argv) {
         (smoke_test_frames > 0 || !capture_roster_path.empty() || !capture_items_dir.empty() ||
          !capture_stages_dir.empty() || !capture_thumbnails_dir.empty());
 
+    // Keep mixed wired & wireless controllers polling cleanly across Linux/Windows.
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
+
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "[edgecase] SDL_Init failed: %s\n", SDL_GetError());
         return 1;
@@ -214,6 +219,7 @@ int main(int argc, char** argv) {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ui::disable_imgui_nav_windowing_shortcuts(ImGui::GetCurrentContext());
     ImGui::GetIO().IniFilename = (headless_cli || imgui_ini_storage.empty())
                                      ? nullptr
                                      : imgui_ini_storage.c_str();
@@ -885,6 +891,56 @@ int main(int argc, char** argv) {
     bool prev_rumble_blocked = true;
     bool prev_suppress_local_inputs = true;
     bool prev_frame_popup_open = false;
+    bool prev_potg_active = false;
+    bool potg_nav_release_guard = false;
+    uint8_t potg_swallowed_key_mask = 0u;
+    auto potg_skip_scancode_bit = [](SDL_Scancode sc) noexcept -> uint8_t {
+        switch (sc) {
+            case SDL_SCANCODE_SPACE:    return static_cast<uint8_t>(1u << 0);
+            case SDL_SCANCODE_RETURN:   return static_cast<uint8_t>(1u << 1);
+            case SDL_SCANCODE_KP_ENTER: return static_cast<uint8_t>(1u << 2);
+            case SDL_SCANCODE_ESCAPE:   return static_cast<uint8_t>(1u << 3);
+            default:                    return 0u;
+        }
+    };
+
+    auto drain_online_potg_frames = [&]() {
+        const uint32_t synced_f = session.latest_online_confirmed_frame();
+        if (synced_f == 0u || synced_f <= ui.potg_last_online_frame) {
+            return;
+        }
+        const uint32_t kBuf = static_cast<uint32_t>(edgecase::net::kSnapshotBufferSize);
+        const uint32_t min_f = (synced_f + 1u > kBuf) ? (synced_f + 1u - kBuf) : 1u;
+        const uint32_t start_f = std::max(ui.potg_last_online_frame + 1u, min_f);
+        for (uint32_t f = start_f; f <= synced_f; ++f) {
+            const GameState* st = session.online_confirmed_state(f);
+            if (st == nullptr) {
+                continue;
+            }
+            if (!ui.potg_has_prev_online_state) {
+                ui.potg_prev_online_state = *st;
+                ui.potg_has_prev_online_state = true;
+            } else {
+                ui.potg_recorder.observe_frame(ui.potg_prev_online_state, *st, session.rules());
+                ui.potg_prev_online_state = *st;
+            }
+            ui.potg_last_online_frame = f;
+        }
+    };
+
+    auto start_potg_playback = [&]() {
+        ui.frontend.pause_menu_open = false;
+        ui.frontend.local_sim_paused = false;
+        ui.frontend.online_match_menu_open = false;
+        session.set_paused(false);
+        vfx.clear();
+        camera.clear_shake();
+        camera.clear_lethal_zoom();
+        ui.callout_splash.clear();
+        input.stop_all_rumble();
+        ui.potg_player.start(ui.potg_recorder);
+        input.reset_potg_skip_latches();
+    };
 
     while (running) {
         const uint64_t now = SDL_GetPerformanceCounter();
@@ -912,13 +968,48 @@ int main(int argc, char** argv) {
                 ui.frontend.pause_menu_open &&
                 !ui.frontend.local_sim_paused &&
                 !ui.online.modal_open &&
+                !(was_rebinding_or_claiming);
+            const bool local_setup_p1_only =
+                (ui.frontend.screen == FrontEndScreen::LocalSetup) &&
+                !ui.online.modal_open &&
                 !was_rebinding_or_claiming;
-            if (should_forward_event_to_imgui_during_non_pausing_start(
+            const bool forward_to_imgui =
+                should_forward_event_to_imgui_during_non_pausing_start(
                     ev,
                     input,
                     non_pausing_start_filter,
                     static_cast<std::size_t>(ui.frontend.start_menu_owner_slot),
-                    ImGui::GetIO().WantTextInput)) {
+                    ImGui::GetIO().WantTextInput) &&
+                should_forward_event_to_imgui_during_local_setup(
+                    ev,
+                    input,
+                    local_setup_p1_only,
+                    ImGui::GetIO().WantTextInput);
+            if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                potg_swallowed_key_mask = 0u;
+            } else if (ev.type == SDL_EVENT_KEY_UP) {
+                const uint8_t bit = potg_skip_scancode_bit(ev.key.scancode);
+                if (bit != 0u && (potg_swallowed_key_mask & bit) != 0u) {
+                    potg_swallowed_key_mask = static_cast<uint8_t>(
+                        potg_swallowed_key_mask & static_cast<uint8_t>(~bit));
+                    continue;
+                }
+            } else if (ev.type == SDL_EVENT_KEY_DOWN) {
+                const uint8_t bit = potg_skip_scancode_bit(ev.key.scancode);
+                if (bit != 0u) {
+                    if ((potg_swallowed_key_mask & bit) != 0u) {
+                        continue;
+                    }
+                    if (ui.potg_player.is_active() && !ImGui::GetIO().WantTextInput) {
+                        if (!ev.key.repeat) {
+                            potg_swallowed_key_mask = static_cast<uint8_t>(potg_swallowed_key_mask | bit);
+                            ui.potg_player.skip();
+                        }
+                        continue;
+                    }
+                }
+            }
+            if (forward_to_imgui) {
                 ImGui_ImplSDL3_ProcessEvent(&ev);
             }
             input.handle_event(ev);
@@ -965,7 +1056,7 @@ int main(int argc, char** argv) {
                     const bool in_match_screen = (ui.frontend.screen == FrontEndScreen::InMatch);
                     switch (ev.key.scancode) {
                         case SDL_SCANCODE_F1:
-                            if (can_toggle_lab_drawer(ui.frontend, ui.online.modal_open)) {
+                            if (!ui.potg_player.is_active() && can_toggle_lab_drawer(ui.frontend, ui.online.modal_open)) {
                                 ui.show_lab_drawer = !ui.show_lab_drawer;
                             }
                             break;
@@ -1044,7 +1135,7 @@ int main(int argc, char** argv) {
                             }
                             break;
                         case SDL_SCANCODE_F2:
-                            if (in_match_screen && !in_online_match && !ui.online.modal_open && !ui.frontend.pause_menu_open) {
+                            if (!ui.potg_player.is_active() && in_match_screen && !in_online_match && !ui.online.modal_open && !ui.frontend.pause_menu_open) {
                                 if (session.is_move_preview_active()) {
                                     exit_move_preview(session, ui);
                                     prev_render_state = session.state();
@@ -1055,14 +1146,14 @@ int main(int argc, char** argv) {
                             }
                             break;
                         case SDL_SCANCODE_F3:
-                            if (in_match_screen && !in_online_match && !ui.online.modal_open &&
+                            if (!ui.potg_player.is_active() && in_match_screen && !in_online_match && !ui.online.modal_open &&
                                 !ui.frontend.pause_menu_open && !session.is_move_preview_active()) {
                                 session.set_paused(true);
                                 req_step_fwd = true;
                             }
                             break;
                         case SDL_SCANCODE_F4:
-                            if (in_match_screen && !in_online_match && !ui.online.modal_open &&
+                            if (!ui.potg_player.is_active() && in_match_screen && !in_online_match && !ui.online.modal_open &&
                                 !ui.frontend.pause_menu_open && !session.is_move_preview_active()) {
                                 session.set_paused(true);
                                 req_step_back = true;
@@ -1072,6 +1163,7 @@ int main(int argc, char** argv) {
                             if (in_match_screen && !in_online_match && !ui.online.modal_open &&
                                 !ui.frontend.pause_menu_open) {
                                 exit_move_preview(session, ui);
+                                reset_potg_for_new_match(ui);
                                 session.reset_match(
                                     session.mode(), session.player_count(), session.starting_stocks());
                                 prev_render_state = session.state();
@@ -1093,6 +1185,7 @@ int main(int argc, char** argv) {
         const bool suppress_all_local =
             (ui.frontend.screen != FrontEndScreen::InMatch) ||
             ui.online.modal_open ||
+            ui.potg_player.is_active() ||
             (ui.frontend.pause_menu_open && ui.frontend.local_sim_paused) ||
             (session.mode() == SessionMode::OnlineMatch && ui.frontend.online_match_menu_open);
         if (prev_suppress_local_inputs && !suppress_all_local) {
@@ -1111,6 +1204,15 @@ int main(int argc, char** argv) {
             (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed);
         int cancel_player_slot = -1;
         int cancel_gp_slot = -1;
+        int start_player_slot = -1;
+        int start_gp_slot = -1;
+        if (ui.potg_player.is_active()) {
+            (void)input.consume_gamepad_cancel_pressed_owner(cancel_player_slot, cancel_gp_slot);
+            (void)input.consume_start_pressed_owner(start_player_slot, start_gp_slot);
+            if (input.consume_potg_skip_pressed()) {
+                ui.potg_player.skip();
+            }
+        } else {
         if (input.consume_gamepad_cancel_pressed_owner(cancel_player_slot, cancel_gp_slot)) {
             const GamepadCancelAction cact = evaluate_gamepad_cancel_action(
                 ui.frontend,
@@ -1122,9 +1224,13 @@ int main(int argc, char** argv) {
                 case GamepadCancelAction::CloseSettings:
                     close_settings(ui.frontend);
                     input.swallow_all_held_gamepad_buttons();
+                    if (ui.frontend.screen == FrontEndScreen::LocalSetup) {
+                        input.reset_couch_lobby_latches();
+                    }
                     break;
                 case GamepadCancelAction::BackToTitle:
-                    ui.frontend.screen = FrontEndScreen::Title;
+                    // Handled per-pad inside LocalSetup via apply_couch_lobby_actions() so
+                    // P2..P6 pressing B only unlocks READY! and P1 closes Move List first.
                     break;
                 case GamepadCancelAction::ClosePause:
                     if (ui.frontend.local_sim_paused ||
@@ -1168,8 +1274,6 @@ int main(int argc, char** argv) {
                     break;
             }
         }
-        int start_player_slot = -1;
-        int start_gp_slot = -1;
         if (input.consume_start_pressed_owner(start_player_slot, start_gp_slot) &&
             ui.frontend.screen == FrontEndScreen::InMatch &&
             !ui.online.modal_open &&
@@ -1222,9 +1326,14 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        }
 
         if (smoke_test_frames == 0) {
             sync_online_client_and_session(session, input, ui, edgecase::net::steady_now_ms());
+            if (ui.potg_player.is_active() &&
+                should_abort_online_potg(session.mode(), ui.online.client.state())) {
+                ui.potg_player.stop();
+            }
             const bool results_now =
                 session.match_result().match_over &&
                 (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed);
@@ -1280,53 +1389,56 @@ int main(int argc, char** argv) {
             vfx.on_state_step(prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
             vfx.tick(static_cast<float>(kFixedDt));
         } else if (session.mode() == SessionMode::OnlineMatch) {
-            // Sub-frame UDP polling + symmetric GGPO clock-drift pacing
+            // Sub-frame UDP polling + symmetric rollback clock-drift pacing
             session.poll_online_network();
-            const int32_t adv = session.online_frame_advantage();
-            double paced_dt = kFixedDt;
-            if (adv >= 4) {
-                paced_dt = kFixedDt * 1.25;
-            } else if (adv >= 2) {
-                paced_dt = kFixedDt * 1.08;
-            }
-            sim_accum += frame_dt;
-            int ticks = 0;
-            while (sim_accum >= paced_dt && ticks < 4) {
-                prev_render_state = session.state();
-                const auto step_res = session.advance_online_tick(live_inputs.players[0]);
-                ui.online.waiting_for_peers = (step_res == edgecase::net::StepStatus::WaitingForPeers);
-                if (step_res == edgecase::net::StepStatus::Advanced) {
-                    audio.on_state_step(prev_render_state, session.state(), session.rules());
-                    vfx.on_state_step(
-                        prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
-                    if (ui.frontend.screen == FrontEndScreen::InMatch && !session.is_move_preview_active()) {
-                        if (ui.vfx_enabled) {
-                            const CameraShakeImpulse shk = compute_combat_camera_shake(
-                                prev_render_state, session.state(), session.rules());
-                            if (shk.trauma > 0.0f) {
-                                camera.add_shake(shk.trauma, shk.dir_x, shk.dir_y);
-                            }
-                            const LethalZoomImpulse lzi = compute_lethal_hit_impulse(
-                                prev_render_state, session.state(), session.rules());
-                            if (lzi.triggered) {
-                                camera.trigger_lethal_zoom(lzi.focus_point, lzi.strength);
-                            }
-                        }
-                        const RumbleFrameEvents rmb = compute_rumble_pulses(
-                            prev_render_state, session.state(), session.rules(),
-                            session.mode(), session.local_online_slot(),
-                            input.controls().rumble_enabled);
-                        input.apply_rumble_events(rmb, session.mode(), session.local_online_slot());
-                    }
+            if (!ui.potg_player.is_active()) {
+                const int32_t adv = session.online_frame_advantage();
+                double paced_dt = kFixedDt;
+                if (adv >= 4) {
+                    paced_dt = kFixedDt * 1.25;
+                } else if (adv >= 2) {
+                    paced_dt = kFixedDt * 1.08;
                 }
-                sim_accum -= paced_dt;
-                ++ticks;
-            }
-            if (ticks == 4 && sim_accum > paced_dt) {
-                sim_accum = 0.0;
+                sim_accum += frame_dt;
+                int ticks = 0;
+                while (sim_accum >= paced_dt && ticks < 4) {
+                    prev_render_state = session.state();
+                    const auto step_res = session.advance_online_tick(live_inputs.players[0]);
+                    ui.online.waiting_for_peers = (step_res == edgecase::net::StepStatus::WaitingForPeers);
+                    if (step_res == edgecase::net::StepStatus::Advanced) {
+                        audio.on_state_step(prev_render_state, session.state(), session.rules());
+                        vfx.on_state_step(
+                            prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
+                        if (ui.frontend.screen == FrontEndScreen::InMatch && !session.is_move_preview_active()) {
+                            if (ui.vfx_enabled) {
+                                const CameraShakeImpulse shk = compute_combat_camera_shake(
+                                    prev_render_state, session.state(), session.rules());
+                                if (shk.trauma > 0.0f) {
+                                    camera.add_shake(shk.trauma, shk.dir_x, shk.dir_y);
+                                }
+                                const LethalZoomImpulse lzi = compute_lethal_hit_impulse(
+                                    prev_render_state, session.state(), session.rules());
+                                if (lzi.triggered) {
+                                    camera.trigger_lethal_zoom(lzi.focus_point, lzi.strength);
+                                }
+                            }
+                            const RumbleFrameEvents rmb = compute_rumble_pulses(
+                                prev_render_state, session.state(), session.rules(),
+                                session.mode(), session.local_online_slot(),
+                                input.controls().rumble_enabled);
+                            input.apply_rumble_events(rmb, session.mode(), session.local_online_slot());
+                        }
+                    }
+                    drain_online_potg_frames();
+                    sim_accum -= paced_dt;
+                    ++ticks;
+                }
+                if (ticks == 4 && sim_accum > paced_dt) {
+                    sim_accum = 0.0;
+                }
             }
         } else {
-            if (!session.is_paused() && !session.is_move_preview_active()) {
+            if (!session.is_paused() && !session.is_move_preview_active() && !ui.potg_player.is_active()) {
                 const bool attract_backdrop = (ui.frontend.screen != FrontEndScreen::InMatch);
                 DummyConfig calm_dummy{};
                 calm_dummy.behavior = DummyBehavior::Stand;
@@ -1336,8 +1448,12 @@ int main(int argc, char** argv) {
                 int ticks = 0;
                 while (sim_accum >= kFixedDt && ticks < 4) {
                     prev_render_state = session.state();
+                    const bool was_match_over = session.match_result().match_over;
                     session.advance_live_tick(live_inputs, active_dummy_cfg, 1u, attract_backdrop);
                     if (!attract_backdrop) {
+                        if (session.mode() == SessionMode::LocalVersus && !was_match_over) {
+                            ui.potg_recorder.observe_frame(prev_render_state, session.state(), session.rules());
+                        }
                         audio.on_state_step(prev_render_state, session.state(), session.rules());
                         vfx.on_state_step(
                             prev_render_state, session.state(), session.rules(), ui.highlights.player_color_slots);
@@ -1378,9 +1494,61 @@ int main(int argc, char** argv) {
         }
 #endif
 
+        // Submit online MatchEndReq immediately on the frame match_over flips true so POTG auto-starts
+        // on the same frame without flashing Online Match Results or enabling nav for 1 frame.
+        if (smoke_test_frames == 0 &&
+            session.mode() == SessionMode::OnlineMatch &&
+            session.match_result().match_over &&
+            !ui.online.match_end_reported) {
+            drain_online_potg_frames();
+            sync_online_client_and_session(session, input, ui, edgecase::net::steady_now_ms());
+            if (ui.potg_player.is_active() &&
+                should_abort_online_potg(session.mode(), ui.online.client.state())) {
+                ui.potg_player.stop();
+            }
+            const bool results_now =
+                session.match_result().match_over &&
+                (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed);
+            const bool peer_dc = (ui.online.client.state() == edgecase::net::OnlineClientState::Disconnected);
+            if (ui.frontend.online_match_menu_open &&
+                should_auto_close_online_match_menu(session.mode(), results_now, peer_dc)) {
+                ui.frontend.online_match_menu_open = false;
+                ui.frontend.show_controls_cheatsheet = false;
+            }
+        }
+
+        // Auto-trigger POTG once match ends (after online MatchEndReq submission) and handle manual REPLAY POTG
+        if (smoke_test_frames == 0 &&
+            ui.frontend.screen == FrontEndScreen::InMatch &&
+            session.match_result().match_over &&
+            !ui.potg_auto_played_for_match &&
+            !should_abort_online_potg(session.mode(), ui.online.client.state()) &&
+            (session.mode() == SessionMode::LocalVersus ||
+             (session.mode() == SessionMode::OnlineMatch && ui.online.match_end_reported))) {
+            ui.potg_auto_played_for_match = true;
+            if (session.mode() == SessionMode::OnlineMatch) {
+                drain_online_potg_frames();
+            }
+            ui.potg_recorder.finalize_at_match_end();
+            if (ui.potg_recorder.has_highlight()) {
+                start_potg_playback();
+            }
+        }
+        if (ui.potg_replay_requested) {
+            ui.potg_replay_requested = false;
+            if (ui.potg_recorder.has_highlight() &&
+                !should_abort_online_potg(session.mode(), ui.online.client.state())) {
+                start_potg_playback();
+            }
+        }
+        if (potg_nav_release_guard && !input.has_any_potg_skip_swallowed_button()) {
+            potg_nav_release_guard = false;
+        }
+
         // Start Dear ImGui frame and handle UI controls
         const uint32_t frame_before_ui = session.state().frame;
         const uint64_t chk_before_ui = checksum(session.state());
+        const bool potg_block_nav = ui.potg_player.is_active() || prev_potg_active || potg_nav_release_guard;
         // Toggle Dear ImGui gamepad + keyboard nav strictly when menus/overlays/results are active
         {
             const bool results_vis_nav =
@@ -1388,11 +1556,16 @@ int main(int argc, char** argv) {
                 (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed);
             const bool enable_nav = (smoke_test_frames == 0) && should_enable_imgui_gamepad_nav(
                 ui.frontend, ui.online.modal_open, results_vis_nav,
-                input.is_rebinding() || input.is_claiming_controller());
+                input.is_rebinding() || input.is_claiming_controller(),
+                potg_block_nav);
             const bool non_pausing_start_filter =
                 (ui.frontend.screen == FrontEndScreen::InMatch) &&
                 ui.frontend.pause_menu_open &&
                 !ui.frontend.local_sim_paused &&
+                !ui.online.modal_open &&
+                !(input.is_rebinding() || input.is_claiming_controller());
+            const bool local_setup_p1_only =
+                (ui.frontend.screen == FrontEndScreen::LocalSetup) &&
                 !ui.online.modal_open &&
                 !(input.is_rebinding() || input.is_claiming_controller());
             const std::size_t owner_slot = static_cast<std::size_t>(ui.frontend.start_menu_owner_slot);
@@ -1412,12 +1585,14 @@ int main(int argc, char** argv) {
                 nav_cfg_io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
             }
             // Drive ImGui SDL3 backend in Manual gamepad mode so ImGui_ImplSDL3_UpdateGamepads()
-            // polls ONLY the Start menu owner's live handle during non-pausing local Start menus
-            // (and all connected pads in other menus), instead of AutoFirst locking onto pad 0.
+            // polls ONLY the Start menu owner during non-pausing local Start menus, and ONLY P1
+            // during LocalSetup (so P2..P6 pick independently without moving ImGui's cursor).
+            const bool single_owner_imgui_pads = non_pausing_start_filter || local_setup_p1_only;
+            const std::size_t imgui_owner_slot = local_setup_p1_only ? 0u : owner_slot;
             std::array<SDL_Gamepad*, GamepadSlotTable::kMaxSlots> imgui_pads{};
             const int pad_count =
                 (smoke_test_frames == 0)
-                    ? input.collect_imgui_gamepad_handles(non_pausing_start_filter, owner_slot, imgui_pads)
+                    ? input.collect_imgui_gamepad_handles(single_owner_imgui_pads, imgui_owner_slot, imgui_pads)
                     : 0;
             ImGui_ImplSDL3_SetGamepadMode(
                 ImGui_ImplSDL3_GamepadMode_Manual,
@@ -1426,6 +1601,7 @@ int main(int argc, char** argv) {
         }
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
+        ui::strip_imgui_nav_windowing_events(ImGui::GetCurrentContext());
         ImGui::NewFrame();
 
         {
@@ -1433,6 +1609,21 @@ int main(int argc, char** argv) {
             ui.ui_viewport = compute_presentation_viewport(
                 static_cast<int>(std::lround(nav_io.DisplaySize.x)),
                 static_cast<int>(std::lround(nav_io.DisplaySize.y)));
+        }
+
+        {
+            const bool results_vis_focus =
+                session.match_result().match_over &&
+                (session.mode() == SessionMode::OnlineMatch || !session.match_result().dismissed) &&
+                !potg_block_nav;
+            ui.frontend.focus_tracker.update(
+                ui.frontend.screen,
+                ui.frontend.pause_menu_open,
+                ui.frontend.online_match_menu_open,
+                results_vis_focus,
+                ui.show_setup_move_list,
+                ui.online.show_lobby_move_list,
+                ui.online.client.state() == edgecase::net::OnlineClientState::InBrowser);
         }
 
         if (draw_match_hud_and_lab_ui(
@@ -1509,6 +1700,7 @@ int main(int argc, char** argv) {
                 audio_director.update(session.latest_confirmed_state(), dctx, audio);
                 if (audio_director.fired_announcer_this_update() &&
                     ui.frontend.screen == FrontEndScreen::InMatch &&
+                    !ui.potg_player.is_active() &&
                     !(ui.frontend.pause_menu_open && ui.frontend.local_sim_paused)) {
                     ui.callout_splash.trigger(audio_director.last_announcer_fired());
                     triggered_callout_this_frame = true;
@@ -1574,7 +1766,47 @@ int main(int argc, char** argv) {
             prev_countdown_frames = session.state().stage.countdown_frames;
         }
 
-        if (smoke_test_frames == 0 && !session.is_paused() && !in_preview) {
+        if (smoke_test_frames == 0 && ui.potg_player.is_active() &&
+            should_abort_online_potg(session.mode(), ui.online.client.state())) {
+            ui.potg_player.stop();
+        }
+
+        bool potg_rendering = false;
+        if (smoke_test_frames == 0 && ui.potg_player.is_active()) {
+            bool stepped_frame = false;
+            ui.potg_player.tick(static_cast<float>(frame_dt), stepped_frame);
+            if (ui.potg_player.is_active()) {
+                potg_rendering = true;
+                if (ui.potg_player.phase() == PotgPhase::Replaying) {
+                    if (stepped_frame) {
+                        const GameState& p_prev = ui.potg_player.prev_state();
+                        const GameState& p_curr = ui.potg_player.curr_state();
+                        vfx.on_state_step(p_prev, p_curr, session.rules(), ui.highlights.player_color_slots);
+                        audio.on_state_step(p_prev, p_curr, session.rules());
+                        if (ui.vfx_enabled) {
+                            const CameraShakeImpulse shk =
+                                compute_combat_camera_shake(p_prev, p_curr, session.rules());
+                            if (shk.trauma > 0.0f) {
+                                camera.add_shake(shk.trauma, shk.dir_x, shk.dir_y);
+                            }
+                        }
+                    }
+                    vfx.tick(static_cast<float>(frame_dt) * ui.potg_player.time_scale());
+                }
+            }
+        }
+        if (prev_potg_active && !ui.potg_player.is_active()) {
+            vfx.clear();
+            camera.clear_shake();
+            camera.clear_lethal_zoom();
+            input.swallow_all_held_gamepad_buttons();
+            potg_nav_release_guard = true;
+            prev_render_state = session.state();
+            sim_accum = 0.0;
+        }
+        prev_potg_active = ui.potg_player.is_active();
+
+        if (smoke_test_frames == 0 && !session.is_paused() && !in_preview && !potg_rendering) {
             vfx.tick(static_cast<float>(frame_dt));
         }
         const float ui_dt = (smoke_test_frames > 0) ? static_cast<float>(kFixedDt) : static_cast<float>(frame_dt);
@@ -1599,9 +1831,10 @@ int main(int argc, char** argv) {
             (ui.frontend.screen != FrontEndScreen::InMatch) ||
             (ui.frontend.pause_menu_open && ui.frontend.local_sim_paused) ||
             ui.online.modal_open ||
+            ui.potg_player.is_active() ||
             session.is_paused() ||
             in_preview;
-        if (rumble_blocked || !ui.vfx_enabled) {
+        if ((rumble_blocked && !potg_rendering) || !ui.vfx_enabled) {
             camera.clear_shake();
             camera.clear_lethal_zoom();
         }
@@ -1622,34 +1855,56 @@ int main(int argc, char** argv) {
         SDL_GetWindowSizeInPixels(window, &vp_w, &vp_h);
         const PresentationViewport pv = compute_presentation_viewport(vp_w, vp_h);
 
-        camera.set_config(ui.camera_cfg);
-        const GameState& render_curr = in_preview ? session.preview_state() : session.state();
-        const StageDef& stage = session.rules().stage(
-            static_cast<StageId>(render_curr.stage.stage_id));
-        camera.update(
-            render_curr, stage,
-            smoke_test_frames > 0 ? static_cast<float>(kFixedDt) : static_cast<float>(frame_dt));
+        if (potg_rendering) {
+            const GameState& p_curr = ui.potg_player.curr_state();
+            const bool replaying = (ui.potg_player.phase() == PotgPhase::Replaying);
+            const GameState& p_prev = replaying ? ui.potg_player.prev_state() : p_curr;
+            const float p_alpha = replaying ? ui.potg_player.interp_alpha() : 1.0f;
+            const StageDef& potg_stage = session.rules().stage(
+                static_cast<StageId>(std::min<uint8_t>(
+                    p_curr.stage.stage_id, static_cast<uint8_t>(kStageCount - 1u))));
+            camera.set_config(ui.camera_cfg);
+            camera.update_potg(
+                p_curr,
+                potg_stage,
+                ui.potg_player.meta().star_slot,
+                ui.potg_player.is_in_slow_mo(),
+                static_cast<float>(frame_dt));
+            renderer.render(
+                p_prev, p_curr, p_alpha,
+                session.rules(), camera, pv, RenderOverlays{}, render_tick, ui.highlights,
+                (replaying && ui.vfx_enabled) ? &vfx : nullptr,
+                static_cast<float>(anim_time_accum));
+        } else {
+            camera.set_config(ui.camera_cfg);
+            const GameState& render_curr = in_preview ? session.preview_state() : session.state();
+            const StageDef& stage = session.rules().stage(
+                static_cast<StageId>(render_curr.stage.stage_id));
+            camera.update(
+                render_curr, stage,
+                smoke_test_frames > 0 ? static_cast<float>(kFixedDt) : static_cast<float>(frame_dt));
 
 #if EDGECASE_ENABLE_STUDIO
-        if (smoke_test_frames == 0 && ui.anim_editor.active) {
-            handle_anim_viewport_input(session, ui, camera, pv);
-            camera.set_config(ui.camera_cfg);
-            camera.update(session.preview_state(), stage, 0.0f);
-        }
+            if (smoke_test_frames == 0 && ui.anim_editor.active) {
+                handle_anim_viewport_input(session, ui, camera, pv);
+                camera.set_config(ui.camera_cfg);
+                camera.update(session.preview_state(), stage, 0.0f);
+            }
 #endif
 
-        const bool final_in_preview = session.is_move_preview_active();
-        const GameState& final_curr = final_in_preview ? session.preview_state() : session.state();
-        const GameState& final_prev = final_in_preview ? final_curr : prev_render_state;
-        const float interp_alpha =
-            (!final_in_preview && !session.is_paused() && ui.render_interpolation && smoke_test_frames == 0)
-                ? std::clamp(static_cast<float>(sim_accum / kFixedDt), 0.0f, 1.0f)
-                : 1.0f;
-        renderer.render(
-            final_prev, final_curr, interp_alpha,
-            session.rules(), camera, pv, ui.overlays, render_tick, ui.highlights,
-            (!final_in_preview && ui.vfx_enabled) ? &vfx : nullptr,
-            static_cast<float>(anim_time_accum));
+            const bool final_in_preview = session.is_move_preview_active();
+            const GameState& final_curr = final_in_preview ? session.preview_state() : session.state();
+            const GameState& final_prev = final_in_preview ? final_curr : prev_render_state;
+            const float interp_alpha =
+                (!final_in_preview && !session.is_paused() && ui.render_interpolation && smoke_test_frames == 0)
+                    ? std::clamp(static_cast<float>(sim_accum / kFixedDt), 0.0f, 1.0f)
+                    : 1.0f;
+            renderer.render(
+                final_prev, final_curr, interp_alpha,
+                session.rules(), camera, pv, ui.overlays, render_tick, ui.highlights,
+                (!final_in_preview && ui.vfx_enabled) ? &vfx : nullptr,
+                static_cast<float>(anim_time_accum));
+        }
 
         if (smoke_test_frames == 0) {
             draw_offscreen_indicators_overlay(session, camera, ui);

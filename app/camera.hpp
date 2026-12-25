@@ -73,6 +73,12 @@ public:
     [[nodiscard]] CameraConfig& config() noexcept { return cfg_; }
 
     void update(const sim::GameState& state, const sim::StageDef& stage, float dt_sec) noexcept;
+    void update_potg(
+        const sim::GameState& state,
+        const sim::StageDef& stage,
+        uint8_t star_slot,
+        bool in_slow_mo,
+        float dt_sec) noexcept;
 
     void add_shake(float trauma, float dir_x = 0.0f, float dir_y = 0.0f) noexcept;
     void clear_shake() noexcept;
@@ -100,6 +106,8 @@ public:
     [[nodiscard]] Vec3f target() const noexcept { return target_; }
 
 private:
+    void tick_shake(float clamped_dt, bool suppress) noexcept;
+
     CameraConfig cfg_{};
     Vec3f track_eye_{0.0f, 4.5f, 24.0f};
     Vec3f track_target_{0.0f, 3.0f, 0.0f};

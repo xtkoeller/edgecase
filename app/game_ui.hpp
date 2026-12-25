@@ -10,6 +10,12 @@
 
 namespace edgecase::app {
 
+// Enters LocalSetup with auto-expanded player count, hot-plug auto-binding, cleared ready locks & fresh latches.
+void enter_local_setup_screen(
+    SessionController& session,
+    InputDriver& input,
+    LabUiState& ui);
+
 // Renders Title Screen, Local Versus Setup, Settings Modal, and non-online Pause Menu.
 // Returns true if VSync changed so the main loop can call SDL_GL_SetSwapInterval.
 bool draw_frontend_and_pause_overlays(
@@ -32,6 +38,11 @@ void draw_offscreen_indicators_overlay(
 void draw_countdown_overlay(
     const SessionController& session,
     const LabUiState& ui);
+
+// Renders Play of the Game IntroCard broadcast splash and Replaying slow-mo letterbox chyron.
+void draw_potg_overlay(
+    const SessionController& session,
+    LabUiState& ui);
 
 // Shared GPU-rendered thumbnail widgets (standard GL bottom-left UV flip with crisp fallback).
 void draw_fighter_portrait_widget(
@@ -82,7 +93,8 @@ bool draw_stage_thumb_card_picker(
     const LabUiState& ui,
     int columns,
     float thumb_h,
-    bool show_custom_pills = true);
+    bool show_custom_pills = true,
+    bool default_focus_first = false);
 
 // Shared < Label > stepper control replacing dropdowns. Returns -1 (prev), 0 (none), or +1 (next).
 int draw_cyber_stepper(

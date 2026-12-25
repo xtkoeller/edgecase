@@ -17,6 +17,7 @@
 #include "app/game_ui_state.hpp"
 #include "app/input_driver.hpp"
 #include "app/online_ui.hpp"
+#include "app/potg.hpp"
 #include "app/renderer.hpp"
 #include "app/session_controller.hpp"
 #include "app/ui_theme.hpp"
@@ -51,6 +52,7 @@ struct LabUiState {
     std::array<uint32_t, TelemetryRenderer::kPortraitCount> fighter_portrait_tex{};
     std::array<uint32_t, TelemetryRenderer::kStageThumbCount> stage_thumb_tex{};
     bool show_setup_move_list{false};
+    uint8_t move_list_owner_slot{0u};
     sim::CharacterId move_list_preview_char{sim::CharacterId::Base};
     RenderOverlays overlays{};
     CameraConfig camera_cfg{};
@@ -65,6 +67,15 @@ struct LabUiState {
     HudImpactTracker hud_impact{};
     CalloutSplashState callout_splash{};
     float ui_anim_time{0.0f};
+
+    // Pass 7.1: Play of the Game (POTG) Highlight Recorder & Playback
+    PotgRecorder potg_recorder{};
+    PotgPlayer potg_player{};
+    bool potg_auto_played_for_match{false};
+    bool potg_replay_requested{false};
+    uint32_t potg_last_online_frame{0u};
+    sim::GameState potg_prev_online_state{};
+    bool potg_has_prev_online_state{false};
 
     // Milestone 3.1: Online Lobby UI & Live UDP Client
     OnlineUiState online{};
@@ -116,6 +127,7 @@ struct LabUiState {
 };
 
 void exit_move_preview(SessionController& session, LabUiState& ui) noexcept;
+void reset_potg_for_new_match(LabUiState& ui) noexcept;
 void sync_local_presentation_colors(SessionController& session, LabUiState& ui) noexcept;
 
 // Shared UI blocks reused across Session Drawer, Online Match Menu & Settings Modal
