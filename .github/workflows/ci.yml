@@ -28,11 +28,11 @@ jobs:
       - name: Build Release Player Client (STUDIO=OFF, static /MT) & verify --version
         shell: pwsh
         run: |
-          ./packaging/windows/package_win64.ps1 -Version "0.7.1" -ReuseDepsDir "build/_deps" -OutDir "dist_ci"
-          Expand-Archive -Path "dist_ci/Edgecase-0.7.1-windows-x64.zip" -DestinationPath "dist_ci/unpacked" -Force
+          ./packaging/windows/package_win64.ps1 -Version "0.7.2" -ReuseDepsDir "build/_deps" -OutDir "dist_ci"
+          Expand-Archive -Path "dist_ci/Edgecase-0.7.2-windows-x64.zip" -DestinationPath "dist_ci/unpacked" -Force
           $ver = & "dist_ci/unpacked/edgecase_app.exe" --version
           Write-Host "PLAYER_VERSION=$ver"
-          if ($LASTEXITCODE -ne 0 -or $ver -notmatch '0\.7\.1') { exit 1 }
+          if ($LASTEXITCODE -ne 0 -or $ver -notmatch '0\.7\.2') { exit 1 }
 
       - name: Build Server-Only (APP=OFF) & run online_tests
         shell: pwsh

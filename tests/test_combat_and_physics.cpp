@@ -7752,6 +7752,130 @@ EDGECASE_TEST(test_pass71_striker_ult_finishes_cleanly_and_all_ults_terminate) {
     }
 }
 
+EDGECASE_TEST(test_pass72_esper_psi_flash_fizzles_on_solid_terrain_no_teleport) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Esper, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Starship Cruiser dorsal fin side wall: standing on the lower right bow deck (x = 2.6, y = -0.35)
+    //    and steering Psi Flash left into the fin cliff (solids[1], x_max = 1.2, top_y = 4.6) must fizzle
+    //    harmlessly on solid contact and NEVER teleport upward to the top of the fin.
+    {
+        GameState st = init_game_state(7201u, 2u, roster, 3u,
+                                       StageId::StarshipCruiser, rules, false, ItemsMode::Off, false);
+        const StageDef& stage = rules.stage(StageId::StarshipCruiser);
+        const Fixed32 bow_y = sample_solid_top_y(stage.solids[2], Fixed32::from_ratio(260, 100));
+        st.fighters[0].pos = Vec2{Fixed32::from_ratio(260, 100), bow_y};
+        st.fighters[0].facing = -1;
+        st.fighters[0].grounded = 1u;
+        // Put opponent atop the dorsal fin peak to ensure a fizzled orb neither teleports nor hits them.
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(60, 100),
+                                  sample_solid_top_y(stage.solids[1], Fixed32::from_ratio(60, 100))};
+        st.fighters[1].facing = 1;
+        st.fighters[1].grounded = 1u;
+
+        bool saw_orb = false;
+        bool orb_fizzled = false;
+        bool returned_to_idle = false;
+        Fixed32 max_orb_y = Fixed32::from_int(-10);
+
+        FrameInputs steer_left{};
+        steer_left.players[0].buttons = InputButton::Special;
+        for (int f = 0; f < 60; ++f) {
+            steer_left.players[0].stick_x = (f == 0) ? static_cast<int8_t>(0) : static_cast<int8_t>(-127);
+            step_frame(st, steer_left, rules);
+            if (st.projectiles[0].active != 0u && st.projectiles[0].move_id == kProjMoveIdPsiFlash) {
+                saw_orb = true;
+                if (st.projectiles[0].pos.y > max_orb_y) {
+                    max_orb_y = st.projectiles[0].pos.y;
+                }
+            } else if (saw_orb && !orb_fizzled) {
+                orb_fizzled = true;
+            }
+            if (orb_fizzled && st.fighters[0].action_state != ActionState::Attack) {
+                returned_to_idle = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(saw_orb);
+        EXPECT_TRUE(orb_fizzled);
+        EXPECT_TRUE(returned_to_idle);
+        EXPECT_TRUE(max_orb_y < Fixed32::from_int(3));
+        EXPECT_EQ(st.fighters[1].damage, Fixed32::zero());
+    }
+
+    // 2. Solid ceiling impact: channeling Psi Flash directly under Starship Cruiser's upper aft bridge
+    //    (solids[3], x = [-14, -4.5], bottom_y = 4.2, top_y = 5.4..6.2) must dissipate on hitting bottom_y
+    //    instead of teleporting above the bridge roof.
+    {
+        GameState st = init_game_state(7202u, 2u, roster, 3u,
+                                       StageId::StarshipCruiser, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-9), Fixed32::from_ratio(240, 100)};
+        st.fighters[0].facing = 1;
+        st.fighters[0].grounded = 0u;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(10), Fixed32::zero()};
+
+        bool saw_orb = false;
+        bool orb_fizzled = false;
+        Fixed32 max_orb_y = Fixed32::from_int(-10);
+        FrameInputs hold_sp{};
+        hold_sp.players[0].buttons = InputButton::Special;
+        for (int f = 0; f < 40; ++f) {
+            step_frame(st, hold_sp, rules);
+            if (st.projectiles[0].active != 0u && st.projectiles[0].move_id == kProjMoveIdPsiFlash) {
+                saw_orb = true;
+                if (st.projectiles[0].pos.y > max_orb_y) {
+                    max_orb_y = st.projectiles[0].pos.y;
+                }
+            } else if (saw_orb) {
+                orb_fizzled = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(saw_orb);
+        EXPECT_TRUE(orb_fizzled);
+        EXPECT_TRUE(max_orb_y < Fixed32::from_ratio(430, 100));
+    }
+
+    // 3. Soft pass-through platform: on Arena, Psi Flash passes freely through soft platforms (y = 4.0)
+    //    without dissipating and detonates cleanly on release.
+    {
+        GameState st = init_game_state(7203u, 2u, roster, 3u,
+                                       StageId::Arena, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(7), Fixed32::from_ratio(220, 100)};
+        st.fighters[0].facing = 1;
+        st.fighters[0].grounded = 0u;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(820, 100), Fixed32::from_int(4)};
+        st.fighters[1].facing = -1;
+        st.fighters[1].grounded = 1u;
+
+        bool crossed_above_plat = false;
+        FrameInputs hold_sp{};
+        hold_sp.players[0].buttons = InputButton::Special;
+        for (int f = 0; f < 22; ++f) {
+            step_frame(st, hold_sp, rules);
+            if (st.projectiles[0].active != 0u &&
+                st.projectiles[0].move_id == kProjMoveIdPsiFlash &&
+                st.projectiles[0].pos.y > Fixed32::from_int(4)) {
+                crossed_above_plat = true;
+            }
+        }
+        EXPECT_TRUE(crossed_above_plat);
+        EXPECT_EQ(st.projectiles[0].active, static_cast<uint8_t>(1u));
+        bool hit_foe = false;
+        for (int f = 0; f < 20; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.fighters[1].damage > Fixed32::zero()) {
+                hit_foe = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(hit_foe);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

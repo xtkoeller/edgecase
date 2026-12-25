@@ -655,17 +655,14 @@ void step_projectiles(GameState& state, const StageDef& stage) noexcept {
         bool hit_stage = false;
 
         if (proj.move_id == kProjMoveIdPsiFlash) {
-            // Keep PsiFlash orb hovering cleanly above solid floor tops while steered
+            // Source-faithful Psi Flash: passes cleanly through soft platforms,
+            // dissipates harmlessly on any solid stage terrain (floor, slope, wall, or ceiling).
             for (uint8_t s = 0u; s < sc; ++s) {
                 const SolidBlockDef blk = effective_solid(stage, s);
                 if (proj.pos.x >= blk.x_min && proj.pos.x <= blk.x_max) {
                     const Fixed32 top_y = sample_solid_top_y(blk, proj.pos.x);
-                    if (proj.pos.y < top_y + Fixed32::from_ratio(35, 100) &&
-                        proj.pos.y >= blk.bottom_y) {
-                        proj.pos.y = top_y + Fixed32::from_ratio(35, 100);
-                        if (proj.vel.y < Fixed32::zero()) {
-                            proj.vel.y = Fixed32::zero();
-                        }
+                    if (proj.pos.y <= top_y && proj.pos.y >= blk.bottom_y) {
+                        hit_stage = true;
                         break;
                     }
                 }

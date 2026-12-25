@@ -8,7 +8,7 @@
 namespace edgecase::app {
 
 #ifndef EDGECASE_APP_VERSION
-#define EDGECASE_APP_VERSION "0.7.1"
+#define EDGECASE_APP_VERSION "0.7.2"
 #endif
 
 #ifndef EDGECASE_UPDATE_MANIFEST_URL
