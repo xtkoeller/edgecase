@@ -1821,7 +1821,8 @@ bool try_trigger_ultimates(GameState& state, const FrameInputs& inputs, const Si
             f.action_state == ActionState::Attack ||
             f.action_state == ActionState::StrongCharge ||
             f.action_state == ActionState::Grab;
-        if (cancel_state && f.state_frame <= 2u) {
+        if (cancel_state && f.state_frame <= 2u &&
+            f.special_phase == 0u && f.release_charge == 0u) {
             const MoveId mid = static_cast<MoveId>(f.active_move_id);
             const bool is_throw =
                 mid == MoveId::ForwardThrow || mid == MoveId::BackThrow ||

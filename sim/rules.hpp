@@ -213,7 +213,7 @@ constexpr void add_overdrive(FighterState& f, uint16_t delta) noexcept {
     } else if (proj.move_id == kProjMoveIdPsiFirePillar) {
         const bool final_tick = (proj.lifetime_frames <= 7u);
         out_hb = HitboxDef{
-            BoneId::Root, Vec3::zero(),
+            BoneId::Root, Vec3{Fixed32::zero(), Fixed32::from_ratio(70, 100), Fixed32::zero()},
             Fixed32::from_ratio(78, 100), 1, 28,
             Fixed32::from_int(final_tick ? 5 : 2),
             Fixed32::from_int(final_tick ? 28 : 10),

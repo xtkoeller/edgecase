@@ -71,6 +71,31 @@ void clear_channeling_psi_flash(GameState& state, std::size_t owner_idx, const S
     }
 }
 
+[[nodiscard]] bool is_detonating_psi_flash(
+    const GameState& state,
+    const ProjectileState& proj,
+    const SimRules& rules,
+    uint8_t& out_release_charge) noexcept {
+    if (proj.move_id != kProjMoveIdPsiFlash || proj_is_reflected(proj)) {
+        return false;
+    }
+    if (proj.owner < 0 || static_cast<std::size_t>(proj.owner) >= kMaxPlayers) {
+        return false;
+    }
+    const FighterState& ow = state.fighters[static_cast<std::size_t>(proj.owner)];
+    if (ow.action_state != ActionState::Attack || ow.special_phase != 1u ||
+        ow.release_charge == 0u) {
+        return false;
+    }
+    const MoveId ow_mid = static_cast<MoveId>(ow.active_move_id);
+    if (rules.move(effective_move_character(ow, ow_mid, rules), ow_mid).special_behavior !=
+        SpecialBehavior::PsiFlash) {
+        return false;
+    }
+    out_release_charge = ow.release_charge;
+    return true;
+}
+
 void award_hit_overdrive(
     GameState& state,
     std::size_t defender_idx,
@@ -302,6 +327,10 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                  proj.vel.x.raw == 0 && proj.vel.y.raw == 0)) {
                 continue;
             }
+            uint8_t flash_chg = 0u;
+            if (is_detonating_psi_flash(state, proj, rules, flash_chg)) {
+                continue;
+            }
             HitboxDef phb{};
             if (!resolve_projectile_hitbox(proj, rules, phb)) {
                 continue;
@@ -360,13 +389,15 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 continue;
             }
             HitboxDef phb{};
-            if (!resolve_projectile_hitbox(proj, rules, phb)) {
+            uint8_t flash_chg = 0u;
+            if (is_detonating_psi_flash(state, proj, rules, flash_chg)) {
+                phb = resolve_psi_flash_burst_hitbox(flash_chg);
+            } else if (!resolve_projectile_hitbox(proj, rules, phb)) {
                 continue;
             }
             for (std::size_t d = 0u; d < kMaxPlayers; ++d) {
                 FighterState& mag_f = state.fighters[d];
                 if (mag_f.active == 0u || static_cast<int8_t>(d) == proj.owner ||
-                    mag_f.hitlag_frames > 0u ||
                     mag_f.action_state != ActionState::Attack ||
                     mag_f.special_phase != 0u) {
                     continue;
@@ -1039,13 +1070,26 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                        (atk.state_frame == 29u || atk.state_frame == 33u ||
                         atk.state_frame == 37u || atk.state_frame == 41u)) {
                 const std::size_t vic = static_cast<std::size_t>(atk.special_aux - 1u);
-                if (vic < kMaxPlayers && vulnerable[vic] && !pending[vic].valid) {
+                const bool vic_trapped =
+                    vic < kMaxPlayers && state.fighters[vic].active != 0u &&
+                    (state.fighters[vic].action_state == ActionState::Hitlag ||
+                     state.fighters[vic].action_state == ActionState::Hitstun);
+                if (!vic_trapped) {
+                    atk.special_aux = 0u;
+                } else if (vulnerable[vic] && !pending[vic].valid) {
                     const bool final_hit = (atk.state_frame == 41u);
                     if (!final_hit) {
-                        state.fighters[vic].pos = Vec2{
+                        const Vec2 desired{
                             atk.pos.x + Fixed32::from_int(atk.facing) * Fixed32::from_ratio(115, 100),
                             atk.pos.y,
                         };
+                        const StageDef& st = rules.stage(static_cast<StageId>(state.stage.stage_id));
+                        apply_external_fighter_pull(
+                            state.fighters[vic],
+                            desired.x - state.fighters[vic].pos.x,
+                            desired.y - state.fighters[vic].pos.y,
+                            rules.character(state.fighters[vic].character_id),
+                            st);
                     }
                     HitboxDef hb{};
                     hb.damage = Fixed32::from_int(final_hit ? 16 : 5);
@@ -1169,13 +1213,14 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 continue;
             }
             const bool final_tick = (lf == 7u);
-            const Fixed32 pillar_cy = proj.pos.y + Fixed32::from_ratio(70, 100);
+            const Fixed32 pillar_cx = proj.pos.x + phb.local_offset.x;
+            const Fixed32 pillar_cy = proj.pos.y + phb.local_offset.y;
             for (std::size_t d = 0u; d < kMaxPlayers; ++d) {
                 if (static_cast<int8_t>(d) == proj.owner || !vulnerable[d] || pending[d].valid) {
                     continue;
                 }
                 const CharacterDef& dc = rules.character(state.fighters[d].character_id);
-                if (hitbox_overlaps_defender(proj.pos.x, pillar_cy, phb.radius,
+                if (hitbox_overlaps_defender(pillar_cx, pillar_cy, phb.radius,
                                              state.fighters[d], dc, poses[d])) {
                     const int8_t t_face = final_tick
                                               ? proj.facing
@@ -1558,6 +1603,11 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             def_f.special_aux = static_cast<uint8_t>(riposte_dmg);
             if (hit.attacker >= 0 && static_cast<std::size_t>(hit.attacker) < kMaxPlayers) {
                 FighterState& atk_f = state.fighters[static_cast<std::size_t>(hit.attacker)];
+                if (atk_f.action_state == ActionState::Ultimate &&
+                    atk_f.character_id == CharacterId::Striker &&
+                    atk_f.special_aux == static_cast<uint8_t>(d + 1u)) {
+                    atk_f.special_aux = 0u;
+                }
                 def_f.facing = (atk_f.pos.x >= def_f.pos.x) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
                 if (hit.projectile_slot < 0 && atk_f.hitlag_frames < 6u) {
                     atk_f.hitlag_frames = 6u;
