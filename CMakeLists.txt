@@ -193,6 +193,7 @@ if(EDGECASE_BUILD_APP)
         app/anim_gizmo.cpp
         app/app_icon.cpp
         app/dummy_driver.cpp
+        app/potg.cpp
         app/session_controller.cpp
     )
     target_include_directories(edgecase_app_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

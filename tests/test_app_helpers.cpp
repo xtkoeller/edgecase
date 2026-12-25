@@ -19,7 +19,9 @@
 #include "app/stage_meshes.hpp"
 #include "app/rumble.hpp"
 #include "app/online_config.hpp"
+#include "app/potg.hpp"
 #include "app/session_controller.hpp"
+#include "net/transport.hpp"
 #include "app/ui_theme_tokens.hpp"
 #include "app/updater.hpp"
 #include "app/user_paths.hpp"
@@ -45,6 +47,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <string_view>
 
 using namespace edgecase::app;
 using namespace edgecase::sim;
@@ -8900,6 +8903,392 @@ EDGECASE_TEST(test_pass71_couch_lobby_reset_latches_suppresses_held_b_and_a) {
             acts, drv, local_player_count, roster, color_slots, fe.local_player_ready,
             show_setup_ml, ml_owner, ml_char);
         EXPECT_TRUE(r.request_back_to_title);
+    }
+}
+
+EDGECASE_TEST(test_pass71_potg_scoring_ranks_multi_ko_and_ult_over_single_ko) {
+    const SimRules rules = SimRules::defaults();
+    const StageDef& st = rules.stage(StageId::Arena);
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    PotgRecorder recorder{};
+    GameState prev = init_game_state(101u, 2u, roster, 4u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+    prev.fighters[0].pos = Vec2{Fixed32::zero(), st.floor_y};
+    prev.fighters[1].pos = Vec2{Fixed32::from_int(2), st.floor_y};
+    prev.frame = 1u;
+
+    auto step_neutral = [&](uint32_t count) {
+        for (uint32_t i = 0u; i < count; ++i) {
+            GameState curr = prev;
+            curr.frame = prev.frame + 1u;
+            recorder.observe_frame(prev, curr, rules);
+            prev = curr;
+        }
+    };
+
+    // Window A: 80 neutral frames + single normal KO by P0 + 60 tail frames
+    step_neutral(80u);
+    {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        KoEvent ev{};
+        ev.frame = curr.frame;
+        ev.move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+        ev.victim_damage_x10 = 1150u;
+        ev.killer_slot = 0;
+        ev.victim_slot = 1u;
+        ev.blast_zone = 2u;
+        ev.flags = 0u;
+        curr.ko_log[curr.ko_log_count++] = ev;
+        curr.fighters[0].kos = 1u;
+        curr.fighters[1].stocks = 3u;
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    step_neutral(60u);
+
+    EXPECT_TRUE(recorder.has_highlight());
+    EXPECT_EQ(static_cast<int>(recorder.meta().star_slot), 0);
+    EXPECT_EQ(static_cast<int>(recorder.meta().ko_count), 1);
+    const uint32_t window_a_score = recorder.meta().score;
+    EXPECT_TRUE(window_a_score >= kPotgMinHighlightScore);
+
+    // Gap long enough to roll Window A completely out of the 270-frame ring
+    step_neutral(270u);
+
+    // Window B: P1 at 125% damage offstage in Ultimate scores 2 KOs + 60 tail frames
+    {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        curr.fighters[1].damage = Fixed32::from_int(125);
+        curr.fighters[1].pos = Vec2{st.floor_x_max + Fixed32::from_int(3), st.floor_y + Fixed32::from_int(1)};
+        curr.fighters[1].action_state = ActionState::Ultimate;
+
+        KoEvent ev1{};
+        ev1.frame = curr.frame;
+        ev1.move_id = kProjMoveIdUltimate;
+        ev1.victim_damage_x10 = 1200u;
+        ev1.killer_slot = 1;
+        ev1.victim_slot = 0u;
+        ev1.blast_zone = 2u;
+        ev1.flags = 0u;
+        curr.ko_log[curr.ko_log_count++] = ev1;
+
+        KoEvent ev2 = ev1;
+        ev2.victim_damage_x10 = 1350u;
+        curr.ko_log[curr.ko_log_count++] = ev2;
+        curr.fighters[1].kos = 2u;
+
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    step_neutral(60u);
+
+    EXPECT_TRUE(recorder.has_highlight());
+    EXPECT_EQ(static_cast<int>(recorder.meta().star_slot), 1);
+    EXPECT_EQ(static_cast<int>(recorder.meta().ko_count), 2);
+    EXPECT_EQ(static_cast<int>(recorder.meta().used_ultimate), 1);
+    EXPECT_EQ(static_cast<int>(recorder.meta().clutch_ko), 1);
+    EXPECT_EQ(static_cast<int>(recorder.meta().offstage_ko), 1);
+    EXPECT_TRUE(recorder.meta().score > window_a_score);
+    EXPECT_TRUE(std::string_view(recorder.meta().headline_cstr()).find("DOUBLE KO") != std::string_view::npos);
+}
+
+EDGECASE_TEST(test_pass71_potg_final_stock_clincher_and_zero_highlight_skip) {
+    const SimRules rules = SimRules::defaults();
+    const StageDef& st = rules.stage(StageId::Arena);
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    PotgRecorder recorder{};
+
+    // Case A: Zero-highlight match (90 idle/low-damage frames, 0 KOs)
+    {
+        GameState prev = init_game_state(202u, 2u, roster, 4u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+        prev.frame = 1u;
+        for (uint32_t i = 0u; i < 90u; ++i) {
+            GameState curr = prev;
+            curr.frame = prev.frame + 1u;
+            if (i == 30u) {
+                curr.fighters[0].damage_dealt_x10 = 150u;  // 15% poke -> < 100 pts
+            }
+            recorder.observe_frame(prev, curr, rules);
+            prev = curr;
+        }
+        recorder.finalize_at_match_end();
+        EXPECT_TRUE(!recorder.has_highlight());
+    }
+
+    // Case B: Final-stock KO only 12 frames before match end
+    {
+        recorder.reset();
+        GameState prev = init_game_state(203u, 2u, roster, 1u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+        prev.fighters[0].pos = Vec2{Fixed32::zero(), st.floor_y};
+        prev.fighters[1].pos = Vec2{Fixed32::from_int(2), st.floor_y};
+        prev.frame = 1u;
+
+        for (uint32_t i = 0u; i < 80u; ++i) {
+            GameState curr = prev;
+            curr.frame = prev.frame + 1u;
+            recorder.observe_frame(prev, curr, rules);
+            prev = curr;
+        }
+        {
+            GameState curr = prev;
+            curr.frame = prev.frame + 1u;
+            KoEvent ev{};
+            ev.frame = curr.frame;
+            ev.move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+            ev.victim_damage_x10 = 1100u;
+            ev.killer_slot = 0;
+            ev.victim_slot = 1u;
+            ev.blast_zone = 2u;
+            ev.flags = 0u;
+            curr.ko_log[curr.ko_log_count++] = ev;
+            curr.fighters[0].kos = 1u;
+            curr.fighters[1].stocks = 0u;
+            curr.fighters[1].active = 0u;
+            recorder.observe_frame(prev, curr, rules);
+            prev = curr;
+        }
+        for (uint32_t i = 0u; i < 12u; ++i) {
+            GameState curr = prev;
+            curr.frame = prev.frame + 1u;
+            recorder.observe_frame(prev, curr, rules);
+            prev = curr;
+        }
+        recorder.finalize_at_match_end();
+        EXPECT_TRUE(recorder.has_highlight());
+        EXPECT_EQ(static_cast<int>(recorder.meta().final_stock_ko), 1);
+        EXPECT_EQ(static_cast<int>(recorder.meta().star_slot), 0);
+        EXPECT_TRUE(recorder.best_frame_count() >= 12u);
+    }
+
+    // Case C: Countdown & duplicate/rewound frame guard
+    {
+        recorder.reset();
+        GameState prev = init_game_state(204u, 2u, roster, 2u, StageId::Arena, rules, false, ItemsMode::Off, true, 10u);
+        prev.frame = 1u;
+        {
+            // Countdown frame carrying a bogus KO must be ignored
+            GameState cd = prev;
+            cd.frame = 2u;
+            cd.stage.countdown_frames = 5u;
+            KoEvent ev{};
+            ev.frame = 2u;
+            ev.killer_slot = 0;
+            ev.victim_slot = 1u;
+            cd.ko_log[cd.ko_log_count++] = ev;
+            recorder.observe_frame(prev, cd, rules);
+            recorder.finalize_at_match_end();
+            EXPECT_TRUE(!recorder.has_highlight());
+        }
+        {
+            // Valid frame 10 -> duplicate frame 10 -> rewound frame 9 -> valid frame 11
+            GameState f10 = prev;
+            f10.stage.countdown_frames = 0u;
+            f10.frame = 10u;
+            recorder.observe_frame(prev, f10, rules);
+
+            GameState dup = f10;
+            dup.ko_log_count = 1u;
+            dup.ko_log[0].killer_slot = 0;
+            dup.ko_log[0].victim_slot = 1u;
+            recorder.observe_frame(prev, dup, rules);
+
+            GameState rew = f10;
+            rew.frame = 9u;
+            rew.ko_log_count = 1u;
+            rew.ko_log[0].killer_slot = 0;
+            rew.ko_log[0].victim_slot = 1u;
+            recorder.observe_frame(prev, rew, rules);
+
+            recorder.finalize_at_match_end();
+            EXPECT_TRUE(!recorder.has_highlight());
+        }
+    }
+}
+
+EDGECASE_TEST(test_pass71_potg_player_slow_mo_curve_and_camera_zoom) {
+    const SimRules rules = SimRules::defaults();
+    const StageDef& st = rules.stage(StageId::Arena);
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    PotgRecorder recorder{};
+    GameState prev = init_game_state(303u, 2u, roster, 4u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+    prev.fighters[0].pos = Vec2{Fixed32::from_int(-2), st.floor_y};
+    prev.fighters[1].pos = Vec2{Fixed32::from_int(2), st.floor_y};
+    prev.frame = 1u;
+
+    // 130 neutral lead-in + KO at index 130 + 60 tail => frame_count >= 180, peak_offset == 130
+    for (uint32_t i = 0u; i < 130u; ++i) {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        KoEvent ev{};
+        ev.frame = curr.frame;
+        ev.move_id = static_cast<uint16_t>(MoveId::ForwardStrong);
+        ev.victim_damage_x10 = 1200u;
+        ev.killer_slot = 0;
+        ev.victim_slot = 1u;
+        ev.blast_zone = 2u;
+        curr.ko_log[curr.ko_log_count++] = ev;
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    for (uint32_t i = 0u; i < 60u; ++i) {
+        GameState curr = prev;
+        curr.frame = prev.frame + 1u;
+        recorder.observe_frame(prev, curr, rules);
+        prev = curr;
+    }
+    recorder.finalize_at_match_end();
+    EXPECT_TRUE(recorder.has_highlight());
+    EXPECT_TRUE(recorder.best_frame_count() >= 180u);
+
+    PotgPlayer player{};
+    player.start(recorder);
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::IntroCard));
+    EXPECT_TRUE(player.is_active());
+    EXPECT_TRUE(std::fabs(player.intro_progress() - 0.0f) < 1e-4f);
+
+    bool stepped = false;
+    // Step 0.8s in safe 0.05s increments (tick clamps dt_sec to [0.0f, 0.1f]).
+    for (int i = 0; i < 16; ++i) {
+        player.tick(0.05f, stepped);
+    }
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::IntroCard));
+    EXPECT_TRUE(player.intro_progress() > 0.45f && player.intro_progress() < 0.55f);
+
+    // Finish intro card (remaining 0.8s + safety margin)
+    for (int i = 0; i < 20 && player.phase() == PotgPhase::IntroCard; ++i) {
+        player.tick(0.05f, stepped);
+    }
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::Replaying));
+
+    float min_scale = 2.0f;
+    float early_scale = 0.0f;
+    float late_scale = 0.0f;
+    bool saw_slow_mo = false;
+    bool saw_frac_alpha = false;
+    int ticks = 0;
+    while (player.phase() == PotgPhase::Replaying && ticks < 1000) {
+        player.tick(1.0f / 60.0f, stepped);
+        if (ticks == 2) {
+            early_scale = player.time_scale();
+        }
+        if (player.phase() == PotgPhase::Replaying) {
+            late_scale = player.time_scale();
+            min_scale = std::min(min_scale, player.time_scale());
+            if (player.is_in_slow_mo()) {
+                saw_slow_mo = true;
+                if (player.interp_alpha() > 0.01f && player.interp_alpha() < 0.99f) {
+                    saw_frac_alpha = true;
+                }
+            }
+        }
+        ++ticks;
+    }
+
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::Finished));
+    EXPECT_TRUE(!player.is_active());
+    EXPECT_TRUE(early_scale > 0.98f);
+    EXPECT_TRUE(min_scale <= 0.36f);
+    EXPECT_TRUE(late_scale > 0.98f);
+    EXPECT_TRUE(saw_slow_mo);
+    EXPECT_TRUE(saw_frac_alpha);
+
+    // Skip during IntroCard -> Finished
+    player.start(recorder);
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::IntroCard));
+    player.skip();
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::Finished));
+    EXPECT_TRUE(!player.is_active());
+
+    // Skip during Replaying -> Finished
+    player.start(recorder);
+    for (int i = 0; i < 40 && player.phase() == PotgPhase::IntroCard; ++i) {
+        player.tick(0.05f, stepped);
+    }
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::Replaying));
+    player.skip();
+    EXPECT_EQ(static_cast<int>(player.phase()), static_cast<int>(PotgPhase::Finished));
+    EXPECT_TRUE(!player.is_active());
+
+    // Camera zoom comparison: POTG slow-mo framing vs normal ArenaCamera framing
+    GameState cam_state = init_game_state(304u, 2u, roster, 4u, StageId::Arena, rules, false, ItemsMode::Off, true, 0u);
+    cam_state.fighters[0].pos = Vec2{Fixed32::from_int(-4), st.floor_y};
+    cam_state.fighters[1].pos = Vec2{Fixed32::from_int(4), st.floor_y};
+    ArenaCamera normal_cam{};
+    ArenaCamera potg_cam{};
+    for (int i = 0; i < 60; ++i) {
+        normal_cam.update(cam_state, st, 1.0f / 60.0f);
+        potg_cam.update_potg(cam_state, st, 0u, true, 1.0f / 60.0f);
+    }
+    EXPECT_TRUE(std::isfinite(potg_cam.eye().x) && std::isfinite(potg_cam.eye().y) && std::isfinite(potg_cam.eye().z));
+    EXPECT_TRUE(potg_cam.eye().z >= 10.5f && potg_cam.eye().z <= 34.0f);
+    EXPECT_TRUE(potg_cam.eye().z < normal_cam.eye().z - 1.5f);
+}
+
+EDGECASE_TEST(test_pass71_session_online_confirmed_state_accessor) {
+    SessionController local_ctrl{};
+    EXPECT_EQ(local_ctrl.latest_online_confirmed_frame(), 0u);
+    EXPECT_EQ(local_ctrl.online_confirmed_state(0u), static_cast<const GameState*>(nullptr));
+
+    SessionController p0{};
+    SessionController p1{};
+    edgecase::net::NetworkSimConfig ncfg{};
+    ncfg.one_way_latency_ms = 20u;
+    ncfg.jitter_ms = 0u;
+    edgecase::net::LoopbackNetwork loop(2u, ncfg);
+    edgecase::net::LoopbackPeerTransport t0(loop, 0u);
+    edgecase::net::LoopbackPeerTransport t1(loop, 1u);
+
+    OnlineMatchParams mp{};
+    mp.player_count = 2u;
+    mp.starting_stocks = 4u;
+    mp.input_delay = 2u;
+    mp.stage = StageId::Arena;
+    mp.seed = 0x717171u;
+    mp.roster.fill(CharacterId::Base);
+    mp.use_default_rules = true;
+    mp.countdown_frames = 0u;
+
+    mp.local_slot = 0u;
+    p0.start_online_match(mp, &t0);
+    mp.local_slot = 1u;
+    p1.start_online_match(mp, &t1);
+
+    PlayerInput neutral{};
+    for (int i = 0; i < 12; ++i) {
+        (void)p0.advance_online_tick(neutral);
+        (void)p1.advance_online_tick(neutral);
+        loop.advance_network_tick();
+        p0.poll_online_network();
+        p1.poll_online_network();
+    }
+
+    const uint32_t latest = p0.latest_online_confirmed_frame();
+    EXPECT_TRUE(latest > 0u);
+    for (uint32_t f = 1u; f <= latest; ++f) {
+        const GameState* st = p0.online_confirmed_state(f);
+        EXPECT_TRUE(st != nullptr);
+        if (st != nullptr) {
+            EXPECT_EQ(st->frame, f);
+        }
     }
 }
 

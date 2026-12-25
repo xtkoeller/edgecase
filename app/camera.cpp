@@ -317,27 +317,28 @@ void ArenaCamera::clear_shake() noexcept {
     shake_offset_ = Vec3f{0.0f, 0.0f, 0.0f};
 }
 
+void ArenaCamera::tick_shake(float clamped_dt, bool suppress) noexcept {
+    if (clamped_dt > 0.0f && shake_trauma_ > 0.0f) {
+        shake_trauma_ = std::max(0.0f, shake_trauma_ - clamped_dt * 2.85f);
+        shake_phase_ = std::fmod(shake_phase_ + clamped_dt * 64.0f, kPi * 200.0f);
+    }
+    if (suppress || shake_trauma_ <= 1e-5f) {
+        if (shake_trauma_ <= 1e-5f) {
+            shake_trauma_ = 0.0f;
+        }
+        shake_offset_ = Vec3f{0.0f, 0.0f, 0.0f};
+        return;
+    }
+    const float amp = shake_trauma_ * shake_trauma_ * 0.62f;
+    shake_offset_ = Vec3f{
+        shake_dir_x_ * amp * 0.55f + std::sin(shake_phase_) * amp * 0.65f,
+        shake_dir_y_ * amp * 0.55f + std::cos(shake_phase_ * 1.43f) * amp * 0.55f,
+        0.0f,
+    };
+}
+
 void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage, float dt_sec) noexcept {
     const float clamped_dt = (std::isfinite(dt_sec) && dt_sec > 0.0f) ? std::min(dt_sec, 0.1f) : 0.0f;
-    auto tick_shake = [&](bool suppress) {
-        if (clamped_dt > 0.0f && shake_trauma_ > 0.0f) {
-            shake_trauma_ = std::max(0.0f, shake_trauma_ - clamped_dt * 2.85f);
-            shake_phase_ = std::fmod(shake_phase_ + clamped_dt * 64.0f, kPi * 200.0f);
-        }
-        if (suppress || shake_trauma_ <= 1e-5f) {
-            if (shake_trauma_ <= 1e-5f) {
-                shake_trauma_ = 0.0f;
-            }
-            shake_offset_ = Vec3f{0.0f, 0.0f, 0.0f};
-            return;
-        }
-        const float amp = shake_trauma_ * shake_trauma_ * 0.62f;
-        shake_offset_ = Vec3f{
-            shake_dir_x_ * amp * 0.55f + std::sin(shake_phase_) * amp * 0.65f,
-            shake_dir_y_ * amp * 0.55f + std::cos(shake_phase_ * 1.43f) * amp * 0.55f,
-            0.0f,
-        };
-    };
 
     if (cfg_.orbit_mode) {
         const float pitch = std::clamp(cfg_.orbit_pitch_rad, -1.25f, 1.25f);
@@ -354,7 +355,7 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
         track_target_ = target_;
         zoom_timer_ = 0.0f;
         initialized_ = true;
-        tick_shake(true);
+        tick_shake(clamped_dt, true);
         return;
     }
 
@@ -366,7 +367,7 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
         track_target_ = target_;
         zoom_timer_ = 0.0f;
         initialized_ = true;
-        tick_shake(true);
+        tick_shake(clamped_dt, true);
         return;
     }
 
@@ -437,7 +438,7 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
         eye_ = track_eye_;
         target_ = track_target_;
         initialized_ = true;
-        tick_shake(false);
+        tick_shake(clamped_dt, false);
         return;
     }
 
@@ -483,7 +484,115 @@ void ArenaCamera::update(const sim::GameState& state, const sim::StageDef& stage
             zoom_timer_ = 0.0f;
         }
     }
-    tick_shake(false);
+    tick_shake(clamped_dt, false);
+}
+
+void ArenaCamera::update_potg(
+    const sim::GameState& state,
+    const sim::StageDef& stage,
+    uint8_t star_slot,
+    bool in_slow_mo,
+    float dt_sec) noexcept {
+    if (cfg_.orbit_mode || cfg_.manual_lock) {
+        update(state, stage, dt_sec);
+        return;
+    }
+
+    const float clamped_dt = (std::isfinite(dt_sec) && dt_sec > 0.0f) ? std::min(dt_sec, 0.1f) : 0.0f;
+    const float floor_min_x = fixed_to_float(stage.floor_x_min);
+    const float floor_max_x = fixed_to_float(stage.floor_x_max);
+    const float floor_y = fixed_to_float(stage.floor_y);
+    const float bound_min_x = floor_min_x - 13.0f;
+    const float bound_max_x = floor_max_x + 13.0f;
+    const float bound_min_y = fixed_to_float(stage.bottom_y) - 2.0f;
+    const float bound_max_y = fixed_to_float(stage.blast_y_max) - 4.0f;
+
+    float star_x = 0.5f * (floor_min_x + floor_max_x);
+    float star_y = floor_y + 2.5f;
+    const bool valid_star =
+        (star_slot < sim::kMaxPlayers) &&
+        (state.fighters[star_slot].active != 0u) &&
+        (state.fighters[star_slot].action_state != sim::ActionState::Inactive) &&
+        (state.fighters[star_slot].action_state != sim::ActionState::KoDelay);
+    if (valid_star) {
+        const sim::FighterState& sf = state.fighters[star_slot];
+        star_x = std::clamp(fixed_to_float(sf.pos.x), bound_min_x, bound_max_x);
+        star_y = std::clamp(fixed_to_float(sf.pos.y) + 1.0f, bound_min_y, bound_max_y);
+    }
+
+    bool found_opp = false;
+    float best_dist = 18.0f;
+    float opp_x = star_x;
+    float opp_y = star_y;
+    for (std::size_t i = 0u; i < sim::kMaxPlayers; ++i) {
+        if (i == static_cast<std::size_t>(star_slot)) {
+            continue;
+        }
+        const sim::FighterState& of = state.fighters[i];
+        if (of.active == 0u ||
+            of.action_state == sim::ActionState::Inactive ||
+            of.action_state == sim::ActionState::KoDelay) {
+            continue;
+        }
+        const float ox = std::clamp(fixed_to_float(of.pos.x), bound_min_x, bound_max_x);
+        const float oy = std::clamp(fixed_to_float(of.pos.y) + 1.0f, bound_min_y, bound_max_y);
+        const float d = std::hypot(ox - star_x, oy - star_y);
+        if (d <= best_dist) {
+            best_dist = d;
+            opp_x = ox;
+            opp_y = oy;
+            found_opp = true;
+        }
+    }
+
+    float focus_x = star_x;
+    float focus_y = star_y;
+    float span_x = 12.0f;
+    float span_y = 8.0f;
+    if (found_opp) {
+        focus_x = star_x * 0.72f + opp_x * 0.28f;
+        focus_y = star_y * 0.72f + opp_y * 0.28f;
+        span_x = std::fabs(star_x - opp_x) + 9.0f;
+        span_y = std::fabs(star_y - opp_y) + 6.0f;
+    }
+
+    const float focus_min_x = floor_min_x - 6.0f;
+    const float focus_max_x = floor_max_x + 6.0f;
+    if (focus_min_x <= focus_max_x) {
+        focus_x = std::clamp(focus_x, focus_min_x, focus_max_x);
+    }
+    if (bound_min_y + 1.0f <= bound_max_y) {
+        focus_y = std::clamp(focus_y, bound_min_y + 1.0f, bound_max_y);
+    }
+
+    const float half_tan = std::tan(kFovYRad * 0.5f);
+    const float z_y = (span_y * 0.5f) / half_tan;
+    const float z_x = (span_x * 0.5f) / (half_tan * (16.0f / 9.0f));
+    const float base_z = std::clamp(std::max(z_x, z_y), 14.0f, 52.0f);
+    const float desired_z = std::clamp(base_z * (in_slow_mo ? 0.72f : 0.88f), 10.5f, 34.0f);
+
+    const Vec3f desired_target{focus_x, focus_y, 0.0f};
+    const Vec3f desired_eye{focus_x, focus_y + 1.1f + (desired_z - 10.5f) * 0.05f, desired_z};
+
+    if (!initialized_ || clamped_dt <= 0.0f) {
+        track_eye_ = desired_eye;
+        track_target_ = desired_target;
+    } else {
+        const float alpha_xy = 1.0f - std::exp(-5.5f * clamped_dt);
+        const float alpha_z = 1.0f - std::exp(-(in_slow_mo ? 6.5f : 4.0f) * clamped_dt);
+        track_eye_.x += (desired_eye.x - track_eye_.x) * alpha_xy;
+        track_eye_.y += (desired_eye.y - track_eye_.y) * alpha_xy;
+        track_eye_.z += (desired_eye.z - track_eye_.z) * alpha_z;
+        track_target_.x += (desired_target.x - track_target_.x) * alpha_xy;
+        track_target_.y += (desired_target.y - track_target_.y) * alpha_xy;
+        track_target_.z = 0.0f;
+    }
+
+    eye_ = track_eye_;
+    target_ = track_target_;
+    zoom_timer_ = 0.0f;
+    initialized_ = true;
+    tick_shake(clamped_dt, false);
 }
 
 Mat4 ArenaCamera::view_matrix() const noexcept {

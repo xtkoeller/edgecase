@@ -198,6 +198,8 @@ public:
 
     [[nodiscard]] const sim::GameState& state() const noexcept { return current_state_; }
     [[nodiscard]] const sim::GameState& latest_confirmed_state() const noexcept;
+    [[nodiscard]] uint32_t latest_online_confirmed_frame() const noexcept;
+    [[nodiscard]] const sim::GameState* online_confirmed_state(uint32_t state_frame) const noexcept;
     [[nodiscard]] const sim::SimRules& rules() const noexcept { return rules_; }
     [[nodiscard]] SessionMode mode() const noexcept { return mode_; }
     [[nodiscard]] uint8_t player_count() const noexcept { return player_count_; }
