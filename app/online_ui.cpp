@@ -184,7 +184,11 @@ void draw_update_banner_block(LabUiState& ui) {
     ImGui::Spacing();
 }
 
-void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint64_t now_ms) {
+void draw_match_results_overlay(
+    SessionController& session,
+    InputDriver& input,
+    LabUiState& ui,
+    uint64_t now_ms) {
     const MatchResult& mr = session.match_result();
     if (!mr.match_over || mr.dismissed) {
         return;
@@ -536,12 +540,9 @@ void draw_match_results_overlay(SessionController& session, LabUiState& ui, uint
                 ImGui::SetItemDefaultFocus();
             }
             ImGui::SameLine(0.0f, 10.0f);
-            if (ui::cyber_button("MATCH SETUP##ResSetup", ImVec2(158.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
+            if (ui::cyber_button("CHANGE FIGHTERS##ResSetup", ImVec2(178.0f, 40.0f), ui::CyberButtonStyle::Secondary, &ui.fonts)) {
                 session.dismiss_local_match_result();
-                session.set_paused(false);
-                ui.frontend.pause_menu_open = false;
-                ui.show_lab_drawer = false;
-                ui.frontend.screen = FrontEndScreen::LocalSetup;
+                enter_local_setup_screen(session, input, ui);
             }
             ImGui::SameLine(0.0f, 10.0f);
             if (ui::cyber_button("MAIN MENU##ResMainLoc", ImVec2(142.0f, 40.0f), ui::CyberButtonStyle::Danger, &ui.fonts)) {
@@ -1304,7 +1305,7 @@ void draw_online_overlay_and_results(
     (void)audio;
     // 1. Match Results Overlay (both OnlineMatch and LocalVersus stock matches)
     if (session.match_result().match_over && !session.match_result().dismissed) {
-        draw_match_results_overlay(session, ui, now_ms);
+        draw_match_results_overlay(session, input, ui, now_ms);
         return;
     }
 

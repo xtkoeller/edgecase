@@ -78,6 +78,7 @@ struct FrontEndState {
     bool show_server_editor{false};
     bool request_quit{false};
     std::array<uint8_t, sim::kMaxPlayers> local_color_slots{0u, 1u, 2u, 3u, 4u, 5u};
+    std::array<bool, sim::kMaxPlayers> local_player_ready{};
     ScreenFocusTracker focus_tracker{};
 };
 

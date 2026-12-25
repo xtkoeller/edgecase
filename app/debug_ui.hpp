@@ -51,6 +51,7 @@ struct LabUiState {
     std::array<uint32_t, TelemetryRenderer::kPortraitCount> fighter_portrait_tex{};
     std::array<uint32_t, TelemetryRenderer::kStageThumbCount> stage_thumb_tex{};
     bool show_setup_move_list{false};
+    uint8_t move_list_owner_slot{0u};
     sim::CharacterId move_list_preview_char{sim::CharacterId::Base};
     RenderOverlays overlays{};
     CameraConfig camera_cfg{};

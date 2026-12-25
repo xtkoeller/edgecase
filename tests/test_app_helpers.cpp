@@ -8563,6 +8563,290 @@ EDGECASE_TEST(test_pass71_two_column_move_list_split_covers_all_fighters) {
     }
 }
 
+EDGECASE_TEST(test_pass71_couch_pad_polling_simultaneous_and_hysteresis) {
+    InputDriver drv{};
+    const int gp0 = drv.register_virtual_gamepad_for_test(301u, "Couch Pad 1");
+    const int gp1 = drv.register_virtual_gamepad_for_test(302u, "Couch Pad 2");
+    const int gp2 = drv.register_virtual_gamepad_for_test(303u, "Couch Pad 3");
+    EXPECT_EQ(gp0, 0);
+    EXPECT_EQ(gp1, 1);
+    EXPECT_EQ(gp2, 2);
+
+    drv.assign_slot_gamepad(0u, 0);
+    drv.assign_slot_gamepad(1u, 1);
+    EXPECT_EQ(drv.find_player_slot_for_gamepad(0), 0);
+    EXPECT_EQ(drv.find_player_slot_for_gamepad(1), 1);
+    EXPECT_EQ(drv.find_player_slot_for_gamepad(2), -1);
+
+    drv.reset_couch_lobby_latches();
+
+    // Frame 1: simultaneous inputs across GP0 (P1 RB + stick right), GP1 (P2 stick right + Y), GP2 (unjoined A)
+    drv.inject_virtual_couch_state_for_test(0, kCouchBtnRB, 120);
+    drv.inject_virtual_couch_state_for_test(1, kCouchBtnNorth, 100);
+    drv.inject_virtual_couch_state_for_test(2, kCouchBtnSouth, 0);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(acts[0].gp_slot, 0);
+        EXPECT_EQ(acts[0].assigned_player_slot, 0);
+        EXPECT_EQ(static_cast<int>(acts[0].fighter_delta), 1);
+        EXPECT_EQ(acts[1].gp_slot, 1);
+        EXPECT_EQ(acts[1].assigned_player_slot, 1);
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 1);
+        EXPECT_TRUE(acts[1].cycle_color);
+        EXPECT_EQ(acts[2].gp_slot, 2);
+        EXPECT_EQ(acts[2].assigned_player_slot, -1);
+        EXPECT_TRUE(acts[2].confirm_or_join);
+    }
+
+    // Frame 2: GP0 releases RB while holding stick_x=+120 (P1 stick must never cycle fighter); GP1 holds stick+Y
+    drv.inject_virtual_couch_state_for_test(0, 0u, 120);
+    drv.inject_virtual_couch_state_for_test(1, kCouchBtnNorth, 100);
+    drv.inject_virtual_couch_state_for_test(2, 0u, 0);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(static_cast<int>(acts[0].fighter_delta), 0);
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 0);
+        EXPECT_TRUE(!acts[1].cycle_color);
+        EXPECT_TRUE(!acts[2].confirm_or_join);
+    }
+
+    // Frame 3: GP1 lowers stick_x=+40 (~0.31 > 0.20 hysteresis reset threshold)
+    drv.inject_virtual_couch_state_for_test(1, 0u, 40);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 0);
+    }
+
+    // Frame 4: GP1 pushes back to +100 without dropping <= 0.20 -> must NOT re-trigger
+    drv.inject_virtual_couch_state_for_test(1, 0u, 100);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 0);
+    }
+
+    // Frame 5: GP1 returns to neutral (0 <= 0.20), clearing latch
+    drv.inject_virtual_couch_state_for_test(1, 0u, 0);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), 0);
+    }
+
+    // Frame 6: GP1 pushes left (-100) -> emits -1 edge
+    drv.inject_virtual_couch_state_for_test(1, 0u, -100);
+    {
+        const auto acts = drv.poll_couch_lobby_actions();
+        EXPECT_EQ(static_cast<int>(acts[1].fighter_delta), -1);
+    }
+}
+
+EDGECASE_TEST(test_pass71_couch_lobby_auto_join_ready_and_p1_only_back) {
+    InputDriver drv{};
+    const int gp0 = drv.register_virtual_gamepad_for_test(401u, "Lobby Pad 1");
+    const int gp1 = drv.register_virtual_gamepad_for_test(402u, "Lobby Pad 2");
+    const int gp2 = drv.register_virtual_gamepad_for_test(403u, "Lobby Pad 3");
+    EXPECT_EQ(gp0, 0);
+    EXPECT_EQ(gp1, 1);
+    EXPECT_EQ(gp2, 2);
+
+    int dummy0 = 0;
+    int dummy1 = 0;
+    int dummy2 = 0;
+    auto* const h0 = reinterpret_cast<SDL_Gamepad*>(&dummy0);
+    auto* const h1 = reinterpret_cast<SDL_Gamepad*>(&dummy1);
+    auto* const h2 = reinterpret_cast<SDL_Gamepad*>(&dummy2);
+    drv.set_virtual_gamepad_handle_for_test(0, h0);
+    drv.set_virtual_gamepad_handle_for_test(1, h1);
+    drv.set_virtual_gamepad_handle_for_test(2, h2);
+
+    drv.assign_slot_gamepad(0u, 0);
+    drv.assign_slot_gamepad(1u, 1);
+
+    int local_player_count = 2;
+    std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    std::array<uint8_t, kMaxPlayers> color_slots = {0u, 1u, 2u, 3u, 4u, 5u};
+    FrontEndState fe{};
+    auto& ready = fe.local_player_ready;
+    bool show_setup_ml = false;
+    uint8_t ml_owner = 0u;
+    CharacterId ml_char = CharacterId::Base;
+
+    auto empty_actions = []() {
+        return std::array<CouchPadAction, GamepadSlotTable::kMaxSlots>{};
+    };
+
+    // Unjoined GP2 presses A -> auto-joins into P3, expanding local_player_count 2 -> 3
+    {
+        auto acts = empty_actions();
+        acts[2].gp_slot = 2;
+        acts[2].assigned_player_slot = -1;
+        acts[2].confirm_or_join = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_EQ(local_player_count, 3);
+        EXPECT_EQ(drv.slots()[2].kind, InputSourceKind::Gamepad);
+        EXPECT_EQ(drv.slots()[2].gamepad_slot, 2);
+        EXPECT_TRUE(r.roster_or_rules_changed);
+        EXPECT_TRUE(!ready[2]);
+    }
+
+    // P2 cycles fighter (Base -> Striker) and color (1 -> 2)
+    {
+        auto acts = empty_actions();
+        acts[1].gp_slot = 1;
+        acts[1].assigned_player_slot = 1;
+        acts[1].fighter_delta = 1;
+        acts[1].cycle_color = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_EQ(roster[1], CharacterId::Striker);
+        EXPECT_EQ(static_cast<int>(color_slots[1]), 2);
+        EXPECT_TRUE(r.roster_or_rules_changed);
+        EXPECT_TRUE(r.colors_changed);
+    }
+
+    // P2 locks READY! with A
+    {
+        auto acts = empty_actions();
+        acts[1].gp_slot = 1;
+        acts[1].assigned_player_slot = 1;
+        acts[1].confirm_or_join = true;
+        (void)apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(ready[1]);
+    }
+
+    // While READY!, P2 fighter/color changes are ignored (soft lock)
+    {
+        auto acts = empty_actions();
+        acts[1].gp_slot = 1;
+        acts[1].assigned_player_slot = 1;
+        acts[1].fighter_delta = 1;
+        acts[1].cycle_color = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_EQ(roster[1], CharacterId::Striker);
+        EXPECT_EQ(static_cast<int>(color_slots[1]), 2);
+        EXPECT_TRUE(!r.roster_or_rules_changed);
+        EXPECT_TRUE(!r.colors_changed);
+    }
+
+    // P2 presses B -> unlocks READY!, NEVER backs out to Title
+    {
+        auto acts = empty_actions();
+        acts[1].gp_slot = 1;
+        acts[1].assigned_player_slot = 1;
+        acts[1].back_or_unready = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(!ready[1]);
+        EXPECT_TRUE(!r.request_back_to_title);
+    }
+
+    // P2 presses B again while already unlocked -> STILL never backs out to Title
+    {
+        auto acts = empty_actions();
+        acts[1].gp_slot = 1;
+        acts[1].assigned_player_slot = 1;
+        acts[1].back_or_unready = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(!r.request_back_to_title);
+    }
+
+    // P2 presses X -> opens P2 Move List showing Striker
+    {
+        auto acts = empty_actions();
+        acts[1].gp_slot = 1;
+        acts[1].assigned_player_slot = 1;
+        acts[1].toggle_moves = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(show_setup_ml);
+        EXPECT_EQ(static_cast<int>(ml_owner), 1);
+        EXPECT_EQ(ml_char, CharacterId::Striker);
+        EXPECT_TRUE(r.opened_or_toggled_move_list);
+        EXPECT_EQ(static_cast<int>(r.move_list_owner_slot), 1);
+        EXPECT_EQ(r.move_list_char, CharacterId::Striker);
+    }
+
+    // While Move List modal is open, P1 pressing B closes modal without exiting LocalSetup
+    {
+        auto acts = empty_actions();
+        acts[0].gp_slot = 0;
+        acts[0].assigned_player_slot = 0;
+        acts[0].back_or_unready = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(!show_setup_ml);
+        EXPECT_TRUE(!r.request_back_to_title);
+    }
+
+    // With modal closed, P1 pressing Start launches fight (>= 2 active combatants)
+    {
+        auto acts = empty_actions();
+        acts[0].gp_slot = 0;
+        acts[0].assigned_player_slot = 0;
+        acts[0].start_pressed = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(r.request_launch_fight);
+        EXPECT_TRUE(!r.request_back_to_title);
+    }
+
+    // With modal closed, P1 pressing B returns to Title
+    {
+        auto acts = empty_actions();
+        acts[0].gp_slot = 0;
+        acts[0].assigned_player_slot = 0;
+        acts[0].back_or_unready = true;
+        const CouchLobbyApplyResult r = apply_couch_lobby_actions(
+            acts, drv, local_player_count, roster, color_slots, ready,
+            show_setup_ml, ml_owner, ml_char);
+        EXPECT_TRUE(r.request_back_to_title);
+    }
+
+    // P1-only ImGui gamepad handle isolation and event filtering during LocalSetup
+    {
+        std::array<SDL_Gamepad*, GamepadSlotTable::kMaxSlots> collected{};
+        EXPECT_EQ(drv.collect_imgui_gamepad_handles(true, 0u, collected), 1);
+        EXPECT_EQ(collected[0], h0);
+        EXPECT_EQ(collected[1], static_cast<SDL_Gamepad*>(nullptr));
+
+        SDL_Event gp0_btn{};
+        gp0_btn.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        gp0_btn.gbutton.which = 401u;
+        SDL_Event gp1_btn{};
+        gp1_btn.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        gp1_btn.gbutton.which = 402u;
+        SDL_Event gp1_axis{};
+        gp1_axis.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+        gp1_axis.gaxis.which = 402u;
+        SDL_Event kb_ev{};
+        kb_ev.type = SDL_EVENT_KEY_DOWN;
+        SDL_Event mouse_ev{};
+        mouse_ev.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+
+        EXPECT_TRUE(should_forward_event_to_imgui_during_local_setup(gp0_btn, drv, true, false));
+        EXPECT_TRUE(!should_forward_event_to_imgui_during_local_setup(gp1_btn, drv, true, false));
+        EXPECT_TRUE(!should_forward_event_to_imgui_during_local_setup(gp1_axis, drv, true, false));
+        EXPECT_TRUE(should_forward_event_to_imgui_during_local_setup(kb_ev, drv, true, false));
+        EXPECT_TRUE(should_forward_event_to_imgui_during_local_setup(mouse_ev, drv, true, false));
+        EXPECT_TRUE(should_forward_event_to_imgui_during_local_setup(gp1_btn, drv, false, false));
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }

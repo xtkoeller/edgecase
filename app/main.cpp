@@ -126,6 +126,10 @@ int main(int argc, char** argv) {
         (smoke_test_frames > 0 || !capture_roster_path.empty() || !capture_items_dir.empty() ||
          !capture_stages_dir.empty() || !capture_thumbnails_dir.empty());
 
+    // Keep mixed wired & wireless controllers polling cleanly across Linux/Windows.
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
+
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "[edgecase] SDL_Init failed: %s\n", SDL_GetError());
         return 1;
@@ -913,13 +917,24 @@ int main(int argc, char** argv) {
                 ui.frontend.pause_menu_open &&
                 !ui.frontend.local_sim_paused &&
                 !ui.online.modal_open &&
+                !(was_rebinding_or_claiming);
+            const bool local_setup_p1_only =
+                (ui.frontend.screen == FrontEndScreen::LocalSetup) &&
+                !ui.online.modal_open &&
                 !was_rebinding_or_claiming;
-            if (should_forward_event_to_imgui_during_non_pausing_start(
+            const bool forward_to_imgui =
+                should_forward_event_to_imgui_during_non_pausing_start(
                     ev,
                     input,
                     non_pausing_start_filter,
                     static_cast<std::size_t>(ui.frontend.start_menu_owner_slot),
-                    ImGui::GetIO().WantTextInput)) {
+                    ImGui::GetIO().WantTextInput) &&
+                should_forward_event_to_imgui_during_local_setup(
+                    ev,
+                    input,
+                    local_setup_p1_only,
+                    ImGui::GetIO().WantTextInput);
+            if (forward_to_imgui) {
                 ImGui_ImplSDL3_ProcessEvent(&ev);
             }
             input.handle_event(ev);
@@ -1125,7 +1140,8 @@ int main(int argc, char** argv) {
                     input.swallow_all_held_gamepad_buttons();
                     break;
                 case GamepadCancelAction::BackToTitle:
-                    ui.frontend.screen = FrontEndScreen::Title;
+                    // Handled per-pad inside LocalSetup via apply_couch_lobby_actions() so
+                    // P2..P6 pressing B only unlocks READY! and P1 closes Move List first.
                     break;
                 case GamepadCancelAction::ClosePause:
                     if (ui.frontend.local_sim_paused ||
@@ -1396,6 +1412,10 @@ int main(int argc, char** argv) {
                 !ui.frontend.local_sim_paused &&
                 !ui.online.modal_open &&
                 !(input.is_rebinding() || input.is_claiming_controller());
+            const bool local_setup_p1_only =
+                (ui.frontend.screen == FrontEndScreen::LocalSetup) &&
+                !ui.online.modal_open &&
+                !(input.is_rebinding() || input.is_claiming_controller());
             const std::size_t owner_slot = static_cast<std::size_t>(ui.frontend.start_menu_owner_slot);
             const InputSourceKind owner_kind =
                 (owner_slot < kMaxPlayers) ? input.slots()[owner_slot].kind : InputSourceKind::None;
@@ -1413,12 +1433,14 @@ int main(int argc, char** argv) {
                 nav_cfg_io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
             }
             // Drive ImGui SDL3 backend in Manual gamepad mode so ImGui_ImplSDL3_UpdateGamepads()
-            // polls ONLY the Start menu owner's live handle during non-pausing local Start menus
-            // (and all connected pads in other menus), instead of AutoFirst locking onto pad 0.
+            // polls ONLY the Start menu owner during non-pausing local Start menus, and ONLY P1
+            // during LocalSetup (so P2..P6 pick independently without moving ImGui's cursor).
+            const bool single_owner_imgui_pads = non_pausing_start_filter || local_setup_p1_only;
+            const std::size_t imgui_owner_slot = local_setup_p1_only ? 0u : owner_slot;
             std::array<SDL_Gamepad*, GamepadSlotTable::kMaxSlots> imgui_pads{};
             const int pad_count =
                 (smoke_test_frames == 0)
-                    ? input.collect_imgui_gamepad_handles(non_pausing_start_filter, owner_slot, imgui_pads)
+                    ? input.collect_imgui_gamepad_handles(single_owner_imgui_pads, imgui_owner_slot, imgui_pads)
                     : 0;
             ImGui_ImplSDL3_SetGamepadMode(
                 ImGui_ImplSDL3_GamepadMode_Manual,

@@ -10,6 +10,12 @@
 
 namespace edgecase::app {
 
+// Enters LocalSetup with auto-expanded player count, hot-plug auto-binding, cleared ready locks & fresh latches.
+void enter_local_setup_screen(
+    SessionController& session,
+    InputDriver& input,
+    LabUiState& ui);
+
 // Renders Title Screen, Local Versus Setup, Settings Modal, and non-online Pause Menu.
 // Returns true if VSync changed so the main loop can call SDL_GL_SetSwapInterval.
 bool draw_frontend_and_pause_overlays(
