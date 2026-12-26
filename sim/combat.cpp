@@ -1089,7 +1089,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         }
     }
 
-    // 5b. Active Ultimate melee/beam attacks (Vanguard Aegis Hyperbeam & Striker Crimson Overdrive).
+    // 5b. Active Ultimate melee/beam attacks (Vanguard Aegis Hyperbeam, Striker Crimson Overdrive & Civic Tower Blitz).
     for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
         FighterState& atk = state.fighters[i];
         if (atk.active == 0u || atk.hitlag_frames > 0u ||

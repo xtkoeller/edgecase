@@ -8167,6 +8167,36 @@ EDGECASE_TEST(CivicPocketVaultProjectilesItemsAnd15xBoost) {
         EXPECT_EQ(st.fighters[0].damage, Fixed32::from_int(15));
         EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
     }
+
+    // 5. Releasing a pocketed projectile when all 16 projectile slots are full preserves weapon_holstered!
+    {
+        GameState st = init_game_state(8013u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(10), Fixed32::zero()};
+        st.fighters[0].weapon_holstered = static_cast<uint8_t>(0x80u | 0u);
+        for (std::size_t p = 0u; p < kMaxProjectiles; ++p) {
+            st.projectiles[p].active = 1u;
+            st.projectiles[p].owner = 1;
+            st.projectiles[p].facing = -1;
+            st.projectiles[p].move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+            st.projectiles[p].flags = make_proj_flags(CharacterId::Base, 0u);
+            st.projectiles[p].pos = Vec2{Fixed32::from_int(-14), Fixed32::from_int(6)};
+            st.projectiles[p].vel = Vec2::zero();
+            st.projectiles[p].lifetime_frames = 120u;
+        }
+
+        FrameInputs sp{};
+        sp.players[0].buttons = InputButton::Special;
+        step_frame(st, sp, rules);
+        for (int f = 0; f < 28; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0x80u | 0u));
+        for (const ProjectileState& pr : st.projectiles) {
+            EXPECT_TRUE(pr.move_id != kProjMoveIdPocketShot);
+        }
+    }
 }
 
 EDGECASE_TEST(ZephyrCopiedPocketVaultClearsOnKoAndDropWithoutBreakingVanguardHolster) {
@@ -8588,6 +8618,33 @@ EDGECASE_TEST(CivicHoloTreeThreeStagePlantWaterChipAndMultiTargetTimber) {
     EXPECT_TRUE(fell);
     EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(24));
     EXPECT_EQ(st.fighters[2].damage, Fixed32::from_int(24));
+
+    // Stage 1 water spray sprouts a seed positioned -0.15u slightly behind Civic's feet
+    {
+        GameState wst = init_game_state(8061u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        wst.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        wst.fighters[0].facing = 1;
+        wst.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        wst.projectiles[0].active = 1u;
+        wst.projectiles[0].owner = 0;
+        wst.projectiles[0].facing = 1;
+        wst.projectiles[0].move_id = kProjMoveIdHoloTreeSeed;
+        wst.projectiles[0].flags = make_proj_flags(CharacterId::Civic, 0u);
+        wst.projectiles[0].pos = Vec2{Fixed32::from_ratio(-15, 100), Fixed32::zero()};
+        wst.projectiles[0].vel = Vec2::zero();
+        wst.projectiles[0].lifetime_frames = 720u;
+
+        step_frame(wst, down_b, rules);
+        bool sprouted_behind = false;
+        for (int f = 0; f < 32; ++f) {
+            step_frame(wst, FrameInputs{}, rules);
+            if (wst.projectiles[0].move_id == kProjMoveIdHoloTree) {
+                sprouted_behind = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(sprouted_behind);
+    }
 }
 
 EDGECASE_TEST(CrossCharacterCountersSafeAgainstHoloTreeAndRiddenDroneRocket) {

@@ -9815,12 +9815,11 @@ EDGECASE_TEST(CivicVoiceCalloutsAndHolsterAudioIsolation) {
                 audio.on_state_step(base, make_tree_entry(0u, 0u), rules);
                 EXPECT_EQ(audio.last_triggered_count(), 0u);
             }
-            // Frame 0 -> 1, phase 0 (Plant) -> ItemPickup
+            // Frame 0 -> 1, phase 0 (Plant) -> silent (ItemPickup emits cleanly once on frame-10 seed spawn)
             {
                 FeelAudio audio{};
                 audio.on_state_step(make_tree_entry(0u, 0u), make_tree_entry(1u, 0u), rules);
-                EXPECT_EQ(audio.last_triggered_count(), 1u);
-                EXPECT_EQ(audio.last_triggered_cue(), SoundCue::ItemPickup);
+                EXPECT_EQ(audio.last_triggered_count(), 0u);
             }
             // Frame 0 -> 1, phase 1 (Water spray) -> PsiEnergy (NOT ItemPickup)
             {
@@ -9894,6 +9893,160 @@ EDGECASE_TEST(CivicVoiceCalloutsAndHolsterAudioIsolation) {
             b2.fighters[0].special_phase = 0u;
             b2.fighters[0].special_flags = kSpecialFlagSpecialBurst;
             verify_balloon_pop_vfx(b1, b2, {0.706f, 0.973f, 0.165f});  // Final chartreuse-lime balloon #1
+        }
+
+        // BalloonLift frame-8 inflation (0 -> 2) emits buoyant Dodge puff (NEVER CrateBreak) and ZERO pop VFX
+        {
+            const std::array<uint8_t, kMaxPlayers> cols{3u, 1u, 2u, 0u, 4u, 5u};
+            GameState pre = base;
+            pre.fighters[0].pos = Vec2::zero();
+            pre.fighters[0].action_state = ActionState::Attack;
+            pre.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+            pre.fighters[0].special_phase = 0u;
+            pre.fighters[0].special_aux = 0u;
+            pre.fighters[0].state_frame = 7u;
+
+            GameState inf = pre;
+            inf.fighters[0].special_phase = 1u;
+            inf.fighters[0].special_aux = 2u;
+            inf.fighters[0].state_frame = 8u;
+            inf.fighters[0].special_flags = kSpecialFlagSpecialBurst;
+
+            FeelAudio audio{};
+            audio.on_state_step(pre, inf, rules);
+            EXPECT_EQ(audio.last_triggered_count(), 1u);
+            EXPECT_EQ(audio.last_triggered_cue(), SoundCue::Dodge);
+
+            VfxSystem vfx{};
+            vfx.on_state_step(pre, inf, rules, cols);
+            EXPECT_EQ(vfx.active_ring_count(), static_cast<std::size_t>(0u));
+            EXPECT_EQ(vfx.active_particle_count(), static_cast<std::size_t>(0u));
+        }
+
+        // HoloTree seed plant (frame 10 + SpecialBurst) emits ItemPickup once (no MonolithSlam);
+        // TIMBER! emits MonolithSlam once (no double burst); DroneRocket emits ThrusterIgnite once on spawn;
+        // PocketVault release emits "POCK-ET!" callout only on frame 0 (not again on kProjMoveIdPocketShot spawn).
+        {
+            // Seed plant at frame 10 with kSpecialFlagSpecialBurst
+            GameState sp_prev = base;
+            sp_prev.fighters[0].action_state = ActionState::Attack;
+            sp_prev.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::DownSpecial);
+            sp_prev.fighters[0].special_phase = 0u;
+            sp_prev.fighters[0].state_frame = 9u;
+            GameState sp_curr = sp_prev;
+            sp_curr.fighters[0].state_frame = 10u;
+            sp_curr.fighters[0].special_flags = kSpecialFlagSpecialBurst;
+            sp_curr.projectiles[0].active = 1u;
+            sp_curr.projectiles[0].owner = 0;
+            sp_curr.projectiles[0].move_id = kProjMoveIdHoloTreeSeed;
+            sp_curr.projectiles[0].flags = make_proj_flags(CharacterId::Civic, 0u);
+            FeelAudio sp_audio{};
+            sp_audio.on_state_step(sp_prev, sp_curr, rules);
+            EXPECT_EQ(sp_audio.last_triggered_count(), 1u);
+            EXPECT_EQ(sp_audio.last_triggered_cue(), SoundCue::ItemPickup);
+
+            // TIMBER! transition with kSpecialFlagSpecialBurst (frame 8 to isolate from frame-7 hatchet spark)
+            GameState tf_prev = base;
+            tf_prev.fighters[0].action_state = ActionState::Attack;
+            tf_prev.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::DownSpecial);
+            tf_prev.fighters[0].special_phase = 2u;
+            tf_prev.fighters[0].state_frame = 7u;
+            tf_prev.projectiles[0].active = 1u;
+            tf_prev.projectiles[0].owner = 0;
+            tf_prev.projectiles[0].move_id = kProjMoveIdHoloTree;
+            tf_prev.projectiles[0].flags = make_proj_flags(CharacterId::Civic, kProjFlagTreeChipped);
+            GameState tf_curr = tf_prev;
+            tf_curr.fighters[0].state_frame = 8u;
+            tf_curr.fighters[0].special_flags = kSpecialFlagSpecialBurst;
+            tf_curr.projectiles[0].move_id = kProjMoveIdHoloTreeFall;
+            tf_curr.projectiles[0].lifetime_frames = 22u;
+            FeelAudio tf_audio{};
+            tf_audio.on_state_step(tf_prev, tf_curr, rules);
+            EXPECT_EQ(tf_audio.last_triggered_count(), 1u);
+            EXPECT_EQ(tf_audio.last_triggered_cue(), SoundCue::MonolithSlam);
+            EXPECT_EQ(tf_audio.active_callout_cue(), FighterCalloutCue::CivicTimber);
+
+            // DroneRocket frame-0 entry emits callout without early ThrusterIgnite; frame-12 spawn emits ThrusterIgnite once
+            GameState rk_enter = base;
+            rk_enter.fighters[0].action_state = ActionState::Attack;
+            rk_enter.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::SideSpecial);
+            rk_enter.fighters[0].state_frame = 0u;
+            FeelAudio rk0_audio{};
+            rk0_audio.on_state_step(base, rk_enter, rules);
+            EXPECT_EQ(rk0_audio.last_triggered_count(), 0u);
+            EXPECT_TRUE(rk0_audio.is_callout_active());
+            EXPECT_EQ(rk0_audio.active_callout_cue(), FighterCalloutCue::CivicRocket);
+
+            GameState rk_prev = rk_enter;
+            rk_prev.fighters[0].state_frame = 11u;
+            GameState rk_curr = rk_prev;
+            rk_curr.fighters[0].state_frame = 12u;
+            rk_curr.fighters[0].special_flags = kSpecialFlagSpecialBurst;
+            rk_curr.projectiles[0].active = 1u;
+            rk_curr.projectiles[0].owner = 0;
+            rk_curr.projectiles[0].move_id = kProjMoveIdDroneRocket;
+            rk_curr.projectiles[0].flags = make_proj_flags(CharacterId::Civic, 0u);
+            FeelAudio rk_audio{};
+            rk_audio.on_state_step(rk_prev, rk_curr, rules);
+            EXPECT_EQ(rk_audio.last_triggered_count(), 1u);
+            EXPECT_EQ(rk_audio.last_triggered_cue(), SoundCue::ThrusterIgnite);
+
+            // PocketVault kProjMoveIdPocketShot spawn does NOT re-trigger "POCK-ET!" callout
+            GameState pk_prev = base;
+            pk_prev.fighters[0].action_state = ActionState::Attack;
+            pk_prev.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+            pk_prev.fighters[0].special_phase = 2u;
+            pk_prev.fighters[0].state_frame = 7u;
+            pk_prev.fighters[0].weapon_holstered = static_cast<uint8_t>(0x80u | 0u);
+            GameState pk_curr = pk_prev;
+            pk_curr.fighters[0].state_frame = 8u;
+            pk_curr.fighters[0].weapon_holstered = 0u;
+            pk_curr.projectiles[0].active = 1u;
+            pk_curr.projectiles[0].owner = 0;
+            pk_curr.projectiles[0].move_id = kProjMoveIdPocketShot;
+            pk_curr.projectiles[0].flags = make_proj_flags(CharacterId::Civic, 0u);
+            FeelAudio pk_audio{};
+            pk_audio.on_state_step(pk_prev, pk_curr, rules);
+            EXPECT_TRUE(!pk_audio.is_callout_active());
+            EXPECT_EQ(pk_audio.last_triggered_count(), 1u);
+            EXPECT_EQ(pk_audio.last_triggered_cue(), SoundCue::ArcBlaster);
+        }
+
+        // Tower Blitz frame-41 overload detonation VFX: silent on whiff (special_aux == 0),
+        // centered at trapped victim's pos when special_aux > 0.
+        {
+            const std::array<uint8_t, kMaxPlayers> cols{3u, 1u, 2u, 0u, 4u, 5u};
+            GameState w0 = base;
+            w0.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+            w0.fighters[0].action_state = ActionState::Ultimate;
+            w0.fighters[0].special_phase = 1u;
+            w0.fighters[0].special_aux = 0u;
+            w0.fighters[0].state_frame = 40u;
+            GameState w1 = w0;
+            w1.fighters[0].state_frame = 41u;
+
+            VfxSystem whiff_vfx{};
+            whiff_vfx.on_state_step(w0, w1, rules, cols);
+            EXPECT_EQ(whiff_vfx.active_ring_count(), static_cast<std::size_t>(0u));
+            EXPECT_EQ(whiff_vfx.active_particle_count(), static_cast<std::size_t>(0u));
+
+            GameState h0 = w0;
+            h0.fighters[0].special_aux = 2u;  // victim slot index 1 (P2)
+            h0.fighters[1].active = 1u;
+            h0.fighters[1].pos = Vec2{Fixed32::from_int(5), Fixed32::from_int(1)};
+            GameState h1 = h0;
+            h1.fighters[0].state_frame = 41u;
+
+            VfxSystem hit_vfx{};
+            hit_vfx.on_state_step(h0, h1, rules, cols);
+            EXPECT_EQ(hit_vfx.active_ring_count(), static_cast<std::size_t>(2u));
+            EXPECT_EQ(hit_vfx.active_particle_count(), static_cast<std::size_t>(14u));
+            for (const VfxRing& r : hit_vfx.rings()) {
+                if (r.active) {
+                    EXPECT_TRUE(std::fabs(r.pos.x - 5.0f) < 0.01f);
+                    EXPECT_TRUE(std::fabs(r.pos.y - 2.40f) < 0.01f);
+                }
+            }
         }
     }
 }

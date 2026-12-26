@@ -1232,8 +1232,6 @@ void FeelAudio::on_state_step(
                         break;
                     case sim::SpecialBehavior::DroneRocket:
                         trigger_callout(FighterCalloutCue::CivicRocket);
-                        trigger_cue(SoundCue::ThrusterIgnite, 0.95f, pan);
-                        ++last_triggered_count_;
                         break;
                     case sim::SpecialBehavior::BalloonLift:
                         trigger_cue(SoundCue::Jump, 1.15f, pan);
@@ -1391,8 +1389,7 @@ void FeelAudio::on_state_step(
                        static_cast<sim::MoveId>(c.active_move_id)).special_behavior ==
                 sim::SpecialBehavior::HoloTree) {
             if (c.special_phase == 0u) {
-                trigger_cue(SoundCue::ItemPickup, 0.92f, pan);  // Seed plant thump
-                ++last_triggered_count_;
+                // Seed plant ItemPickup emits cleanly once on frame-10 kProjMoveIdHoloTreeSeed spawn below.
             } else if (c.special_phase == 1u) {
                 trigger_cue(SoundCue::PsiEnergy, 0.72f, pan);   // Water/charge spray hiss
                 ++last_triggered_count_;
@@ -1464,13 +1461,22 @@ void FeelAudio::on_state_step(
                         burst_cue = SoundCue::CopyAcquire;
                         break;
                     case sim::SpecialBehavior::DroneRocket:
-                        burst_cue = SoundCue::ThrusterIgnite;
+                        // ThrusterIgnite emits once on actual kProjMoveIdDroneRocket spawn below.
+                        emit_burst = false;
                         break;
                     case sim::SpecialBehavior::BalloonLift:
-                        burst_cue = SoundCue::CrateBreak;
+                        // Actual balloon pops (2->1 and 1->0) emit CrateBreak via emitted_balloon_pop above;
+                        // inflation (0->2 at frame 8) emits a buoyant air-whoosh instead of a pop.
+                        if (p.special_aux == 0u && c.special_aux == 2u) {
+                            trigger_cue(SoundCue::Dodge, 0.90f, pan);
+                            ++last_triggered_count_;
+                        }
+                        emit_burst = false;
                         break;
                     case sim::SpecialBehavior::HoloTree:
-                        burst_cue = SoundCue::MonolithSlam;
+                        // Per-stage cues emit cleanly via the projectile transition/spawn loop below
+                        // (ItemPickup plant, ChargeReady sprout, CrateBreak chip, MonolithSlam TIMBER!).
+                        emit_burst = false;
                         break;
                     case sim::SpecialBehavior::BlasterChargeOrMelee:
                         // Charged shots emit tier-scaled ArcBlaster + callout on projectile spawn;
@@ -1589,7 +1595,6 @@ void FeelAudio::on_state_step(
                 continue;
             }
             if (proj.move_id == sim::kProjMoveIdPocketShot) {
-                trigger_callout(FighterCalloutCue::CivicPocket);
                 trigger_cue(SoundCue::ArcBlaster, 1.20f, ppan);
                 ++last_triggered_count_;
                 continue;

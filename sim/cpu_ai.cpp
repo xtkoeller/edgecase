@@ -2296,7 +2296,7 @@ PlayerInput CpuBrain::compute_input(
                     navigate_toward(owned_tree->pos, false);
                     return out;
                 }
-                if (abs(dx_seed) > Fixed32::from_ratio(10, 100) &&
+                if (abs(dx_seed) > Fixed32::from_ratio(25, 100) &&
                     ((dx_seed.raw > 0 && self.facing < 0) || (dx_seed.raw < 0 && self.facing > 0))) {
                     out.stick_x = static_cast<int8_t>(dx_seed.raw > 0 ? 75 : -75);
                     return out;
@@ -2588,17 +2588,21 @@ PlayerInput CpuBrain::compute_input(
 
         // 3. Civic HoloTree Stage 0 seed planting & mid-range short-hop Holo-Slingshot spacing
         bool incoming_proj_visible = false;
-        for (std::size_t pi = 0u; pi < kMaxProjectiles; ++pi) {
-            const PerceivedProjectile& pr = delayed.projectiles[pi];
-            if (pr.active == 0u || pr.owner == static_cast<int8_t>(self_slot)) {
-                continue;
-            }
-            const Fixed32 to_self_x = self.pos.x - pr.pos.x;
-            if (((to_self_x.raw > 0 && pr.vel.x.raw > 0) ||
-                 (to_self_x.raw < 0 && pr.vel.x.raw < 0)) &&
-                abs(to_self_x) <= Fixed32::from_int(7)) {
-                incoming_proj_visible = true;
-                break;
+        if (over_safe &&
+            down_sp.special_behavior == SpecialBehavior::HoloTree &&
+            owned_tree == nullptr) {
+            for (std::size_t pi = 0u; pi < kMaxProjectiles; ++pi) {
+                const PerceivedProjectile& pr = delayed.projectiles[pi];
+                if (pr.active == 0u || pr.owner == static_cast<int8_t>(self_slot)) {
+                    continue;
+                }
+                const Fixed32 to_self_x = self.pos.x - pr.pos.x;
+                if (((to_self_x.raw > 0 && pr.vel.x.raw > 0) ||
+                     (to_self_x.raw < 0 && pr.vel.x.raw < 0)) &&
+                    abs(to_self_x) <= Fixed32::from_int(7)) {
+                    incoming_proj_visible = true;
+                    break;
+                }
             }
         }
         if (over_safe &&

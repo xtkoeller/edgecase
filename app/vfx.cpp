@@ -663,6 +663,7 @@ void VfxSystem::on_state_step(
             int spark_n = 8;
             Vec3f b_center = c_chest;
             Vec3f b_norm{0.0f, 0.0f, 1.0f};
+            bool emit_burst = true;
             switch (sp_b) {
                 case sim::SpecialBehavior::CounterRiposte:
                     b_col = {1.0f, 0.90f, 0.42f};
@@ -709,6 +710,11 @@ void VfxSystem::on_state_step(
                     spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {0.92f, 0.68f, 1.0f}, 0.28f, 2.25f, 0.0f, 0.26f, true, true});
                     break;
                 case sim::SpecialBehavior::BalloonLift:
+                    // Distinguish frame-8 inflation (0 -> 2) from actual balloon pops (2 -> 1 or 1 -> 0).
+                    if (cf.special_aux >= pf.special_aux) {
+                        emit_burst = false;
+                        break;
+                    }
                     // Popped hover-balloon burst above Civic's pack!
                     b_center = Vec3f{c_foot.x, c_foot.y + 2.25f, 0.0f};
                     b_col = (cf.special_aux == 1u) ? std::array<float, 3>{0.961f, 0.620f, 0.043f}
@@ -733,15 +739,17 @@ void VfxSystem::on_state_step(
                     spark_n = 6;
                     break;
             }
-            spawn_ring(VfxRing{b_center, b_norm, b_col, 0.24f, r_end, 0.0f, 0.24f, true, true});
-            for (int k = 0; k < spark_n; ++k) {
-                const float a = (static_cast<float>(k) / static_cast<float>(spark_n)) * kTwoPi;
-                const float spd = 5.4f + next_unit() * 2.4f;
-                spawn_particle(VfxParticle{
-                    b_center,
-                    Vec3f{std::cos(a) * spd, std::sin(a) * spd * 0.7f + 1.8f, next_signed() * 1.6f},
-                    (k % 2 == 0) ? b_col : std::array<float, 3>{1.0f, 0.96f, 0.84f},
-                    0.095f, 0.0f, 0.22f, -3.5f, true, true, true});
+            if (emit_burst) {
+                spawn_ring(VfxRing{b_center, b_norm, b_col, 0.24f, r_end, 0.0f, 0.24f, true, true});
+                for (int k = 0; k < spark_n; ++k) {
+                    const float a = (static_cast<float>(k) / static_cast<float>(spark_n)) * kTwoPi;
+                    const float spd = 5.4f + next_unit() * 2.4f;
+                    spawn_particle(VfxParticle{
+                        b_center,
+                        Vec3f{std::cos(a) * spd, std::sin(a) * spd * 0.7f + 1.8f, next_signed() * 1.6f},
+                        (k % 2 == 0) ? b_col : std::array<float, 3>{1.0f, 0.96f, 0.84f},
+                        0.095f, 0.0f, 0.22f, -3.5f, true, true, true});
+                }
             }
         }
 
@@ -803,12 +811,17 @@ void VfxSystem::on_state_step(
                                           : std::array<float, 3>{0.961f, 0.620f, 0.043f},
                 0.085f, 0.0f, 0.18f, -4.5f, true, true, true});
         }
-        // Civic Tower Blitz overload detonation flash at frame 41
+        // Civic Tower Blitz overload detonation flash at frame 41 (only when a victim was trapped)
         if (cf.character_id == sim::CharacterId::Civic &&
             cf.action_state == sim::ActionState::Ultimate &&
             cf.special_phase == 1u &&
-            cf.state_frame == 41u && pf.state_frame != 41u) {
-            const Vec3f tc{c_foot.x + static_cast<float>(cf.facing) * 1.15f, c_foot.y + 1.40f, 0.0f};
+            cf.state_frame == 41u && pf.state_frame != 41u &&
+            cf.special_aux >= 1u && cf.special_aux <= sim::kMaxPlayers) {
+            Vec3f tc{c_foot.x + static_cast<float>(cf.facing) * 1.15f, c_foot.y + 1.40f, 0.0f};
+            const sim::FighterState& vf = curr.fighters[static_cast<std::size_t>(cf.special_aux - 1u)];
+            if (vf.active != 0u) {
+                tc = Vec3f{to_f(vf.pos.x), to_f(vf.pos.y) + 1.40f, 0.0f};
+            }
             spawn_ring(VfxRing{tc, Vec3f{0.0f, 0.0f, 1.0f}, {0.706f, 0.973f, 0.165f}, 0.35f, 3.80f, 0.0f, 0.34f, true, true});
             spawn_ring(VfxRing{tc, Vec3f{0.0f, 0.0f, 1.0f}, {0.961f, 0.620f, 0.043f}, 0.22f, 2.65f, 0.0f, 0.26f, true, true});
             for (int k = 0; k < 14; ++k) {

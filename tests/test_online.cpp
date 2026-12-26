@@ -2534,7 +2534,7 @@ EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) 
                host.current_room().members[1].character_id == 13u;
     }));
 
-    // 3. Legacy 12->13 slot migration in accounts.tsv and matches.tsv (#schema=2)
+    // 3. Legacy 12->14 slot migration in accounts.tsv and matches.tsv (#schema=3)
     const std::filesystem::path tmp_dir =
         std::filesystem::temp_directory_path() / "edgecase_test_account_store_pass70";
     std::error_code ec{};
@@ -2554,7 +2554,7 @@ EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) 
     {
         std::ofstream ofs(tmp_dir / "matches.tsv", std::ios::binary | std::ios::trunc);
         ofs << "#EDGECASE_MATCHES_V1\n";
-        // Legacy match without #schema=2: char 5 stays 5 (Quake), char 6 (old Custom1) shifts -> 7!
+        // Legacy match without #schema=2/#schema=3: char 5 stays 5 (Quake), char 6 (old Custom1) shifts -> 8!
         ofs << "1\t1700000000\t0\t3\t0\t2\t0\t300"
             << "\t1\tOldCustom\t6\t1\t1200\t0\t2"
             << "\t0\tGuest\t5\t2\t1000\t0\t0\n";
@@ -2578,7 +2578,7 @@ EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) 
     EXPECT_EQ(recent.size(), static_cast<std::size_t>(1u));
     EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(8u));
 
-    // Recording a new match with Esper (6) writes #schema=2 so reload MUST NOT shift Esper!
+    // Recording a new match with Esper (6) writes #schema=3 so reload MUST NOT shift Esper!
     MatchRecordInput nm{};
     nm.timestamp_unix_s = 1700000010u;
     nm.stage_id = 0u;
@@ -2621,6 +2621,9 @@ EDGECASE_TEST(AccountStoreDualMigration12And13To14SchemaV3) {
         // Row 2: v0.7.x 13-col pick history (0..6 built-ins incl. Esper=6, 7..12 Custom1..6)
         ofs << "2\tLegacyV7\t" << hex16 << "\t" << hex32 << "\t" << hex32_zero
             << "\t1250\t2\t1\t0\t3\t1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t12\t13\n";
+        // Row 3: v0.7.x 13-col account to verify #schema=2 cid 12 (Custom6) -> 13
+        ofs << "3\tLegacyC6\t" << hex16 << "\t" << hex32 << "\t" << hex32_zero
+            << "\t1050\t0\t1\t0\t1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t1\n";
     }
     {
         // First load v1 (unversioned) match file: cid 5 stays 5, cid 6 shifts +2 -> 8
@@ -2662,9 +2665,10 @@ EDGECASE_TEST(AccountStoreDualMigration12And13To14SchemaV3) {
     {
         std::ofstream ofs(tmp_dir / "matches.tsv", std::ios::binary | std::ios::trunc);
         ofs << "#EDGECASE_MATCHES_V1\n#schema=2\n";
-        ofs << "2\t1700002000\t0\t3\t0\t2\t0\t260"
+        ofs << "2\t1700002000\t0\t3\t0\t3\t0\t260"
             << "\t2\tLegacyV7\t6\t1\t1250\t0\t1"
-            << "\t1\tLegacyV6\t7\t2\t1100\t0\t0\n";
+            << "\t1\tLegacyV6\t7\t2\t1100\t0\t0"
+            << "\t3\tLegacyC6\t12\t3\t1050\t0\t0\n";
     }
     AccountStore store_v2{};
     EXPECT_TRUE(store_v2.init(tmp_dir.string()));
@@ -2672,6 +2676,8 @@ EDGECASE_TEST(AccountStoreDualMigration12And13To14SchemaV3) {
     EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(6u));
     EXPECT_TRUE(store_v2.get_profile("LegacyV6", prof, recent, 5u));
     EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(8u));
+    EXPECT_TRUE(store_v2.get_profile("LegacyC6", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(13u));
 
     // Save a new match with Civic (7) and Custom6 (13) -> writes #schema=3 and reloads unchanged!
     MatchRecordInput nm{};

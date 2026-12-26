@@ -3743,14 +3743,15 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                                                   ? Vec2{dir_f * shot_spd, Fixed32::from_ratio(-4, 100)}
                                                                   : Vec2{dir_f * shot_spd, Fixed32::zero()};
                                         const uint16_t life = (cls == 5u) ? 110u : (cls == 6u) ? 70u : 85u;
-                                        spawn_custom_projectile(
-                                            state, i, eff_cid, kProjMoveIdPocketShot,
-                                            Vec2{f.pos.x + dir_f * Fixed32::from_ratio(72, 100),
-                                                 f.pos.y + Fixed32::from_ratio(cls == 6u ? 55 : 100, 100)},
-                                            shot_vel, life, static_cast<uint8_t>(cls << 1u));
-                                        f.weapon_holstered = 0u;
-                                        f.special_flags = static_cast<uint8_t>(
-                                            f.special_flags | kSpecialFlagSpecialBurst);
+                                        if (spawn_custom_projectile(
+                                                state, i, eff_cid, kProjMoveIdPocketShot,
+                                                Vec2{f.pos.x + dir_f * Fixed32::from_ratio(72, 100),
+                                                     f.pos.y + Fixed32::from_ratio(cls == 6u ? 55 : 100, 100)},
+                                                shot_vel, life, static_cast<uint8_t>(cls << 1u)) >= 0) {
+                                            f.weapon_holstered = 0u;
+                                            f.special_flags = static_cast<uint8_t>(
+                                                f.special_flags | kSpecialFlagSpecialBurst);
+                                        }
                                     } else if (val < static_cast<uint8_t>(kItemKindCount)) {
                                         if (try_release_pocketed_item(
                                                 state, i, static_cast<ItemKind>(val), stage)) {
@@ -4073,7 +4074,7 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                     if (t != nullptr && t->move_id == kProjMoveIdHoloTreeSeed) {
                                         const Fixed32 dx_fwd = (t->pos.x - f.pos.x) * dir_f;
                                         const Fixed32 dy = abs(t->pos.y - f.pos.y);
-                                        if (dx_fwd >= Fixed32::zero() && dx_fwd <= max_r &&
+                                        if (dx_fwd >= -Fixed32::from_ratio(25, 100) && dx_fwd <= max_r &&
                                             dy <= Fixed32::from_ratio(120, 100)) {
                                             t->move_id = kProjMoveIdHoloTree;
                                             t->lifetime_frames = 720u;
@@ -4358,6 +4359,12 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                         if (sy <= -Fixed32::from_ratio(50, 100)) {
                             if (rules.move(vic.character_id, MoveId::NeutralSpecial).special_behavior !=
                                 SpecialBehavior::InhaleCopy) {
+                                if (f.copied_character >= 0 &&
+                                    static_cast<std::size_t>(f.copied_character) < kCharacterCount &&
+                                    rules.move(static_cast<CharacterId>(f.copied_character), MoveId::NeutralSpecial)
+                                            .special_behavior == SpecialBehavior::PocketVault) {
+                                    f.weapon_holstered = 0u;
+                                }
                                 f.copied_character = static_cast<int8_t>(vic.character_id);
                                 f.special_charge = 0u;
                             }
