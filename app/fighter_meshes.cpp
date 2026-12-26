@@ -961,21 +961,22 @@ void build_esper_head_accessory(std::vector<SculptedSubMesh>& dst, float y_offse
 }
 
 void build_fluxo_hydro_head_accessory(std::vector<SculptedSubMesh>& dst, float y_offset, bool include_ear_mounts) {
-    // Concept B Hydro Stance: swept twin aqua-cyan dorsal/ear fins + sleek brow ridge fin
+    // Concept B Hydro Stance: crisp swept twin aqua-cyan V-fins + subtle matte white-silver crown seam
     std::vector<MeshVertex> fin_emi;
     std::vector<MeshVertex> mount_obs;
-    std::vector<MeshVertex> fin_acc;
+    std::vector<MeshVertex> crown_seam;
 
-    // Central sleek swept brow fin crest
-    append_extruded_xy_profile(fin_acc, {
-        {0.055f,  y_offset + 0.045f},
-        {0.145f,  y_offset + 0.095f},
-        {0.025f,  y_offset + 0.165f},
-        {-0.165f, y_offset + 0.195f},
-        {-0.125f, y_offset + 0.085f},
-    }, 0.024f, 0.0f, 0.90f);
+    // Subtle matte white-silver center helmet seam (no bulky cyan ridge between the twin V-fins)
+    append_extruded_xy_profile(crown_seam, {
+        {0.105f,  y_offset + 0.028f},
+        {0.020f,  y_offset + 0.056f},
+        {-0.095f, y_offset + 0.052f},
+        {-0.135f, y_offset + 0.036f},
+        {-0.115f, y_offset + 0.018f},
+        {0.085f,  y_offset + 0.016f},
+    }, 0.010f, 0.0f, 0.88f);
 
-    // Swept twin aerodynamic aqua-cyan ear-fins angled upward & sharply tapered backward
+    // Swept twin aerodynamic aqua-cyan V-fins angled slightly outward & sharply tapered backward
     for (float side : {-1.0f, 1.0f}) {
         if (include_ear_mounts) {
             append_beveled_block(mount_obs, -0.015f, y_offset - 0.045f, side * 0.132f, 0.092f, 0.072f, 0.036f, 0.28f);
@@ -986,21 +987,12 @@ void build_fluxo_hydro_head_accessory(std::vector<SculptedSubMesh>& dst, float y
             {0.055f,  0.025f},
             {-0.185f, 0.215f},
             {-0.080f, 0.015f},
-        }, 0.013f, 0.0f, 0.80f);
-        transform_vertices(ear_fin, {0.0f, y_offset + 0.010f, side * 0.136f}, {1.0f, 1.0f, 1.0f}, side * -0.32f, 0.0f);
+        }, 0.012f, 0.0f, 0.80f);
+        transform_vertices(ear_fin, {0.0f, y_offset + 0.010f, side * 0.136f}, {1.0f, 1.0f, 1.0f}, side * 0.24f, 0.0f);
         fin_emi.insert(fin_emi.end(), ear_fin.begin(), ear_fin.end());
-
-        std::vector<MeshVertex> brow_trim;
-        append_extruded_xy_profile(brow_trim, {
-            {0.075f,  y_offset + 0.068f},
-            {-0.075f, y_offset + 0.135f},
-            {-0.165f, y_offset + 0.145f},
-            {-0.035f, y_offset + 0.082f},
-        }, 0.009f, side * 0.028f, 0.86f);
-        fin_emi.insert(fin_emi.end(), brow_trim.begin(), brow_trim.end());
     }
     append_submesh(dst, std::move(mount_obs), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
-    append_submesh(dst, std::move(fin_acc), ArmorMaterialRole::Accent, 0.90f, 0.28f);
+    append_submesh(dst, std::move(crown_seam), ArmorMaterialRole::Shell, 0.72f, 0.0f);
     append_submesh(dst, std::move(fin_emi), ArmorMaterialRole::Emissive, 0.96f, 0.90f);
 }
 

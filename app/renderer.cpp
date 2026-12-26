@@ -2817,7 +2817,7 @@ void TelemetryRenderer::generate_thumbnails() {
     const GLenum draw_buf0[1] = {GL_COLOR_ATTACHMENT0};
     bool all_ok = true;
 
-    // 1. Render 8 Fighter Portraits (256x256 RGBA8)
+    // 1. Render 9 Fighter Portraits (256x256 RGBA8)
     constexpr int kPortW = 256;
     constexpr int kPortH = 256;
     gl::BindFramebuffer(GL_FRAMEBUFFER, thumb_fbo);
@@ -5206,7 +5206,7 @@ void TelemetryRenderer::render_scene(
             }
         }
 
-        // Esper Specials & All 8 Bespoke Ultimates Fighter-Side VFX
+        // Esper Specials & All 9 Bespoke Ultimates Fighter-Side VFX
         if (f.action_state == sim::ActionState::Attack) {
             const sim::MoveId esp_mid = static_cast<sim::MoveId>(f.active_move_id);
             const sim::SpecialBehavior esp_b = sim::effective_move_def(f, esp_mid, rules).special_behavior;

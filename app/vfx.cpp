@@ -647,15 +647,20 @@ void VfxSystem::on_state_step(
                 (cf.action_state == sim::ActionState::Attack)
                     ? sim::effective_move_def(cf, sp_mid, rules).special_behavior
                     : sim::SpecialBehavior::Standard;
-            // Final BalloonLift pop (1 -> 0) transitions Civic to Fall/None on the same tick kSpecialFlagSpecialBurst fires.
+            // Final BalloonLift pop (1 -> 0) transitions Civic to Fall/None, and VineTether ledge snap
+            // transitions Bio to LedgeHang on the same tick kSpecialFlagSpecialBurst fires.
             if (cf.action_state != sim::ActionState::Attack &&
-                pf.action_state == sim::ActionState::Attack &&
-                pf.special_aux > 0u &&
-                cf.action_state == sim::ActionState::Fall) {
+                pf.action_state == sim::ActionState::Attack) {
                 const sim::MoveId prev_mid = static_cast<sim::MoveId>(pf.active_move_id);
-                if (sim::effective_move_def(pf, prev_mid, rules).special_behavior ==
-                    sim::SpecialBehavior::BalloonLift) {
+                const sim::SpecialBehavior prev_behavior =
+                    sim::effective_move_def(pf, prev_mid, rules).special_behavior;
+                if (pf.special_aux > 0u &&
+                    cf.action_state == sim::ActionState::Fall &&
+                    prev_behavior == sim::SpecialBehavior::BalloonLift) {
                     sp_b = sim::SpecialBehavior::BalloonLift;
+                } else if (cf.action_state == sim::ActionState::LedgeHang &&
+                           prev_behavior == sim::SpecialBehavior::VineTether) {
+                    sp_b = sim::SpecialBehavior::VineTether;
                 }
             }
             std::array<float, 3> b_col = acc;

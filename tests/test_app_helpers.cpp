@@ -10483,6 +10483,33 @@ EDGECASE_TEST(FluxoVoiceCalloutsAudioIsolationAndMorphVfx) {
         audio.on_state_step(base, c, rules);
         EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::FluxoUltimate);
     }
+
+    // VineTether ledge snap transitions Attack -> LedgeHang on the burst tick and still emits Bio emerald VFX
+    {
+        VfxSystem vfx{};
+        GameState p = base;
+        p.fighters[0].action_state = ActionState::Attack;
+        p.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+        p.fighters[0].state_frame = 9u;
+        p.fighters[0].special_phase = 0u;
+        p.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, 0u);
+        GameState c = p;
+        c.fighters[0].action_state = ActionState::LedgeHang;
+        c.fighters[0].special_flags = kSpecialFlagSpecialBurst;
+        vfx.on_state_step(p, c, rules, colors);
+        EXPECT_EQ(vfx.active_ring_count(), 1u);
+        EXPECT_EQ(vfx.active_particle_count(), 8u);
+        bool found_emerald_ring = false;
+        for (const VfxRing& r : vfx.rings()) {
+            if (!r.active) continue;
+            EXPECT_TRUE(std::fabs(r.color[0] - 0.063f) < 1e-3f);
+            EXPECT_TRUE(std::fabs(r.color[1] - 0.725f) < 1e-3f);
+            EXPECT_TRUE(std::fabs(r.color[2] - 0.506f) < 1e-3f);
+            EXPECT_TRUE(std::fabs(r.end_radius - 1.70f) < 1e-3f);
+            found_emerald_ring = true;
+        }
+        EXPECT_TRUE(found_emerald_ring);
+    }
 }
 
 EDGECASE_TEST(FluxoNineFighterThreeByThreeGridFitMoveListAndCustomBadges) {
