@@ -68,12 +68,12 @@ struct MoveListColumnSplit {
 }
 
 [[nodiscard]] inline const FighterProfileMeta& fighter_profile_meta(sim::CharacterId cid) noexcept {
-    static const std::array<FighterProfileMeta, 7> kBuiltIn = [] {
+    static const std::array<FighterProfileMeta, sim::kBuiltInCharacterCount> kBuiltIn = [] {
         auto make = [](sim::CharacterId id, const char* name, const char* archetype, const char* blurb) {
             const auto acc = character_signature_accent(id);
             return FighterProfileMeta{id, name, archetype, blurb, {acc[0], acc[1], acc[2]}};
         };
-        return std::array<FighterProfileMeta, 7>{{
+        return std::array<FighterProfileMeta, sim::kBuiltInCharacterCount>{{
             make(sim::CharacterId::Base, "Vanguard", "ALL-ROUNDER",
                  "Balanced blade-striker with a chargeable, holsterable blaster and timed counter."),
             make(sim::CharacterId::Striker, "Striker", "RUSHDOWN",
@@ -88,6 +88,8 @@ struct MoveListColumnSplit {
                  "Fortress sentinel firing ground shockwaves with armored rises and anchor shock rings."),
             make(sim::CharacterId::Esper, "Esper", "PSYCHIC PRODIGY",
                  "Agile psionic striker steering Psi Flash orbs, igniting fire pillars, and absorbing energy."),
+            make(sim::CharacterId::Civic, "Civic", "URBAN ARCHITECT",
+                 "Trap zoner who pockets attacks and items, rides Drone Rockets, lifts on Hover-Balloons, and fells a Holo-Tree."),
         }};
     }();
     static const FighterProfileMeta kCustomFallback = [] {
@@ -150,6 +152,7 @@ struct MoveListColumnSplit {
         case sim::CharacterId::Titan: return "Colossus Tremor";
         case sim::CharacterId::Quake: return "Tectonic Spire Barrage";
         case sim::CharacterId::Esper: return "Astral Comet Storm";
+        case sim::CharacterId::Civic: return "Tower Blitz";
         default: return "Aegis Hyperbeam";
     }
 }
@@ -166,6 +169,13 @@ struct MoveListColumnSplit {
         case sim::kProjMoveIdPsiFire: return "Psi Burn";
         case sim::kProjMoveIdPsiFirePillar: return "Psi Burn Pillar";
         case sim::kProjMoveIdPsiThunder: return "Psi Rocket";
+        case sim::kProjMoveIdSlingshot: return "Holo-Slingshot";
+        case sim::kProjMoveIdBowlingCore: return "Gravity Bowling Core";
+        case sim::kProjMoveIdDroneRocket: return "Drone Rocket";
+        case sim::kProjMoveIdHoloTreeSeed: return "Holo-Tree Seed";
+        case sim::kProjMoveIdHoloTree: return "Holo-Tree Sprout";
+        case sim::kProjMoveIdHoloTreeFall: return "Timber! Holo-Tree";
+        case sim::kProjMoveIdPocketShot: return "Pocket Vault";
         default: break;
     }
 
@@ -201,6 +211,7 @@ struct MoveListColumnSplit {
                 case sim::CharacterId::Titan: return "Megaton Charge";
                 case sim::CharacterId::Quake: return "Seismic Shot";
                 case sim::CharacterId::Esper: return "Psi Flash";
+                case sim::CharacterId::Civic: return "Pocket Vault";
                 default: return "Neutral Special";
             }
         case sim::MoveId::NeutralSpecialProjectile:
@@ -216,6 +227,7 @@ struct MoveListColumnSplit {
                 case sim::CharacterId::Titan: return "Heavy Headbutt";
                 case sim::CharacterId::Quake: return "Shoulder Ram";
                 case sim::CharacterId::Esper: return "Psi Burn";
+                case sim::CharacterId::Civic: return "Drone Rocket";
                 default: return "Side Special";
             }
         case sim::MoveId::UpSpecial:
@@ -227,6 +239,7 @@ struct MoveListColumnSplit {
                 case sim::CharacterId::Titan: return "Cyclone Lariat";
                 case sim::CharacterId::Quake: return "Bastion Launch";
                 case sim::CharacterId::Esper: return "Psi Rocket";
+                case sim::CharacterId::Civic: return "Balloon Lift";
                 default: return "Up Special";
             }
         case sim::MoveId::DownSpecial:
@@ -238,6 +251,7 @@ struct MoveListColumnSplit {
                 case sim::CharacterId::Titan: return "Tremor Slam";
                 case sim::CharacterId::Quake: return "Citadel Anchor";
                 case sim::CharacterId::Esper: return "Psi Magnet";
+                case sim::CharacterId::Civic: return "Holo-Tree";
                 default: return "Down Special";
             }
         case sim::MoveId::None:
@@ -282,7 +296,7 @@ struct MoveListColumnSplit {
         is_gamepad ? std::string("Down") : std::string(key_code_name(prof.keyboard.move_down));
 
     auto norm_cid = cid;
-    if (static_cast<std::size_t>(norm_cid) >= 7u) {
+    if (static_cast<std::size_t>(norm_cid) >= sim::kBuiltInCharacterCount) {
         norm_cid = sim::CharacterId::Base;
     }
 
@@ -375,6 +389,18 @@ struct MoveListColumnSplit {
             out.push_back({MoveListCategory::Aerials, "Psi Meteor Stomp (Dair)", "Air " + dir_down + " + " + atk,
                            "Charged psychic stomp spiking foes straight downward."});
             break;
+        case sim::CharacterId::Civic:
+            out.push_back({MoveListCategory::Aerials, "Spinning Tool (Nair)", "Air + " + atk,
+                           "Fast all-angle tool whirl for close-range scrambles."});
+            out.push_back({MoveListCategory::Aerials, "Holo-Slingshot (Fair)", "Air " + dir_fwd + " + " + atk,
+                           "Fires an angled charting pellet for forward spacing."});
+            out.push_back({MoveListCategory::Aerials, "Rear Slingshot (Bair)", "Air " + dir_back + " + " + atk,
+                           "Quick rear pellet snap to zone recovering foes."});
+            out.push_back({MoveListCategory::Aerials, "Data-Pod Arc (Uair)", "Air " + dir_up + " + " + atk,
+                           "Snappy overhead pod burst for vertical juggles."});
+            out.push_back({MoveListCategory::Aerials, "Data-Pod Meteor (Dair)", "Air " + dir_down + " + " + atk,
+                           "Downward pod crash that spikes offstage targets."});
+            break;
         case sim::CharacterId::Base:
         default:
             out.push_back({MoveListCategory::Aerials, "Aegis Cross Kick (Nair)", "Air + " + atk,
@@ -391,12 +417,21 @@ struct MoveListColumnSplit {
     }
 
     // ---- Strongs (all support hold-to-charge up to 1.4x) ----
-    out.push_back({MoveListCategory::Strongs, "Forward Strong", "Flick " + dir_fwd + " + " + atk,
-                   "Hold " + atk + " up to 60f to charge damage and knockback up to 1.4x."});
-    out.push_back({MoveListCategory::Strongs, "Up Strong", "Flick " + dir_up + " + " + atk,
-                   "Hold " + atk + " up to 60f to charge an overhead finisher up to 1.4x."});
-    out.push_back({MoveListCategory::Strongs, "Down Strong", "Flick " + dir_down + " + " + atk,
-                   "Hold " + atk + " up to 60f to charge a sweeping low blast up to 1.4x."});
+    if (norm_cid == sim::CharacterId::Civic) {
+        out.push_back({MoveListCategory::Strongs, "Gravity Bowling Core (F-Strong)", "Flick " + dir_fwd + " + " + atk,
+                       "Hold " + atk + " up to 60f (1.4x): heavy core rolls and drops off ledges."});
+        out.push_back({MoveListCategory::Strongs, "Skyward Flare (U-Strong)", "Flick " + dir_up + " + " + atk,
+                       "Hold " + atk + " up to 60f (1.4x): high overhead flare launcher."});
+        out.push_back({MoveListCategory::Strongs, "Excavator Shovel (D-Strong)", "Flick " + dir_down + " + " + atk,
+                       "Hold " + atk + " up to 60f (1.4x): dual low-arc shovel scoop."});
+    } else {
+        out.push_back({MoveListCategory::Strongs, "Forward Strong", "Flick " + dir_fwd + " + " + atk,
+                       "Hold " + atk + " up to 60f to charge damage and knockback up to 1.4x."});
+        out.push_back({MoveListCategory::Strongs, "Up Strong", "Flick " + dir_up + " + " + atk,
+                       "Hold " + atk + " up to 60f to charge an overhead finisher up to 1.4x."});
+        out.push_back({MoveListCategory::Strongs, "Down Strong", "Flick " + dir_down + " + " + atk,
+                       "Hold " + atk + " up to 60f to charge a sweeping low blast up to 1.4x."});
+    }
 
     // ---- Specials (bespoke kits including Holster, Copy, and Psi) ----
     switch (norm_cid) {
@@ -480,13 +515,28 @@ struct MoveListColumnSplit {
             out.push_back({MoveListCategory::Specials, "Psi Magnet", dir_down + " + " + spc,
                            "Absorbs energy projectiles to recover damage and build Overdrive."});
             break;
+        case sim::CharacterId::Civic:
+            out.push_back({MoveListCategory::Specials, "Pocket Vault", spc,
+                           "Snatches projectiles/items; press again to re-fire at 1.5x power."});
+            out.push_back({MoveListCategory::Specials, "Drone Rocket", dir_fwd + " + " + spc,
+                           "Tap to fire; hold to ride, press " + jmp + " to bail out."});
+            out.push_back({MoveListCategory::Specials, "Balloon Lift", dir_up + " + " + spc,
+                           "Steerable twin balloons; each pops separately under fire."});
+            out.push_back({MoveListCategory::Specials, "Holo-Tree", dir_down + " + " + spc,
+                           "Plant seed -> Water sprout -> Chop for Timber!"});
+            break;
         default:
             break;
     }
 
     // ---- Throws ----
-    out.push_back({MoveListCategory::Throws, "Grab", grb + " (or " + shd + " + " + atk + ")",
-                   "Bypasses shields to secure directional throw positioning."});
+    if (norm_cid == sim::CharacterId::Civic) {
+        out.push_back({MoveListCategory::Throws, "Holo-Net", grb + " (or " + shd + " + " + atk + ")",
+                       "Tether net grab that bypasses shields for throw setups."});
+    } else {
+        out.push_back({MoveListCategory::Throws, "Grab", grb + " (or " + shd + " + " + atk + ")",
+                       "Bypasses shields to secure directional throw positioning."});
+    }
     out.push_back({MoveListCategory::Throws, "Directional Throws",
                    dir_fwd + " / " + dir_back + " / " + dir_up + " / " + dir_down + " (while holding)",
                    "Launch foes offstage, behind ledge, upward, or down for follow-ups."});
@@ -514,6 +564,9 @@ struct MoveListColumnSplit {
             break;
         case sim::CharacterId::Esper:
             ult_tip = "100% Overdrive: rains 7 angled emerald comets from the upper sky.";
+            break;
+        case sim::CharacterId::Civic:
+            ult_tip = "100% Overdrive: raises a towering dome that blasts rivals skyward.";
             break;
         default:
             break;

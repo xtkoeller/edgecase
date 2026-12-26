@@ -940,4 +940,38 @@ std::string format_combo_slot_label(
     return cur + " (" + slot_buf + ")";
 }
 
+std::string format_custom_slot_badge(std::size_t char_idx) {
+    if (char_idx < sim::kBuiltInCharacterCount || char_idx >= sim::kCharacterCount) {
+        return {};
+    }
+    char buf[16]{};
+    const std::size_t slot_num = char_idx - (sim::kBuiltInCharacterCount - 1u);
+    std::snprintf(buf, sizeof(buf), "C%zu", slot_num);
+    return std::string(buf);
+}
+
+int compute_portrait_picker_columns(
+    float avail_w,
+    float card_w,
+    float gap,
+    std::size_t builtin_count) noexcept {
+    if (builtin_count <= 1u) {
+        return 1;
+    }
+    const float safe_card = std::max(1.0f, sanitize_finite(card_w, 48.0f));
+    const float safe_gap = std::max(0.0f, sanitize_finite(gap, 0.0f));
+    const float safe_avail = std::max(safe_card, sanitize_finite(avail_w, safe_card));
+    const int max_cols = static_cast<int>(builtin_count);
+    const int raw_cols = std::clamp(
+        static_cast<int>(std::floor((safe_avail + safe_gap) / (safe_card + safe_gap))),
+        2,
+        max_cols);
+    for (int c = raw_cols; c >= 2; --c) {
+        if ((max_cols % c) == 0) {
+            return c;
+        }
+    }
+    return raw_cols;
+}
+
 }  // namespace edgecase::app

@@ -7868,8 +7868,8 @@ EDGECASE_TEST(test_pass70_voice_callouts_dual_channel_and_countdown_audio) {
 }
 
 EDGECASE_TEST(test_pass70_move_list_per_player_start_and_controller_hotswap) {
-    // 1. All 7 built-in fighters have rich metadata and complete move list coverage
-    const std::array<const char*, 7> expected_ultimates = {{
+    // 1. All 8 built-in fighters have rich metadata and complete move list coverage
+    const std::array<const char*, kBuiltInCharacterCount> expected_ultimates = {{
         "Aegis Hyperbeam",
         "Crimson Overdrive",
         "Orbital Laser Volley",
@@ -7877,9 +7877,10 @@ EDGECASE_TEST(test_pass70_move_list_per_player_start_and_controller_hotswap) {
         "Colossus Tremor",
         "Tectonic Spire Barrage",
         "Astral Comet Storm",
+        "Tower Blitz",
     }};
     ControlsConfig cfg = ControlsConfig::defaults();
-    for (std::size_t i = 0u; i < 7u; ++i) {
+    for (std::size_t i = 0u; i < kBuiltInCharacterCount; ++i) {
         const auto cid = static_cast<CharacterId>(i);
         const FighterProfileMeta& meta = fighter_profile_meta(cid);
         EXPECT_EQ(static_cast<int>(meta.id), static_cast<int>(i));
@@ -7893,6 +7894,7 @@ EDGECASE_TEST(test_pass70_move_list_per_player_start_and_controller_hotswap) {
         bool found_holster = false;
         bool found_palm_or_knee = false;
         int psi_specials = 0;
+        int civic_specials = 0;
         for (const MoveListEntry& e : moves) {
             EXPECT_TRUE(!e.name.empty());
             EXPECT_TRUE(!e.input_combo.empty());
@@ -7916,6 +7918,11 @@ EDGECASE_TEST(test_pass70_move_list_per_player_start_and_controller_hotswap) {
                 if (cid == CharacterId::Esper && e.name.rfind("Psi ", 0) == 0) {
                     ++psi_specials;
                 }
+                if (cid == CharacterId::Civic &&
+                    (e.name == "Pocket Vault" || e.name == "Drone Rocket" ||
+                     e.name == "Balloon Lift" || e.name == "Holo-Tree")) {
+                    ++civic_specials;
+                }
             }
         }
         EXPECT_TRUE(cat_counts[static_cast<std::size_t>(MoveListCategory::Normals)] >= 4);
@@ -7931,6 +7938,9 @@ EDGECASE_TEST(test_pass70_move_list_per_player_start_and_controller_hotswap) {
         }
         if (cid == CharacterId::Esper) {
             EXPECT_EQ(psi_specials, 4);
+        }
+        if (cid == CharacterId::Civic) {
+            EXPECT_EQ(civic_specials, 4);
         }
     }
 
@@ -8522,7 +8532,7 @@ EDGECASE_TEST(test_pass71_screen_focus_tracker_and_tab_cycling) {
 
 EDGECASE_TEST(test_pass71_two_column_move_list_split_covers_all_fighters) {
     const ControlsConfig cfg = ControlsConfig::defaults();
-    for (int ci = static_cast<int>(CharacterId::Base); ci <= static_cast<int>(CharacterId::Esper); ++ci) {
+    for (int ci = static_cast<int>(CharacterId::Base); ci < static_cast<int>(kBuiltInCharacterCount); ++ci) {
         const auto cid = static_cast<CharacterId>(ci);
         const std::vector<MoveListEntry> all = get_fighter_move_list(cid, cfg, 0u, true);
         const MoveListColumnSplit split = split_move_list_two_columns(all);
@@ -9886,6 +9896,133 @@ EDGECASE_TEST(CivicVoiceCalloutsAndHolsterAudioIsolation) {
             verify_balloon_pop_vfx(b1, b2, {0.706f, 0.973f, 0.165f});  // Final chartreuse-lime balloon #1
         }
     }
+}
+
+EDGECASE_TEST(CivicMoveListTwoColumnFitKoLabelsAndCustomSlotBadges) {
+    // 1. Fighter profile metadata & chartreuse accent (#B4F82A)
+    const FighterProfileMeta& meta = fighter_profile_meta(CharacterId::Civic);
+    EXPECT_EQ(meta.id, CharacterId::Civic);
+    EXPECT_EQ(std::string(meta.name), std::string("Civic"));
+    EXPECT_EQ(std::string(meta.archetype), std::string("URBAN ARCHITECT"));
+    EXPECT_TRUE(meta.blurb != nullptr && meta.blurb[0] != '\0');
+    EXPECT_TRUE(std::fabs(meta.accent_rgb[0] - 0.706f) < 0.005f);
+    EXPECT_TRUE(std::fabs(meta.accent_rgb[1] - 0.973f) < 0.005f);
+    EXPECT_TRUE(std::fabs(meta.accent_rgb[2] - 0.165f) < 0.005f);
+
+    // 2. Ultimate & all 7 Civic projectile sentinels + 4 special MoveIds
+    EXPECT_EQ(std::string(ultimate_display_name(CharacterId::Civic)), std::string("Tower Blitz"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdUltimate, CharacterId::Civic)), std::string("Tower Blitz"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdSlingshot, CharacterId::Civic)), std::string("Holo-Slingshot"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdBowlingCore, CharacterId::Civic)), std::string("Gravity Bowling Core"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdDroneRocket, CharacterId::Civic)), std::string("Drone Rocket"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdHoloTreeSeed, CharacterId::Civic)), std::string("Holo-Tree Seed"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdHoloTree, CharacterId::Civic)), std::string("Holo-Tree Sprout"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdHoloTreeFall, CharacterId::Civic)), std::string("Timber! Holo-Tree"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdPocketShot, CharacterId::Civic)), std::string("Pocket Vault"));
+    EXPECT_EQ(std::string(move_id_display_name(static_cast<uint16_t>(MoveId::NeutralSpecial), CharacterId::Civic)), std::string("Pocket Vault"));
+    EXPECT_EQ(std::string(move_id_display_name(static_cast<uint16_t>(MoveId::SideSpecial), CharacterId::Civic)), std::string("Drone Rocket"));
+    EXPECT_EQ(std::string(move_id_display_name(static_cast<uint16_t>(MoveId::UpSpecial), CharacterId::Civic)), std::string("Balloon Lift"));
+    EXPECT_EQ(std::string(move_id_display_name(static_cast<uint16_t>(MoveId::DownSpecial), CharacterId::Civic)), std::string("Holo-Tree"));
+
+    // 3. Bespoke Civic Move List entries + 2-column 1280x720 zero-scroll height budget for all 8 fighters
+    const ControlsConfig cfg = ControlsConfig::defaults();
+    const auto civic_moves = get_fighter_move_list(CharacterId::Civic, cfg, 0u, false);
+    auto has_entry = [&](MoveListCategory cat, const char* name, const char* tip_substr = nullptr) -> bool {
+        for (const MoveListEntry& e : civic_moves) {
+            if (e.category == cat && e.name == name) {
+                return (tip_substr == nullptr) || (e.tip.find(tip_substr) != std::string::npos);
+            }
+        }
+        return false;
+    };
+    EXPECT_TRUE(has_entry(MoveListCategory::Aerials, "Spinning Tool (Nair)"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Aerials, "Holo-Slingshot (Fair)"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Aerials, "Rear Slingshot (Bair)"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Aerials, "Data-Pod Arc (Uair)"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Aerials, "Data-Pod Meteor (Dair)"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Strongs, "Gravity Bowling Core (F-Strong)", "rolls"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Strongs, "Gravity Bowling Core (F-Strong)", "ledges"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Strongs, "Skyward Flare (U-Strong)"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Strongs, "Excavator Shovel (D-Strong)"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Throws, "Holo-Net"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Specials, "Pocket Vault", "1.5x"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Specials, "Drone Rocket", "ride"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Specials, "Balloon Lift", "balloon"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Specials, "Holo-Tree", "Timber"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Ultimate, "Tower Blitz"));
+
+    // Conservative 1280x720 Move List modal budget (940x600 modal -> 495px table height, 432px column width)
+    auto est_lines = [](const std::string& s, float px, float max_w) -> int {
+        const float avg_char_w = px * 0.56f;
+        const std::size_t chars_per_line = std::max<std::size_t>(1u, static_cast<std::size_t>(max_w / avg_char_w));
+        return static_cast<int>((s.size() + chars_per_line - 1u) / chars_per_line);
+    };
+    constexpr float kMaxTableHeight1280x720 = 495.0f;
+    constexpr float kColWidth1280x720 = 432.0f;
+    for (std::size_t ci = 0u; ci < kBuiltInCharacterCount; ++ci) {
+        const auto cid = static_cast<CharacterId>(ci);
+        const auto all = get_fighter_move_list(cid, cfg, 0u, false);
+        const MoveListColumnSplit split = split_move_list_two_columns(all);
+        float left_h = 18.0f;  // SPECIALS section header
+        for (const MoveListEntry& e : split.left_specials_and_ult) {
+            if (e.category == MoveListCategory::Ultimate) {
+                const int lines = std::max(1, est_lines(e.tip, 12.0f, kColWidth1280x720 - 18.0f));
+                left_h += 6.0f + 7.0f + 11.5f + 2.0f + 14.1f + 2.0f + static_cast<float>(lines) * 12.5f + 7.0f;
+            } else {
+                const int lines = std::max(1, est_lines(e.tip, 12.0f, kColWidth1280x720 - 6.0f));
+                left_h += 13.5f + static_cast<float>(lines) * 12.5f + 2.5f;
+            }
+        }
+        float right_h = 18.0f + 5.0f + 18.0f + 5.0f + 18.0f;  // 3 section headers + 2 dummy gaps
+        for (const MoveListEntry& e : split.right_normals_strongs_aerials) {
+            if (e.category == MoveListCategory::Aerials) {
+                const int lines = std::max(1, est_lines(e.tip, 11.7f, kColWidth1280x720 - 6.0f));
+                right_h += 13.5f + static_cast<float>(lines) * 12.2f + 2.0f;
+            } else {
+                right_h += 15.2f;
+            }
+        }
+        EXPECT_TRUE(left_h <= kMaxTableHeight1280x720);
+        EXPECT_TRUE(right_h <= kMaxTableHeight1280x720);
+    }
+
+    // 4. KO feed sentinel formatting for Civic
+    MatchResult mr{};
+    mr.player_count = 2u;
+    mr.characters = {CharacterId::Civic, CharacterId::Base, CharacterId::Base,
+                     CharacterId::Base, CharacterId::Base, CharacterId::Base};
+    const std::array<std::string, 6> names = {"P1", "P2", "P3", "P4", "P5", "P6"};
+    EXPECT_EQ(
+        format_ko_feed_line(KoEvent{1800u, kProjMoveIdHoloTreeFall, 1250u, 0, 1u, 2u, 0u}, mr, names, false),
+        std::string("0:30  Civic KO'd Vanguard (Timber! Holo-Tree \xC2\xB7 125%)"));
+    EXPECT_EQ(
+        format_ko_feed_line(KoEvent{2400u, kProjMoveIdDroneRocket, 980u, 0, 1u, 2u, 0u}, mr, names, false),
+        std::string("0:40  Civic KO'd Vanguard (Drone Rocket \xC2\xB7 98%)"));
+    EXPECT_EQ(
+        format_ko_feed_line(KoEvent{3000u, kProjMoveIdUltimate, 1400u, 0, 1u, 3u, 0u}, mr, names, false),
+        std::string("0:50  Civic KO'd Vanguard (Tower Blitz \xC2\xB7 140%)"));
+    EXPECT_EQ(
+        format_ko_feed_line(KoEvent{3600u, kProjMoveIdBowlingCore, 1120u, 0, 1u, 2u, 0u}, mr, names, false),
+        std::string("1:00  Civic KO'd Vanguard (Gravity Bowling Core \xC2\xB7 112%)"));
+
+    // 5. Custom slot badges map Custom1..Custom6 (8..13) to "C1".."C6" (never "C2".."C7")
+    for (std::size_t ci = 0u; ci < kBuiltInCharacterCount; ++ci) {
+        EXPECT_EQ(format_custom_slot_badge(ci), std::string(""));
+    }
+    const std::array<const char*, 6> expected_custom_badges = {{"C1", "C2", "C3", "C4", "C5", "C6"}};
+    for (std::size_t k = 0u; k < expected_custom_badges.size(); ++k) {
+        EXPECT_EQ(
+            format_custom_slot_badge(static_cast<std::size_t>(CharacterId::Custom1) + k),
+            std::string(expected_custom_badges[k]));
+    }
+    EXPECT_EQ(format_custom_slot_badge(kCharacterCount), std::string(""));
+
+    // 6. Portrait picker column selection produces balanced 8x1 / 4x2 / 2x4 grids (never 7+1 orphan)
+    EXPECT_EQ(compute_portrait_picker_columns(597.0f, 62.0f, 4.0f, kBuiltInCharacterCount), 8);
+    EXPECT_EQ(compute_portrait_picker_columns(492.0f, 58.0f, 4.0f, kBuiltInCharacterCount), 8);
+    EXPECT_EQ(compute_portrait_picker_columns(388.0f, 50.0f, 4.0f, kBuiltInCharacterCount), 4);
+    EXPECT_EQ(compute_portrait_picker_columns(428.0f, 58.0f, 4.0f, kBuiltInCharacterCount), 4);
+    EXPECT_EQ(compute_portrait_picker_columns(180.0f, 50.0f, 4.0f, kBuiltInCharacterCount), 2);
 }
 
 int main() {

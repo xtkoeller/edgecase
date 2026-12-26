@@ -1621,13 +1621,13 @@ bool draw_fighter_portrait_card_picker(
     ImGui::PushID(id_scope);
     const float gap = 4.0f;
     const float avail_w = std::max(card_w, ImGui::GetContentRegionAvail().x);
-    const int cols = std::clamp(
-        static_cast<int>(std::floor((avail_w + gap) / (card_w + gap))), 2, 7);
+    const int cols = compute_portrait_picker_columns(
+        avail_w, card_w, gap, sim::kBuiltInCharacterCount);
     const float eff_w = std::max(44.0f, std::floor((avail_w - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols)));
     const float label_h = 15.0f;
     const float full_h = card_h + label_h;
 
-    for (std::size_t ci = 0u; ci < 7u; ++ci) {
+    for (std::size_t ci = 0u; ci < sim::kBuiltInCharacterCount; ++ci) {
         if (ci > 0u && (static_cast<int>(ci) % cols) != 0) {
             ImGui::SameLine(0.0f, gap);
         }
@@ -1692,14 +1692,15 @@ bool draw_fighter_portrait_card_picker(
         ImGui::PopID();
     }
 
-    if (show_custom_pills && sim::kCharacterCount > 7u) {
-        for (std::size_t ci = 7u; ci < sim::kCharacterCount; ++ci) {
-            if (ci > 7u) {
+    if (show_custom_pills && sim::kCharacterCount > sim::kBuiltInCharacterCount) {
+        for (std::size_t ci = sim::kBuiltInCharacterCount; ci < sim::kCharacterCount; ++ci) {
+            if (ci > sim::kBuiltInCharacterCount) {
                 ImGui::SameLine(0.0f, 4.0f);
             }
             const auto cid = static_cast<sim::CharacterId>(ci);
+            const std::string badge = format_custom_slot_badge(ci);
             char clbl[32]{};
-            std::snprintf(clbl, sizeof(clbl), "C%zu##CustF%zu", ci - 6u, ci);
+            std::snprintf(clbl, sizeof(clbl), "%s##CustF%zu", badge.c_str(), ci);
             if (ui::toggle_pill(clbl, selected_cid == cid, true)) {
                 selected_cid = cid;
                 changed = true;
@@ -1825,12 +1826,13 @@ void draw_move_list_panel(
     const LabUiState& ui,
     bool allow_cycle_fighter) {
     if (allow_cycle_fighter && !ImGui::GetIO().WantTextInput) {
-        const int cur_i = (static_cast<int>(preview_cid) < 7) ? static_cast<int>(preview_cid) : 0;
+        constexpr int kBuiltInCount = static_cast<int>(sim::kBuiltInCharacterCount);
+        const int cur_i = (static_cast<int>(preview_cid) < kBuiltInCount) ? static_cast<int>(preview_cid) : 0;
         const int trig_d =
             (ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false) ? 1 : 0) -
             (ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false) ? 1 : 0);
         if (trig_d != 0) {
-            preview_cid = static_cast<sim::CharacterId>((cur_i + trig_d + 7) % 7);
+            preview_cid = static_cast<sim::CharacterId>((cur_i + trig_d + kBuiltInCount) % kBuiltInCount);
         }
     }
 
@@ -1869,10 +1871,11 @@ void draw_move_list_panel(
         ui::badge_pill("LT/RT", ui::kBgInput, ui::kTextMuted, &ui.fonts, true, true);
         ImGui::SameLine(0.0f, 6.0f);
         ImGui::SetCursorPosY(top_y + 9.0f);
-        const int cur_i = (static_cast<int>(preview_cid) < 7) ? static_cast<int>(preview_cid) : 0;
+        constexpr int kBuiltInCount = static_cast<int>(sim::kBuiltInCharacterCount);
+        const int cur_i = (static_cast<int>(preview_cid) < kBuiltInCount) ? static_cast<int>(preview_cid) : 0;
         const int d = draw_cyber_stepper("MLCharCycle", meta.name, cyc_w, true);
         if (d != 0) {
-            preview_cid = static_cast<sim::CharacterId>((cur_i + d + 7) % 7);
+            preview_cid = static_cast<sim::CharacterId>((cur_i + d + kBuiltInCount) % kBuiltInCount);
         }
     }
 

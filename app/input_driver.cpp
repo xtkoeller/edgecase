@@ -1,5 +1,7 @@
 #include "app/input_driver.hpp"
 
+#include "sim/character.hpp"
+
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_scancode.h>
 #include <SDL3/SDL_stdinc.h>
@@ -14,7 +16,7 @@ namespace {
 constexpr int16_t kTriggerPressThreshold = 8000;
 constexpr float kCouchStickEnterThreshold = 0.55f;
 constexpr float kCouchStickExitThreshold = 0.20f;
-constexpr int kBuiltInFighterCount = 7;
+constexpr int kBuiltInFighterCount = static_cast<int>(sim::kBuiltInCharacterCount);
 constexpr uint16_t kPotgSkipButtonMask = kCouchBtnSouth | kCouchBtnEast | kCouchBtnStart;
 
 [[nodiscard]] uint16_t read_sdl_couch_buttons(SDL_Gamepad* handle) noexcept {

@@ -400,4 +400,14 @@ struct SplitPaneWidths {
     std::size_t count,
     std::size_t idx);
 
+// Maps custom fighter slot indices [kBuiltInCharacterCount..kCharacterCount) to "C1".."C6".
+[[nodiscard]] std::string format_custom_slot_badge(std::size_t char_idx);
+
+// Chooses a balanced column count (e.g., 8x1, 4x2, or 2x4 for 8 fighters) avoiding orphan rows.
+[[nodiscard]] int compute_portrait_picker_columns(
+    float avail_w,
+    float card_w,
+    float gap,
+    std::size_t builtin_count) noexcept;
+
 }  // namespace edgecase::app

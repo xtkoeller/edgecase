@@ -2,6 +2,7 @@
 
 #include "app/crash_log.hpp"
 #include "app/game_ui.hpp"
+#include "app/renderer.hpp"
 #include "app/version.hpp"
 #include "net/udp_socket.hpp"
 #include "sim/moves.hpp"
@@ -1048,13 +1049,26 @@ bool draw_match_hud_and_lab_ui(
                     bg_dl->PopClipRect();
                 }
 
-                // Compact HOLSTERED / MELEE indicator badge above top-right corner for Vanguard & Blitz
-                if ((f.character_id == sim::CharacterId::Base || f.character_id == sim::CharacterId::Blitz) &&
-                    f.weapon_holstered != 0u) {
-                    const char* hol_lbl = hud.compact ? "MELEE" : "HOLSTERED";
+                // Compact POCKET (chartreuse-lime) or HOLSTERED / MELEE (amber) badge above top-right corner
+                const sim::CharacterId eff_ns_cid =
+                    sim::effective_move_character(f, sim::MoveId::NeutralSpecial, session.rules());
+                const sim::SpecialBehavior eff_ns_sb =
+                    session.rules().move(eff_ns_cid, sim::MoveId::NeutralSpecial).special_behavior;
+                if (f.weapon_holstered != 0u &&
+                    (eff_ns_sb == sim::SpecialBehavior::PocketVault ||
+                     eff_ns_sb == sim::SpecialBehavior::BlasterChargeOrMelee)) {
+                    const bool is_pocket = (eff_ns_sb == sim::SpecialBehavior::PocketVault);
+                    const char* badge_lbl = is_pocket ? "POCKET" : (hud.compact ? "MELEE" : "HOLSTERED");
+                    const auto civic_acc = character_signature_accent(sim::CharacterId::Civic);
+                    const ui::UiColor badge_accent = is_pocket
+                        ? ui::UiColor{civic_acc[0], civic_acc[1], civic_acc[2], 1.0f}
+                        : ui::kAccentAmber;
+                    const ui::UiColor badge_bg = is_pocket
+                        ? ui::UiColor{0.10f, 0.16f, 0.05f, 0.94f}
+                        : ui::UiColor{0.18f, 0.14f, 0.08f, 0.94f};
                     ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
                     const float hpx = (hud.compact ? 10.5f : 11.5f) * io.FontGlobalScale;
-                    const ImVec2 hsz = mf->CalcTextSizeA(hpx, FLT_MAX, 0.0f, hol_lbl, nullptr);
+                    const ImVec2 hsz = mf->CalcTextSizeA(hpx, FLT_MAX, 0.0f, badge_lbl, nullptr);
                     const float bw = hsz.x + 12.0f;
                     const float bh = hsz.y + 4.0f;
                     const float bx1 = win_pos.x + hud.card_w - 4.0f;
@@ -1064,14 +1078,14 @@ bool draw_match_hud_and_lab_ui(
                     ImDrawList* bg_dl = ImGui::GetBackgroundDrawList();
                     bg_dl->AddRectFilled(
                         ImVec2(bx0, by0), ImVec2(bx1, by1),
-                        ui::to_col32(ui::UiColor{0.18f, 0.14f, 0.08f, 0.94f}), 4.0f);
+                        ui::to_col32(badge_bg), 4.0f);
                     bg_dl->AddRect(
                         ImVec2(bx0, by0), ImVec2(bx1, by1),
-                        ui::to_col32(ui::kAccentAmber.with_alpha(0.92f)), 4.0f, 0, 1.2f);
+                        ui::to_col32(badge_accent.with_alpha(0.92f)), 4.0f, 0, 1.2f);
                     bg_dl->AddText(
                         mf, hpx,
                         ImVec2(bx0 + 6.0f, by0 + 2.0f),
-                        ui::to_col32(ui::kAccentAmber), hol_lbl);
+                        ui::to_col32(badge_accent), badge_lbl);
                 }
 
                 // Bottom-left: Vector circle stock pips OR Training Lab state readout
@@ -1833,7 +1847,9 @@ bool draw_match_hud_and_lab_ui(
                             ui.content_meta.character_names[cidx] = cname_buf;
                         }
 
-                        const char* style_names[] = {"Balanced", "Rushdown", "Spacie", "Floaty", "Heavy", "Siege", "Psychic"};
+                        const char* style_names[] = {
+                            "Balanced", "Rushdown", "Spacie", "Floaty", "Heavy", "Siege", "Psychic", "Architect"};
+                        static_assert(IM_ARRAYSIZE(style_names) == static_cast<std::size_t>(sim::AnimStyle::Architect) + 1u);
                         int st_int = static_cast<int>(ch.anim_style);
                         ImGui::SetNextItemWidth(160.0f);
                         if (ImGui::Combo("Anim Style", &st_int, style_names, IM_ARRAYSIZE(style_names))) {
