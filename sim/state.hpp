@@ -134,6 +134,7 @@ inline constexpr uint8_t kProjFlagReflected = 0x01u;
 inline constexpr uint8_t kProjFlagSeismicWave = 0x02u;
 inline constexpr uint8_t kProjFlagSpitStar = 0x04u;
 inline constexpr uint8_t kProjFlagCrescentWave = 0x08u;
+inline constexpr uint8_t kProjFlagSlingshotBack = 0x02u;
 inline constexpr uint8_t kProjFlagRocketRidden = 0x02u;
 inline constexpr uint8_t kProjFlagTreeChipped = 0x02u;
 
@@ -266,11 +267,15 @@ struct ProjectileState {
 }
 
 [[nodiscard]] constexpr uint8_t proj_tree_hit_mask(const ProjectileState& p) noexcept {
+    if (p.move_id != kProjMoveIdHoloTree && p.move_id != kProjMoveIdHoloTreeFall) {
+        return 0u;
+    }
     return static_cast<uint8_t>(p.vel.y.raw & 0x3F);
 }
 
 constexpr void proj_tree_mark_hit(ProjectileState& p, uint8_t victim_idx) noexcept {
-    if (victim_idx < 6u) {
+    if ((p.move_id == kProjMoveIdHoloTree || p.move_id == kProjMoveIdHoloTreeFall) &&
+        victim_idx < 6u) {
         p.vel.y.raw |= static_cast<int32_t>(1u << victim_idx);
         p.vel.x = Fixed32::zero();
     }

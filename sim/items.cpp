@@ -342,6 +342,88 @@ void clear_fighter_held_item_on_ko(GameState& state, std::size_t fighter_idx) no
     }
 }
 
+bool try_release_pocketed_item(
+    GameState& state,
+    std::size_t fighter_idx,
+    ItemKind kind,
+    const StageDef& /*stage*/) noexcept {
+    if (fighter_idx >= kMaxPlayers || kind == ItemKind::None ||
+        static_cast<std::size_t>(kind) >= kItemKindCount) {
+        return false;
+    }
+    FighterState& f = state.fighters[fighter_idx];
+    if (kind == ItemKind::MendCore) {
+        f.damage = max(Fixed32::zero(), f.damage - Fixed32::from_int(25));
+        f.item_flags = static_cast<uint8_t>(f.item_flags | kFighterItemFlagMendPulse);
+        if (state.stage.ultimates_enabled != 0u) {
+            add_overdrive(f, 45u);
+        }
+        return true;
+    }
+    if (kind == ItemKind::OverclockShard) {
+        f.overclock_frames = 480u;
+        f.item_flags = static_cast<uint8_t>(f.item_flags | kFighterItemFlagOverclockPulse);
+        if (state.stage.ultimates_enabled != 0u) {
+            add_overdrive(f, 45u);
+        }
+        return true;
+    }
+
+    std::size_t free_slot = kMaxItems;
+    for (std::size_t s = 0u; s < kMaxItems; ++s) {
+        if (state.items[s].phase == ItemPhase::Inactive) {
+            free_slot = s;
+            break;
+        }
+    }
+    if (free_slot >= kMaxItems) {
+        return false;
+    }
+
+    ItemState& it = state.items[free_slot];
+    it = ItemState{};
+    it.kind = kind;
+    it.owner = static_cast<int8_t>(fighter_idx);
+    it.facing = f.facing;
+    it.pos = Vec2{
+        f.pos.x + Fixed32::from_int(f.facing) * Fixed32::from_ratio(55, 100),
+        f.pos.y + Fixed32::from_ratio(100, 100),
+    };
+
+    const bool is_weapon = (kind == ItemKind::PrismBlade || kind == ItemKind::ArcBlaster);
+    if (is_weapon) {
+        const uint16_t half_aux = static_cast<uint16_t>(item_initial_aux(kind) / 2u);
+        it.aux = (half_aux > 0u) ? half_aux : 1u;
+        if (f.held_item < 0) {
+            equip_item_on_fighter(state, fighter_idx, free_slot);
+            return true;
+        }
+    } else {
+        it.aux = item_initial_aux(kind);
+    }
+
+    // Thrown release at 1.5x throw velocity with kItemFlagPocketBoosted (DataCrate is never volatile).
+    const Fixed32 boosted_spd = (kind == ItemKind::DataCrate)
+                                    ? Fixed32::from_ratio(72, 100)
+                                    : Fixed32::from_ratio(102, 100);
+    it.phase = ItemPhase::Thrown;
+    it.vel = Vec2{
+        Fixed32::from_int(f.facing) * Fixed32::from_ratio(96, 100) * boosted_spd,
+        Fixed32::from_ratio(24, 100) * boosted_spd,
+    };
+    it.flags = kItemFlagPocketBoosted;
+    if (kind == ItemKind::VoidBomb) {
+        it.flags = static_cast<uint8_t>(it.flags | kItemFlagArmedLive);
+        it.timer = 240u;
+    } else if (kind == ItemKind::SingularityCore) {
+        it.timer = 22u;
+    } else {
+        it.timer = 120u;
+    }
+    f.item_flags = static_cast<uint8_t>(f.item_flags | kFighterItemFlagThrowPulse);
+    return true;
+}
+
 bool try_fighter_item_interact(
     GameState& state,
     std::size_t fighter_idx,
@@ -856,6 +938,7 @@ void step_items_pre_combat(GameState& state, const SimRules& rules) noexcept {
                     } else {
                         it.phase = ItemPhase::Falling;
                         it.owner = -1;
+                        it.flags = static_cast<uint8_t>(it.flags & static_cast<uint8_t>(~kItemFlagPocketBoosted));
                         it.timer = 1080u;
                         it.vel = Vec2{
                             (it.vel.x * Fixed32::from_ratio(40, 100)) * Fixed32::from_int(hit_wall ? -1 : 1),
@@ -868,6 +951,7 @@ void step_items_pre_combat(GameState& state, const SimRules& rules) noexcept {
                 if (it.timer == 0u) {
                     it.phase = ItemPhase::Falling;
                     it.owner = -1;
+                    it.flags = static_cast<uint8_t>(it.flags & static_cast<uint8_t>(~kItemFlagPocketBoosted));
                     it.timer = 1080u;
                 }
                 break;

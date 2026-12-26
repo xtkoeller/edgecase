@@ -52,6 +52,13 @@ inline constexpr uint16_t kLastHitAttribFrames = 360u;
     return false;
 }
 
+[[nodiscard]] bool is_civic_counter_excluded_proj(const ProjectileState& p) noexcept {
+    return p.move_id == kProjMoveIdHoloTreeSeed ||
+           p.move_id == kProjMoveIdHoloTree ||
+           p.move_id == kProjMoveIdHoloTreeFall ||
+           proj_rocket_is_ridden(p);
+}
+
 void clear_channeling_psi_flash(GameState& state, std::size_t owner_idx, const SimRules& rules) noexcept {
     const FighterState& ow = state.fighters[owner_idx];
     if (ow.action_state != ActionState::Attack || ow.special_phase != 0u) {
@@ -195,6 +202,47 @@ struct PendingHit {
     return (dx * dx + dy * dy) <= (r_sum * r_sum);
 }
 
+[[nodiscard]] bool is_in_balloon_lift_with_balloons(
+    const FighterState& f,
+    const SimRules& rules) noexcept {
+    if (f.active == 0u || f.action_state != ActionState::Attack ||
+        f.special_phase != 1u || f.special_aux == 0u) {
+        return false;
+    }
+    const MoveId mid = static_cast<MoveId>(f.active_move_id);
+    return rules.move(effective_move_character(f, mid, rules), mid).special_behavior ==
+           SpecialBehavior::BalloonLift;
+}
+
+[[nodiscard]] bool try_pop_balloon_hurtbox(
+    Fixed32 hx,
+    Fixed32 hy,
+    Fixed32 h_rad,
+    FighterState& def_f,
+    const SimRules& rules) noexcept {
+    if (!is_in_balloon_lift_with_balloons(def_f, rules)) {
+        return false;
+    }
+    const Fixed32 balloon_cy = def_f.pos.y + Fixed32::from_ratio(235, 100);
+    const Fixed32 balloon_r = Fixed32::from_ratio(62, 100);
+    if (!circles_overlap_2d(hx, hy, h_rad, def_f.pos.x, balloon_cy, balloon_r)) {
+        return false;
+    }
+    --def_f.special_aux;
+    if (def_f.hitlag_frames < 4u) {
+        def_f.hitlag_frames = 4u;
+    }
+    def_f.special_flags = static_cast<uint8_t>(def_f.special_flags | kSpecialFlagSpecialBurst);
+    if (def_f.special_aux == 0u) {
+        def_f.helpless = 1u;
+        def_f.action_state = ActionState::Fall;
+        def_f.active_move_id = static_cast<uint16_t>(MoveId::None);
+        def_f.state_frame = 0u;
+        def_f.special_phase = 0u;
+    }
+    return true;
+}
+
 [[nodiscard]] bool hitbox_overlaps_defender(
     Fixed32 hx, Fixed32 hy, Fixed32 h_rad,
     const FighterState& def_f,
@@ -323,6 +371,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
             ProjectileState& proj = state.projectiles[p];
             if (proj.move_id == kProjMoveIdPsiFirePillar ||
+                is_civic_counter_excluded_proj(proj) ||
                 (proj.move_id == kProjMoveIdUltimate && proj_is_seismic(proj) &&
                  proj.vel.x.raw == 0 && proj.vel.y.raw == 0)) {
                 continue;
@@ -469,7 +518,8 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
                 ProjectileState& proj = state.projectiles[p];
                 if (proj.active == 0u || consume_proj[p] || reflected_this_frame[p] ||
-                    spawned_this_frame[p] || proj.owner == static_cast<int8_t>(i)) {
+                    spawned_this_frame[p] || proj.owner == static_cast<int8_t>(i) ||
+                    is_civic_counter_excluded_proj(proj)) {
                     continue;
                 }
                 if (circles_overlap_2d(mouth_x, mouth_y, kProjSwallowRadius,
@@ -1026,6 +1076,13 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                         pending[d] = PendingHit{
                             true, static_cast<int8_t>(i), atk.facing, -1, 0u,
                             static_cast<uint16_t>(move_id), extra_hl, hb};
+                    } else if (hb.is_grab == 0u &&
+                               try_pop_balloon_hurtbox(hb_pos.x, hb_pos.y, hb.radius,
+                                                       state.fighters[d], rules)) {
+                        atk.hit_targets_mask = static_cast<uint8_t>(atk.hit_targets_mask | bit);
+                        if (atk.hitlag_frames < 4u) {
+                            atk.hitlag_frames = 4u;
+                        }
                     }
                 }
             }
@@ -1106,9 +1163,76 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                     }
                 }
             }
+        } else if (cid == CharacterId::Civic) {
+            // Tower Blitz: lunge catch frames 11..24, 4 bit-latched prism-wall slams (29, 33, 37, 41), total 37%
+            if (atk.special_aux == 0u && atk.state_frame >= 11u && atk.state_frame <= 24u) {
+                const Fixed32 chest_y = atk.pos.y + Fixed32::from_ratio(95, 100);
+                for (std::size_t d = 0u; d < kMaxPlayers; ++d) {
+                    if (d == i || !vulnerable[d] || pending[d].valid) {
+                        continue;
+                    }
+                    const CharacterDef& dc = rules.character(state.fighters[d].character_id);
+                    if (hitbox_overlaps_defender(atk.pos.x, chest_y, Fixed32::from_ratio(85, 100),
+                                                 state.fighters[d], dc, poses[d])) {
+                        atk.special_aux = static_cast<uint8_t>(d + 1u);
+                        atk.state_frame = 25u;
+                        atk.hit_targets_mask = 0u;
+                        atk.vel = Vec2::zero();
+                        if (atk.invuln_frames < 28u) {
+                            atk.invuln_frames = 28u;
+                        }
+                        HitboxDef hb{};
+                        hb.damage = Fixed32::from_int(5);
+                        hb.kb_base = Fixed32::from_int(8);
+                        hb.kb_scaling = Fixed32::from_ratio(8, 100);
+                        hb.launch_angle = degrees_to_bam(75);
+                        pending[d] = PendingHit{true, static_cast<int8_t>(i), atk.facing, -1, 4u,
+                                                kProjMoveIdUltimate, 0u, hb};
+                        break;
+                    }
+                }
+            } else if (atk.special_aux > 0u &&
+                       (atk.state_frame == 29u || atk.state_frame == 33u ||
+                        atk.state_frame == 37u || atk.state_frame == 41u)) {
+                const std::size_t vic = static_cast<std::size_t>(atk.special_aux - 1u);
+                const bool vic_trapped =
+                    vic < kMaxPlayers && state.fighters[vic].active != 0u &&
+                    (state.fighters[vic].action_state == ActionState::Hitlag ||
+                     state.fighters[vic].action_state == ActionState::Hitstun);
+                if (!vic_trapped) {
+                    atk.special_aux = 0u;
+                } else if (vulnerable[vic] && !pending[vic].valid) {
+                    const uint8_t flurry_idx = static_cast<uint8_t>((atk.state_frame - 29u) / 4u);
+                    const uint8_t flurry_bit = static_cast<uint8_t>(1u << flurry_idx);
+                    if ((atk.hit_targets_mask & flurry_bit) == 0u) {
+                        atk.hit_targets_mask = static_cast<uint8_t>(atk.hit_targets_mask | flurry_bit);
+                        const bool final_hit = (atk.state_frame == 41u);
+                        if (!final_hit) {
+                            const Vec2 desired{
+                                atk.pos.x + Fixed32::from_int(atk.facing) * Fixed32::from_ratio(115, 100),
+                                atk.pos.y,
+                            };
+                            const StageDef& st = rules.stage(static_cast<StageId>(state.stage.stage_id));
+                            apply_external_fighter_pull(
+                                state.fighters[vic],
+                                desired.x - state.fighters[vic].pos.x,
+                                desired.y - state.fighters[vic].pos.y,
+                                rules.character(state.fighters[vic].character_id),
+                                st);
+                        }
+                        HitboxDef hb{};
+                        hb.damage = Fixed32::from_int(final_hit ? 17 : 5);
+                        hb.kb_base = Fixed32::from_int(final_hit ? 54 : 8);
+                        hb.kb_scaling = Fixed32::from_ratio(final_hit ? 126 : 8, 100);
+                        hb.launch_angle = degrees_to_bam(final_hit ? 74 : 78);
+                        pending[vic] = PendingHit{true, static_cast<int8_t>(i), atk.facing, -1, 4u,
+                                                  kProjMoveIdUltimate, 0u, hb};
+                    }
+                }
+            }
         } else if (cid != CharacterId::Blitz && cid != CharacterId::Zephyr &&
                    cid != CharacterId::Titan && cid != CharacterId::Quake &&
-                   cid != CharacterId::Esper) {
+                   cid != CharacterId::Esper && cid != CharacterId::Civic) {
             // Vanguard (and Custom slots): Aegis Hyperbeam horizontal multi-hit beam
             const bool multi_tick = (atk.state_frame == 12u || atk.state_frame == 18u ||
                                      atk.state_frame == 24u || atk.state_frame == 30u);
@@ -1158,6 +1282,46 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
         }
         ProjectileState& proj = state.projectiles[p];
         if (proj.active == 0u) {
+            continue;
+        }
+
+        // Passive Civic HoloTreeSeed never hits fighters or world items.
+        if (proj.move_id == kProjMoveIdHoloTreeSeed) {
+            continue;
+        }
+
+        // Civic HoloTree sprout pop-up (lifetime 719..717) & HoloTreeFall TIMBER! sweep (lifetime 18..7):
+        // multi-target via 6-bit victim mask in vel.y.raw; NEVER consumed on hit!
+        if (proj.move_id == kProjMoveIdHoloTree || proj.move_id == kProjMoveIdHoloTreeFall) {
+            HitboxDef thb{};
+            if (!resolve_projectile_hitbox(proj, rules, thb)) {
+                continue;
+            }
+            if (proj.owner >= 0 && static_cast<std::size_t>(proj.owner) < kMaxPlayers &&
+                state.fighters[static_cast<std::size_t>(proj.owner)].overclock_frames > 0u) {
+                thb.damage = (thb.damage * Fixed32::from_int(6)) / Fixed32::from_int(5);
+                thb.kb_base = (thb.kb_base * Fixed32::from_int(6)) / Fixed32::from_int(5);
+                thb.kb_scaling = (thb.kb_scaling * Fixed32::from_int(6)) / Fixed32::from_int(5);
+            }
+            const Fixed32 tcx = proj.pos.x + (thb.local_offset.x * Fixed32::from_int(proj.facing));
+            const Fixed32 tcy = proj.pos.y + thb.local_offset.y;
+            for (std::size_t d = 0u; d < kMaxPlayers; ++d) {
+                if (static_cast<int8_t>(d) == proj.owner || !vulnerable[d] || pending[d].valid) {
+                    continue;
+                }
+                const uint8_t bit = static_cast<uint8_t>(1u << d);
+                if ((proj_tree_hit_mask(proj) & bit) != 0u) {
+                    continue;
+                }
+                const CharacterDef& dc = rules.character(state.fighters[d].character_id);
+                if (hitbox_overlaps_defender(tcx, tcy, thb.radius, state.fighters[d], dc, poses[d])) {
+                    proj_tree_mark_hit(proj, static_cast<uint8_t>(d));
+                    pending[d] = PendingHit{true, proj.owner, proj.facing, static_cast<int8_t>(p), 0u,
+                                            proj.move_id, 0u, thb};
+                } else if (try_pop_balloon_hurtbox(tcx, tcy, thb.radius, state.fighters[d], rules)) {
+                    proj_tree_mark_hit(proj, static_cast<uint8_t>(d));
+                }
+            }
             continue;
         }
 
@@ -1342,6 +1506,11 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 consume_proj[p] = true;
                 break;
             }
+            if (try_pop_balloon_hurtbox(proj.pos.x, proj.pos.y, hb.radius,
+                                        state.fighters[d], rules)) {
+                consume_proj[p] = true;
+                break;
+            }
         }
     }
 
@@ -1464,6 +1633,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             } else {
                 it.phase = ItemPhase::Falling;
                 it.owner = -1;
+                it.flags = static_cast<uint8_t>(it.flags & static_cast<uint8_t>(~kItemFlagPocketBoosted));
                 it.timer = 1080u;
                 it.vel = Vec2{Fixed32::from_int(-hit_face) * Fixed32::from_ratio(12, 100), Fixed32::from_ratio(24, 100)};
             }
@@ -1478,6 +1648,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             } else {
                 it.phase = ItemPhase::Falling;
                 it.owner = -1;
+                it.flags = static_cast<uint8_t>(it.flags & static_cast<uint8_t>(~kItemFlagPocketBoosted));
                 it.timer = 1080u;
                 it.vel = Vec2{Fixed32::from_int(-hit_face) * Fixed32::from_ratio(12, 100), Fixed32::from_ratio(22, 100)};
             }
@@ -1489,6 +1660,11 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             it.phase = ItemPhase::Falling;  // Retains owner >= 0 so landing sticks & arms!
             it.hit_targets_mask = static_cast<uint8_t>(it.hit_targets_mask | static_cast<uint8_t>(1u << d));
             it.vel = Vec2{Fixed32::from_int(-hit_face) * Fixed32::from_ratio(14, 100), Fixed32::from_ratio(20, 100)};
+        }
+
+        if ((it.flags & kItemFlagPocketBoosted) != 0u) {
+            ihb.damage = clamp(scale_fixed_pct(ihb.damage, 150), Fixed32::zero(), Fixed32::from_int(99));
+            ihb.kb_base = clamp(scale_fixed_pct(ihb.kb_base, 135), Fixed32::zero(), Fixed32::from_int(250));
         }
 
         pending[d] = PendingHit{true, throw_owner, hit_face, 0, 0u, 0u, 0u, ihb};
@@ -1527,6 +1703,11 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             bhb.launch_angle = degrees_to_bam(45);
         } else {
             continue;
+        }
+
+        if ((it.flags & kItemFlagPocketBoosted) != 0u) {
+            bhb.damage = clamp(scale_fixed_pct(bhb.damage, 150), Fixed32::zero(), Fixed32::from_int(99));
+            bhb.kb_base = clamp(scale_fixed_pct(bhb.kb_base, 135), Fixed32::zero(), Fixed32::from_int(250));
         }
 
         const bool hits_all = (it.flags & kItemFlagBlastHitsAll) != 0u;
@@ -1610,7 +1791,8 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             if (hit.attacker >= 0 && static_cast<std::size_t>(hit.attacker) < kMaxPlayers) {
                 FighterState& atk_f = state.fighters[static_cast<std::size_t>(hit.attacker)];
                 if (atk_f.action_state == ActionState::Ultimate &&
-                    atk_f.character_id == CharacterId::Striker &&
+                    (atk_f.character_id == CharacterId::Striker ||
+                     atk_f.character_id == CharacterId::Civic) &&
                     atk_f.special_aux == static_cast<uint8_t>(d + 1u)) {
                     atk_f.special_aux = 0u;
                 }
@@ -1775,6 +1957,11 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             drop_held_item(state, d, true);
         }
         if (def_f.copied_character >= 0 && kb >= Fixed32::from_int(85)) {
+            if (static_cast<std::size_t>(def_f.copied_character) < kCharacterCount &&
+                rules.move(static_cast<CharacterId>(def_f.copied_character), MoveId::NeutralSpecial)
+                        .special_behavior == SpecialBehavior::PocketVault) {
+                def_f.weapon_holstered = 0u;
+            }
             def_f.copied_character = -1;
             def_f.special_charge = 0u;
             def_f.special_flags = static_cast<uint8_t>(def_f.special_flags | kSpecialFlagCopyBurst);

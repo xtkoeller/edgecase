@@ -149,6 +149,13 @@ constexpr void add_overdrive(FighterState& f, uint16_t delta) noexcept {
     if (p.active == 0u || proj_is_spit_star(p) || proj_is_seismic(p)) {
         return false;
     }
+    if (p.move_id == kProjMoveIdPocketShot) {
+        const uint8_t cls = proj_pocket_class(p);
+        return cls == 0u || cls == 1u || cls == 3u || cls == 4u;
+    }
+    if (is_civic_proj_sentinel(p.move_id)) {
+        return false;
+    }
     if (p.move_id == static_cast<uint16_t>(MoveId::NeutralSpecialProjectile) ||
         p.move_id == kProjMoveIdArcBolt ||
         p.move_id == kProjMoveIdChargedBlast ||
@@ -225,6 +232,138 @@ constexpr void add_overdrive(FighterState& f, uint16_t delta) noexcept {
             Fixed32::from_ratio(40, 100), 1, 70,
             Fixed32::from_int(10), Fixed32::from_int(24), Fixed32::from_ratio(68, 100),
             degrees_to_bam(65), 0, 0, 0};
+    } else if (proj.move_id == kProjMoveIdSlingshot) {
+        if ((proj.flags & kProjFlagSlingshotBack) != 0u) {
+            out_hb = HitboxDef{
+                BoneId::Root, Vec3::zero(),
+                Fixed32::from_ratio(28, 100), 1, 28,
+                Fixed32::from_int(8), Fixed32::from_int(24), Fixed32::from_ratio(92, 100),
+                degrees_to_bam(38), 0, 0, 0};
+        } else {
+            const bool early = (proj.lifetime_frames >= 20u);
+            out_hb = HitboxDef{
+                BoneId::Root, Vec3::zero(),
+                Fixed32::from_ratio(26, 100), 1, 28,
+                Fixed32::from_int(early ? 7 : 5),
+                Fixed32::from_int(early ? 16 : 12),
+                Fixed32::from_ratio(early ? 55 : 45, 100),
+                degrees_to_bam(40), 0, 0, 0};
+        }
+    } else if (proj.move_id == kProjMoveIdBowlingCore) {
+        const uint8_t tier = proj_bowling_charge_tier(proj);
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3::zero(),
+            Fixed32::from_ratio(42, 100), 1, 65,
+            Fixed32::from_int(17 + static_cast<int32_t>(tier)),
+            Fixed32::from_int(34 + static_cast<int32_t>(tier)),
+            Fixed32::from_ratio(115 + static_cast<int32_t>(tier) * 2, 100),
+            degrees_to_bam(42), 0, 0, 0};
+    } else if (proj.move_id == kProjMoveIdDroneRocket) {
+        const bool ridden = proj_rocket_is_ridden(proj);
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3::zero(),
+            Fixed32::from_ratio(46, 100), 1, 110,
+            Fixed32::from_int(ridden ? 14 : 10),
+            Fixed32::from_int(ridden ? 32 : 24),
+            Fixed32::from_ratio(ridden ? 95 : 80, 100),
+            degrees_to_bam(ridden ? 45 : 48), 0, 0, 0};
+    } else if (proj.move_id == kProjMoveIdHoloTreeSeed) {
+        return false;
+    } else if (proj.move_id == kProjMoveIdHoloTree) {
+        if (proj.lifetime_frames < 717u || proj.lifetime_frames > 719u) {
+            return false;
+        }
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3{Fixed32::zero(), Fixed32::from_ratio(145, 100), Fixed32::zero()},
+            Fixed32::from_ratio(125, 100), 1, 720,
+            Fixed32::from_int(15), Fixed32::from_int(34), Fixed32::from_ratio(105, 100),
+            degrees_to_bam(86), 0, 0, 0};
+    } else if (proj.move_id == kProjMoveIdHoloTreeFall) {
+        if (proj.lifetime_frames < 7u || proj.lifetime_frames > 18u) {
+            return false;
+        }
+        const int32_t step = 18 - static_cast<int32_t>(proj.lifetime_frames);  // 0..11
+        const Fixed32 sweep_x = Fixed32::from_ratio(80 * 11 + 260 * step, 1100);
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3{sweep_x, Fixed32::from_ratio(85, 100), Fixed32::zero()},
+            Fixed32::from_ratio(90, 100), 1, 22,
+            Fixed32::from_int(24), Fixed32::from_int(54), Fixed32::from_ratio(124, 100),
+            degrees_to_bam(38), 0, 0, 0};
+    } else if (proj.move_id == kProjMoveIdPocketShot) {
+        const uint8_t cls = proj_pocket_class(proj);
+        HitboxDef base_hb{};
+        switch (cls) {
+            case 1u: {
+                const MoveDef& bm = rules.move(CharacterId::Base, MoveId::NeutralSpecialProjectile);
+                base_hb = (bm.hitbox_count > 0u) ? bm.hitboxes[0]
+                                                 : HitboxDef{BoneId::Root, Vec3::zero(),
+                                                             Fixed32::from_ratio(28, 100), 1, 90,
+                                                             Fixed32::from_int(6), Fixed32::from_int(14),
+                                                             Fixed32::from_ratio(45, 100),
+                                                             degrees_to_bam(45), 0, 0, 0};
+                base_hb.radius = scale_fixed_pct(base_hb.radius, 220);
+                base_hb.damage = scale_fixed_pct(base_hb.damage, 220);
+                base_hb.kb_base = scale_fixed_pct(base_hb.kb_base, 220);
+                base_hb.kb_scaling = scale_fixed_pct(base_hb.kb_scaling, 220);
+                break;
+            }
+            case 2u:
+                base_hb = HitboxDef{
+                    BoneId::Root, Vec3::zero(),
+                    Fixed32::from_ratio(44, 100), 1, 85,
+                    Fixed32::from_int(14), Fixed32::from_int(28), Fixed32::from_ratio(94, 100),
+                    degrees_to_bam(54), 0, 0, 0};
+                break;
+            case 3u:
+                base_hb = HitboxDef{
+                    BoneId::Root, Vec3::zero(),
+                    Fixed32::from_ratio(24, 100), 1, 42,
+                    Fixed32::from_int(6), Fixed32::from_int(12), Fixed32::from_ratio(25, 100),
+                    degrees_to_bam(32), 0, 0, 0};
+                break;
+            case 4u:
+                base_hb = HitboxDef{
+                    BoneId::Root, Vec3::zero(),
+                    Fixed32::from_ratio(42, 100), 1, 60,
+                    Fixed32::from_int(10), Fixed32::from_int(28), Fixed32::from_ratio(85, 100),
+                    degrees_to_bam(58), 0, 0, 0};
+                break;
+            case 5u:
+                base_hb = HitboxDef{
+                    BoneId::Root, Vec3::zero(),
+                    Fixed32::from_ratio(46, 100), 1, 110,
+                    Fixed32::from_int(10), Fixed32::from_int(24), Fixed32::from_ratio(80, 100),
+                    degrees_to_bam(48), 0, 0, 0};
+                break;
+            case 6u:
+                base_hb = HitboxDef{
+                    BoneId::Root, Vec3::zero(),
+                    Fixed32::from_ratio(42, 100), 1, 65,
+                    Fixed32::from_int(17), Fixed32::from_int(34), Fixed32::from_ratio(115, 100),
+                    degrees_to_bam(42), 0, 0, 0};
+                break;
+            case 7u:
+                base_hb = HitboxDef{
+                    BoneId::Root, Vec3::zero(),
+                    Fixed32::from_ratio(44, 100), 1, 60,
+                    Fixed32::from_int(10), Fixed32::from_int(24), Fixed32::from_ratio(65, 100),
+                    degrees_to_bam(36), 0, 0, 0};
+                break;
+            case 0u:
+            default: {
+                const MoveDef& bm = rules.move(CharacterId::Base, MoveId::NeutralSpecialProjectile);
+                base_hb = (bm.hitbox_count > 0u) ? bm.hitboxes[0]
+                                                 : HitboxDef{BoneId::Root, Vec3::zero(),
+                                                             Fixed32::from_ratio(28, 100), 1, 90,
+                                                             Fixed32::from_int(6), Fixed32::from_int(14),
+                                                             Fixed32::from_ratio(45, 100),
+                                                             degrees_to_bam(45), 0, 0, 0};
+                break;
+            }
+        }
+        out_hb = base_hb;
+        out_hb.damage = clamp(scale_fixed_pct(base_hb.damage, 150), Fixed32::zero(), Fixed32::from_int(99));
+        out_hb.kb_base = clamp(scale_fixed_pct(base_hb.kb_base, 135), Fixed32::zero(), Fixed32::from_int(250));
     } else if (proj.move_id == kProjMoveIdUltimate) {
         switch (proj_source_char(proj)) {
             case CharacterId::Blitz:
@@ -418,6 +557,42 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
             break;
         case SpecialBehavior::CitadelAnchor:
             m.total_frames = 42u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::PocketVault:
+            m.total_frames = 28u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::DroneRocket:
+            m.total_frames = 32u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::BalloonLift:
+            m.total_frames = 145u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::HoloTree:
+            m.total_frames = 28u;
             m.landing_lag_frames = 0u;
             m.is_aerial = 0u;
             m.spawns_projectile = 0u;
@@ -717,6 +892,20 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
 
         case SpecialBehavior::PsiFlash:
         case SpecialBehavior::PsiBurn:
+        case SpecialBehavior::PocketVault:
+        case SpecialBehavior::DroneRocket:
+        case SpecialBehavior::BalloonLift:
+            return 0u;
+
+        case SpecialBehavior::HoloTree:
+            if (ph == 2u && fr >= 7u && fr <= 12u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::HandR, Vec3{F::from_ratio(25, 100), F::zero(), F::zero()},
+                    F::from_ratio(54, 100), 7u, 12u,
+                    F::from_int(12), F::from_int(26), F::from_ratio(96, 100),
+                    degrees_to_bam(42), 0u, 0u, 0u};
+                return 1u;
+            }
             return 0u;
 
         case SpecialBehavior::PsiRocket:
@@ -827,10 +1016,14 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
         case SpecialBehavior::PsiFlash:
         case SpecialBehavior::PsiRocket:
         case SpecialBehavior::PsiMagnet:
+        case SpecialBehavior::PocketVault:
+        case SpecialBehavior::DroneRocket:
+        case SpecialBehavior::BalloonLift:
             return 2u;
         case SpecialBehavior::SplitDiveKick:
         case SpecialBehavior::ArcPlungeWave:
         case SpecialBehavior::MonolithDrop:
+        case SpecialBehavior::HoloTree:
             return 3u;
         default:
             return 1u;

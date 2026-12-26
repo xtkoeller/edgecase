@@ -7517,12 +7517,13 @@ EDGECASE_TEST(test_pass70_esper_special_kit_and_overdrive_ultimates) {
         EXPECT_TRUE(sim_u.fighters[2].pos.y < frozen_p2_pos.y);
     }
 
-    // 6. All 7 Bespoke Ultimates connect, deal heavy damage, use kProjMoveIdUltimate where projectile-based,
+    // 6. All 8 Bespoke Ultimates connect, deal heavy damage, use kProjMoveIdUltimate where projectile-based,
     //    and NEVER self-refill overdrive_meter!
     {
-        const std::array<CharacterId, 7> chars = {
+        const std::array<CharacterId, 8> chars = {
             CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
-            CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake, CharacterId::Esper,
+            CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake,
+            CharacterId::Esper, CharacterId::Civic,
         };
         for (CharacterId cid : chars) {
             const std::array<CharacterId, kMaxPlayers> r = {
@@ -7534,7 +7535,7 @@ EDGECASE_TEST(test_pass70_esper_special_kit_and_overdrive_ultimates) {
             u.fighters[0].overdrive_meter = 1000u;
             u.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
             u.fighters[0].facing = 1;
-            // Place target right in front (offset fits all 7 Ultimates: Base beam, Striker dash, Blitz x=-1, Zephyr, Titan, Quake x=-1.5, Esper comet)
+            // Place target right in front (offset fits all 8 Ultimates: Base beam, Striker dash, Blitz x=-1, Zephyr, Titan, Quake x=-1.5, Esper comet, Civic lunge)
             const Fixed32 tx = (cid == CharacterId::Blitz) ? Fixed32::from_int(-1)
                              : (cid == CharacterId::Quake) ? Fixed32::from_ratio(-150, 100)
                              : (cid == CharacterId::Zephyr) ? Fixed32::from_int(1)
@@ -7548,8 +7549,10 @@ EDGECASE_TEST(test_pass70_esper_special_kit_and_overdrive_ultimates) {
             step_frame(u, trig, rules);
             EXPECT_EQ(u.fighters[0].action_state, ActionState::Ultimate);
             bool saw_ult_proj = false;
+            bool exited_ult = false;
+            int exit_frame = -1;
             Fixed32 max_dmg = Fixed32::zero();
-            for (int f = 0; f < 95; ++f) {
+            for (int f = 1; f <= 95; ++f) {
                 step_frame(u, FrameInputs{}, rules);
                 for (const ProjectileState& pr : u.projectiles) {
                     if (pr.active != 0u && pr.move_id == kProjMoveIdUltimate) {
@@ -7559,6 +7562,10 @@ EDGECASE_TEST(test_pass70_esper_special_kit_and_overdrive_ultimates) {
                 if (u.fighters[1].damage > max_dmg) {
                     max_dmg = u.fighters[1].damage;
                 }
+                if (!exited_ult && u.fighters[0].action_state != ActionState::Ultimate) {
+                    exited_ult = true;
+                    exit_frame = f;
+                }
             }
             const Fixed32 min_expected = (cid == CharacterId::Base) ? Fixed32::from_int(36)
                                        : (cid == CharacterId::Striker) ? Fixed32::from_int(34)
@@ -7566,8 +7573,14 @@ EDGECASE_TEST(test_pass70_esper_special_kit_and_overdrive_ultimates) {
                                        : (cid == CharacterId::Zephyr) ? Fixed32::from_int(30)
                                        : (cid == CharacterId::Titan) ? Fixed32::from_int(32)
                                        : (cid == CharacterId::Quake) ? Fixed32::from_int(26)
+                                       : (cid == CharacterId::Civic) ? Fixed32::from_int(36)
                                        : Fixed32::from_int(15);
             EXPECT_TRUE(max_dmg >= min_expected);
+            if (cid == CharacterId::Civic) {
+                EXPECT_EQ(max_dmg, Fixed32::from_int(37));
+                EXPECT_TRUE(exited_ult);
+                EXPECT_TRUE(exit_frame > 0 && exit_frame <= 90);
+            }
             EXPECT_EQ(u.fighters[0].overdrive_meter, static_cast<uint16_t>(0u));
             if (cid == CharacterId::Blitz || cid == CharacterId::Zephyr ||
                 cid == CharacterId::Titan || cid == CharacterId::Quake || cid == CharacterId::Esper) {
@@ -7708,11 +7721,12 @@ EDGECASE_TEST(test_pass71_striker_ult_finishes_cleanly_and_all_ults_terminate) {
         EXPECT_TRUE(exit_frame > 0 && exit_frame <= 90);
     }
 
-    // 3. All 7 built-in fighters (Base..Esper) exit ActionState::Ultimate <= 120 ticks with victim damage < 200%.
+    // 3. All 8 built-in fighters (Base..Civic) exit ActionState::Ultimate <= 120 ticks with victim damage < 200%.
     {
-        const std::array<CharacterId, 7> chars = {
+        const std::array<CharacterId, 8> chars = {
             CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
-            CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake, CharacterId::Esper,
+            CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake,
+            CharacterId::Esper, CharacterId::Civic,
         };
         for (CharacterId cid : chars) {
             const std::array<CharacterId, kMaxPlayers> roster = {
@@ -7873,6 +7887,762 @@ EDGECASE_TEST(test_pass72_esper_psi_flash_fizzles_on_solid_terrain_no_teleport) 
             }
         }
         EXPECT_TRUE(hit_foe);
+    }
+}
+
+EDGECASE_TEST(CivicSlingshotAerialsAndChargeableLedgeBowlingCore) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Civic, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Fair Slingshot spawns forward at frame 8 with 7% early / 5% late damage.
+    {
+        GameState st = init_game_state(8001u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::from_int(3)};
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::Fall;
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(10), Fixed32::zero()};
+
+        FrameInputs fair{};
+        fair.players[0].stick_x = 100;
+        fair.players[0].buttons = InputButton::Attack;
+        step_frame(st, fair, rules);
+        EXPECT_EQ(st.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::ForwardAir));
+
+        bool saw_pellet = false;
+        HitboxDef early_hb{};
+        HitboxDef late_hb{};
+        for (int f = 0; f < 16; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (!saw_pellet && st.projectiles[0].active != 0u &&
+                st.projectiles[0].move_id == kProjMoveIdSlingshot) {
+                saw_pellet = true;
+                EXPECT_TRUE(st.projectiles[0].vel.x > Fixed32::zero());
+                EXPECT_TRUE(resolve_projectile_hitbox(st.projectiles[0], rules, early_hb));
+                EXPECT_EQ(early_hb.damage, Fixed32::from_int(7));
+                EXPECT_TRUE(!is_absorbable_energy_projectile(st.projectiles[0]));
+            }
+            if (saw_pellet && st.projectiles[0].active != 0u && st.projectiles[0].lifetime_frames < 20u) {
+                EXPECT_TRUE(resolve_projectile_hitbox(st.projectiles[0], rules, late_hb));
+                EXPECT_EQ(late_hb.damage, Fixed32::from_int(5));
+                break;
+            }
+        }
+        EXPECT_TRUE(saw_pellet);
+    }
+
+    // 2. Bair Slingshot spawns backward at frame 8 with 8% damage and strong KO KB.
+    {
+        GameState st = init_game_state(8002u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(0), Fixed32::from_int(3)};
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::Fall;
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(-10), Fixed32::zero()};
+
+        FrameInputs bair{};
+        bair.players[0].stick_x = -100;
+        bair.players[0].buttons = InputButton::Attack;
+        step_frame(st, bair, rules);
+        EXPECT_EQ(st.fighters[0].active_move_id, static_cast<uint16_t>(MoveId::BackAir));
+
+        bool saw_back = false;
+        for (int f = 0; f < 12; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.projectiles[0].active != 0u && st.projectiles[0].move_id == kProjMoveIdSlingshot) {
+                saw_back = true;
+                EXPECT_TRUE(st.projectiles[0].vel.x < Fixed32::zero());
+                EXPECT_EQ(st.projectiles[0].facing, static_cast<int8_t>(-1));
+                HitboxDef hb{};
+                EXPECT_TRUE(resolve_projectile_hitbox(st.projectiles[0], rules, hb));
+                EXPECT_EQ(hb.damage, Fixed32::from_int(8));
+                EXPECT_EQ(hb.kb_base, Fixed32::from_int(24));
+                break;
+            }
+        }
+        EXPECT_TRUE(saw_back);
+    }
+
+    // 3. Chargeable BowlingCore scales uncharged (17%, tier 0) vs full charge (24%, tier 7) and drops straight off ledge!
+    {
+        auto run_bowling = [&](int hold_charge_frames, uint8_t& out_tier, Fixed32& out_dmg, bool& out_dropped_off) {
+            const StageDef& fg = rules.stage(StageId::FinalGrid);
+            GameState st = init_game_state(8003u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+            st.fighters[0].pos = Vec2{fg.floor_x_max - Fixed32::from_ratio(180, 100), Fixed32::zero()};
+            st.fighters[0].facing = 1;
+            st.fighters[0].grounded = 1u;
+            st.fighters[1].pos = Vec2{fg.floor_x_min + Fixed32::from_int(2), Fixed32::zero()};
+
+            FrameInputs press_fs{};
+            press_fs.players[0].stick_x = 127;
+            press_fs.players[0].buttons = InputButton::Attack;
+            step_frame(st, press_fs, rules);
+            for (int f = 0; f < hold_charge_frames; ++f) {
+                FrameInputs hold{};
+                hold.players[0].buttons = InputButton::Attack;
+                step_frame(st, hold, rules);
+            }
+            bool spawned = false;
+            out_dropped_off = false;
+            for (int f = 0; f < 90; ++f) {
+                step_frame(st, FrameInputs{}, rules);
+                if (st.projectiles[0].active != 0u &&
+                    st.projectiles[0].move_id == kProjMoveIdBowlingCore) {
+                    if (!spawned) {
+                        spawned = true;
+                        out_tier = proj_bowling_charge_tier(st.projectiles[0]);
+                        HitboxDef hb{};
+                        EXPECT_TRUE(resolve_projectile_hitbox(st.projectiles[0], rules, hb));
+                        out_dmg = hb.damage;
+                        EXPECT_TRUE(!is_absorbable_energy_projectile(st.projectiles[0]));
+                    }
+                    if (st.projectiles[0].pos.x > fg.floor_x_max &&
+                        st.projectiles[0].pos.y < Fixed32::from_ratio(-50, 100)) {
+                        out_dropped_off = true;
+                        break;
+                    }
+                }
+            }
+            EXPECT_TRUE(spawned);
+        };
+
+        uint8_t tier0 = 99u;
+        Fixed32 dmg0 = Fixed32::zero();
+        bool drop0 = false;
+        run_bowling(0, tier0, dmg0, drop0);
+        EXPECT_EQ(tier0, static_cast<uint8_t>(0u));
+        EXPECT_EQ(dmg0, Fixed32::from_int(17));
+        EXPECT_TRUE(drop0);
+
+        uint8_t tier7 = 0u;
+        Fixed32 dmg7 = Fixed32::zero();
+        bool drop7 = false;
+        run_bowling(65, tier7, dmg7, drop7);
+        EXPECT_EQ(tier7, static_cast<uint8_t>(7u));
+        EXPECT_EQ(dmg7, Fixed32::from_int(24));
+        EXPECT_TRUE(drop7);
+    }
+}
+
+EDGECASE_TEST(CivicPocketVaultProjectilesItemsAnd15xBoost) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Civic, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Snatch enemy energy bolt -> stored as 0x80|0, re-fire fires PocketShot with 1.5x dmg (9%) & absorbable.
+    {
+        GameState st = init_game_state(8010u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(4), Fixed32::zero()};
+        st.fighters[1].facing = -1;
+
+        st.projectiles[0].active = 1u;
+        st.projectiles[0].owner = 1;
+        st.projectiles[0].facing = -1;
+        st.projectiles[0].move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+        st.projectiles[0].flags = make_proj_flags(CharacterId::Base, 0u);
+        st.projectiles[0].pos = Vec2{Fixed32::from_int(0), Fixed32::from_ratio(95, 100)};
+        st.projectiles[0].vel = Vec2{Fixed32::from_ratio(-12, 100), Fixed32::zero()};
+        st.projectiles[0].lifetime_frames = 50u;
+
+        FrameInputs sp{};
+        sp.players[0].buttons = InputButton::Special;
+        step_frame(st, sp, rules);
+        bool saw_invuln = false;
+        for (int f = 0; f < 30; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.fighters[0].state_frame >= 4u && st.fighters[0].state_frame <= 13u &&
+                st.fighters[0].invuln_frames > 0u) {
+                saw_invuln = true;
+            }
+        }
+        EXPECT_TRUE(saw_invuln);
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0x80u | 0u));
+        EXPECT_EQ(st.projectiles[0].active, static_cast<uint8_t>(0u));
+
+        // Release pocketed shot
+        step_frame(st, sp, rules);
+        bool fired = false;
+        for (int f = 0; f < 16; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.projectiles[0].active != 0u && st.projectiles[0].move_id == kProjMoveIdPocketShot) {
+                fired = true;
+                EXPECT_EQ(proj_pocket_class(st.projectiles[0]), static_cast<uint8_t>(0u));
+                EXPECT_TRUE(is_absorbable_energy_projectile(st.projectiles[0]));
+                HitboxDef hb{};
+                EXPECT_TRUE(resolve_projectile_hitbox(st.projectiles[0], rules, hb));
+                EXPECT_EQ(hb.damage, Fixed32::from_int(9));
+                EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+                break;
+            }
+        }
+        EXPECT_TRUE(fired);
+    }
+
+    // 2. Physical PocketShot classes (2, 5, 6, 7) are NOT absorbable by PsiMagnet.
+    for (uint8_t cls : {uint8_t{2u}, uint8_t{5u}, uint8_t{6u}, uint8_t{7u}}) {
+        ProjectileState p{};
+        p.active = 1u;
+        p.move_id = kProjMoveIdPocketShot;
+        p.flags = make_proj_flags(CharacterId::Civic, static_cast<uint8_t>(cls << 1u));
+        EXPECT_TRUE(!is_absorbable_energy_projectile(p));
+    }
+    for (uint8_t cls : {uint8_t{0u}, uint8_t{1u}, uint8_t{3u}, uint8_t{4u}}) {
+        ProjectileState p{};
+        p.active = 1u;
+        p.move_id = kProjMoveIdPocketShot;
+        p.flags = make_proj_flags(CharacterId::Civic, static_cast<uint8_t>(cls << 1u));
+        EXPECT_TRUE(is_absorbable_energy_projectile(p));
+    }
+
+    // 3. Snatch grounded VoidBomb -> release throws it at 1.5x speed with kItemFlagPocketBoosted -> 1.5x blast dmg (39%).
+    {
+        GameState st = init_game_state(8011u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(1), Fixed32::zero()};
+        st.fighters[1].facing = -1;
+
+        st.items[0] = ItemState{};
+        st.items[0].kind = ItemKind::VoidBomb;
+        st.items[0].phase = ItemPhase::Grounded;
+        st.items[0].timer = 600u;
+        st.items[0].pos = Vec2{Fixed32::from_ratio(-110, 100), Fixed32::zero()};
+
+        FrameInputs sp{};
+        sp.players[0].buttons = InputButton::Special;
+        step_frame(st, sp, rules);
+        for (int f = 0; f < 30; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(ItemKind::VoidBomb));
+        EXPECT_EQ(st.items[0].phase, ItemPhase::Inactive);
+
+        step_frame(st, sp, rules);
+        bool saw_boosted = false;
+        Fixed32 hit_dmg = Fixed32::zero();
+        for (int f = 0; f < 40; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.items[0].phase == ItemPhase::Thrown) {
+                saw_boosted = ((st.items[0].flags & kItemFlagPocketBoosted) != 0u);
+                EXPECT_TRUE(st.items[0].vel.x > Fixed32::from_ratio(80, 100));
+            }
+            if (st.fighters[1].damage > hit_dmg) {
+                hit_dmg = st.fighters[1].damage;
+            }
+        }
+        EXPECT_TRUE(saw_boosted);
+        EXPECT_EQ(hit_dmg, Fixed32::from_int(39));
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+    }
+
+    // 4. Snatch MendCore -> instant heal without needing an item slot!
+    {
+        GameState st = init_game_state(8012u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[0].damage = Fixed32::from_int(40);
+        st.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        for (std::size_t s = 0u; s < kMaxItems; ++s) {
+            st.items[s] = ItemState{};
+            st.items[s].kind = ItemKind::DataCrate;
+            st.items[s].phase = ItemPhase::Grounded;
+            st.items[s].timer = 600u;
+            st.items[s].pos = Vec2{Fixed32::from_int(-10 + static_cast<int>(s)), Fixed32::zero()};
+        }
+        st.fighters[0].weapon_holstered = static_cast<uint8_t>(ItemKind::MendCore);
+
+        FrameInputs sp{};
+        sp.players[0].buttons = InputButton::Special;
+        step_frame(st, sp, rules);
+        for (int f = 0; f < 16; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::from_int(15));
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+    }
+}
+
+EDGECASE_TEST(ZephyrCopiedPocketVaultClearsOnKoAndDropWithoutBreakingVanguardHolster) {
+    const SimRules& rules = default_rules();
+
+    // 1. Zephyr copying Civic's PocketVault clears weapon_holstered on drop-copy (Shield+Down+Special).
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, CharacterId::Civic, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(8020u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].copied_character = static_cast<int8_t>(CharacterId::Civic);
+        st.fighters[0].weapon_holstered = static_cast<uint8_t>(0x80u | 1u);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+
+        FrameInputs hold_sh{};
+        hold_sh.players[0].buttons = InputButton::Shield;
+        step_frame(st, hold_sh, rules);
+        FrameInputs drop{};
+        drop.players[0].buttons = InputButton::Shield | InputButton::Special;
+        drop.players[0].stick_y = -127;
+        step_frame(st, drop, rules);
+        EXPECT_EQ(st.fighters[0].copied_character, static_cast<int8_t>(-1));
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+    }
+
+    // 2. Zephyr copying Civic's PocketVault clears weapon_holstered on KO!
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, CharacterId::Civic, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(8021u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].copied_character = static_cast<int8_t>(CharacterId::Civic);
+        st.fighters[0].weapon_holstered = static_cast<uint8_t>(ItemKind::VoidBomb);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), rules.stage(StageId::FinalGrid).blast_y_min - Fixed32::from_int(2)};
+        step_frame(st, FrameInputs{}, rules);
+        EXPECT_EQ(st.fighters[0].copied_character, static_cast<int8_t>(-1));
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+    }
+
+    // 3. Vanguard's stock-persistent weapon_holstered MUST remain preserved on KO!
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Base, CharacterId::Civic, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(8022u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].weapon_holstered = 1u;
+        st.fighters[0].pos = Vec2{Fixed32::zero(), rules.stage(StageId::FinalGrid).blast_y_min - Fixed32::from_int(2)};
+        step_frame(st, FrameInputs{}, rules);
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(1u));
+    }
+}
+
+EDGECASE_TEST(PocketVaultItemReleaseFullPoolPreservesVaultAndCapsWeaponCharges) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Civic, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. All 6 item slots occupied -> releasing pocketed VoidBomb preserves weapon_holstered!
+    {
+        GameState st = init_game_state(8030u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        for (std::size_t s = 0u; s < kMaxItems; ++s) {
+            st.items[s] = ItemState{};
+            st.items[s].kind = ItemKind::DataCrate;
+            st.items[s].phase = ItemPhase::Grounded;
+            st.items[s].timer = 600u;
+            st.items[s].pos = Vec2{Fixed32::from_int(-8 + static_cast<int>(s) * 2), Fixed32::zero()};
+        }
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].weapon_holstered = static_cast<uint8_t>(ItemKind::VoidBomb);
+
+        FrameInputs sp{};
+        sp.players[0].buttons = InputButton::Special;
+        step_frame(st, sp, rules);
+        for (int f = 0; f < 28; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(ItemKind::VoidBomb));
+    }
+
+    // 2. Releasing PrismBlade when hands empty equips directly with half charges (6u)!
+    {
+        GameState st = init_game_state(8031u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        st.fighters[0].held_item = -1;
+        st.fighters[0].weapon_holstered = static_cast<uint8_t>(ItemKind::PrismBlade);
+
+        FrameInputs sp{};
+        sp.players[0].buttons = InputButton::Special;
+        step_frame(st, sp, rules);
+        for (int f = 0; f < 16; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+        EXPECT_TRUE(st.fighters[0].held_item >= 0);
+        const ItemState& held = st.items[static_cast<std::size_t>(st.fighters[0].held_item)];
+        EXPECT_EQ(held.kind, ItemKind::PrismBlade);
+        EXPECT_EQ(held.aux, static_cast<uint16_t>(item_initial_aux(ItemKind::PrismBlade) / 2u));
+    }
+
+    // 3. Releasing ArcBlaster while already holding an item throws it boosted at half charges (5u)!
+    {
+        GameState st = init_game_state(8032u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(14), Fixed32::zero()};
+        st.items[0] = ItemState{};
+        st.items[0].kind = ItemKind::DataCrate;
+        st.items[0].phase = ItemPhase::Held;
+        st.items[0].owner = 0;
+        st.items[0].aux = 14u;
+        st.fighters[0].held_item = 0;
+        st.fighters[0].weapon_holstered = static_cast<uint8_t>(ItemKind::ArcBlaster);
+
+        FrameInputs sp{};
+        sp.players[0].buttons = InputButton::Special;
+        step_frame(st, sp, rules);
+        for (int f = 0; f < 10; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+        EXPECT_EQ(st.items[1].kind, ItemKind::ArcBlaster);
+        EXPECT_EQ(st.items[1].phase, ItemPhase::Thrown);
+        EXPECT_EQ(st.items[1].aux, static_cast<uint16_t>(item_initial_aux(ItemKind::ArcBlaster) / 2u));
+        EXPECT_TRUE((st.items[1].flags & kItemFlagPocketBoosted) != 0u);
+    }
+}
+
+EDGECASE_TEST(CivicDroneRocketTapRideBailAndMaxOneCap) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Civic, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Tap Side-B fires solo unmounted rocket (10% dmg); second press while active dry-fires (max 1 cap)!
+    {
+        GameState st = init_game_state(8040u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+
+        FrameInputs side{};
+        side.players[0].stick_x = 127;
+        side.players[0].buttons = InputButton::Special;
+        step_frame(st, side, rules);
+        for (int f = 0; f < 16; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.projectiles[0].active, static_cast<uint8_t>(1u));
+        EXPECT_EQ(st.projectiles[0].move_id, kProjMoveIdDroneRocket);
+        EXPECT_TRUE(!proj_rocket_is_ridden(st.projectiles[0]));
+        HitboxDef hb{};
+        EXPECT_TRUE(resolve_projectile_hitbox(st.projectiles[0], rules, hb));
+        EXPECT_EQ(hb.damage, Fixed32::from_int(10));
+
+        // Wait until Civic exits SideSpecial and press SideSpecial again while rocket still flying
+        for (int f = 0; f < 22; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        step_frame(st, side, rules);
+        int active_rockets = 0;
+        for (int f = 0; f < 20; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            active_rockets = 0;
+            for (const ProjectileState& pr : st.projectiles) {
+                if (pr.active != 0u && pr.move_id == kProjMoveIdDroneRocket) {
+                    ++active_rockets;
+                }
+            }
+            EXPECT_TRUE(active_rockets <= 1);
+        }
+    }
+
+    // 2. Hold Side-B mounts Civic onto rocket (14% dmg), Jump bails upward leaving unmanned rocket cruising!
+    {
+        GameState st = init_game_state(8041u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+
+        FrameInputs hold_side{};
+        hold_side.players[0].stick_x = 127;
+        hold_side.players[0].buttons = InputButton::Special;
+        for (int f = 0; f < 16; ++f) {
+            step_frame(st, hold_side, rules);
+        }
+        EXPECT_EQ(st.fighters[0].special_phase, static_cast<uint8_t>(1u));
+        EXPECT_TRUE(proj_rocket_is_ridden(st.projectiles[0]));
+        HitboxDef hb{};
+        EXPECT_TRUE(resolve_projectile_hitbox(st.projectiles[0], rules, hb));
+        EXPECT_EQ(hb.damage, Fixed32::from_int(14));
+        const Fixed32 start_x = st.fighters[0].pos.x;
+        for (int f = 0; f < 6; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_TRUE(st.fighters[0].pos.x > start_x + Fixed32::from_ratio(80, 100));
+
+        // Bail with Jump
+        FrameInputs bail{};
+        bail.players[0].buttons = InputButton::Jump;
+        step_frame(st, bail, rules);
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Jump);
+        EXPECT_TRUE(st.fighters[0].vel.y > Fixed32::from_ratio(30, 100));
+        EXPECT_EQ(st.projectiles[0].active, static_cast<uint8_t>(1u));
+        EXPECT_TRUE(!proj_rocket_is_ridden(st.projectiles[0]));
+    }
+}
+
+EDGECASE_TEST(CivicBalloonLiftSteeringPoppableBalloonsAndTimeout) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Civic, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Up-B inflates 2 balloons at frame 8, steers upward/horizontally, and times out into helpless Fall!
+    {
+        GameState st = init_game_state(8050u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-28), Fixed32::from_int(-2)};
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::Fall;
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(4), Fixed32::zero()};
+
+        FrameInputs up_b{};
+        up_b.players[0].stick_y = 127;
+        up_b.players[0].buttons = InputButton::Special;
+        step_frame(st, up_b, rules);
+        FrameInputs steer{};
+        steer.players[0].stick_x = 127;
+        steer.players[0].stick_y = 127;
+        for (int f = 0; f < 10; ++f) {
+            step_frame(st, steer, rules);
+        }
+        EXPECT_EQ(st.fighters[0].special_phase, static_cast<uint8_t>(1u));
+        EXPECT_EQ(st.fighters[0].special_aux, static_cast<uint8_t>(2u));
+        const Fixed32 y_after_inflate = st.fighters[0].pos.y;
+        const Fixed32 x_after_inflate = st.fighters[0].pos.x;
+        for (int f = 0; f < 25; ++f) {
+            step_frame(st, steer, rules);
+        }
+        EXPECT_TRUE(st.fighters[0].pos.y > y_after_inflate + Fixed32::from_int(2));
+        EXPECT_TRUE(st.fighters[0].pos.x > x_after_inflate + Fixed32::from_int(2));
+
+        // Neutral glide offstage until timeout (135f flight) -> helpless Fall!
+        bool timed_out = false;
+        for (int f = 0; f < 130; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.fighters[0].action_state == ActionState::Fall && st.fighters[0].helpless != 0u) {
+                timed_out = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(timed_out);
+    }
+
+    // 2. Popping upper balloon hurtbox twice (2 -> 1 -> 0) deals 0% dmg and sends Civic into helpless Fall!
+    {
+        GameState st = init_game_state(8051u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-14), Fixed32::from_int(2)};
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::Attack;
+        st.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+        st.fighters[0].special_phase = 1u;
+        st.fighters[0].special_aux = 2u;
+        st.fighters[0].state_frame = 20u;
+
+        // First projectile hits upper balloon at y = 2 + 2.35 = 4.35
+        st.projectiles[0].active = 1u;
+        st.projectiles[0].owner = 1;
+        st.projectiles[0].facing = -1;
+        st.projectiles[0].move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+        st.projectiles[0].flags = make_proj_flags(CharacterId::Base, 0u);
+        st.projectiles[0].pos = Vec2{Fixed32::from_int(-14), Fixed32::from_ratio(435, 100)};
+        st.projectiles[0].vel = Vec2::zero();
+        st.projectiles[0].lifetime_frames = 30u;
+        step_combat(st, rules);
+        EXPECT_EQ(st.fighters[0].special_aux, static_cast<uint8_t>(1u));
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::zero());
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Attack);
+        EXPECT_EQ(st.projectiles[0].active, static_cast<uint8_t>(0u));
+
+        // Second projectile pops last balloon -> instant helpless Fall!
+        st.fighters[0].hitlag_frames = 0u;
+        st.projectiles[1].active = 1u;
+        st.projectiles[1].owner = 1;
+        st.projectiles[1].facing = -1;
+        st.projectiles[1].move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+        st.projectiles[1].flags = make_proj_flags(CharacterId::Base, 0u);
+        st.projectiles[1].pos = Vec2{Fixed32::from_int(-14), Fixed32::from_ratio(435, 100)};
+        st.projectiles[1].vel = Vec2::zero();
+        st.projectiles[1].lifetime_frames = 30u;
+        step_combat(st, rules);
+        EXPECT_EQ(st.fighters[0].special_aux, static_cast<uint8_t>(0u));
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::zero());
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Fall);
+        EXPECT_EQ(st.fighters[0].helpless, static_cast<uint8_t>(1u));
+    }
+}
+
+EDGECASE_TEST(CivicHoloTreeThreeStagePlantWaterChipAndMultiTargetTimber) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Civic, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    GameState st = init_game_state(8060u, 3u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+    st.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+    st.fighters[0].facing = 1;
+    st.fighters[1].pos = Vec2{Fixed32::from_ratio(-285, 100), Fixed32::zero()};  // right over seed!
+    st.fighters[1].facing = -1;
+    st.fighters[2].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+
+    // Stage 0: Plant seed
+    FrameInputs down_b{};
+    down_b.players[0].stick_y = -127;
+    down_b.players[0].buttons = InputButton::Special;
+    step_frame(st, down_b, rules);
+    for (int f = 0; f < 30; ++f) {
+        step_frame(st, FrameInputs{}, rules);
+    }
+    EXPECT_EQ(st.projectiles[0].active, static_cast<uint8_t>(1u));
+    EXPECT_EQ(st.projectiles[0].move_id, kProjMoveIdHoloTreeSeed);
+
+    // Stage 1: Water/Charge Spray sprouts seed -> 15% sprout pop-up on P1 (no double hit!)
+    step_frame(st, down_b, rules);
+    bool sprouted = false;
+    for (int f = 0; f < 32; ++f) {
+        step_frame(st, FrameInputs{}, rules);
+        if (st.projectiles[0].move_id == kProjMoveIdHoloTree) {
+            sprouted = true;
+        }
+    }
+    EXPECT_TRUE(sprouted);
+    EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(15));
+
+    // Place P1 & P2 in front of tree to verify multi-target TIMBER! crush (24% each, zero double hit!)
+    st.fighters[1].action_state = ActionState::Idle;
+    st.fighters[1].hitstun_frames = 0u;
+    st.fighters[1].hitlag_frames = 0u;
+    st.fighters[1].damage = Fixed32::zero();
+    st.fighters[1].knockback_vel = Vec2::zero();
+    st.fighters[1].vel = Vec2::zero();
+    st.fighters[1].grounded = 1u;
+    st.fighters[1].pos = Vec2{st.projectiles[0].pos.x + Fixed32::from_ratio(160, 100), Fixed32::zero()};
+
+    st.fighters[2].pos = Vec2{st.projectiles[0].pos.x + Fixed32::from_ratio(280, 100), Fixed32::zero()};
+    st.fighters[2].damage = Fixed32::zero();
+
+    // Stage 2, Chop 1: chips tree
+    step_frame(st, down_b, rules);
+    for (int f = 0; f < 30; ++f) {
+        step_frame(st, FrameInputs{}, rules);
+    }
+    EXPECT_EQ(st.projectiles[0].move_id, kProjMoveIdHoloTree);
+    EXPECT_TRUE(proj_tree_is_chipped(st.projectiles[0]));
+
+    // Stage 2, Chop 2: fells tree into HoloTreeFall -> hits BOTH P1 & P2 for exactly 24% each!
+    step_frame(st, down_b, rules);
+    bool fell = false;
+    for (int f = 0; f < 30; ++f) {
+        step_frame(st, FrameInputs{}, rules);
+        if (st.projectiles[0].move_id == kProjMoveIdHoloTreeFall) {
+            fell = true;
+        }
+    }
+    EXPECT_TRUE(fell);
+    EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(24));
+    EXPECT_EQ(st.fighters[2].damage, Fixed32::from_int(24));
+}
+
+EDGECASE_TEST(CrossCharacterCountersSafeAgainstHoloTreeAndRiddenDroneRocket) {
+    const SimRules& rules = default_rules();
+
+    // 1. Blitz Reflector & Zephyr InhaleCopy must NOT reflect/swallow HoloTree or ridden DroneRocket!
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Blitz, CharacterId::Zephyr, CharacterId::Civic,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(8070u, 3u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        // Position Blitz (x=1.15) and Zephyr (x=-1.00) so the ridden rocket at x=0 is inside BOTH
+        // Blitz's Reflector radius (0.95+0.46=1.41) and Zephyr's swallow mouth cone (-0.30, r=1.05),
+        // without overlapping either fighter's body hurtbox (<=0.72)!
+        st.fighters[0].pos = Vec2{Fixed32::from_ratio(115, 100), Fixed32::zero()};
+        st.fighters[0].special_flags = kSpecialFlagReflector;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(-1), Fixed32::zero()};
+        st.fighters[1].facing = 1;
+        st.fighters[1].action_state = ActionState::Attack;
+        st.fighters[1].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        st.fighters[1].special_phase = 0u;
+        st.fighters[1].state_frame = 10u;
+        st.fighters[2].pos = Vec2{Fixed32::from_int(0), Fixed32::from_ratio(35, 100)};
+        st.fighters[2].facing = 1;
+        st.fighters[2].action_state = ActionState::Attack;
+        st.fighters[2].active_move_id = static_cast<uint16_t>(MoveId::SideSpecial);
+        st.fighters[2].special_phase = 1u;
+
+        // Ridden DroneRocket owned by P2
+        st.projectiles[0].active = 1u;
+        st.projectiles[0].owner = 2;
+        st.projectiles[0].facing = 1;
+        st.projectiles[0].move_id = kProjMoveIdDroneRocket;
+        st.projectiles[0].flags = make_proj_flags(CharacterId::Civic, kProjFlagRocketRidden);
+        st.projectiles[0].pos = Vec2{Fixed32::from_int(0), Fixed32::from_ratio(90, 100)};
+        st.projectiles[0].vel = Vec2{Fixed32::from_ratio(30, 100), Fixed32::zero()};
+        st.projectiles[0].lifetime_frames = 80u;
+
+        // Falling HoloTreeFall owned by P2
+        st.projectiles[1].active = 1u;
+        st.projectiles[1].owner = 2;
+        st.projectiles[1].facing = 1;
+        st.projectiles[1].move_id = kProjMoveIdHoloTreeFall;
+        st.projectiles[1].flags = make_proj_flags(CharacterId::Civic, 0u);
+        st.projectiles[1].pos = Vec2{Fixed32::from_ratio(-180, 100), Fixed32::zero()};
+        st.projectiles[1].vel = Vec2::zero();
+        st.projectiles[1].lifetime_frames = 12u;
+
+        // Passive HoloTreeSeed owned by P2 beside a live PulseMine
+        st.projectiles[2].active = 1u;
+        st.projectiles[2].owner = 2;
+        st.projectiles[2].facing = 1;
+        st.projectiles[2].move_id = kProjMoveIdHoloTreeSeed;
+        st.projectiles[2].flags = make_proj_flags(CharacterId::Civic, 0u);
+        st.projectiles[2].pos = Vec2{Fixed32::from_int(4), Fixed32::zero()};
+        st.projectiles[2].vel = Vec2::zero();
+        st.projectiles[2].lifetime_frames = 600u;
+
+        st.items[0] = ItemState{};
+        st.items[0].kind = ItemKind::PulseMine;
+        st.items[0].phase = ItemPhase::Armed;
+        st.items[0].flags = kItemFlagArmedLive;
+        st.items[0].timer = 600u;
+        st.items[0].pos = Vec2{Fixed32::from_int(4), Fixed32::zero()};
+
+        // Run step_combat: ridden rocket MUST stay owner=2 and NOT reflected/swallowed!
+        // Falling tree MUST stay kProjMoveIdHoloTreeFall, owner=2!
+        // PulseMine next to passive HoloTreeSeed MUST stay Armed!
+        step_combat(st, rules);
+        EXPECT_EQ(st.projectiles[0].owner, static_cast<int8_t>(2));
+        EXPECT_TRUE(!proj_is_reflected(st.projectiles[0]));
+        EXPECT_EQ(st.projectiles[0].move_id, kProjMoveIdDroneRocket);
+        EXPECT_EQ(st.projectiles[1].owner, static_cast<int8_t>(2));
+        EXPECT_EQ(st.projectiles[1].move_id, kProjMoveIdHoloTreeFall);
+        EXPECT_EQ(st.items[0].phase, ItemPhase::Armed);
+    }
+
+    // 2. If Civic is hitstunned while riding DroneRocket, kProjFlagRocketRidden detaches cleanly!
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Civic, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(8071u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(2)};
+        st.fighters[0].action_state = ActionState::Hitstun;
+        st.fighters[0].hitstun_frames = 20u;
+        st.projectiles[0].active = 1u;
+        st.projectiles[0].owner = 0;
+        st.projectiles[0].facing = 1;
+        st.projectiles[0].move_id = kProjMoveIdDroneRocket;
+        st.projectiles[0].flags = make_proj_flags(CharacterId::Civic, kProjFlagRocketRidden);
+        st.projectiles[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(255, 100)};
+        st.projectiles[0].vel = Vec2{Fixed32::from_ratio(30, 100), Fixed32::zero()};
+        st.projectiles[0].lifetime_frames = 60u;
+
+        step_frame(st, FrameInputs{}, rules);
+        EXPECT_EQ(st.projectiles[0].active, static_cast<uint8_t>(1u));
+        EXPECT_TRUE(!proj_rocket_is_ridden(st.projectiles[0]));
     }
 }
 

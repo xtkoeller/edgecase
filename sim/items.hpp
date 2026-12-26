@@ -86,6 +86,14 @@ void drop_held_item(GameState& state, std::size_t fighter_idx, bool forced_pop) 
 // Safely drops/clears held item & Overclock state when a fighter is KO'd or respawns.
 void clear_fighter_held_item_on_ko(GameState& state, std::size_t fighter_idx) noexcept;
 
+// Releases a pocketed item from Civic's PocketVault. Returns false without modifying items
+// when all kMaxItems slots are occupied and the item requires a pool slot.
+[[nodiscard]] bool try_release_pocketed_item(
+    GameState& state,
+    std::size_t fighter_idx,
+    ItemKind kind,
+    const StageDef& stage) noexcept;
+
 // Handles Attack / Grab item pickup, catch, throw, and ArcBlaster firing in actionable states.
 // Returns true if the fighter's input was consumed by an item action.
 [[nodiscard]] bool try_fighter_item_interact(

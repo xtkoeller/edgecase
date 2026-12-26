@@ -274,6 +274,9 @@ void start_special_move(FighterState& f, MoveId sp, const SimRules& rules) noexc
             case SpecialBehavior::HelicopterSpin:
                 f.special_aux = f.grounded;
                 break;
+            case SpecialBehavior::PocketVault:
+                f.special_phase = (f.weapon_holstered != 0u) ? 2u : 0u;
+                break;
             default:
                 break;
         }
@@ -482,7 +485,7 @@ void spawn_special_wave(
     }
 }
 
-void spawn_custom_projectile(
+int8_t spawn_custom_projectile(
     GameState& state,
     std::size_t owner_idx,
     CharacterId src_cid,
@@ -506,8 +509,119 @@ void spawn_custom_projectile(
         proj.facing = owner.facing;
         proj.flags = make_proj_flags(src_cid, low_flags);
         proj.active = 1u;
-        return;
+        return static_cast<int8_t>(p);
     }
+    return -1;
+}
+
+[[nodiscard]] bool is_civic_counter_excluded_proj(const ProjectileState& p) noexcept {
+    return p.move_id == kProjMoveIdHoloTreeSeed ||
+           p.move_id == kProjMoveIdHoloTree ||
+           p.move_id == kProjMoveIdHoloTreeFall ||
+           proj_rocket_is_ridden(p);
+}
+
+[[nodiscard]] bool is_civic_pocketable_proj(const ProjectileState& p, int8_t owner_slot) noexcept {
+    if (p.active == 0u || p.owner == owner_slot) {
+        return false;
+    }
+    if (p.move_id == kProjMoveIdUltimate ||
+        p.move_id == kProjMoveIdHoloTreeSeed ||
+        p.move_id == kProjMoveIdHoloTree ||
+        p.move_id == kProjMoveIdHoloTreeFall ||
+        p.move_id == kProjMoveIdPsiThunder ||
+        p.move_id == kProjMoveIdPsiFirePillar ||
+        (p.move_id == kProjMoveIdPsiFlash && !proj_is_reflected(p)) ||
+        proj_rocket_is_ridden(p)) {
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] uint8_t classify_pocket_projectile(const ProjectileState& p) noexcept {
+    if (p.move_id == kProjMoveIdPocketShot) {
+        return proj_pocket_class(p);
+    }
+    if (proj_is_spit_star(p)) {
+        return 7u;
+    }
+    if (p.move_id == kProjMoveIdBowlingCore) {
+        return 6u;
+    }
+    if (p.move_id == kProjMoveIdDroneRocket) {
+        return 5u;
+    }
+    if (p.move_id == kProjMoveIdPsiFire ||
+        (p.move_id == kProjMoveIdPsiFlash && proj_is_reflected(p))) {
+        return 4u;
+    }
+    if (proj_is_arc_bolt(p)) {
+        return 3u;
+    }
+    if (proj_is_seismic(p)) {
+        return 2u;
+    }
+    if (proj_is_charged_blast(p) || proj_is_crescent(p)) {
+        return 1u;
+    }
+    return 0u;
+}
+
+[[nodiscard]] bool find_holo_tree_surface(
+    const StageDef& stage,
+    Fixed32 x,
+    Fixed32 ref_y,
+    Fixed32& out_y) noexcept {
+    bool found = false;
+    Fixed32 best_diff = Fixed32::max_val();
+    Fixed32 best_y = ref_y;
+    const Fixed32 min_y = ref_y - Fixed32::from_ratio(150, 100);
+    const Fixed32 max_y = ref_y + Fixed32::from_ratio(80, 100);
+    const uint8_t sc = effective_solid_count(stage);
+    for (uint8_t s = 0u; s < sc; ++s) {
+        const SolidBlockDef blk = effective_solid(stage, s);
+        if (x >= blk.x_min && x <= blk.x_max) {
+            const Fixed32 sy = sample_solid_top_y(blk, x);
+            if (sy >= min_y && sy <= max_y) {
+                const Fixed32 diff = abs(sy - ref_y);
+                if (!found || diff < best_diff) {
+                    found = true;
+                    best_diff = diff;
+                    best_y = sy;
+                }
+            }
+        }
+    }
+    for (uint8_t pl = 0u; pl < stage.platform_count && pl < kMaxPlatforms; ++pl) {
+        const PlatformDef& plat = stage.platforms[pl];
+        if (x >= plat.x_min && x <= plat.x_max && plat.y >= min_y && plat.y <= max_y) {
+            const Fixed32 diff = abs(plat.y - ref_y);
+            if (!found || diff < best_diff) {
+                found = true;
+                best_diff = diff;
+                best_y = plat.y;
+            }
+        }
+    }
+    out_y = best_y;
+    return found;
+}
+
+[[nodiscard]] uint64_t phys_dist_sq_2d(Vec2 a, Vec2 b) noexcept {
+    const uint64_t dx = detail::abs_raw_u64((a.x - b.x).raw) >> 2;
+    const uint64_t dy = detail::abs_raw_u64((a.y - b.y).raw) >> 2;
+    return (dx * dx) + (dy * dy);
+}
+
+[[nodiscard]] bool has_pocket_vault_neutral(const FighterState& f, const SimRules& rules) noexcept {
+    if (rules.move(f.character_id, MoveId::NeutralSpecial).special_behavior ==
+        SpecialBehavior::PocketVault) {
+        return true;
+    }
+    return f.copied_character >= 0 &&
+           static_cast<std::size_t>(f.copied_character) < kCharacterCount &&
+           rules.move(static_cast<CharacterId>(f.copied_character), MoveId::NeutralSpecial).special_behavior ==
+               SpecialBehavior::PocketVault;
 }
 
 void start_ultimate_state(GameState& state, std::size_t idx, bool refund_blade) noexcept {
@@ -560,6 +674,19 @@ void step_projectiles(GameState& state, const StageDef& stage) noexcept {
         if (proj.active == 0u) {
             continue;
         }
+        // Stationary Civic HoloTree states: NEVER integrate vel so vel.y.raw preserves proj_tree_hit_mask!
+        if (proj.move_id == kProjMoveIdHoloTreeSeed ||
+            proj.move_id == kProjMoveIdHoloTree ||
+            proj.move_id == kProjMoveIdHoloTreeFall) {
+            if (proj.lifetime_frames > 0u) {
+                --proj.lifetime_frames;
+            }
+            if (proj.lifetime_frames == 0u) {
+                proj = ProjectileState{};
+            }
+            continue;
+        }
+
         const Fixed32 prev_y = proj.pos.y;
         proj.pos += proj.vel;
 
@@ -654,7 +781,86 @@ void step_projectiles(GameState& state, const StageDef& stage) noexcept {
             proj.pos.y < stage.blast_y_min || proj.pos.y > stage.blast_y_max;
         bool hit_stage = false;
 
-        if (proj.move_id == kProjMoveIdPsiFlash) {
+        if (proj.move_id == kProjMoveIdBowlingCore ||
+            (proj.move_id == kProjMoveIdPocketShot && proj_pocket_class(proj) == 6u)) {
+            const Fixed32 roll_spd = (proj.move_id == kProjMoveIdPocketShot)
+                                         ? Fixed32::from_ratio(18, 100)
+                                         : Fixed32::from_ratio(14, 100);
+            bool landed = false;
+            Fixed32 best_y = Fixed32::min_val();
+            if (proj.vel.y <= Fixed32::zero()) {
+                for (uint8_t pl = 0u; pl < stage.platform_count && pl < kMaxPlatforms; ++pl) {
+                    const PlatformDef& plat = stage.platforms[pl];
+                    if (proj.pos.x >= plat.x_min && proj.pos.x <= plat.x_max &&
+                        prev_y >= plat.y - Fixed32::from_ratio(8, 100) && proj.pos.y <= plat.y) {
+                        if (!landed || plat.y > best_y) {
+                            landed = true;
+                            best_y = plat.y;
+                        }
+                    }
+                }
+                for (uint8_t s = 0u; s < sc; ++s) {
+                    const SolidBlockDef blk = effective_solid(stage, s);
+                    if (proj.pos.x >= blk.x_min && proj.pos.x <= blk.x_max) {
+                        const Fixed32 top_y = sample_solid_top_y(blk, proj.pos.x);
+                        if (prev_y >= top_y - Fixed32::from_ratio(35, 100) &&
+                            proj.pos.y <= top_y && proj.pos.y >= blk.bottom_y) {
+                            if (!landed || top_y > best_y) {
+                                landed = true;
+                                best_y = top_y;
+                            }
+                        }
+                    }
+                }
+            }
+            if (landed) {
+                proj.pos.y = best_y;
+                proj.vel.y = Fixed32::zero();
+                proj.vel.x = Fixed32::from_int(proj.facing) * roll_spd;
+            } else {
+                for (uint8_t s = 0u; s < sc; ++s) {
+                    const SolidBlockDef blk = effective_solid(stage, s);
+                    if (proj.pos.x >= blk.x_min && proj.pos.x <= blk.x_max) {
+                        const Fixed32 top_y = sample_solid_top_y(blk, proj.pos.x);
+                        if (proj.pos.y < top_y - Fixed32::from_ratio(35, 100) &&
+                            proj.pos.y >= blk.bottom_y) {
+                            hit_stage = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hit_stage) {
+                    proj.vel.y -= Fixed32::from_ratio(28, 1000);
+                    if (proj.vel.y < Fixed32::from_ratio(-48, 100)) {
+                        proj.vel.y = Fixed32::from_ratio(-48, 100);
+                    }
+                }
+            }
+        } else if (proj.move_id == kProjMoveIdDroneRocket ||
+                   (proj.move_id == kProjMoveIdPocketShot && proj_pocket_class(proj) == 5u)) {
+            const Fixed32 accel = Fixed32::from_ratio(8, 1000);
+            const Fixed32 max_spd = (proj.move_id == kProjMoveIdPocketShot)
+                                        ? Fixed32::from_ratio(56, 100)
+                                        : (proj_rocket_is_ridden(proj)
+                                               ? Fixed32::from_ratio(52, 100)
+                                               : Fixed32::from_ratio(48, 100));
+            const Fixed32 target_vx = Fixed32::from_int(proj.facing) * max_spd;
+            if (proj.facing > 0) {
+                proj.vel.x = min(proj.vel.x + accel, target_vx);
+            } else {
+                proj.vel.x = max(proj.vel.x - accel, target_vx);
+            }
+            for (uint8_t s = 0u; s < sc; ++s) {
+                const SolidBlockDef blk = effective_solid(stage, s);
+                if (proj.pos.x >= blk.x_min && proj.pos.x <= blk.x_max) {
+                    const Fixed32 top_y = sample_solid_top_y(blk, proj.pos.x);
+                    if (proj.pos.y <= top_y && proj.pos.y >= blk.bottom_y) {
+                        hit_stage = true;
+                        break;
+                    }
+                }
+            }
+        } else if (proj.move_id == kProjMoveIdPsiFlash) {
             // Source-faithful Psi Flash: passes cleanly through soft platforms,
             // dissipates harmlessly on any solid stage terrain (floor, slope, wall, or ceiling).
             for (uint8_t s = 0u; s < sc; ++s) {
@@ -1095,6 +1301,9 @@ void try_grab_ledge(GameState& state, std::size_t idx, const CharacterDef& def,
                     valid_state = (f.special_phase == 1u) ||
                                   (f.state_frame >= 12u && f.vel.y <= Fixed32::zero());
                     break;
+                case SpecialBehavior::BalloonLift:
+                    valid_state = (f.special_phase == 1u);
+                    break;
                 default:
                     valid_state = (f.state_frame >= 3u);
                     break;
@@ -1233,6 +1442,16 @@ void on_land_surface(
                 return;
             case SpecialBehavior::AimableDashRise:
                 return;
+            case SpecialBehavior::BalloonLift:
+                if (f.special_phase == 1u) {
+                    set_state(f, ActionState::Idle);
+                }
+                return;
+            case SpecialBehavior::DroneRocket:
+                if (f.special_phase == 1u) {
+                    return;
+                }
+                break;
             default:
                 break;
         }
@@ -2322,6 +2541,11 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                     --f.shieldstun_frames;
                 } else if (f.copied_character >= 0 && special_pressed &&
                            sy <= -Fixed32::from_ratio(50, 100)) {
+                    if (static_cast<std::size_t>(f.copied_character) < kCharacterCount &&
+                        rules.move(static_cast<CharacterId>(f.copied_character), MoveId::NeutralSpecial)
+                                .special_behavior == SpecialBehavior::PocketVault) {
+                        f.weapon_holstered = 0u;
+                    }
                     f.copied_character = -1;
                     f.special_charge = 0u;
                     f.special_flags = static_cast<uint8_t>(f.special_flags | kSpecialFlagCopyBurst);
@@ -3499,6 +3723,399 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                             }
                             break;
                         }
+                        case SpecialBehavior::PocketVault: {
+                            const Fixed32 dir_f = Fixed32::from_int(f.facing);
+                            if (f.grounded != 0u) {
+                                apply_ground_friction(f, def);
+                            } else {
+                                apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
+                            }
+                            if (f.special_phase == 2u) {
+                                // Loaded release cast (26f total; releases on frame 8)
+                                if (f.state_frame == 8u && f.weapon_holstered != 0u) {
+                                    const uint8_t val = f.weapon_holstered;
+                                    if ((val & 0x80u) != 0u) {
+                                        const uint8_t cls = static_cast<uint8_t>(val & 0x07u);
+                                        const Fixed32 shot_spd = (cls == 6u) ? Fixed32::from_ratio(16, 100)
+                                                               : (cls == 5u) ? Fixed32::from_ratio(26, 100)
+                                                                             : Fixed32::from_ratio(66, 100);
+                                        const Vec2 shot_vel = (cls == 6u)
+                                                                  ? Vec2{dir_f * shot_spd, Fixed32::from_ratio(-4, 100)}
+                                                                  : Vec2{dir_f * shot_spd, Fixed32::zero()};
+                                        const uint16_t life = (cls == 5u) ? 110u : (cls == 6u) ? 70u : 85u;
+                                        spawn_custom_projectile(
+                                            state, i, eff_cid, kProjMoveIdPocketShot,
+                                            Vec2{f.pos.x + dir_f * Fixed32::from_ratio(72, 100),
+                                                 f.pos.y + Fixed32::from_ratio(cls == 6u ? 55 : 100, 100)},
+                                            shot_vel, life, static_cast<uint8_t>(cls << 1u));
+                                        f.weapon_holstered = 0u;
+                                        f.special_flags = static_cast<uint8_t>(
+                                            f.special_flags | kSpecialFlagSpecialBurst);
+                                    } else if (val < static_cast<uint8_t>(kItemKindCount)) {
+                                        if (try_release_pocketed_item(
+                                                state, i, static_cast<ItemKind>(val), stage)) {
+                                            f.weapon_holstered = 0u;
+                                            f.special_flags = static_cast<uint8_t>(
+                                                f.special_flags | kSpecialFlagSpecialBurst);
+                                        }
+                                    }
+                                }
+                                if (f.state_frame >= 26u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            } else {
+                                // Empty snatch (28f total; invuln frames 4..13; snatch frames 5..14)
+                                if (f.state_frame >= 4u && f.state_frame <= 13u) {
+                                    if (f.invuln_frames < 1u) {
+                                        f.invuln_frames = 1u;
+                                    }
+                                }
+                                if (f.special_phase == 0u &&
+                                    f.state_frame >= 5u && f.state_frame <= 14u) {
+                                    const Vec2 center{
+                                        f.pos.x + dir_f * Fixed32::from_ratio(75, 100),
+                                        f.pos.y + Fixed32::from_ratio(95, 100),
+                                    };
+                                    const uint64_t r_raw = static_cast<uint64_t>(
+                                        Fixed32::from_ratio(185, 100).raw) >> 2;
+                                    const uint64_t max_d2 = r_raw * r_raw;
+
+                                    int best_p = -1;
+                                    uint64_t best_pd2 = UINT64_MAX;
+                                    for (std::size_t p = 0u; p < kMaxProjectiles; ++p) {
+                                        const ProjectileState& pr = state.projectiles[p];
+                                        if (!is_civic_pocketable_proj(pr, static_cast<int8_t>(i))) {
+                                            continue;
+                                        }
+                                        const uint64_t d2 = phys_dist_sq_2d(center, pr.pos);
+                                        if (d2 <= max_d2 && (best_p < 0 || d2 < best_pd2)) {
+                                            best_p = static_cast<int>(p);
+                                            best_pd2 = d2;
+                                        }
+                                    }
+                                    if (best_p >= 0) {
+                                        ProjectileState& pr = state.projectiles[static_cast<std::size_t>(best_p)];
+                                        const uint8_t cls = classify_pocket_projectile(pr);
+                                        f.weapon_holstered = static_cast<uint8_t>(0x80u | (cls & 0x07u));
+                                        pr = ProjectileState{};
+                                        f.special_flags = static_cast<uint8_t>(
+                                            f.special_flags | kSpecialFlagReflectBurst);
+                                        f.special_phase = 1u;
+                                    } else {
+                                        int best_it = -1;
+                                        uint64_t best_id2 = UINT64_MAX;
+                                        for (std::size_t s = 0u; s < kMaxItems; ++s) {
+                                            const ItemState& it = state.items[s];
+                                            if (it.kind == ItemKind::None ||
+                                                static_cast<std::size_t>(it.kind) >= kItemKindCount) {
+                                                continue;
+                                            }
+                                            const bool valid_phase =
+                                                (it.phase == ItemPhase::Grounded ||
+                                                 it.phase == ItemPhase::Falling ||
+                                                 it.phase == ItemPhase::Thrown ||
+                                                 (it.phase == ItemPhase::Armed &&
+                                                  (it.kind == ItemKind::PulseMine ||
+                                                   it.kind == ItemKind::VoidBomb ||
+                                                   it.kind == ItemKind::SingularityCore)));
+                                            if (!valid_phase) {
+                                                continue;
+                                            }
+                                            const uint64_t d2 = phys_dist_sq_2d(center, it.pos);
+                                            if (d2 <= max_d2 && (best_it < 0 || d2 < best_id2)) {
+                                                best_it = static_cast<int>(s);
+                                                best_id2 = d2;
+                                            }
+                                        }
+                                        if (best_it >= 0) {
+                                            ItemState& it = state.items[static_cast<std::size_t>(best_it)];
+                                            f.weapon_holstered = static_cast<uint8_t>(it.kind);
+                                            it = ItemState{};
+                                            f.special_flags = static_cast<uint8_t>(
+                                                f.special_flags | kSpecialFlagCopyBurst);
+                                            f.special_phase = 1u;
+                                        }
+                                    }
+                                }
+                                if (f.state_frame >= 28u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::DroneRocket: {
+                            const Fixed32 dir_f = Fixed32::from_int(f.facing);
+                            auto find_owned_rocket = [&]() noexcept -> ProjectileState* {
+                                for (std::size_t p = 0u; p < kMaxProjectiles; ++p) {
+                                    ProjectileState& pr = state.projectiles[p];
+                                    if (pr.active != 0u && pr.move_id == kProjMoveIdDroneRocket &&
+                                        pr.owner == static_cast<int8_t>(i)) {
+                                        return &pr;
+                                    }
+                                }
+                                return nullptr;
+                            };
+                            if (f.special_phase == 0u && f.state_frame == 1u &&
+                                find_owned_rocket() != nullptr) {
+                                f.special_phase = 2u;  // Dry-fire wobble (max 1 cap)
+                            }
+                            if (f.special_phase == 2u) {
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
+                                }
+                                if (f.state_frame >= 16u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            } else if (f.special_phase == 1u) {
+                                ProjectileState* rocket = find_owned_rocket();
+                                if (rocket == nullptr || !proj_rocket_is_ridden(*rocket)) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                    break;
+                                }
+                                if (jump_pressed) {
+                                    const Fixed32 rvx = rocket->vel.x;
+                                    rocket->flags = static_cast<uint8_t>(
+                                        rocket->flags & static_cast<uint8_t>(~kProjFlagRocketRidden));
+                                    f.vel = Vec2{rvx * Fixed32::from_ratio(65, 100),
+                                                 Fixed32::from_ratio(44, 100)};
+                                    f.grounded = 0u;
+                                    f.fast_falling = 0u;
+                                    set_state(f, ActionState::Jump);
+                                    break;
+                                }
+                                // Actual position & velocity sync runs right after step_projectiles
+                                f.vel = Vec2::zero();
+                                f.grounded = 0u;
+                            } else {
+                                if (f.grounded != 0u) {
+                                    apply_ground_friction(f, def);
+                                } else {
+                                    f.vel.x = f.vel.x * Fixed32::from_ratio(88, 100);
+                                    f.vel.y = f.vel.y * Fixed32::from_ratio(88, 100);
+                                }
+                                if (f.state_frame == 12u) {
+                                    if (find_owned_rocket() != nullptr) {
+                                        f.special_phase = 2u;
+                                    } else {
+                                        const bool riding = in.has_button(InputButton::Special);
+                                        const uint8_t lf = riding ? kProjFlagRocketRidden : 0u;
+                                        const int8_t slot = spawn_custom_projectile(
+                                            state, i, eff_cid, kProjMoveIdDroneRocket,
+                                            Vec2{f.pos.x + dir_f * Fixed32::from_ratio(78, 100),
+                                                 f.pos.y + Fixed32::from_ratio(90, 100)},
+                                            Vec2{dir_f * Fixed32::from_ratio(22, 100), Fixed32::zero()},
+                                            110u, lf);
+                                        f.special_flags = static_cast<uint8_t>(
+                                            f.special_flags | kSpecialFlagSpecialBurst);
+                                        if (riding && slot >= 0) {
+                                            f.special_phase = 1u;
+                                            f.grounded = 0u;
+                                            f.fast_falling = 0u;
+                                            f.vel = Vec2::zero();
+                                        }
+                                    }
+                                }
+                                if (f.special_phase == 0u && f.state_frame >= 32u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::BalloonLift: {
+                            if (f.special_phase == 0u) {
+                                if (f.grounded == 0u) {
+                                    if (f.vel.y < Fixed32::zero()) {
+                                        f.vel.y = f.vel.y * Fixed32::from_ratio(78, 100);
+                                    }
+                                    apply_air_drift_and_gravity(f, def, phys, sx, true, Fixed32::from_ratio(50, 100));
+                                } else {
+                                    apply_ground_friction(f, def);
+                                }
+                                if (f.state_frame == 8u) {
+                                    f.special_aux = 2u;
+                                    f.special_phase = 1u;
+                                    f.grounded = 0u;
+                                    f.fast_falling = 0u;
+                                    f.vel.y = Fixed32::from_ratio(8, 100);
+                                    f.special_flags = static_cast<uint8_t>(
+                                        f.special_flags | kSpecialFlagSpecialBurst);
+                                }
+                            } else {
+                                if (f.special_aux == 0u || f.state_frame >= 143u || shield_pressed) {
+                                    f.helpless = 1u;
+                                    set_state(f, ActionState::Fall);
+                                    break;
+                                }
+                                const bool two_balloons = (f.special_aux >= 2u);
+                                const Fixed32 max_hx = two_balloons ? Fixed32::from_ratio(24, 100)
+                                                                    : Fixed32::from_ratio(17, 100);
+                                const Fixed32 h_accel = Fixed32::from_ratio(28, 1000);
+                                const Fixed32 h_fric = Fixed32::from_ratio(14, 1000);
+                                if (abs(sx) >= phys.stick_deadzone) {
+                                    const Fixed32 target_vx = sx * max_hx;
+                                    if (f.vel.x < target_vx) {
+                                        f.vel.x = min(f.vel.x + h_accel, target_vx);
+                                    } else {
+                                        f.vel.x = max(f.vel.x - h_accel, target_vx);
+                                    }
+                                    f.facing = (sx > Fixed32::zero()) ? static_cast<int8_t>(1)
+                                                                      : static_cast<int8_t>(-1);
+                                } else if (f.vel.x > Fixed32::zero()) {
+                                    f.vel.x = max(Fixed32::zero(), f.vel.x - h_fric);
+                                } else if (f.vel.x < Fixed32::zero()) {
+                                    f.vel.x = min(Fixed32::zero(), f.vel.x + h_fric);
+                                }
+
+                                const bool thrust = (sy > Fixed32::from_ratio(25, 100)) ||
+                                                    in.has_button(InputButton::Jump) ||
+                                                    in.has_button(InputButton::Special);
+                                if (thrust) {
+                                    const Fixed32 acc_y = two_balloons ? Fixed32::from_ratio(22, 1000)
+                                                                       : Fixed32::from_ratio(14, 1000);
+                                    const Fixed32 max_up = two_balloons ? Fixed32::from_ratio(26, 100)
+                                                                        : Fixed32::from_ratio(16, 100);
+                                    f.vel.y = min(f.vel.y + acc_y, max_up);
+                                } else {
+                                    f.vel.y = max(f.vel.y - Fixed32::from_ratio(10, 1000),
+                                                  Fixed32::from_ratio(-10, 100));
+                                }
+                            }
+                            break;
+                        }
+                        case SpecialBehavior::HoloTree: {
+                            const Fixed32 dir_f = Fixed32::from_int(f.facing);
+                            auto find_owned_tree = [&]() noexcept -> ProjectileState* {
+                                for (std::size_t p = 0u; p < kMaxProjectiles; ++p) {
+                                    ProjectileState& pr = state.projectiles[p];
+                                    if (pr.active != 0u && pr.owner == static_cast<int8_t>(i) &&
+                                        (pr.move_id == kProjMoveIdHoloTreeSeed ||
+                                         pr.move_id == kProjMoveIdHoloTree ||
+                                         pr.move_id == kProjMoveIdHoloTreeFall)) {
+                                        return &pr;
+                                    }
+                                }
+                                return nullptr;
+                            };
+                            if (f.state_frame == 1u) {
+                                ProjectileState* t = find_owned_tree();
+                                if (t != nullptr && t->move_id == kProjMoveIdHoloTreeFall) {
+                                    f.special_phase = 3u;
+                                    f.special_aux = 0u;  // 14f dry whiff
+                                } else if (t != nullptr && t->move_id == kProjMoveIdHoloTree) {
+                                    f.special_phase = 2u;  // Laser Hatchet (28f)
+                                    f.special_aux = 0u;
+                                } else if (t != nullptr && t->move_id == kProjMoveIdHoloTreeSeed) {
+                                    f.special_phase = 1u;  // Water/Charge Spray (30f)
+                                    f.special_aux = 0u;
+                                } else if (f.grounded != 0u) {
+                                    f.special_phase = 0u;  // Plant (28f)
+                                    f.special_aux = 0u;
+                                } else {
+                                    f.special_phase = 3u;
+                                    f.special_aux = 1u;  // 16f airborne whiff
+                                }
+                            }
+                            if (f.grounded != 0u) {
+                                apply_ground_friction(f, def);
+                            } else {
+                                apply_air_drift_and_gravity(f, def, phys, sx, true, spd_mult);
+                            }
+                            if (f.special_phase == 3u) {
+                                const uint16_t end_f = (f.special_aux != 0u) ? 16u : 14u;
+                                if (f.state_frame >= end_f) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            } else if (f.special_phase == 0u) {
+                                if (f.state_frame == 10u && find_owned_tree() == nullptr) {
+                                    Fixed32 seed_x = f.pos.x + dir_f * Fixed32::from_ratio(115, 100);
+                                    Fixed32 seed_y = f.pos.y;
+                                    if (!find_holo_tree_surface(stage, seed_x, f.pos.y, seed_y)) {
+                                        seed_x = f.pos.x;
+                                        (void)find_holo_tree_surface(stage, seed_x, f.pos.y, seed_y);
+                                    }
+                                    spawn_custom_projectile(
+                                        state, i, eff_cid, kProjMoveIdHoloTreeSeed,
+                                        Vec2{seed_x, seed_y}, Vec2::zero(), 720u, 0u);
+                                    f.special_flags = static_cast<uint8_t>(
+                                        f.special_flags | kSpecialFlagSpecialBurst);
+                                }
+                                if (f.state_frame >= 28u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            } else if (f.special_phase == 1u) {
+                                if (f.state_frame >= 7u && f.state_frame <= 20u) {
+                                    const Fixed32 max_r = Fixed32::from_ratio(280, 100);
+                                    for (std::size_t d = 0u; d < kMaxPlayers; ++d) {
+                                        if (d == i || state.fighters[d].active == 0u) {
+                                            continue;
+                                        }
+                                        FighterState& tgt = state.fighters[d];
+                                        if (tgt.invuln_frames > 0u ||
+                                            tgt.action_state == ActionState::Respawn ||
+                                            tgt.action_state == ActionState::KoDelay ||
+                                            tgt.action_state == ActionState::LedgeHang ||
+                                            tgt.action_state == ActionState::Swallowed) {
+                                            continue;
+                                        }
+                                        const Fixed32 dx_fwd = (tgt.pos.x - f.pos.x) * dir_f;
+                                        const Fixed32 dy = abs(tgt.pos.y - f.pos.y);
+                                        if (dx_fwd > Fixed32::zero() && dx_fwd <= max_r &&
+                                            dy <= Fixed32::from_ratio(140, 100)) {
+                                            apply_external_fighter_pull(
+                                                tgt, dir_f * Fixed32::from_ratio(45, 1000),
+                                                Fixed32::zero(),
+                                                rules.character(tgt.character_id), stage);
+                                        }
+                                    }
+                                    ProjectileState* t = find_owned_tree();
+                                    if (t != nullptr && t->move_id == kProjMoveIdHoloTreeSeed) {
+                                        const Fixed32 dx_fwd = (t->pos.x - f.pos.x) * dir_f;
+                                        const Fixed32 dy = abs(t->pos.y - f.pos.y);
+                                        if (dx_fwd >= Fixed32::zero() && dx_fwd <= max_r &&
+                                            dy <= Fixed32::from_ratio(120, 100)) {
+                                            t->move_id = kProjMoveIdHoloTree;
+                                            t->lifetime_frames = 720u;
+                                            t->vel = Vec2::zero();
+                                            t->flags = make_proj_flags(eff_cid, 0u);
+                                            f.special_flags = static_cast<uint8_t>(
+                                                f.special_flags | kSpecialFlagSpecialBurst);
+                                        }
+                                    }
+                                }
+                                if (f.state_frame >= 30u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            } else {
+                                // Stage 2: Laser Hatchet (28f; melee hitbox in combat.cpp frames 7..12)
+                                if (f.special_aux == 0u &&
+                                    f.state_frame >= 7u && f.state_frame <= 12u) {
+                                    ProjectileState* t = find_owned_tree();
+                                    if (t != nullptr && t->move_id == kProjMoveIdHoloTree &&
+                                        abs(t->pos.x - f.pos.x) <= Fixed32::from_ratio(185, 100) &&
+                                        abs(t->pos.y - f.pos.y) <= Fixed32::from_ratio(160, 100)) {
+                                        f.special_aux = 1u;
+                                        if (!proj_tree_is_chipped(*t)) {
+                                            t->flags = static_cast<uint8_t>(t->flags | kProjFlagTreeChipped);
+                                        } else {
+                                            t->move_id = kProjMoveIdHoloTreeFall;
+                                            t->facing = f.facing;
+                                            t->lifetime_frames = 22u;
+                                            t->vel = Vec2::zero();
+                                            t->flags = static_cast<uint8_t>(
+                                                t->flags & static_cast<uint8_t>(~kProjFlagTreeChipped));
+                                        }
+                                        f.special_flags = static_cast<uint8_t>(
+                                            f.special_flags | kSpecialFlagSpecialBurst);
+                                    }
+                                }
+                                if (f.state_frame >= 28u) {
+                                    set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                                }
+                            }
+                            break;
+                        }
                         default:
                             break;
                     }
@@ -3599,6 +4216,39 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
 
                 if (m.spawns_projectile != 0u && f.state_frame == m.projectile_spawn_frame) {
                     spawn_projectile(state, i, eff_cid, m);
+                }
+                if (eff_cid == CharacterId::Civic) {
+                    const Fixed32 dir_f = Fixed32::from_int(f.facing);
+                    if (move_id == MoveId::ForwardAir && f.state_frame == 8u) {
+                        spawn_custom_projectile(
+                            state, i, eff_cid, kProjMoveIdSlingshot,
+                            Vec2{f.pos.x + dir_f * Fixed32::from_ratio(52, 100),
+                                 f.pos.y + Fixed32::from_ratio(98, 100)},
+                            Vec2{dir_f * Fixed32::from_ratio(58, 100), Fixed32::zero()},
+                            28u, 0u);
+                    } else if (move_id == MoveId::BackAir && f.state_frame == 8u) {
+                        const int8_t slot = spawn_custom_projectile(
+                            state, i, eff_cid, kProjMoveIdSlingshot,
+                            Vec2{f.pos.x - dir_f * Fixed32::from_ratio(52, 100),
+                                 f.pos.y + Fixed32::from_ratio(98, 100)},
+                            Vec2{-dir_f * Fixed32::from_ratio(58, 100), Fixed32::zero()},
+                            28u, kProjFlagSlingshotBack);
+                        if (slot >= 0) {
+                            state.projectiles[static_cast<std::size_t>(slot)].facing =
+                                static_cast<int8_t>(-f.facing);
+                        }
+                    } else if (move_id == MoveId::ForwardStrong && f.state_frame == 16u) {
+                        const uint32_t raw_tier =
+                            (static_cast<uint32_t>(f.strong_charge) * 7u + 30u) / 60u;
+                        const uint8_t tier = (raw_tier > 7u) ? 7u : static_cast<uint8_t>(raw_tier);
+                        spawn_custom_projectile(
+                            state, i, eff_cid, kProjMoveIdBowlingCore,
+                            Vec2{f.pos.x + dir_f * Fixed32::from_ratio(72, 100),
+                                 f.pos.y + Fixed32::from_ratio(45, 100)},
+                            Vec2{dir_f * Fixed32::from_ratio(10, 100),
+                                 Fixed32::from_ratio(-4, 100)},
+                            65u, static_cast<uint8_t>(tier << 1u));
+                    }
                 }
                 if (m.boost_mode == MoveBoostMode::UpSpecialHelpless && f.state_frame == m.boost_frame) {
                     f.grounded = 0u;
@@ -4087,6 +4737,31 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                         }
                         break;
                     }
+                    case CharacterId::Civic: {
+                        // Tower Blitz: 10f wind-up, 14f horizontal lunge, 5-hit holo-tower slam if connected
+                        if (f.state_frame <= 10u) {
+                            f.vel = Vec2::zero();
+                        } else if (f.state_frame <= 24u) {
+                            if (f.special_aux == 0u) {
+                                f.vel = Vec2{dir_f * Fixed32::from_ratio(62, 100), Fixed32::zero()};
+                            } else {
+                                f.vel = Vec2::zero();
+                            }
+                        } else if (f.special_aux > 0u) {
+                            f.vel = Vec2::zero();
+                        } else {
+                            if (f.grounded != 0u) {
+                                apply_ground_friction(f, def);
+                            } else {
+                                apply_air_drift_and_gravity(f, def, phys, sx, false);
+                            }
+                        }
+                        const uint16_t end_f = (f.special_aux > 0u) ? 54u : 46u;
+                        if (f.state_frame >= end_f) {
+                            set_state(f, f.grounded != 0u ? ActionState::Idle : ActionState::Fall);
+                        }
+                        break;
+                    }
                     case CharacterId::Base:
                     default: {
                         // Vanguard: Aegis Hyperbeam (10f wind-up, 11..38 beam handled in combat, 54f total)
@@ -4414,6 +5089,43 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
 
     step_projectiles(state, stage);
 
+    // Sync ridden DroneRocket owners (and detach cleanly if owner stopped riding or was interrupted).
+    for (std::size_t p = 0u; p < kMaxProjectiles; ++p) {
+        ProjectileState& pr = state.projectiles[p];
+        if (!proj_rocket_is_ridden(pr)) {
+            continue;
+        }
+        bool still_riding = false;
+        if (pr.owner >= 0 && static_cast<std::size_t>(pr.owner) < kMaxPlayers) {
+            FighterState& ow = state.fighters[static_cast<std::size_t>(pr.owner)];
+            if (ow.active != 0u &&
+                ow.action_state == ActionState::Attack &&
+                ow.active_move_id == static_cast<uint16_t>(MoveId::SideSpecial) &&
+                ow.special_phase == 1u &&
+                rules.move(effective_move_character(ow, MoveId::SideSpecial, rules),
+                           MoveId::SideSpecial).special_behavior == SpecialBehavior::DroneRocket) {
+                still_riding = true;
+                Fixed32 sync_y = pr.pos.y - Fixed32::from_ratio(55, 100);
+                const uint8_t sc = effective_solid_count(stage);
+                for (uint8_t s = 0u; s < sc; ++s) {
+                    const SolidBlockDef blk = effective_solid(stage, s);
+                    if (pr.pos.x >= blk.x_min && pr.pos.x <= blk.x_max) {
+                        const Fixed32 top_y = sample_solid_top_y(blk, pr.pos.x);
+                        if (sync_y < top_y && pr.pos.y >= blk.bottom_y) {
+                            sync_y = top_y;
+                        }
+                    }
+                }
+                ow.pos = Vec2{pr.pos.x, sync_y};
+                ow.vel = pr.vel;
+                ow.grounded = 0u;
+            }
+        }
+        if (!still_riding) {
+            pr.flags = static_cast<uint8_t>(pr.flags & static_cast<uint8_t>(~kProjFlagRocketRidden));
+        }
+    }
+
     // Esper Psi Rocket Phase 0 -> Phase 1 self-collision launch (after step_projectiles so orb pos is fresh)
     for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
         FighterState& f = state.fighters[i];
@@ -4514,7 +5226,8 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
             const Fixed32 mouth_y = inh.pos.y + Fixed32::from_ratio(70, 100);
             for (std::size_t p = 0; p < kMaxProjectiles; ++p) {
                 const ProjectileState& proj = state.projectiles[p];
-                if (proj.active == 0u || proj.owner == static_cast<int8_t>(i)) {
+                if (proj.active == 0u || proj.owner == static_cast<int8_t>(i) ||
+                    is_civic_counter_excluded_proj(proj)) {
                     continue;
                 }
                 const Fixed32 dx_fwd = (proj.pos.x - inh.pos.x) * Fixed32::from_int(inh.facing);
@@ -4584,6 +5297,7 @@ void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
         f.last_hit_move_id = 0u;
         f.strong_charge = 0u;
 
+        const bool clear_pocket_vault = has_pocket_vault_neutral(f, rules);
         const bool infinite_stocks = (f.stocks == 0u);
         if (!infinite_stocks) {
             --f.stocks;
@@ -4596,6 +5310,9 @@ void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
                 f.special_charge = 0u;
                 f.release_charge = 0u;
                 f.copied_character = -1;
+                if (clear_pocket_vault) {
+                    f.weapon_holstered = 0u;
+                }
                 f.special_flags = 0u;
                 set_state(f, ActionState::Inactive);
                 return;
@@ -4623,6 +5340,9 @@ void step_blast_zones(GameState& state, const SimRules& rules) noexcept {
         f.special_charge = 0u;
         f.release_charge = 0u;
         f.copied_character = -1;
+        if (clear_pocket_vault) {
+            f.weapon_holstered = 0u;
+        }
         f.special_flags = 0u;
         set_state(f, ActionState::KoDelay);
     };
