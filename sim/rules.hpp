@@ -189,13 +189,19 @@ constexpr void add_overdrive(FighterState& f, uint16_t delta) noexcept {
     if (is_civic_proj_sentinel(p.move_id)) {
         return false;
     }
+    if (p.move_id == kProjMoveIdBioDisc) {
+        return false;
+    }
     if (p.move_id == static_cast<uint16_t>(MoveId::NeutralSpecialProjectile) ||
         p.move_id == kProjMoveIdArcBolt ||
         p.move_id == kProjMoveIdChargedBlast ||
         p.move_id == kProjMoveIdChargedBlastMid ||
         p.move_id == kProjMoveIdPsiFlash ||
         p.move_id == kProjMoveIdPsiFire ||
-        p.move_id == kProjMoveIdPsiThunder) {
+        p.move_id == kProjMoveIdPsiThunder ||
+        p.move_id == kProjMoveIdHydroStream ||
+        p.move_id == kProjMoveIdSolarBurst ||
+        p.move_id == kProjMoveIdPyroFlame) {
         return true;
     }
     if (p.move_id == kProjMoveIdUltimate) {
@@ -397,6 +403,38 @@ constexpr void add_overdrive(FighterState& f, uint16_t delta) noexcept {
         out_hb = base_hb;
         out_hb.damage = clamp(scale_fixed_pct(base_hb.damage, 150), Fixed32::zero(), Fixed32::from_int(99));
         out_hb.kb_base = clamp(scale_fixed_pct(base_hb.kb_base, 135), Fixed32::zero(), Fixed32::from_int(250));
+    } else if (proj.move_id == kProjMoveIdHydroStream) {
+        if (proj_hydro_is_charged(proj)) {
+            out_hb = HitboxDef{
+                BoneId::Root, Vec3::zero(),
+                Fixed32::from_ratio(44, 100), 1, 40,
+                Fixed32::from_int(10), Fixed32::from_int(42), Fixed32::from_ratio(85, 100),
+                degrees_to_bam(24), 0, 0, 0};
+        } else {
+            out_hb = HitboxDef{
+                BoneId::Root, Vec3::zero(),
+                Fixed32::from_ratio(30, 100), 1, 32,
+                Fixed32::from_int(6), Fixed32::from_int(16), Fixed32::from_ratio(48, 100),
+                degrees_to_bam(36), 0, 0, 0};
+        }
+    } else if (proj.move_id == kProjMoveIdBioDisc) {
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3::zero(),
+            Fixed32::from_ratio(38, 100), 1, 55,
+            Fixed32::from_int(9), Fixed32::from_int(22), Fixed32::from_ratio(65, 100),
+            degrees_to_bam(48), 0, 0, 0};
+    } else if (proj.move_id == kProjMoveIdSolarBurst) {
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3::zero(),
+            Fixed32::from_ratio(44, 100), 1, 54,
+            Fixed32::from_int(12), Fixed32::from_int(30), Fixed32::from_ratio(92, 100),
+            degrees_to_bam(84), 0, 0, 0};
+    } else if (proj.move_id == kProjMoveIdPyroFlame) {
+        out_hb = HitboxDef{
+            BoneId::Root, Vec3::zero(),
+            Fixed32::from_ratio(34, 100), 1, 18,
+            Fixed32::from_int(3), Fixed32::from_int(10), Fixed32::from_ratio(25, 100),
+            degrees_to_bam(42), 0, 0, 0};
     } else if (proj.move_id == kProjMoveIdUltimate) {
         switch (proj_source_char(proj)) {
             case CharacterId::Blitz:
@@ -1020,14 +1058,97 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
         case SpecialBehavior::BalloonLift:
         case SpecialBehavior::PhaseShift:
         case SpecialBehavior::HydroStream:
-        case SpecialBehavior::HydroSlide:
-        case SpecialBehavior::HydroSpiral:
         case SpecialBehavior::SolarBurst:
         case SpecialBehavior::BioDisc:
-        case SpecialBehavior::VineTether:
         case SpecialBehavior::PyroFlame:
+            return 0u;
+
+        case SpecialBehavior::HydroSlide:
+            if (fr >= 6u && fr <= 20u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::FootR, Vec3{F::from_ratio(20, 100), F::zero(), F::zero()},
+                    F::from_ratio(48, 100), 6u, 20u,
+                    F::from_int(9), F::from_int(20), F::from_ratio(68, 100),
+                    degrees_to_bam(68), 0u, 0u, 0u};
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::Pelvis, Vec3{F::from_ratio(10, 100), F::from_ratio(8, 100), F::zero()},
+                    F::from_ratio(44, 100), 6u, 20u,
+                    F::from_int(9), F::from_int(20), F::from_ratio(68, 100),
+                    degrees_to_bam(68), 1u, 0u, 0u};
+                return 2u;
+            }
+            return 0u;
+
+        case SpecialBehavior::HydroSpiral:
+            if ((fr >= 5u && fr <= 8u) || (fr >= 10u && fr <= 13u) || (fr >= 15u && fr <= 18u)) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::HandR, Vec3{F::from_ratio(10, 100), F::from_ratio(12, 100), F::zero()},
+                    F::from_ratio(56, 100), 5u, 18u,
+                    F::from_int(3), F::from_int(58), F::from_ratio(8, 100),
+                    degrees_to_bam(86), 0u, 0u, 0u};
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::Chest, Vec3::zero(),
+                    F::from_ratio(52, 100), 5u, 18u,
+                    F::from_int(3), F::from_int(58), F::from_ratio(8, 100),
+                    degrees_to_bam(86), 1u, 0u, 0u};
+                return 2u;
+            }
+            if (fr >= 20u && fr <= 26u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::HandR, Vec3{F::from_ratio(12, 100), F::from_ratio(16, 100), F::zero()},
+                    F::from_ratio(60, 100), 20u, 26u,
+                    F::from_int(6), F::from_int(30), F::from_ratio(88, 100),
+                    degrees_to_bam(76), 0u, 0u, 0u};
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::Head, Vec3::zero(),
+                    F::from_ratio(54, 100), 20u, 26u,
+                    F::from_int(6), F::from_int(30), F::from_ratio(88, 100),
+                    degrees_to_bam(76), 1u, 0u, 0u};
+                return 2u;
+            }
+            return 0u;
+
+        case SpecialBehavior::VineTether:
+            if (ph == 1u && fr >= 10u && fr <= 16u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::Root, Vec3{F::from_ratio(125, 100), F::from_ratio(185, 100), F::zero()},
+                    F::from_ratio(60, 100), 10u, 16u,
+                    F::from_int(13), F::from_int(30), F::from_ratio(94, 100),
+                    degrees_to_bam(58), 0u, 0u, 0u};
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::Root, Vec3{F::from_ratio(65, 100), F::from_ratio(135, 100), F::zero()},
+                    F::from_ratio(48, 100), 10u, 16u,
+                    F::from_int(10), F::from_int(24), F::from_ratio(80, 100),
+                    degrees_to_bam(58), 1u, 0u, 0u};
+                return 2u;
+            }
+            return 0u;
+
         case SpecialBehavior::FlareBlitz:
+            if (ph == 1u && fr >= 12u && fr <= 34u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::Chest, Vec3{F::from_ratio(24, 100), F::zero(), F::zero()},
+                    F::from_ratio(64, 100), 12u, 34u,
+                    F::from_int(22), F::from_int(44), F::from_ratio(118, 100),
+                    degrees_to_bam(42), 0u, 0u, 0u};
+                return 1u;
+            }
+            return 0u;
+
         case SpecialBehavior::PyroAscent:
+            if (fr >= 6u && fr <= 26u) {
+                out_hitboxes[0] = HitboxDef{
+                    BoneId::HandR, Vec3{F::from_ratio(14, 100), F::from_ratio(20, 100), F::zero()},
+                    F::from_ratio(58, 100), 6u, 26u,
+                    F::from_int(15), F::from_int(34), F::from_ratio(104, 100),
+                    degrees_to_bam(78), 0u, 0u, 0u};
+                out_hitboxes[1] = HitboxDef{
+                    BoneId::Chest, Vec3{F::from_ratio(8, 100), F::from_ratio(8, 100), F::zero()},
+                    F::from_ratio(54, 100), 6u, 26u,
+                    F::from_int(13), F::from_int(30), F::from_ratio(94, 100),
+                    degrees_to_bam(78), 1u, 0u, 0u};
+                return 2u;
+            }
             return 0u;
 
         case SpecialBehavior::HoloTree:

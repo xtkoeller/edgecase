@@ -1050,7 +1050,7 @@ void step_items_pre_combat(GameState& state, const SimRules& rules) noexcept {
             continue;
         }
         FighterState& tf = state.fighters[p];
-        apply_external_fighter_pull(tf, sing_pull_x[p], sing_pull_y[p], rules.character(tf.character_id), stage);
+        apply_external_fighter_pull(tf, sing_pull_x[p], sing_pull_y[p], effective_character_def(tf, rules), stage);
     }
 
     // 5. Instant touch pickup for MendCore & OverclockShard

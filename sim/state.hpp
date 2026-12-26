@@ -233,8 +233,9 @@ static_assert(std::has_unique_object_representations_v<FighterState>);
 }
 
 [[nodiscard]] constexpr uint8_t make_fluxo_state(uint8_t form, uint8_t cd) noexcept {
+    const uint8_t sat_cd = (cd > 63u) ? 63u : cd;
     return static_cast<uint8_t>(((form < kFluxoFormCount ? form : kFluxoFormHydro) & 0x03u) |
-                                ((cd & 0x3Fu) << 2u));
+                                (sat_cd << 2u));
 }
 
 struct ProjectileState {

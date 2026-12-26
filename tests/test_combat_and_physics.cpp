@@ -7517,13 +7517,13 @@ EDGECASE_TEST(test_pass70_esper_special_kit_and_overdrive_ultimates) {
         EXPECT_TRUE(sim_u.fighters[2].pos.y < frozen_p2_pos.y);
     }
 
-    // 6. All 8 Bespoke Ultimates connect, deal heavy damage, use kProjMoveIdUltimate where projectile-based,
+    // 6. All 9 Bespoke Ultimates connect, deal heavy damage, use kProjMoveIdUltimate where projectile-based,
     //    and NEVER self-refill overdrive_meter!
     {
-        const std::array<CharacterId, 8> chars = {
+        const std::array<CharacterId, 9> chars = {
             CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
             CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake,
-            CharacterId::Esper, CharacterId::Civic,
+            CharacterId::Esper, CharacterId::Civic, CharacterId::Fluxo,
         };
         for (CharacterId cid : chars) {
             const std::array<CharacterId, kMaxPlayers> r = {
@@ -7574,10 +7574,16 @@ EDGECASE_TEST(test_pass70_esper_special_kit_and_overdrive_ultimates) {
                                        : (cid == CharacterId::Titan) ? Fixed32::from_int(32)
                                        : (cid == CharacterId::Quake) ? Fixed32::from_int(26)
                                        : (cid == CharacterId::Civic) ? Fixed32::from_int(36)
+                                       : (cid == CharacterId::Fluxo) ? Fixed32::from_int(40)
                                        : Fixed32::from_int(15);
             EXPECT_TRUE(max_dmg >= min_expected);
             if (cid == CharacterId::Civic) {
                 EXPECT_EQ(max_dmg, Fixed32::from_int(37));
+                EXPECT_TRUE(exited_ult);
+                EXPECT_TRUE(exit_frame > 0 && exit_frame <= 90);
+            }
+            if (cid == CharacterId::Fluxo) {
+                EXPECT_EQ(max_dmg, Fixed32::from_int(40));
                 EXPECT_TRUE(exited_ult);
                 EXPECT_TRUE(exit_frame > 0 && exit_frame <= 90);
             }
@@ -7721,12 +7727,12 @@ EDGECASE_TEST(test_pass71_striker_ult_finishes_cleanly_and_all_ults_terminate) {
         EXPECT_TRUE(exit_frame > 0 && exit_frame <= 90);
     }
 
-    // 3. All 8 built-in fighters (Base..Civic) exit ActionState::Ultimate <= 120 ticks with victim damage < 200%.
+    // 3. All 9 built-in fighters (Base..Fluxo) exit ActionState::Ultimate <= 120 ticks with victim damage < 200%.
     {
-        const std::array<CharacterId, 8> chars = {
+        const std::array<CharacterId, 9> chars = {
             CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
             CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake,
-            CharacterId::Esper, CharacterId::Civic,
+            CharacterId::Esper, CharacterId::Civic, CharacterId::Fluxo,
         };
         for (CharacterId cid : chars) {
             const std::array<CharacterId, kMaxPlayers> roster = {
@@ -8799,6 +8805,963 @@ EDGECASE_TEST(CrossCharacterCountersSafeAgainstHoloTreeAndRiddenDroneRocket) {
         EXPECT_EQ(st.projectiles[0].active, static_cast<uint8_t>(1u));
         EXPECT_EQ(st.projectiles[0].move_id, kProjMoveIdHoloTreeFall);
     }
+}
+
+EDGECASE_TEST(FluxoPhaseShiftCooldownAirJumpClampAndKoAutoSwitchJumps) {
+    const SimRules& rules = default_rules();
+
+    // 1. Grounded PhaseShift: invuln frames 1..11, morphs on frame 8 -> Bio (cd = 45), exits frame 20.
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Fluxo, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(9001u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        EXPECT_EQ(fluxo_form(st.fighters[0]), kFluxoFormHydro);
+        EXPECT_EQ(fluxo_swap_cd(st.fighters[0]), static_cast<uint8_t>(0u));
+        EXPECT_EQ(effective_character_def(st.fighters[0], rules).ecb_height, Fixed32::from_ratio(155, 100));
+
+        FrameInputs down_b{};
+        down_b.players[0].buttons = InputButton::Special;
+        down_b.players[0].stick_y = -127;
+        step_frame(st, down_b, rules);
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Attack);
+
+        bool saw_burst = false;
+        bool invuln_ok = true;
+        for (int f = 1; f <= 20; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (f >= 1 && f <= 11 && st.fighters[0].invuln_frames == 0u) {
+                invuln_ok = false;
+            }
+            if (f == 7) {
+                EXPECT_EQ(fluxo_form(st.fighters[0]), kFluxoFormHydro);
+            }
+            if (f == 8) {
+                EXPECT_EQ(fluxo_form(st.fighters[0]), kFluxoFormBio);
+                EXPECT_EQ(fluxo_swap_cd(st.fighters[0]), kFluxoSwapCooldownTicks);
+                EXPECT_EQ(st.fighters[0].special_phase, static_cast<uint8_t>(1u));
+                saw_burst = (st.fighters[0].special_flags & kSpecialFlagSpecialBurst) != 0u;
+                EXPECT_EQ(effective_character_def(st.fighters[0], rules).ecb_height, Fixed32::from_ratio(176, 100));
+            }
+        }
+        EXPECT_TRUE(invuln_ok);
+        EXPECT_TRUE(saw_burst);
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Idle);
+
+        // Cooldown dry-fizzle (10f, no invuln, no morph).
+        EXPECT_TRUE(fluxo_swap_cd(st.fighters[0]) > 0u);
+        const uint8_t cd_before = fluxo_swap_cd(st.fighters[0]);
+        step_frame(st, down_b, rules);
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Attack);
+        for (int f = 1; f <= 10; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (f < 10) {
+                EXPECT_EQ(st.fighters[0].special_phase, static_cast<uint8_t>(2u));
+                EXPECT_EQ(st.fighters[0].invuln_frames, static_cast<uint16_t>(0u));
+            }
+        }
+        EXPECT_EQ(fluxo_form(st.fighters[0]), kFluxoFormBio);
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Idle);
+        EXPECT_TRUE(fluxo_swap_cd(st.fighters[0]) < cd_before);
+
+        // Swap cooldown ticks every 2nd sim frame even during Hitlag / Hitstun.
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, 20u);
+        st.fighters[0].action_state = ActionState::Hitlag;
+        st.fighters[0].hitlag_frames = 10u;
+        const uint8_t cd_hl_start = fluxo_swap_cd(st.fighters[0]);
+        for (int f = 0; f < 10; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(fluxo_swap_cd(st.fighters[0]), static_cast<uint8_t>(cd_hl_start - 5u));
+    }
+
+    // 2. Respawn invuln (120u) is never overwritten by shorter PhaseShift invuln.
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Fluxo, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(9002u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].invuln_frames = 120u;
+        FrameInputs down_b{};
+        down_b.players[0].buttons = InputButton::Special;
+        down_b.players[0].stick_y = -127;
+        step_frame(st, down_b, rules);
+        for (int f = 0; f < 8; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_TRUE(st.fighters[0].invuln_frames > 100u);
+    }
+
+    // 3. Custom slot with PhaseShift dry-fizzles (10f) without morphing.
+    {
+        SimRules custom_rules = default_rules();
+        custom_rules.characters[static_cast<std::size_t>(CharacterId::Custom1)]
+            .moves[static_cast<std::size_t>(MoveId::DownSpecial)]
+            .special_behavior = SpecialBehavior::PhaseShift;
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Custom1, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(9003u, 2u, roster, 3u, StageId::FinalGrid, custom_rules, false, ItemsMode::Off, false);
+        FrameInputs down_b{};
+        down_b.players[0].buttons = InputButton::Special;
+        down_b.players[0].stick_y = -127;
+        step_frame(st, down_b, custom_rules);
+        for (int f = 1; f <= 10; ++f) {
+            step_frame(st, FrameInputs{}, custom_rules);
+            if (f < 10) {
+                EXPECT_EQ(st.fighters[0].special_phase, static_cast<uint8_t>(2u));
+            }
+        }
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Idle);
+    }
+
+    // 4. Airborne jump anti-exploit: Bio(0)->Pyro stays 0; Pyro(2)->Hydro clamps to 1.
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Fluxo, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(9004u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(6)};
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::Fall;
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, 0u);
+        st.fighters[0].jumps_remaining = 0u;
+        FrameInputs down_b{};
+        down_b.players[0].buttons = InputButton::Special;
+        down_b.players[0].stick_y = -127;
+        step_frame(st, down_b, rules);
+        for (int f = 0; f < 8; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(fluxo_form(st.fighters[0]), kFluxoFormPyro);
+        EXPECT_EQ(st.fighters[0].jumps_remaining, static_cast<uint8_t>(0u));
+
+        // Pyro airborne with 2 jumps -> Hydro clamps to min(2, 2 - 1) = 1.
+        GameState st2 = init_game_state(9005u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st2.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(6)};
+        st2.fighters[0].grounded = 0u;
+        st2.fighters[0].action_state = ActionState::Fall;
+        st2.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+        st2.fighters[0].jumps_remaining = 2u;
+        step_frame(st2, down_b, rules);
+        for (int f = 0; f < 8; ++f) {
+            step_frame(st2, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(fluxo_form(st2.fighters[0]), kFluxoFormHydro);
+        EXPECT_EQ(st2.fighters[0].jumps_remaining, static_cast<uint8_t>(1u));
+    }
+
+    // 5. Auto-switch on KO: Hydro->Bio(2j), Bio->Pyro(3j!), Pyro->Hydro(2j) with cd cleared to 0.
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Fluxo, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        const std::array<uint8_t, 3> expect_form = {kFluxoFormBio, kFluxoFormPyro, kFluxoFormHydro};
+        const std::array<uint8_t, 3> expect_jumps = {2u, 3u, 2u};
+        GameState st = init_game_state(9006u, 2u, roster, 5u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        for (std::size_t cycle = 0u; cycle < 3u; ++cycle) {
+            st.fighters[0].weapon_holstered = make_fluxo_state(static_cast<uint8_t>(cycle), 40u);
+            st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(-40)};
+            st.fighters[0].action_state = ActionState::Fall;
+            step_blast_zones(st, rules);
+            EXPECT_EQ(fluxo_form(st.fighters[0]), expect_form[cycle]);
+            EXPECT_EQ(fluxo_swap_cd(st.fighters[0]), static_cast<uint8_t>(0u));
+            EXPECT_EQ(st.fighters[0].jumps_remaining, expect_jumps[cycle]);
+        }
+    }
+}
+
+EDGECASE_TEST(FluxoHydroStanceStreamSlideAndSpiral) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Fluxo, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. HydroStream tap (6%, uncharged, speed 0.55) vs charged (10%, kProjFlagHydroCharged, speed 0.72).
+    {
+        GameState tap = init_game_state(9010u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        tap.fighters[0].pos = Vec2{Fixed32::from_int(-3), Fixed32::zero()};
+        tap.fighters[0].facing = 1;
+        tap.fighters[1].pos = Vec2{Fixed32::from_int(0), Fixed32::zero()};
+        FrameInputs b_tap{};
+        b_tap.players[0].buttons = InputButton::Special;
+        step_frame(tap, b_tap, rules);
+        step_frame(tap, FrameInputs{}, rules);
+        bool saw_tap = false;
+        Fixed32 tap_vx = Fixed32::zero();
+        for (int f = 0; f < 25; ++f) {
+            for (const ProjectileState& p : tap.projectiles) {
+                if (p.active != 0u && p.move_id == kProjMoveIdHydroStream) {
+                    saw_tap = true;
+                    EXPECT_TRUE(!proj_hydro_is_charged(p));
+                    tap_vx = p.vel.x;
+                }
+            }
+            step_frame(tap, FrameInputs{}, rules);
+        }
+        EXPECT_TRUE(saw_tap);
+        EXPECT_EQ(tap_vx, Fixed32::from_ratio(55, 100));
+        EXPECT_EQ(tap.fighters[1].damage, Fixed32::from_int(6));
+
+        GameState chg = init_game_state(9011u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        chg.fighters[0].pos = Vec2{Fixed32::from_int(-3), Fixed32::zero()};
+        chg.fighters[0].facing = 1;
+        chg.fighters[1].pos = Vec2{Fixed32::from_int(0), Fixed32::zero()};
+        for (int f = 0; f < 30; ++f) {
+            step_frame(chg, b_tap, rules);
+        }
+        step_frame(chg, FrameInputs{}, rules);
+        bool saw_chg = false;
+        Fixed32 chg_vx = Fixed32::zero();
+        for (int f = 0; f < 25; ++f) {
+            for (const ProjectileState& p : chg.projectiles) {
+                if (p.active != 0u && p.move_id == kProjMoveIdHydroStream) {
+                    saw_chg = true;
+                    EXPECT_TRUE(proj_hydro_is_charged(p));
+                    chg_vx = p.vel.x;
+                }
+            }
+            step_frame(chg, FrameInputs{}, rules);
+        }
+        EXPECT_TRUE(saw_chg);
+        EXPECT_EQ(chg_vx, Fixed32::from_ratio(72, 100));
+        EXPECT_EQ(chg.fighters[1].damage, Fixed32::from_int(10));
+        EXPECT_TRUE(chg.fighters[1].pos.x > tap.fighters[1].pos.x);
+    }
+
+    // 2. HydroSlide: 9% damage, records kProjMoveIdHydroSlide, jump-cancelable on hit into ActionState::Jump!
+    {
+        GameState st = init_game_state(9012u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(-20, 100), Fixed32::zero()};
+        FrameInputs side_b{};
+        side_b.players[0].buttons = InputButton::Special;
+        side_b.players[0].stick_x = 127;
+        step_frame(st, side_b, rules);
+        bool hit_registered = false;
+        bool jump_cancelled = false;
+        for (int f = 0; f < 26; ++f) {
+            FrameInputs in{};
+            if (hit_registered && !jump_cancelled && st.fighters[0].hitlag_frames == 0u) {
+                in.players[0].buttons = InputButton::Jump;
+            }
+            step_frame(st, in, rules);
+            if (!hit_registered && st.fighters[1].damage > Fixed32::zero()) {
+                hit_registered = true;
+                EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(9));
+                EXPECT_EQ(st.fighters[1].last_hit_move_id, kProjMoveIdHydroSlide);
+            } else if (hit_registered && st.fighters[0].action_state == ActionState::Jump) {
+                jump_cancelled = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(hit_registered);
+        EXPECT_TRUE(jump_cancelled);
+    }
+
+    // 3. HydroSpiral: multi-hit rise recording kProjMoveIdHydroSpiral, exits frame 32 into helpless Fall.
+    {
+        GameState st = init_game_state(9013u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(40, 100), Fixed32::from_ratio(80, 100)};
+        st.fighters[1].grounded = 0u;
+        FrameInputs up_b{};
+        up_b.players[0].buttons = InputButton::Special;
+        up_b.players[0].stick_y = 127;
+        step_frame(st, up_b, rules);
+        bool became_helpless = false;
+        for (int f = 0; f < 55; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.fighters[0].action_state == ActionState::Fall && st.fighters[0].helpless != 0u) {
+                became_helpless = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(st.fighters[1].damage >= Fixed32::from_int(6));
+        EXPECT_EQ(st.fighters[1].last_hit_move_id, kProjMoveIdHydroSpiral);
+        EXPECT_TRUE(became_helpless);
+    }
+}
+
+EDGECASE_TEST(FluxoBioStanceSolarBurstBioDiscMaxOneAndGrab) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Fluxo, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Bio form stats and extended whip grab outranges Hydro grab.
+    {
+        GameState hydro = init_game_state(9020u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        hydro.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        hydro.fighters[0].facing = 1;
+        hydro.fighters[1].pos = Vec2{Fixed32::from_ratio(-35, 100), Fixed32::zero()};
+        GameState bio = hydro;
+        bio.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, 0u);
+        EXPECT_EQ(effective_character_def(bio.fighters[0], rules).ecb_height, Fixed32::from_ratio(176, 100));
+        EXPECT_EQ(effective_character_def(bio.fighters[0], rules).weight_factor, Fixed32::from_ratio(100, 100));
+
+        FrameInputs grab{};
+        grab.players[0].buttons = InputButton::Grab;
+        step_frame(hydro, grab, rules);
+        step_frame(bio, grab, rules);
+        for (int f = 0; f < 16; ++f) {
+            step_frame(hydro, FrameInputs{}, rules);
+            step_frame(bio, FrameInputs{}, rules);
+        }
+        EXPECT_TRUE(hydro.fighters[0].action_state != ActionState::GrabHold);
+        EXPECT_EQ(bio.fighters[0].action_state, ActionState::GrabHold);
+    }
+
+    // 2. SolarBurst launches upward-arcing projectile under gravity -0.022/f and hits for 12% upward.
+    {
+        GameState st = init_game_state(9021u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, 0u);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(50, 100), Fixed32::from_ratio(460, 100)};
+        st.fighters[1].grounded = 0u;
+        FrameInputs b{};
+        b.players[0].buttons = InputButton::Special;
+        step_frame(st, b, rules);
+        bool saw_spawn = false;
+        Fixed32 prev_vy = Fixed32::zero();
+        bool saw_grav = false;
+        for (int f = 0; f < 40; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            for (const ProjectileState& p : st.projectiles) {
+                if (p.active != 0u && p.move_id == kProjMoveIdSolarBurst) {
+                    if (!saw_spawn) {
+                        saw_spawn = true;
+                        prev_vy = p.vel.y;
+                    } else if (p.vel.y == prev_vy - Fixed32::from_ratio(22, 1000)) {
+                        saw_grav = true;
+                    }
+                }
+            }
+        }
+        EXPECT_TRUE(saw_spawn);
+        EXPECT_TRUE(saw_grav);
+        EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(12));
+    }
+
+    // 3. BioDisc: max 1 active per owner; second Side-B dry-fizzles (special_phase == 2, 14f); hits for 9%.
+    {
+        GameState st = init_game_state(9022u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, 0u);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(8), Fixed32::zero()};
+        FrameInputs side_b{};
+        side_b.players[0].buttons = InputButton::Special;
+        side_b.players[0].stick_x = 127;
+        step_frame(st, side_b, rules);
+        for (int f = 0; f < 29; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        int disc_count = 0;
+        for (const ProjectileState& p : st.projectiles) {
+            if (p.active != 0u && p.move_id == kProjMoveIdBioDisc) {
+                ++disc_count;
+            }
+        }
+        EXPECT_EQ(disc_count, 1);
+
+        // Press Side-B while first BioDisc is still active -> 14f dry-fizzle!
+        step_frame(st, side_b, rules);
+        step_frame(st, FrameInputs{}, rules);
+        EXPECT_EQ(st.fighters[0].special_phase, static_cast<uint8_t>(2u));
+        disc_count = 0;
+        for (const ProjectileState& p : st.projectiles) {
+            if (p.active != 0u && p.move_id == kProjMoveIdBioDisc) {
+                ++disc_count;
+            }
+        }
+        EXPECT_EQ(disc_count, 1);
+        for (int f = 0; f < 25; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(9));
+    }
+}
+
+EDGECASE_TEST(FluxoVineTetherLosHelplessAndFlareBlitzSingleRecoil) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Fluxo, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const StageDef& arena = rules.stage(StageId::Arena);
+
+    // 1. VineTether clear LOS snaps to unoccupied Arena ledge on frame 10 with >=30f invuln and jumps restored.
+    {
+        GameState st = init_game_state(9030u, 2u, roster, 3u, StageId::Arena, rules, false, ItemsMode::Off, false);
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, 0u);
+        st.fighters[0].pos = Vec2{arena.ledges[0].grab_pos.x - Fixed32::from_ratio(280, 100),
+                                   arena.ledges[0].grab_pos.y - Fixed32::from_ratio(240, 100)};
+        st.fighters[0].facing = 1;
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].jumps_remaining = 0u;
+        st.fighters[0].action_state = ActionState::Fall;
+        FrameInputs up_b{};
+        up_b.players[0].buttons = InputButton::Special;
+        up_b.players[0].stick_y = 127;
+        step_frame(st, up_b, rules);
+        for (int f = 0; f < 10; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::LedgeHang);
+        EXPECT_EQ(st.fighters[0].pos, arena.ledges[0].grab_pos);
+        EXPECT_EQ(st.stage.ledge_occupant[0], static_cast<int8_t>(0));
+        EXPECT_TRUE(st.fighters[0].invuln_frames >= 30u);
+        EXPECT_EQ(st.fighters[0].jumps_remaining, static_cast<uint8_t>(2u));
+        EXPECT_EQ(st.fighters[0].helpless, static_cast<uint8_t>(0u));
+    }
+
+    // 2. VineTether blocked LOS (solid wall between Bio and ledge) rejects snap and misses into helpless Fall!
+    {
+        SimRules blocked_rules = default_rules();
+        StageDef& custom_stage = blocked_rules.stages[static_cast<std::size_t>(StageId::Arena)];
+        custom_stage.solid_count = 2u;
+        custom_stage.solids[1] = SolidBlockDef{
+            Fixed32::from_ratio(-1620, 100), Fixed32::from_ratio(-1460, 100),
+            Fixed32::from_ratio(200, 100), Fixed32::from_ratio(200, 100),
+            Fixed32::from_ratio(-300, 100), 0u, {0u, 0u, 0u}};
+        GameState st = init_game_state(9031u, 2u, roster, 3u, StageId::Arena, blocked_rules, false, ItemsMode::Off, false);
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, 0u);
+        st.fighters[0].pos = Vec2{Fixed32::from_ratio(-1700, 100), Fixed32::from_ratio(-220, 100)};
+        st.fighters[0].facing = 1;
+        st.fighters[0].grounded = 0u;
+        st.fighters[0].action_state = ActionState::Fall;
+        FrameInputs up_b{};
+        up_b.players[0].buttons = InputButton::Special;
+        up_b.players[0].stick_y = 127;
+        step_frame(st, up_b, blocked_rules);
+        bool fell_helpless = false;
+        for (int f = 0; f < 32; ++f) {
+            step_frame(st, FrameInputs{}, blocked_rules);
+            EXPECT_TRUE(st.fighters[0].action_state != ActionState::LedgeHang);
+            if (st.fighters[0].action_state == ActionState::Fall && st.fighters[0].helpless != 0u) {
+                fell_helpless = true;
+            }
+        }
+        EXPECT_TRUE(fell_helpless);
+    }
+
+    // 3. VineTether miss cracks 13% diagonal whip (kProjMoveIdVineTether) and exits helpless.
+    {
+        GameState st = init_game_state(9032u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, 0u);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(120, 100), Fixed32::from_ratio(100, 100)};
+        st.fighters[1].grounded = 0u;
+        FrameInputs up_b{};
+        up_b.players[0].buttons = InputButton::Special;
+        up_b.players[0].stick_y = 127;
+        step_frame(st, up_b, rules);
+        bool hit_whip = false;
+        bool fell_helpless = false;
+        for (int f = 0; f < 35; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.fighters[1].damage == Fixed32::from_int(13) &&
+                st.fighters[1].last_hit_move_id == kProjMoveIdVineTether) {
+                hit_whip = true;
+            }
+            if (st.fighters[0].action_state == ActionState::Fall && st.fighters[0].helpless != 0u) {
+                fell_helpless = true;
+            }
+        }
+        EXPECT_TRUE(hit_whip);
+        EXPECT_TRUE(fell_helpless);
+    }
+
+    // 4. FlareBlitz solid-wall crash: bonks back, 5% recoil ONCE, no last_hit_by, no self-Overdrive!
+    {
+        const StageDef& cruiser = rules.stage(StageId::StarshipCruiser);
+        GameState st = init_game_state(9033u, 2u, roster, 3u, StageId::StarshipCruiser, rules, false, ItemsMode::Off, true);
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+        st.fighters[0].pos = Vec2{cruiser.solids[1].x_max + Fixed32::from_ratio(110, 100),
+                                   sample_solid_top_y(cruiser.solids[2], cruiser.solids[1].x_max + Fixed32::from_ratio(110, 100))};
+        st.fighters[0].facing = -1;
+        st.fighters[0].grounded = 1u;
+        st.fighters[0].last_hit_by = -1;
+        st.fighters[0].overdrive_meter = 0u;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(14),
+                                   sample_solid_top_y(cruiser.solids[2], Fixed32::from_int(14))};
+        FrameInputs side_b{};
+        side_b.players[0].buttons = InputButton::Special;
+        side_b.players[0].stick_x = -127;
+        step_frame(st, side_b, rules);
+        bool bonked = false;
+        for (int f = 0; f < 36; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (!bonked && st.fighters[0].vel.x > Fixed32::zero() && st.fighters[0].vel.y > Fixed32::zero()) {
+                bonked = true;
+            }
+        }
+        EXPECT_TRUE(bonked);
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::from_int(5));
+        EXPECT_EQ(st.fighters[0].last_hit_by, static_cast<int8_t>(-1));
+        EXPECT_EQ(st.fighters[0].overdrive_meter, static_cast<uint16_t>(0u));
+    }
+
+    // 5. FlareBlitz multi-fighter hit applies 5% recoil ONLY ONCE, records kProjMoveIdFlareBlitz, clamps <= 999%.
+    {
+        GameState st = init_game_state(9034u, 3u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, true);
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-3), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[0].damage = Fixed32::from_int(998);
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(-180, 100), Fixed32::zero()};
+        st.fighters[2].pos = Vec2{Fixed32::from_ratio(-160, 100), Fixed32::zero()};
+        FrameInputs side_b{};
+        side_b.players[0].buttons = InputButton::Special;
+        side_b.players[0].stick_x = 127;
+        step_frame(st, side_b, rules);
+        for (int f = 0; f < 30; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(22));
+        EXPECT_EQ(st.fighters[2].damage, Fixed32::from_int(22));
+        EXPECT_EQ(st.fighters[1].last_hit_move_id, kProjMoveIdFlareBlitz);
+        EXPECT_EQ(st.fighters[2].last_hit_move_id, kProjMoveIdFlareBlitz);
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::from_int(999));
+        EXPECT_EQ(st.fighters[0].active, static_cast<uint8_t>(1u));
+        EXPECT_EQ(st.fighters[0].last_hit_by, static_cast<int8_t>(-1));
+    }
+
+    // 6. FlareBlitz shield hit applies 5% recoil once and grants 0 self-Overdrive.
+    {
+        GameState st = init_game_state(9035u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, true);
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-3), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(-140, 100), Fixed32::zero()};
+        FrameInputs side_b{};
+        side_b.players[0].buttons = InputButton::Special;
+        side_b.players[0].stick_x = 127;
+        side_b.players[1].buttons = InputButton::Shield;
+        step_frame(st, side_b, rules);
+        for (int f = 0; f < 30; ++f) {
+            FrameInputs hold_sh{};
+            hold_sh.players[1].buttons = InputButton::Shield;
+            step_frame(st, hold_sh, rules);
+        }
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::from_int(5));
+        EXPECT_EQ(st.fighters[0].overdrive_meter, static_cast<uint16_t>(0u));
+        EXPECT_EQ(st.fighters[0].last_hit_by, static_cast<int8_t>(-1));
+    }
+}
+
+EDGECASE_TEST(FluxoPyroStanceFlameBlitzAscentAndThreeJumps) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Fluxo, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+
+    // 1. Pyro has 2.08u height, 0.85 weight factor, and 3 total jumps!
+    {
+        GameState st = init_game_state(9040u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+        st.fighters[0].jumps_remaining = 3u;
+        EXPECT_EQ(effective_character_def(st.fighters[0], rules).ecb_height, Fixed32::from_ratio(208, 100));
+        EXPECT_EQ(effective_character_def(st.fighters[0], rules).weight_factor, Fixed32::from_ratio(85, 100));
+        EXPECT_EQ(effective_character_def(st.fighters[0], rules).max_jumps, static_cast<uint8_t>(3u));
+        FrameInputs jmp{};
+        jmp.players[0].buttons = InputButton::Jump;
+        for (int j = 0; j < 3; ++j) {
+            step_frame(st, jmp, rules);
+            for (int f = 0; f < 6; ++f) {
+                step_frame(st, FrameInputs{}, rules);
+            }
+        }
+        EXPECT_EQ(st.fighters[0].jumps_remaining, static_cast<uint8_t>(0u));
+        EXPECT_EQ(st.fighters[0].grounded, static_cast<uint8_t>(0u));
+    }
+
+    // 2. PyroFlame emits ember pulses every 5 frames while holding Special.
+    {
+        GameState st = init_game_state(9041u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(0), Fixed32::zero()};
+        FrameInputs hold_b{};
+        hold_b.players[0].buttons = InputButton::Special;
+        int max_active_flames = 0;
+        for (int f = 0; f < 30; ++f) {
+            step_frame(st, hold_b, rules);
+            int cur = 0;
+            for (const ProjectileState& p : st.projectiles) {
+                if (p.active != 0u && p.move_id == kProjMoveIdPyroFlame) {
+                    ++cur;
+                }
+            }
+            if (cur > max_active_flames) {
+                max_active_flames = cur;
+            }
+        }
+        EXPECT_TRUE(max_active_flames >= 2);
+        EXPECT_TRUE(st.fighters[1].damage >= Fixed32::from_int(3));
+    }
+
+    // 3. FlareBlitz has armor during frames 12..34 (halves incoming damage, not interrupted).
+    {
+        GameState st = init_game_state(9042u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_int(6), Fixed32::zero()};
+        FrameInputs side_b{};
+        side_b.players[0].buttons = InputButton::Special;
+        side_b.players[0].stick_x = 127;
+        step_frame(st, side_b, rules);
+        for (int f = 0; f < 14; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+        }
+        EXPECT_TRUE((st.fighters[0].special_flags & kSpecialFlagArmor) != 0u);
+        st.projectiles[0].active = 1u;
+        st.projectiles[0].owner = 1;
+        st.projectiles[0].facing = -1;
+        st.projectiles[0].move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+        st.projectiles[0].flags = make_proj_flags(CharacterId::Base, 0u);
+        st.projectiles[0].pos = Vec2{st.fighters[0].pos.x + Fixed32::from_ratio(10, 100),
+                                     st.fighters[0].pos.y + Fixed32::from_int(1)};
+        st.projectiles[0].lifetime_frames = 30u;
+        step_combat(st, rules);
+        EXPECT_EQ(st.fighters[0].action_state, ActionState::Attack);
+        EXPECT_EQ(st.fighters[0].damage, Fixed32::from_int(3));  // 6% halved by armor
+    }
+
+    // 4. PyroAscent: early armor (frames 4..10), 15% KO spiral (kProjMoveIdPyroAscent), exits helpless.
+    {
+        GameState st = init_game_state(9043u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(45, 100), Fixed32::from_ratio(140, 100)};
+        st.fighters[1].grounded = 0u;
+        FrameInputs up_b{};
+        up_b.players[0].buttons = InputButton::Special;
+        up_b.players[0].stick_y = 127;
+        step_frame(st, up_b, rules);
+        bool saw_armor = false;
+        bool fell_helpless = false;
+        for (int f = 1; f <= 55; ++f) {
+            step_frame(st, FrameInputs{}, rules);
+            if (st.fighters[0].action_state == ActionState::Attack &&
+                st.fighters[0].state_frame >= 4u && st.fighters[0].state_frame <= 10u &&
+                (st.fighters[0].special_flags & kSpecialFlagArmor) != 0u) {
+                saw_armor = true;
+            }
+            if (st.fighters[0].action_state == ActionState::Attack &&
+                st.fighters[0].state_frame == 15u) {
+                EXPECT_EQ(static_cast<uint8_t>(st.fighters[0].special_flags & kSpecialFlagArmor), static_cast<uint8_t>(0u));
+            }
+            if (st.fighters[0].action_state == ActionState::Fall && st.fighters[0].helpless != 0u) {
+                fell_helpless = true;
+            }
+        }
+        EXPECT_TRUE(saw_armor);
+        EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(15));
+        EXPECT_EQ(st.fighters[1].last_hit_move_id, kProjMoveIdPyroAscent);
+        EXPECT_TRUE(fell_helpless);
+    }
+}
+
+EDGECASE_TEST(ZephyrCopiedFluxoFormClearsOnAllCopyLossWithoutLeakingCivicPocketOrBreakingVanguard) {
+    const SimRules& rules = default_rules();
+
+    // 1. InhaleCopy from Fluxo Pyro (with swap_cd = 40) stores ONLY form bits (2u), zero cooldown bits!
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, CharacterId::Fluxo, CharacterId::Civic,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(9050u, 3u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[1].weapon_holstered = make_fluxo_state(kFluxoFormPyro, 40u);
+        st.fighters[0].action_state = ActionState::InhaleCarry;
+        st.fighters[0].special_phase = 0u;
+        st.fighters[0].state_frame = 12u;
+        st.fighters[0].grab_partner = 1;
+        st.fighters[0].grab_timer = 60u;
+        st.fighters[1].action_state = ActionState::Swallowed;
+        st.fighters[1].grab_partner = 0;
+        FrameInputs swallow{};
+        swallow.players[0].stick_y = -127;
+        step_frame(st, swallow, rules);
+        EXPECT_EQ(st.fighters[0].copied_character, static_cast<int8_t>(CharacterId::Fluxo));
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(kFluxoFormPyro));
+        EXPECT_EQ(fluxo_swap_cd(st.fighters[0]), static_cast<uint8_t>(0u));
+
+        // Verify Zephyr Neutral-B fires PyroFlame (NOT HydroStream)!
+        st.fighters[0].action_state = ActionState::Idle;
+        st.fighters[0].state_frame = 0u;
+        FrameInputs hold_b{};
+        hold_b.players[0].buttons = InputButton::Special;
+        bool saw_pyro_flame = false;
+        for (int f = 0; f < 16; ++f) {
+            step_frame(st, hold_b, rules);
+            for (const ProjectileState& p : st.projectiles) {
+                if (p.active != 0u && p.move_id == kProjMoveIdPyroFlame) {
+                    saw_pyro_flame = true;
+                }
+            }
+        }
+        EXPECT_TRUE(saw_pyro_flame);
+
+        // Overwrite Fluxo Pyro copy by inhaling Civic -> weapon_holstered MUST clear to 0u!
+        st.fighters[0].action_state = ActionState::InhaleCarry;
+        st.fighters[0].special_phase = 0u;
+        st.fighters[0].state_frame = 12u;
+        st.fighters[0].grab_partner = 2;
+        st.fighters[0].grab_timer = 60u;
+        st.fighters[2].action_state = ActionState::Swallowed;
+        st.fighters[2].grab_partner = 0;
+        step_frame(st, swallow, rules);
+        EXPECT_EQ(st.fighters[0].copied_character, static_cast<int8_t>(CharacterId::Civic));
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+    }
+
+    // 2. Drop-copy (Shield+Down+Special) clears Fluxo copy weapon_holstered = 0u.
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, CharacterId::Fluxo, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(9051u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].action_state = ActionState::Shield;
+        st.fighters[0].copied_character = static_cast<int8_t>(CharacterId::Fluxo);
+        st.fighters[0].weapon_holstered = kFluxoFormBio;
+        FrameInputs drop{};
+        drop.players[0].buttons = InputButton::Shield | InputButton::Special;
+        drop.players[0].stick_y = -127;
+        step_frame(st, drop, rules);
+        EXPECT_EQ(st.fighters[0].copied_character, static_cast<int8_t>(-1));
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+    }
+
+    // 3. KO clears Fluxo copy weapon_holstered = 0u.
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, CharacterId::Fluxo, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(9052u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].copied_character = static_cast<int8_t>(CharacterId::Fluxo);
+        st.fighters[0].weapon_holstered = kFluxoFormPyro;
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(-40)};
+        step_blast_zones(st, rules);
+        EXPECT_EQ(st.fighters[0].copied_character, static_cast<int8_t>(-1));
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+    }
+
+    // 4. Heavy-KB copy strip (kb >= 85) clears Fluxo copy weapon_holstered = 0u.
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Zephyr, CharacterId::Titan, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(9053u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].copied_character = static_cast<int8_t>(CharacterId::Fluxo);
+        st.fighters[0].weapon_holstered = kFluxoFormPyro;
+        st.fighters[0].damage = Fixed32::from_int(140);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.projectiles[0].active = 1u;
+        st.projectiles[0].owner = 1;
+        st.projectiles[0].facing = 1;
+        st.projectiles[0].move_id = kProjMoveIdSolarBurst;
+        st.projectiles[0].flags = make_proj_flags(CharacterId::Fluxo, 0u);
+        st.projectiles[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(90, 100)};
+        st.projectiles[0].lifetime_frames = 30u;
+        step_combat(st, rules);
+        EXPECT_EQ(st.fighters[0].copied_character, static_cast<int8_t>(-1));
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0u));
+    }
+
+    // 5. Vanguard stock-persistent holstered blaster is preserved across KO!
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Base, CharacterId::Fluxo, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(9054u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].weapon_holstered = 1u;
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::from_int(-40)};
+        step_blast_zones(st, rules);
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(1u));
+    }
+}
+
+EDGECASE_TEST(FluxoCrossCharacterCountersPocketReflectAndPsiMagnet) {
+    const SimRules& rules = default_rules();
+
+    // 1. Absorbability table: HydroStream, SolarBurst, PyroFlame absorbable; BioDisc NOT absorbable.
+    {
+        ProjectileState p{};
+        p.active = 1u;
+        p.move_id = kProjMoveIdHydroStream;
+        EXPECT_TRUE(is_absorbable_energy_projectile(p));
+        p.move_id = kProjMoveIdSolarBurst;
+        EXPECT_TRUE(is_absorbable_energy_projectile(p));
+        p.move_id = kProjMoveIdPyroFlame;
+        EXPECT_TRUE(is_absorbable_energy_projectile(p));
+        p.move_id = kProjMoveIdBioDisc;
+        EXPECT_TRUE(!is_absorbable_energy_projectile(p));
+    }
+
+    // 2. Esper PsiMagnet absorbs HydroStream/SolarBurst/PyroFlame and ignores BioDisc.
+    const std::array<uint16_t, 4> proj_ids = {
+        kProjMoveIdHydroStream, kProjMoveIdSolarBurst, kProjMoveIdPyroFlame, kProjMoveIdBioDisc,
+    };
+    for (uint16_t mid : proj_ids) {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Esper, CharacterId::Fluxo, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(9060u + mid, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].damage = Fixed32::from_int(30);
+        st.fighters[0].action_state = ActionState::Attack;
+        st.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::DownSpecial);
+        st.fighters[0].special_phase = 0u;
+        st.projectiles[0].active = 1u;
+        st.projectiles[0].owner = 1;
+        st.projectiles[0].facing = -1;
+        st.projectiles[0].move_id = mid;
+        st.projectiles[0].flags = make_proj_flags(CharacterId::Fluxo, 0u);
+        st.projectiles[0].pos = Vec2{Fixed32::zero(), Fixed32::from_ratio(90, 100)};
+        st.projectiles[0].vel = Vec2{Fixed32::from_ratio(-36, 100), Fixed32::zero()};
+        st.projectiles[0].lifetime_frames = 30u;
+        step_combat(st, rules);
+        if (mid == kProjMoveIdBioDisc) {
+            EXPECT_EQ(st.fighters[0].damage, Fixed32::from_int(39));
+        } else {
+            EXPECT_TRUE(st.fighters[0].damage < Fixed32::from_int(30));
+            EXPECT_EQ(st.projectiles[0].active, static_cast<uint8_t>(0u));
+        }
+    }
+
+    // 3. Blitz Reflector reflects all 4 Fluxo projectiles.
+    for (uint16_t mid : proj_ids) {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Blitz, CharacterId::Fluxo, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(9065u + mid, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].special_flags = kSpecialFlagReflector;
+        st.projectiles[0].active = 1u;
+        st.projectiles[0].owner = 1;
+        st.projectiles[0].facing = -1;
+        st.projectiles[0].move_id = mid;
+        st.projectiles[0].flags = make_proj_flags(CharacterId::Fluxo, 0u);
+        st.projectiles[0].pos = Vec2{Fixed32::from_ratio(30, 100), Fixed32::from_ratio(85, 100)};
+        st.projectiles[0].vel = Vec2{Fixed32::from_ratio(-35, 100), Fixed32::zero()};
+        st.projectiles[0].lifetime_frames = 30u;
+        step_combat(st, rules);
+        EXPECT_EQ(st.projectiles[0].owner, static_cast<int8_t>(0));
+        EXPECT_TRUE(proj_is_reflected(st.projectiles[0]));
+        EXPECT_TRUE(st.projectiles[0].vel.x > Fixed32::zero());
+    }
+
+    // 4. Civic PocketVault exact 8-class mapping: tap->0, charged->1, SolarBurst->4, PyroFlame->4, BioDisc->7.
+    struct PocketCase {
+        uint16_t move_id;
+        uint8_t low_flags;
+        uint8_t expected_cls;
+    };
+    const std::array<PocketCase, 5> cases = {{
+        {kProjMoveIdHydroStream, 0u, 0u},
+        {kProjMoveIdHydroStream, kProjFlagHydroCharged, 1u},
+        {kProjMoveIdSolarBurst, 0u, 4u},
+        {kProjMoveIdPyroFlame, 0u, 4u},
+        {kProjMoveIdBioDisc, 0u, 7u},
+    }};
+    for (const PocketCase& tc : cases) {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Civic, CharacterId::Fluxo, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(9070u + tc.expected_cls, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[0].action_state = ActionState::Attack;
+        st.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        st.fighters[0].special_phase = 0u;
+        st.fighters[0].state_frame = 5u;
+        st.projectiles[0].active = 1u;
+        st.projectiles[0].owner = 1;
+        st.projectiles[0].facing = -1;
+        st.projectiles[0].move_id = tc.move_id;
+        st.projectiles[0].flags = make_proj_flags(CharacterId::Fluxo, tc.low_flags);
+        st.projectiles[0].pos = Vec2{Fixed32::from_ratio(80, 100), Fixed32::from_ratio(95, 100)};
+        st.projectiles[0].vel = Vec2::zero();
+        st.projectiles[0].lifetime_frames = 30u;
+        step_frame(st, FrameInputs{}, rules);
+        EXPECT_EQ(st.fighters[0].weapon_holstered, static_cast<uint8_t>(0x80u | tc.expected_cls));
+        EXPECT_EQ(st.projectiles[0].active, static_cast<uint8_t>(0u));
+    }
+}
+
+EDGECASE_TEST(FluxoTriCoreConvergenceMultiTargetFfaAndAll9Ultimates) {
+    const SimRules& rules = default_rules();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Fluxo, CharacterId::Base, CharacterId::Base,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    GameState st = init_game_state(9080u, 5u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, true);
+    st.fighters[0].overdrive_meter = 1000u;
+    st.fighters[0].pos = Vec2{Fixed32::from_int(-6), Fixed32::from_ratio(100, 100)};
+    st.fighters[0].facing = 1;
+    st.fighters[0].grounded = 0u;
+    // 3 overlapping opponents right inside the 16u x +-1.85u beam corridor
+    st.fighters[1].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+    st.fighters[2].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+    st.fighters[3].pos = Vec2{Fixed32::from_ratio(-180, 100), Fixed32::zero()};
+    // P4 behind Fluxo must take 0%
+    st.fighters[4].pos = Vec2{Fixed32::from_int(-10), Fixed32::zero()};
+
+    FrameInputs trig{};
+    trig.players[0].buttons = InputButton::Attack | InputButton::Special;
+    step_frame(st, trig, rules);
+    EXPECT_EQ(st.fighters[0].action_state, ActionState::Ultimate);
+
+    bool exited = false;
+    int exit_frame = -1;
+    for (int f = 1; f <= 95; ++f) {
+        step_frame(st, FrameInputs{}, rules);
+        if (st.fighters[0].action_state == ActionState::Ultimate &&
+            st.fighters[0].special_phase == 1u) {
+            EXPECT_EQ(st.fighters[0].vel, Vec2::zero());
+            EXPECT_TRUE(st.fighters[0].invuln_frames > 0u);
+        }
+        if (!exited && st.fighters[0].action_state != ActionState::Ultimate) {
+            exited = true;
+            exit_frame = f;
+        }
+    }
+    EXPECT_TRUE(exited);
+    EXPECT_TRUE(exit_frame == 78);  // 18f Super-Flash + 60f active beam
+    EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(40));
+    EXPECT_EQ(st.fighters[2].damage, Fixed32::from_int(40));
+    EXPECT_EQ(st.fighters[3].damage, Fixed32::from_int(40));
+    EXPECT_EQ(st.fighters[4].damage, Fixed32::zero());
+    EXPECT_EQ(st.fighters[0].overdrive_meter, static_cast<uint16_t>(0u));
 }
 
 int main() {
