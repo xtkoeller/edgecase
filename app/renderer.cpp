@@ -2561,7 +2561,7 @@ bool TelemetryRenderer::init() {
     backdrop_spire_ = upload_mesh(build_backdrop_spire_mesh());
     backdrop_cruiser_ = upload_mesh(build_backdrop_cruiser_mesh());
 
-    // Upload all 6 sculpted Brutalist Prism archetype kits + copied headgear kits
+    // Upload all 8 sculpted Brutalist Prism archetype kits + copied headgear kits
     auto upload_submeshes = [&](const std::vector<SculptedSubMesh>& src) {
         std::vector<GpuSculptedSubMesh> dst;
         dst.reserve(src.size());
@@ -2725,7 +2725,7 @@ void TelemetryRenderer::generate_thumbnails() {
     const GLenum draw_buf0[1] = {GL_COLOR_ATTACHMENT0};
     bool all_ok = true;
 
-    // 1. Render 7 Fighter Portraits (256x256 RGBA8)
+    // 1. Render 8 Fighter Portraits (256x256 RGBA8)
     constexpr int kPortW = 256;
     constexpr int kPortH = 256;
     gl::BindFramebuffer(GL_FRAMEBUFFER, thumb_fbo);
@@ -5967,12 +5967,21 @@ void TelemetryRenderer::render_scene(
                         lime_c, {0.95f, 1.0f, 0.82f}, 1.0f, 0.94f, 0.88f, 0.0f, 0.30f, 0.60f,
                     });
                 }
-                // Glowing chartreuse square side window/panel
-                opaque_solids_.push_back(SolidDraw{
-                    &unit_box_,
-                    make_trs(Vec3f{rc.x + fdir * 0.08f, rc.y + 0.04f, rc.z}, Vec3f{0.18f, 0.18f, 0.47f}),
-                    lime_c, {0.95f, 1.0f, 0.82f}, 1.0f, 0.96f, 0.98f,
-                });
+                // Glowing chartreuse side status panel square framed in obsidian on each side of fuselage
+                for (float sz : {-1.0f, 1.0f}) {
+                    opaque_solids_.push_back(SolidDraw{
+                        &unit_box_,
+                        make_euler_trs(Vec3f{rc.x + fdir * 0.08f, rc.y + 0.03f, rc.z + sz * 0.220f},
+                                       Vec3f{0.0f, r_yaw, 0.0f}, Vec3f{0.21f, 0.21f, 0.028f}),
+                        obs_c, lime_c, 1.0f, 0.80f, 0.0f, 0.0f, 0.45f, 0.0f,
+                    });
+                    opaque_solids_.push_back(SolidDraw{
+                        &unit_box_,
+                        make_euler_trs(Vec3f{rc.x + fdir * 0.08f, rc.y + 0.03f, rc.z + sz * 0.232f},
+                                       Vec3f{0.0f, r_yaw, 0.0f}, Vec3f{0.155f, 0.155f, 0.024f}),
+                        {0.46f, 0.88f, 0.09f}, lime_c, 1.0f, 0.88f, 0.62f, 0.0f, 0.30f, 0.38f,
+                    });
+                }
                 // Angled rear dorsal, side, and belly stabilizer fins
                 opaque_solids_.push_back(SolidDraw{
                     &unit_wedge_,
@@ -6083,7 +6092,7 @@ void TelemetryRenderer::render_scene(
                 float tilt_z = 0.0f;
                 if (falling) {
                     const float fall_u = std::clamp(
-                        static_cast<float>(22u - std::min<uint16_t>(proj.lifetime_frames, 22u)) / 20.0f,
+                        static_cast<float>(22u - std::min<uint16_t>(proj.lifetime_frames, 22u)) / 22.0f,
                         0.0f, 1.0f);
                     // Smooth ease-in gravity pivot 0 deg -> 88 deg forward in proj.facing direction around stump base
                     tilt_z = -fdir * (fall_u * fall_u) * (88.0f * kPi / 180.0f);
@@ -6118,7 +6127,7 @@ void TelemetryRenderer::render_scene(
                                bark_c, amber_c, 0.65f, 0.0f);
                 emit_tree_part(&unit_prism_, Vec3f{0.02f, 1.02f, 0.0f}, Vec3f{0.0f, 0.0f, -0.06f}, Vec3f{0.44f, 1.06f, 0.44f},
                                bark_c, amber_c, 0.70f, 0.0f);
-                emit_tree_part(&unit_prism_, Vec3f{-0.04f, 1.82f, 0.0f}, Vec3f{0.0f, 0.25f, 0.10f}, Vec3f{0.34f, 0.88f, 0.36f},
+                emit_tree_part(&unit_prism_, Vec3f{-0.02f, 2.08f, 0.0f}, Vec3f{0.0f, 0.25f, 0.06f}, Vec3f{0.34f, 1.40f, 0.36f},
                                bark_c, lime_c, 0.72f, 0.0f);
                 // Glowing safety-amber energy crack veins flush on roots & trunk
                 emit_tree_part(&chamfer_box_, Vec3f{0.04f, 0.50f, 0.17f}, Vec3f{0.0f, 0.0f, 0.18f}, Vec3f{0.07f, 0.60f, 0.08f},

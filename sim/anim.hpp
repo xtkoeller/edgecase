@@ -4319,7 +4319,7 @@ namespace detail {
                     break;
 
                 case AnimStyle::Architect:
-                    // Civic: mischievous compact builder stance with hip-pocket poise & bouncy idle
+                    // Civic: open heroic builder guard keeping collared vest & hazard-chevron sash unobstructed
                     c.keyframes[0] = AnimKeyframe{0, {
                         bk(BoneId::Pelvis, 0, -4, 0, 0, -14, 0),
                         bk(BoneId::Spine, 0, 0, 0, 0, 8, -8),
@@ -4328,10 +4328,10 @@ namespace detail {
                         bk(BoneId::KneeL, 0, 0, 0, 0, 0, -22),
                         bk(BoneId::HipR, 0, 0, 0, 0, 12, -12),
                         bk(BoneId::KneeR, 0, 0, 0, 0, 0, -16),
-                        bk(BoneId::ShoulderL, 0, 0, 0, -14, 0, 32),
-                        bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 72),
-                        bk(BoneId::ShoulderR, 0, 0, 0, 14, 0, 24),
-                        bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 84),
+                        bk(BoneId::ShoulderL, 0, 0, 0, 22, 0, 36),
+                        bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 74),
+                        bk(BoneId::ShoulderR, 0, 0, 0, -26, 0, -12),
+                        bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 32),
                     }, 11, kEaseBreath};
                     c.keyframes[1] = AnimKeyframe{22, {
                         bk(BoneId::Pelvis, 0, -9, 0, 0, -18, 0),
@@ -4341,10 +4341,10 @@ namespace detail {
                         bk(BoneId::KneeL, 0, 0, 0, 0, 0, -32),
                         bk(BoneId::HipR, 0, 0, 0, 0, 14, -16),
                         bk(BoneId::KneeR, 0, 0, 0, 0, 0, -24),
-                        bk(BoneId::ShoulderL, 0, 0, 0, -18, 0, 42),
+                        bk(BoneId::ShoulderL, 0, 0, 0, 26, 0, 44),
                         bk(BoneId::ElbowL, 0, 0, 0, 0, 0, 82),
-                        bk(BoneId::ShoulderR, 0, 0, 0, 18, 0, 32),
-                        bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 92),
+                        bk(BoneId::ShoulderR, 0, 0, 0, -30, 0, -8),
+                        bk(BoneId::ElbowR, 0, 0, 0, 0, 0, 40),
                     }, 11, kEaseBreath};
                     c.keyframes[2] = c.keyframes[0];
                     c.keyframes[2].frame = 44;
