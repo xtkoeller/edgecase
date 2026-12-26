@@ -1848,8 +1848,9 @@ bool draw_match_hud_and_lab_ui(
                         }
 
                         const char* style_names[] = {
-                            "Balanced", "Rushdown", "Spacie", "Floaty", "Heavy", "Siege", "Psychic", "Architect"};
-                        static_assert(IM_ARRAYSIZE(style_names) == static_cast<std::size_t>(sim::AnimStyle::Architect) + 1u);
+                            "Balanced", "Rushdown", "Spacie", "Floaty", "Heavy", "Siege", "Psychic", "Architect",
+                            "FluxHydro", "FluxBio", "FluxPyro"};
+                        static_assert(IM_ARRAYSIZE(style_names) == static_cast<std::size_t>(sim::AnimStyle::FluxPyro) + 1u);
                         int st_int = static_cast<int>(ch.anim_style);
                         ImGui::SetNextItemWidth(160.0f);
                         if (ImGui::Combo("Anim Style", &st_int, style_names, IM_ARRAYSIZE(style_names))) {
@@ -2158,7 +2159,9 @@ bool draw_match_hud_and_lab_ui(
                             "AimableDashRise", "ArcPlungeWave", "MonolithDrop", "HelicopterSpin",
                             "DrumSlam", "ArmoredRise", "CitadelAnchor",
                             "BlasterChargeOrMelee", "PsiFlash", "PsiBurn", "PsiRocket", "PsiMagnet",
-                            "PocketVault", "DroneRocket", "BalloonLift", "HoloTree"};
+                            "PocketVault", "DroneRocket", "BalloonLift", "HoloTree",
+                            "PhaseShift", "HydroStream", "HydroSlide", "HydroSpiral",
+                            "SolarBurst", "BioDisc", "VineTether", "PyroFlame", "FlareBlitz", "PyroAscent"};
                         static_assert(IM_ARRAYSIZE(spec_labels) == sim::kSpecialBehaviorCount);
                         int spb = static_cast<int>(mv.special_behavior);
                         ImGui::SetNextItemWidth(195.0f);

@@ -73,16 +73,26 @@ enum class SpecialBehavior : uint8_t {
     DroneRocket = 22,
     BalloonLift = 23,
     HoloTree = 24,
+    PhaseShift = 25,
+    HydroStream = 26,
+    HydroSlide = 27,
+    HydroSpiral = 28,
+    SolarBurst = 29,
+    BioDisc = 30,
+    VineTether = 31,
+    PyroFlame = 32,
+    FlareBlitz = 33,
+    PyroAscent = 34,
 };
 
-inline constexpr std::size_t kSpecialBehaviorCount = 25u;
+inline constexpr std::size_t kSpecialBehaviorCount = 35u;
 
 [[nodiscard]] constexpr bool is_state_machine_special_behavior(SpecialBehavior sb) noexcept {
     const uint8_t v = static_cast<uint8_t>(sb);
     return (v >= static_cast<uint8_t>(SpecialBehavior::MultiHitRise) &&
             v <= static_cast<uint8_t>(SpecialBehavior::CitadelAnchor)) ||
            (v >= static_cast<uint8_t>(SpecialBehavior::PsiFlash) &&
-            v <= static_cast<uint8_t>(SpecialBehavior::HoloTree));
+            v <= static_cast<uint8_t>(SpecialBehavior::PyroAscent));
 }
 
 [[nodiscard]] constexpr bool is_recovery_up_behavior(SpecialBehavior sb) noexcept {
@@ -95,6 +105,9 @@ inline constexpr std::size_t kSpecialBehaviorCount = 25u;
         case SpecialBehavior::ArmoredRise:
         case SpecialBehavior::PsiRocket:
         case SpecialBehavior::BalloonLift:
+        case SpecialBehavior::HydroSpiral:
+        case SpecialBehavior::VineTether:
+        case SpecialBehavior::PyroAscent:
             return true;
         default:
             return false;

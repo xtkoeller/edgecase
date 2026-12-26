@@ -1927,7 +1927,7 @@ EDGECASE_TEST(test_protocol_mismatch_hello_handshake) {
 }
 
 EDGECASE_TEST(test_protocol_v3_hazards_enabled_roundtrip_lobby_sync_and_v2_rejection) {
-    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(12u));
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(13u));
 
     // 1. Wire round-trip for hazards_enabled = 0u and 1u across all 5 room/match messages
     for (uint8_t hz = 0u; hz <= 1u; ++hz) {
@@ -2160,7 +2160,7 @@ EDGECASE_TEST(test_pass54_protocol_v4_12_slot_lobby_and_legacy_account_store) {
             EXPECT_EQ(leg->elo, 1150);
             EXPECT_EQ(leg->char_picks[2], 3u);
             EXPECT_EQ(leg->char_picks[3], 2u);
-            for (std::size_t c = 8u; c < edgecase::sim::kCharacterCount; ++c) {
+            for (std::size_t c = 9u; c < edgecase::sim::kCharacterCount; ++c) {
                 EXPECT_EQ(leg->char_picks[c], 0u);
             }
         }
@@ -2403,7 +2403,7 @@ EDGECASE_TEST(test_pass63_protocol_v5_items_mode_roundtrip_lobby_and_ranked_lock
 }
 
 EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) {
-    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(12u));
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(13u));
 
     // 1. ultimates_enabled wire round-trip across all 5 room/match messages
     for (uint8_t ult = 0u; ult <= 1u; ++ult) {
@@ -2531,7 +2531,7 @@ EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) 
     EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
         return host.current_room().members.size() == 2u &&
                host.current_room().members[0].character_id == 6u &&
-               host.current_room().members[1].character_id == 13u;
+               host.current_room().members[1].character_id == static_cast<uint8_t>(edgecase::sim::CharacterId::Custom6);
     }));
 
     // 3. Legacy 12->14 slot migration in accounts.tsv and matches.tsv (#schema=3)
@@ -2569,16 +2569,17 @@ EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) 
         EXPECT_EQ(acc->char_picks[5], 6u);
         EXPECT_EQ(acc->char_picks[6], 0u);   // Esper inserted as 0!
         EXPECT_EQ(acc->char_picks[7], 0u);   // Civic inserted as 0!
-        EXPECT_EQ(acc->char_picks[8], 7u);   // old Custom1 -> Custom1 (8)
-        EXPECT_EQ(acc->char_picks[13], 12u); // old Custom6 -> Custom6 (13)
+        EXPECT_EQ(acc->char_picks[8], 0u);   // Fluxo inserted as 0!
+        EXPECT_EQ(acc->char_picks[9], 7u);   // old Custom1 -> Custom1 (9)
+        EXPECT_EQ(acc->char_picks[14], 12u); // old Custom6 -> Custom6 (14)
     }
     StoreProfileSummary prof{};
     std::vector<StoreRecentMatch> recent{};
     EXPECT_TRUE(store.get_profile("OldCustom", prof, recent, 5u));
     EXPECT_EQ(recent.size(), static_cast<std::size_t>(1u));
-    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(8u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(9u));
 
-    // Recording a new match with Esper (6) writes #schema=3 so reload MUST NOT shift Esper!
+    // Recording a new match with Esper (6) writes #schema=4 so reload MUST NOT shift Esper!
     MatchRecordInput nm{};
     nm.timestamp_unix_s = 1700000010u;
     nm.stage_id = 0u;
@@ -2597,12 +2598,12 @@ EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) 
     EXPECT_TRUE(reloaded.get_profile("OldCustom", prof, recent, 5u));
     EXPECT_EQ(recent.size(), static_cast<std::size_t>(2u));
     EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(6u));  // Esper stayed 6!
-    EXPECT_EQ(recent[1].character_id, static_cast<uint8_t>(8u));  // Legacy Custom1 stayed 8!
+    EXPECT_EQ(recent[1].character_id, static_cast<uint8_t>(9u));  // Legacy Custom1 stayed 9!
     std::filesystem::remove_all(tmp_dir, ec);
 }
 
 EDGECASE_TEST(AccountStoreDualMigration12And13To14SchemaV3) {
-    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(12u));
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(13u));
     const std::filesystem::path tmp_dir =
         std::filesystem::temp_directory_path() / "edgecase_test_account_store_pass80";
     std::error_code ec{};
@@ -2621,12 +2622,12 @@ EDGECASE_TEST(AccountStoreDualMigration12And13To14SchemaV3) {
         // Row 2: v0.7.x 13-col pick history (0..6 built-ins incl. Esper=6, 7..12 Custom1..6)
         ofs << "2\tLegacyV7\t" << hex16 << "\t" << hex32 << "\t" << hex32_zero
             << "\t1250\t2\t1\t0\t3\t1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t12\t13\n";
-        // Row 3: v0.7.x 13-col account to verify #schema=2 cid 12 (Custom6) -> 13
+        // Row 3: v0.7.x 13-col account to verify #schema=2 cid 12 (Custom6) -> 14
         ofs << "3\tLegacyC6\t" << hex16 << "\t" << hex32 << "\t" << hex32_zero
             << "\t1050\t0\t1\t0\t1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t1\n";
     }
     {
-        // First load v1 (unversioned) match file: cid 5 stays 5, cid 6 shifts +2 -> 8
+        // First load v1 (unversioned) match file: cid 5 stays 5, cid 6 shifts +3 -> 9
         std::ofstream ofs(tmp_dir / "matches.tsv", std::ios::binary | std::ios::trunc);
         ofs << "#EDGECASE_MATCHES_V1\n";
         ofs << "1\t1700001000\t0\t3\t0\t2\t0\t250"
@@ -2643,25 +2644,27 @@ EDGECASE_TEST(AccountStoreDualMigration12And13To14SchemaV3) {
         EXPECT_EQ(v6->char_picks[5], 60u);
         EXPECT_EQ(v6->char_picks[6], 0u);
         EXPECT_EQ(v6->char_picks[7], 0u);
-        EXPECT_EQ(v6->char_picks[8], 70u);
-        EXPECT_EQ(v6->char_picks[13], 120u);
+        EXPECT_EQ(v6->char_picks[8], 0u);
+        EXPECT_EQ(v6->char_picks[9], 70u);
+        EXPECT_EQ(v6->char_picks[14], 120u);
     }
     if (v7 != nullptr) {
         EXPECT_EQ(v7->char_picks[5], 6u);
         EXPECT_EQ(v7->char_picks[6], 7u);
         EXPECT_EQ(v7->char_picks[7], 0u);
-        EXPECT_EQ(v7->char_picks[8], 8u);
-        EXPECT_EQ(v7->char_picks[13], 13u);
+        EXPECT_EQ(v7->char_picks[8], 0u);
+        EXPECT_EQ(v7->char_picks[9], 8u);
+        EXPECT_EQ(v7->char_picks[14], 13u);
     }
     StoreProfileSummary prof{};
     std::vector<StoreRecentMatch> recent{};
     EXPECT_TRUE(store_v1.get_profile("LegacyV6", prof, recent, 5u));
     EXPECT_EQ(recent.size(), static_cast<std::size_t>(1u));
-    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(8u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(9u));
     EXPECT_TRUE(store_v1.get_profile("LegacyV7", prof, recent, 5u));
     EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(5u));
 
-    // Now test v0.7.x #schema=2 matches: Esper (6) stays 6, v0.7.x Custom1 (7) shifts +1 -> 8, Custom6 (12) -> 13
+    // Now test v0.7.x #schema=2 matches: Esper (6) stays 6, v0.7.x Custom1 (7) shifts +2 -> 9, Custom6 (12) -> 14
     {
         std::ofstream ofs(tmp_dir / "matches.tsv", std::ios::binary | std::ios::trunc);
         ofs << "#EDGECASE_MATCHES_V1\n#schema=2\n";
@@ -2675,11 +2678,11 @@ EDGECASE_TEST(AccountStoreDualMigration12And13To14SchemaV3) {
     EXPECT_TRUE(store_v2.get_profile("LegacyV7", prof, recent, 5u));
     EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(6u));
     EXPECT_TRUE(store_v2.get_profile("LegacyV6", prof, recent, 5u));
-    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(8u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(9u));
     EXPECT_TRUE(store_v2.get_profile("LegacyC6", prof, recent, 5u));
-    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(13u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(14u));
 
-    // Save a new match with Civic (7) and Custom6 (13) -> writes #schema=3 and reloads unchanged!
+    // Save a new match with Civic (7) and Custom6 (14) -> writes #schema=4 and reloads unchanged!
     MatchRecordInput nm{};
     nm.timestamp_unix_s = 1700003000u;
     nm.stage_id = 0u;
@@ -2699,7 +2702,7 @@ EDGECASE_TEST(AccountStoreDualMigration12And13To14SchemaV3) {
         std::getline(ifs, hdr1);
         std::getline(ifs, hdr2);
         EXPECT_EQ(hdr1, std::string("#EDGECASE_MATCHES_V1"));
-        EXPECT_EQ(hdr2, std::string("#schema=3"));
+        EXPECT_EQ(hdr2, std::string("#schema=4"));
     }
 
     AccountStore reloaded{};
@@ -2707,14 +2710,178 @@ EDGECASE_TEST(AccountStoreDualMigration12And13To14SchemaV3) {
     EXPECT_TRUE(reloaded.get_profile("LegacyV6", prof, recent, 5u));
     EXPECT_EQ(recent.size(), static_cast<std::size_t>(2u));
     EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(7u));   // Civic stays 7
-    EXPECT_EQ(recent[1].character_id, static_cast<uint8_t>(8u));   // migrated Custom1 stays 8
+    EXPECT_EQ(recent[1].character_id, static_cast<uint8_t>(9u));   // migrated Custom1 stays 9
     EXPECT_TRUE(reloaded.get_profile("LegacyV7", prof, recent, 5u));
-    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(13u));  // Custom6 stays 13
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(14u));  // Custom6 stays 14
     EXPECT_EQ(recent[1].character_id, static_cast<uint8_t>(6u));   // Esper stays 6
     const AccountRecord* reloaded_v6 = reloaded.find_by_username("LegacyV6");
     EXPECT_TRUE(reloaded_v6 != nullptr);
     if (reloaded_v6 != nullptr) {
         EXPECT_EQ(reloaded_v6->char_picks[7], 1u);
+    }
+    std::filesystem::remove_all(tmp_dir, ec);
+}
+
+EDGECASE_TEST(AccountStoreTripleMigration12And13And14To15SchemaV4) {
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(13u));
+    const std::filesystem::path tmp_dir =
+        std::filesystem::temp_directory_path() / "edgecase_test_account_store_pass90";
+    std::error_code ec{};
+    std::filesystem::remove_all(tmp_dir, ec);
+    std::filesystem::create_directories(tmp_dir, ec);
+
+    const std::string hex16(32u, 'e');
+    const std::string hex32(64u, 'f');
+    const std::string hex32_zero(64u, '0');
+    {
+        std::ofstream ofs(tmp_dir / "accounts.tsv", std::ios::binary | std::ios::trunc);
+        ofs << "#EDGECASE_ACCOUNTS_V1\n";
+        // Row 1: pre-v0.7.0 12-col pick history (0..5 built-ins, 6..11 Custom1..6)
+        ofs << "1\tTriV6\t" << hex16 << "\t" << hex32 << "\t" << hex32_zero
+            << "\t1100\t1\t0\t0\t1\t1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t12\n";
+        // Row 2: v0.7.x 13-col pick history (0..6 built-ins incl. Esper=6, 7..12 Custom1..6)
+        ofs << "2\tTriV7\t" << hex16 << "\t" << hex32 << "\t" << hex32_zero
+            << "\t1200\t2\t1\t0\t3\t10\t11\t12\t13\t14\t15\t16\t17\t18\t19\t20\t21\t22\n";
+        // Row 3: v0.8.0 14-col pick history (0..7 built-ins incl. Civic=7, 8..13 Custom1..6)
+        ofs << "3\tTriV8\t" << hex16 << "\t" << hex32 << "\t" << hex32_zero
+            << "\t1300\t3\t0\t0\t3\t21\t22\t23\t24\t25\t26\t27\t28\t29\t30\t31\t32\t33\t34\n";
+    }
+    // Check accounts.tsv triple migration on init
+    AccountStore store{};
+    EXPECT_TRUE(store.init(tmp_dir.string()));
+    const AccountRecord* v6 = store.find_by_username("TriV6");
+    const AccountRecord* v7 = store.find_by_username("TriV7");
+    const AccountRecord* v8 = store.find_by_username("TriV8");
+    EXPECT_TRUE(v6 != nullptr && v7 != nullptr && v8 != nullptr);
+    if (v6 != nullptr) {
+        EXPECT_EQ(v6->char_picks[5], 6u);
+        EXPECT_EQ(v6->char_picks[6], 0u);   // Esper
+        EXPECT_EQ(v6->char_picks[7], 0u);   // Civic
+        EXPECT_EQ(v6->char_picks[8], 0u);   // Fluxo
+        EXPECT_EQ(v6->char_picks[9], 7u);   // Custom1
+        EXPECT_EQ(v6->char_picks[14], 12u); // Custom6
+    }
+    if (v7 != nullptr) {
+        EXPECT_EQ(v7->char_picks[6], 16u);  // Esper
+        EXPECT_EQ(v7->char_picks[7], 0u);   // Civic
+        EXPECT_EQ(v7->char_picks[8], 0u);   // Fluxo
+        EXPECT_EQ(v7->char_picks[9], 17u);  // Custom1
+        EXPECT_EQ(v7->char_picks[14], 22u); // Custom6
+    }
+    if (v8 != nullptr) {
+        EXPECT_EQ(v8->char_picks[6], 27u);  // Esper
+        EXPECT_EQ(v8->char_picks[7], 28u);  // Civic
+        EXPECT_EQ(v8->char_picks[8], 0u);   // Fluxo
+        EXPECT_EQ(v8->char_picks[9], 29u);  // Custom1
+        EXPECT_EQ(v8->char_picks[14], 34u); // Custom6
+    }
+
+    StoreProfileSummary prof{};
+    std::vector<StoreRecentMatch> recent{};
+
+    // Schema 1 (no #schema tag): cid 11 (Custom6) -> 14 (+3), cid 6 (Custom1) -> 9 (+3), cid 5 stays 5
+    {
+        std::ofstream ofs(tmp_dir / "matches.tsv", std::ios::binary | std::ios::trunc);
+        ofs << "#EDGECASE_MATCHES_V1\n";
+        ofs << "1\t1700004000\t0\t3\t0\t3\t0\t200"
+            << "\t1\tTriV6\t11\t1\t1100\t0\t2"
+            << "\t2\tTriV7\t6\t2\t1200\t0\t0"
+            << "\t3\tTriV8\t5\t3\t1300\t0\t0\n";
+    }
+    AccountStore s1{};
+    EXPECT_TRUE(s1.init(tmp_dir.string()));
+    EXPECT_TRUE(s1.get_profile("TriV6", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(14u));
+    EXPECT_TRUE(s1.get_profile("TriV7", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(9u));
+    EXPECT_TRUE(s1.get_profile("TriV8", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(5u));
+
+    // Schema 2 (first_line tag #schema=2): cid 6 stays 6, cid 7 -> 9 (+2), cid 12 -> 14 (+2)
+    {
+        std::ofstream ofs(tmp_dir / "matches.tsv", std::ios::binary | std::ios::trunc);
+        ofs << "#schema=2\n";
+        ofs << "2\t1700004100\t0\t3\t0\t3\t0\t210"
+            << "\t1\tTriV6\t6\t1\t1100\t0\t2"
+            << "\t2\tTriV7\t7\t2\t1200\t0\t0"
+            << "\t3\tTriV8\t12\t3\t1300\t0\t0\n";
+    }
+    AccountStore s2{};
+    EXPECT_TRUE(s2.init(tmp_dir.string()));
+    EXPECT_TRUE(s2.get_profile("TriV6", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(6u));
+    EXPECT_TRUE(s2.get_profile("TriV7", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(9u));
+    EXPECT_TRUE(s2.get_profile("TriV8", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(14u));
+
+    // Schema 3 (both header line + #schema=3 comment line): cid 7 stays 7, cid 8 -> 9 (+1), cid 13 -> 14 (+1)
+    {
+        std::ofstream ofs(tmp_dir / "matches.tsv", std::ios::binary | std::ios::trunc);
+        ofs << "#EDGECASE_MATCHES_V1\n#schema=3\n";
+        ofs << "3\t1700004200\t0\t3\t0\t3\t0\t220"
+            << "\t1\tTriV6\t7\t1\t1100\t0\t2"
+            << "\t2\tTriV7\t8\t2\t1200\t0\t0"
+            << "\t3\tTriV8\t13\t3\t1300\t0\t0\n";
+    }
+    AccountStore s3{};
+    EXPECT_TRUE(s3.init(tmp_dir.string()));
+    EXPECT_TRUE(s3.get_profile("TriV6", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(7u));
+    EXPECT_TRUE(s3.get_profile("TriV7", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(9u));
+    EXPECT_TRUE(s3.get_profile("TriV8", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(14u));
+
+    // Schema 4 via first_line path: Fluxo (8) & Custom6 (14) stay unchanged!
+    {
+        std::ofstream ofs(tmp_dir / "matches.tsv", std::ios::binary | std::ios::trunc);
+        ofs << "#schema=4\n";
+        ofs << "4\t1700004300\t0\t3\t0\t2\t0\t230"
+            << "\t1\tTriV6\t8\t1\t1100\t0\t2"
+            << "\t3\tTriV8\t14\t2\t1300\t0\t0\n";
+    }
+    AccountStore s4{};
+    EXPECT_TRUE(s4.init(tmp_dir.string()));
+    EXPECT_TRUE(s4.get_profile("TriV6", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(8u));
+    EXPECT_TRUE(s4.get_profile("TriV8", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(14u));
+
+    // Re-saving writes #schema=4 and reloads idempotently
+    MatchRecordInput nm{};
+    nm.timestamp_unix_s = 1700004400u;
+    nm.stage_id = 0u;
+    nm.stocks = 3u;
+    nm.ranked = 0u;
+    nm.player_count = 2u;
+    nm.winner_slot = 0u;
+    nm.final_frame = 240u;
+    nm.slots[0] = MatchRecordSlotInput{0u, 1u, "TriV6", static_cast<uint8_t>(edgecase::sim::CharacterId::Fluxo), 1u, 2u};
+    nm.slots[1] = MatchRecordSlotInput{1u, 3u, "TriV8", static_cast<uint8_t>(edgecase::sim::CharacterId::Custom6), 2u, 0u};
+    MatchRatedBroadcastData rated{};
+    EXPECT_TRUE(s4.record_completed_match(nm, rated));
+    {
+        std::ifstream ifs(tmp_dir / "matches.tsv");
+        std::string hdr1, hdr2;
+        std::getline(ifs, hdr1);
+        std::getline(ifs, hdr2);
+        EXPECT_EQ(hdr1, std::string("#EDGECASE_MATCHES_V1"));
+        EXPECT_EQ(hdr2, std::string("#schema=4"));
+    }
+    AccountStore reloaded{};
+    EXPECT_TRUE(reloaded.init(tmp_dir.string()));
+    EXPECT_TRUE(reloaded.get_profile("TriV6", prof, recent, 5u));
+    EXPECT_EQ(recent.size(), static_cast<std::size_t>(2u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(8u));
+    EXPECT_EQ(recent[1].character_id, static_cast<uint8_t>(8u));
+    EXPECT_TRUE(reloaded.get_profile("TriV8", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(14u));
+    EXPECT_EQ(recent[1].character_id, static_cast<uint8_t>(14u));
+    const AccountRecord* reloaded_v6 = reloaded.find_by_username("TriV6");
+    EXPECT_TRUE(reloaded_v6 != nullptr);
+    if (reloaded_v6 != nullptr) {
+        EXPECT_EQ(reloaded_v6->char_picks[static_cast<std::size_t>(edgecase::sim::CharacterId::Fluxo)], 1u);
     }
     std::filesystem::remove_all(tmp_dir, ec);
 }

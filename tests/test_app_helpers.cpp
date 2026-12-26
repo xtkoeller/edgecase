@@ -759,15 +759,15 @@ EDGECASE_TEST(test_content_io_stage_and_character_json_roundtrip_sanitization_an
         CharacterDef custom_ch = orig_ch;
         custom_ch.max_jumps = 6u;
         EXPECT_TRUE(save_character_file(tmp_root + "/characters", "TunedVanguard", custom_ch, 0));
-        EXPECT_TRUE(save_character_file(tmp_root + "/characters", "PreferredEight", custom_ch, 8));
+        EXPECT_TRUE(save_character_file(tmp_root + "/characters", "PreferredNine", custom_ch, 9));
         EXPECT_TRUE(save_character_file(tmp_root + "/characters", "UnslottedChar", custom_ch, -1));
 
         SimRules loaded_rules = SimRules::defaults();
         ContentMetadata meta = ContentMetadata::defaults();
         autoload_custom_content(tmp_root, loaded_rules, meta);
 
-        // v0.8.0 protects ALL built-in character slots (0..7): preferred_slot=0 remaps to first free custom slot (9),
-        // preferred_slot=8 stays at Custom1 (8), unslotted spills into Custom3 (10); built-ins remain untouched!
+        // v0.9.0 protects ALL built-in character slots (0..8): preferred_slot=0 remaps to first free custom slot (10),
+        // preferred_slot=9 stays at Custom1 (9), unslotted spills into Custom3 (11); built-ins remain untouched!
         EXPECT_EQ(meta.stage_names[0], std::string("TunedArena"));
         EXPECT_EQ(loaded_rules.stage(StageId::Arena).floor_y, Fixed32::from_int(2));
         EXPECT_EQ(meta.stage_names[1], std::string("Dreamscape"));
@@ -776,13 +776,14 @@ EDGECASE_TEST(test_content_io_stage_and_character_json_roundtrip_sanitization_an
         EXPECT_EQ(meta.character_names[1], std::string("Striker"));
         EXPECT_EQ(meta.character_names[6], std::string("Esper"));
         EXPECT_EQ(meta.character_names[7], std::string("Civic"));
+        EXPECT_EQ(meta.character_names[8], std::string("Fluxo"));
 
-        // Preferred custom slots & unslotted spillover loaded cleanly into custom range (Custom1 = 8, Custom2 = 9, Custom3 = 10)
+        // Preferred custom slots & unslotted spillover loaded cleanly into custom range (Custom1 = 9, Custom2 = 10, Custom3 = 11)
         EXPECT_EQ(meta.stage_names[6], std::string("PreferredSix"));
         EXPECT_EQ(meta.stage_names[8], std::string("UnslottedStage"));
-        EXPECT_EQ(meta.character_names[8], std::string("PreferredEight"));
-        EXPECT_EQ(meta.character_names[9], std::string("TunedVanguard"));
-        EXPECT_EQ(meta.character_names[10], std::string("UnslottedChar"));
+        EXPECT_EQ(meta.character_names[9], std::string("PreferredNine"));
+        EXPECT_EQ(meta.character_names[10], std::string("TunedVanguard"));
+        EXPECT_EQ(meta.character_names[11], std::string("UnslottedChar"));
         EXPECT_EQ(loaded_rules.character(CharacterId::Custom2).max_jumps, static_cast<uint8_t>(6));
 
         std::filesystem::remove_all(tmp_root, ec);
@@ -826,9 +827,10 @@ EDGECASE_TEST(test_review_fixes_content_io_empty_cross_type_and_canonical_roundt
         EXPECT_EQ(meta.character_names[5], std::string("Quake"));
         EXPECT_EQ(meta.character_names[6], std::string("Esper"));
         EXPECT_EQ(meta.character_names[7], std::string("Civic"));
-        EXPECT_EQ(meta.character_names[8], std::string("Custom 1"));
-        EXPECT_EQ(meta.character_names[9], std::string("Custom 2"));
-        EXPECT_EQ(meta.character_names[10], std::string("Custom 3"));
+        EXPECT_EQ(meta.character_names[8], std::string("Fluxo"));
+        EXPECT_EQ(meta.character_names[9], std::string("Custom 1"));
+        EXPECT_EQ(meta.character_names[10], std::string("Custom 2"));
+        EXPECT_EQ(meta.character_names[11], std::string("Custom 3"));
         std::filesystem::remove_all(tmp_root, ec);
     }
 
@@ -993,15 +995,16 @@ EDGECASE_TEST(test_content_io_character_animations_bezier_roundtrip_and_cpp_expo
         ContentMetadata meta = ContentMetadata::defaults();
         autoload_custom_content(tmp_root, loaded_r, meta, loaded_bank.get());
 
-        // Built-in slots 0 (Vanguard), 5 (Quake), 6 (Esper), and 7 (Civic) stay protected; alphabetical Pass 2 places CustomAnim->8, VanguardTuned->9
+        // Built-in slots 0..8 (incl. Quake, Esper, Civic, Fluxo) stay protected; alphabetical Pass 2 places CustomAnim->9, VanguardTuned->10
         EXPECT_EQ(meta.character_names[0], std::string("Vanguard"));
         EXPECT_EQ(meta.character_names[5], std::string("Quake"));
         EXPECT_EQ(meta.character_names[6], std::string("Esper"));
         EXPECT_EQ(meta.character_names[7], std::string("Civic"));
-        EXPECT_EQ(meta.character_names[8], std::string("CustomAnim"));
-        EXPECT_EQ(loaded_bank->characters[8].states[static_cast<std::size_t>(EditableAnimState::Run)].has_override, static_cast<uint8_t>(1));
-        EXPECT_EQ(meta.character_names[9], std::string("VanguardTuned"));
-        EXPECT_EQ(loaded_bank->characters[9].moves[static_cast<std::size_t>(MoveId::ForwardStrong)].has_override, static_cast<uint8_t>(1));
+        EXPECT_EQ(meta.character_names[8], std::string("Fluxo"));
+        EXPECT_EQ(meta.character_names[9], std::string("CustomAnim"));
+        EXPECT_EQ(loaded_bank->characters[9].states[static_cast<std::size_t>(EditableAnimState::Run)].has_override, static_cast<uint8_t>(1));
+        EXPECT_EQ(meta.character_names[10], std::string("VanguardTuned"));
+        EXPECT_EQ(loaded_bank->characters[10].moves[static_cast<std::size_t>(MoveId::ForwardStrong)].has_override, static_cast<uint8_t>(1));
         EXPECT_EQ(std::string(editable_anim_state_name(EditableAnimState::Run)), std::string("Run"));
 
         std::filesystem::remove_all(tmp_root, ec);
@@ -4710,10 +4713,11 @@ EDGECASE_TEST(test_pass54_content_io_siege_special_behavior_and_renderer_vfx_aud
     // 1. 12 default character names & AnimStyle::Siege + all 5 SpecialBehavior JSON round-trip + backward compat
     {
         const ContentMetadata meta = ContentMetadata::defaults();
-        EXPECT_EQ(meta.character_names.size(), static_cast<std::size_t>(14u));
+        EXPECT_EQ(meta.character_names.size(), static_cast<std::size_t>(15u));
         EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Quake)], std::string("Quake"));
         EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Esper)], std::string("Esper"));
         EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Civic)], std::string("Civic"));
+        EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Fluxo)], std::string("Fluxo"));
         EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Custom1)], std::string("Custom 1"));
         EXPECT_EQ(meta.character_names[static_cast<std::size_t>(CharacterId::Custom6)], std::string("Custom 6"));
 
@@ -4815,11 +4819,12 @@ EDGECASE_TEST(test_pass54_content_io_siege_special_behavior_and_renderer_vfx_aud
 }
 
 EDGECASE_TEST(test_pass54_custom_slot_copy_guard_and_special_summary) {
-    // 1. Review Focus #5: Custom-slot copy range targets Custom1..Custom6 (8..13) and NEVER overwrites Civic (7), Esper (6), or Quake (5)
+    // 1. Review Focus #5: Custom-slot copy range targets Custom1..Custom6 (9..14) and NEVER overwrites Fluxo (8), Civic (7), Esper (6), or Quake (5)
     EXPECT_EQ(static_cast<int>(CharacterId::Quake), 5);
     EXPECT_EQ(static_cast<int>(CharacterId::Esper), 6);
     EXPECT_EQ(static_cast<int>(CharacterId::Civic), 7);
-    EXPECT_EQ(static_cast<int>(CharacterId::Custom1), 8);
+    EXPECT_EQ(static_cast<int>(CharacterId::Fluxo), 8);
+    EXPECT_EQ(static_cast<int>(CharacterId::Custom1), 9);
     for (int sl = -2; sl < static_cast<int>(CharacterId::Custom1); ++sl) {
         EXPECT_TRUE(!is_valid_custom_character_copy_target(sl));
     }
@@ -7035,11 +7040,12 @@ EDGECASE_TEST(test_pass68_zephyr_orb_and_boot_mesh_polish) {
 
 EDGECASE_TEST(test_pass70_autoload_protects_builtin_esper_slot_and_defaults) {
     const ContentMetadata meta_def = ContentMetadata::defaults();
-    EXPECT_EQ(meta_def.character_names.size(), static_cast<std::size_t>(14u));
+    EXPECT_EQ(meta_def.character_names.size(), static_cast<std::size_t>(15u));
     EXPECT_EQ(meta_def.character_names[6], std::string("Esper"));
     EXPECT_EQ(meta_def.character_names[7], std::string("Civic"));
-    EXPECT_EQ(meta_def.character_names[8], std::string("Custom 1"));
-    EXPECT_EQ(meta_def.character_names[13], std::string("Custom 6"));
+    EXPECT_EQ(meta_def.character_names[8], std::string("Fluxo"));
+    EXPECT_EQ(meta_def.character_names[9], std::string("Custom 1"));
+    EXPECT_EQ(meta_def.character_names[14], std::string("Custom 6"));
     EXPECT_EQ(std::string(anim_style_name(AnimStyle::Psychic)), std::string("Psychic"));
     EXPECT_EQ(std::string(special_behavior_name(SpecialBehavior::BlasterChargeOrMelee)), std::string("BlasterChargeOrMelee"));
     EXPECT_EQ(std::string(special_behavior_name(SpecialBehavior::PsiFlash)), std::string("PsiFlash"));
@@ -7868,8 +7874,8 @@ EDGECASE_TEST(test_pass70_voice_callouts_dual_channel_and_countdown_audio) {
 }
 
 EDGECASE_TEST(test_pass70_move_list_per_player_start_and_controller_hotswap) {
-    // 1. All 8 built-in fighters have rich metadata and complete move list coverage
-    const std::array<const char*, kBuiltInCharacterCount> expected_ultimates = {{
+    // 1. Built-in fighters (0..7; Fluxo profile/move list added in Task 5) have rich metadata and complete move list coverage
+    const std::array<const char*, 8u> expected_ultimates = {{
         "Aegis Hyperbeam",
         "Crimson Overdrive",
         "Orbital Laser Volley",
@@ -7880,7 +7886,7 @@ EDGECASE_TEST(test_pass70_move_list_per_player_start_and_controller_hotswap) {
         "Tower Blitz",
     }};
     ControlsConfig cfg = ControlsConfig::defaults();
-    for (std::size_t i = 0u; i < kBuiltInCharacterCount; ++i) {
+    for (std::size_t i = 0u; i < expected_ultimates.size(); ++i) {
         const auto cid = static_cast<CharacterId>(i);
         const FighterProfileMeta& meta = fighter_profile_meta(cid);
         EXPECT_EQ(static_cast<int>(meta.id), static_cast<int>(i));
@@ -8532,7 +8538,8 @@ EDGECASE_TEST(test_pass71_screen_focus_tracker_and_tab_cycling) {
 
 EDGECASE_TEST(test_pass71_two_column_move_list_split_covers_all_fighters) {
     const ControlsConfig cfg = ControlsConfig::defaults();
-    for (int ci = static_cast<int>(CharacterId::Base); ci < static_cast<int>(kBuiltInCharacterCount); ++ci) {
+    // Fluxo move list specials are populated in Task 5.
+    for (int ci = static_cast<int>(CharacterId::Base); ci < 8; ++ci) {
         const auto cid = static_cast<CharacterId>(ci);
         const std::vector<MoveListEntry> all = get_fighter_move_list(cid, cfg, 0u, true);
         const MoveListColumnSplit split = split_move_list_two_columns(all);
@@ -9543,8 +9550,9 @@ EDGECASE_TEST(test_pass71_shrink_players_clears_manual_slot_flag) {
 }
 
 EDGECASE_TEST(CivicMeshKitSilhouetteCopiedGearAndAccentDistinctness) {
-    EXPECT_EQ(TelemetryRenderer::kBuiltInArchetypeCount, static_cast<std::size_t>(8u));
-    EXPECT_EQ(TelemetryRenderer::kPortraitCount, static_cast<std::size_t>(8u));
+    // Task 4 expands kBuiltInArchetypeCount to 11 (kFighterMeshKitCount); Task 1 leaves renderer.hpp at kBuiltInCharacterCount (9).
+    EXPECT_EQ(TelemetryRenderer::kBuiltInArchetypeCount, static_cast<std::size_t>(9u));
+    EXPECT_EQ(TelemetryRenderer::kPortraitCount, static_cast<std::size_t>(9u));
 
     const FighterSilhouetteSpec sil = fighter_silhouette_for(AnimStyle::Architect);
     EXPECT_EQ(sil.accessory, HeadAccessory::HardHat);
@@ -10170,12 +10178,12 @@ EDGECASE_TEST(CivicMoveListTwoColumnFitKoLabelsAndCustomSlotBadges) {
     }
     EXPECT_EQ(format_custom_slot_badge(kCharacterCount), std::string(""));
 
-    // 6. Portrait picker column selection produces balanced 8x1 / 4x2 / 2x4 grids (never 7+1 orphan)
-    EXPECT_EQ(compute_portrait_picker_columns(597.0f, 62.0f, 4.0f, kBuiltInCharacterCount), 8);
-    EXPECT_EQ(compute_portrait_picker_columns(492.0f, 58.0f, 4.0f, kBuiltInCharacterCount), 8);
-    EXPECT_EQ(compute_portrait_picker_columns(388.0f, 50.0f, 4.0f, kBuiltInCharacterCount), 4);
-    EXPECT_EQ(compute_portrait_picker_columns(428.0f, 58.0f, 4.0f, kBuiltInCharacterCount), 4);
-    EXPECT_EQ(compute_portrait_picker_columns(180.0f, 50.0f, 4.0f, kBuiltInCharacterCount), 2);
+    // 6. Portrait picker column selection produces balanced 9x1 / 3x3 grids (never orphan row)
+    EXPECT_EQ(compute_portrait_picker_columns(597.0f, 62.0f, 4.0f, kBuiltInCharacterCount), 9);
+    EXPECT_EQ(compute_portrait_picker_columns(492.0f, 58.0f, 4.0f, kBuiltInCharacterCount), 3);
+    EXPECT_EQ(compute_portrait_picker_columns(388.0f, 50.0f, 4.0f, kBuiltInCharacterCount), 3);
+    EXPECT_EQ(compute_portrait_picker_columns(428.0f, 58.0f, 4.0f, kBuiltInCharacterCount), 3);
+    EXPECT_EQ(compute_portrait_picker_columns(180.0f, 50.0f, 4.0f, kBuiltInCharacterCount), 3);
 }
 
 int main() {

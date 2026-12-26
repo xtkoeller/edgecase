@@ -1419,13 +1419,14 @@ EDGECASE_TEST(test_pass70_esper_cpu_and_citadel_7_fighters_no_edge_plats) {
         EXPECT_TRUE(!magnet_on_seismic);
     }
 
-    // 3. Obsidian Citadel without platforms[4..5]: ALL 8 built-in fighters climb cleanly from x=-1.0 to upper battlements
+    // 3. Obsidian Citadel without platforms[4..5]: ALL 9 built-in fighters climb cleanly from x=-1.0 to upper battlements
     {
         const StageDef& spire = rules.stage(StageId::Spire);
         EXPECT_EQ(spire.platform_count, static_cast<uint8_t>(4u));
         const std::array<CharacterId, kBuiltInCharacterCount> chars = {
             CharacterId::Base, CharacterId::Striker, CharacterId::Blitz, CharacterId::Zephyr,
             CharacterId::Titan, CharacterId::Quake, CharacterId::Esper, CharacterId::Civic,
+            CharacterId::Fluxo,
         };
         for (CharacterId cid : chars) {
             const auto roster = make_roster(cid, CharacterId::Base);

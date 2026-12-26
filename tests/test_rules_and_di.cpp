@@ -424,8 +424,8 @@ EDGECASE_TEST(test_articulated_walk_run_knees_and_elbows) {
 
 EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     // 1. Multi-slot capacities & stack-safe POD guarantees
-    EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(14));
-    EXPECT_EQ(kBuiltInCharacterCount, static_cast<std::size_t>(8));
+    EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(15));
+    EXPECT_EQ(kBuiltInCharacterCount, static_cast<std::size_t>(9));
     EXPECT_EQ(kStageCount, static_cast<std::size_t>(12));
     EXPECT_EQ(kMoveCount, static_cast<std::size_t>(25));
     EXPECT_TRUE(sizeof(SimRules) <= 64u * 1024u);
@@ -464,8 +464,9 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     EXPECT_EQ(static_cast<uint8_t>(CharacterId::Quake), static_cast<uint8_t>(5));
     EXPECT_EQ(static_cast<uint8_t>(CharacterId::Esper), static_cast<uint8_t>(6));
     EXPECT_EQ(static_cast<uint8_t>(CharacterId::Civic), static_cast<uint8_t>(7));
-    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom1), static_cast<uint8_t>(8));
-    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom6), static_cast<uint8_t>(13));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Fluxo), static_cast<uint8_t>(8));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom1), static_cast<uint8_t>(9));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom6), static_cast<uint8_t>(14));
     EXPECT_EQ(quake.anim_style, AnimStyle::Siege);
     EXPECT_EQ(quake.weight_factor, Fixed32::from_ratio(74, 100));
     EXPECT_EQ(quake.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior,
@@ -492,7 +493,7 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     EXPECT_EQ(esper.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior,
               SpecialBehavior::PsiMagnet);
 
-    // Every pair of the 8 built-in fighters has distinct aerial kits
+    // Every pair of the 9 built-in fighters has distinct aerial kits
     constexpr std::array<MoveId, 5> kAerials = {
         MoveId::NeutralAir, MoveId::ForwardAir, MoveId::BackAir, MoveId::UpAir, MoveId::DownAir,
     };
@@ -1881,11 +1882,11 @@ EDGECASE_TEST(test_pass63_item_state_layout_arc_bolt_and_prism_blade_hitboxes) {
 
 EDGECASE_TEST(CivicCharacterDefAndSentinelFlagIsolation) {
     // 1. Roster count & zero-bloat POD invariants
-    EXPECT_EQ(kBuiltInCharacterCount, static_cast<std::size_t>(8u));
-    EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(14u));
+    EXPECT_EQ(kBuiltInCharacterCount, static_cast<std::size_t>(9u));
+    EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(15u));
     EXPECT_EQ(static_cast<uint8_t>(CharacterId::Civic), static_cast<uint8_t>(7u));
     EXPECT_EQ(static_cast<uint8_t>(AnimStyle::Architect), static_cast<uint8_t>(7u));
-    EXPECT_EQ(kSpecialBehaviorCount, static_cast<std::size_t>(25u));
+    EXPECT_EQ(kSpecialBehaviorCount, static_cast<std::size_t>(35u));
     EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(100));
     EXPECT_EQ(sizeof(ProjectileState), static_cast<std::size_t>(24));
     EXPECT_EQ(sizeof(ItemState), static_cast<std::size_t>(28));
@@ -2043,6 +2044,257 @@ EDGECASE_TEST(CivicCharacterDefAndSentinelFlagIsolation) {
     const SkeletonWorldPose ult_pose = sample_fighter_pose(arch, rules);
     EXPECT_TRUE(idle_pose.bones[static_cast<std::size_t>(BoneId::HandR)].pos.x !=
                 ult_pose.bones[static_cast<std::size_t>(BoneId::HandR)].pos.x);
+}
+
+EDGECASE_TEST(FluxoTriadDefsSentinelsAndEffectiveRouting) {
+    // 1. Roster slot, enum IDs & exact zero-bloat POD invariants
+    EXPECT_EQ(kBuiltInCharacterCount, static_cast<std::size_t>(9u));
+    EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(15u));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Fluxo), static_cast<uint8_t>(8u));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom1), static_cast<uint8_t>(9u));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom6), static_cast<uint8_t>(14u));
+    EXPECT_EQ(static_cast<uint8_t>(AnimStyle::FluxHydro), static_cast<uint8_t>(8u));
+    EXPECT_EQ(static_cast<uint8_t>(AnimStyle::FluxBio), static_cast<uint8_t>(9u));
+    EXPECT_EQ(static_cast<uint8_t>(AnimStyle::FluxPyro), static_cast<uint8_t>(10u));
+    EXPECT_EQ(kSpecialBehaviorCount, static_cast<std::size_t>(35u));
+    EXPECT_EQ(static_cast<uint8_t>(SpecialBehavior::PhaseShift), static_cast<uint8_t>(25u));
+    EXPECT_EQ(static_cast<uint8_t>(SpecialBehavior::PyroAscent), static_cast<uint8_t>(34u));
+    EXPECT_TRUE(sizeof(SimRules) <= 64u * 1024u);
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(100));
+    EXPECT_EQ(sizeof(ProjectileState), static_cast<std::size_t>(24));
+    EXPECT_EQ(sizeof(ItemState), static_cast<std::size_t>(28));
+    EXPECT_EQ(sizeof(StageState), static_cast<std::size_t>(16));
+    EXPECT_EQ(sizeof(KoEvent), static_cast<std::size_t>(12));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1468));
+
+    // 2. State-machine & recovery predicates + phase counts
+    constexpr std::array<SpecialBehavior, 10> kFluxoBehaviors = {
+        SpecialBehavior::PhaseShift,
+        SpecialBehavior::HydroStream,
+        SpecialBehavior::HydroSlide,
+        SpecialBehavior::HydroSpiral,
+        SpecialBehavior::SolarBurst,
+        SpecialBehavior::BioDisc,
+        SpecialBehavior::VineTether,
+        SpecialBehavior::PyroFlame,
+        SpecialBehavior::FlareBlitz,
+        SpecialBehavior::PyroAscent,
+    };
+    for (SpecialBehavior sb : kFluxoBehaviors) {
+        EXPECT_TRUE(is_state_machine_special_behavior(sb));
+    }
+    EXPECT_TRUE(is_recovery_up_behavior(SpecialBehavior::HydroSpiral));
+    EXPECT_TRUE(is_recovery_up_behavior(SpecialBehavior::VineTether));
+    EXPECT_TRUE(is_recovery_up_behavior(SpecialBehavior::PyroAscent));
+    EXPECT_TRUE(!is_recovery_up_behavior(SpecialBehavior::PhaseShift));
+    EXPECT_TRUE(!is_recovery_up_behavior(SpecialBehavior::HydroSlide));
+    EXPECT_TRUE(!is_recovery_up_behavior(SpecialBehavior::BioDisc));
+    EXPECT_TRUE(!is_recovery_up_behavior(SpecialBehavior::FlareBlitz));
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::PhaseShift), static_cast<uint8_t>(2u));
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::HydroStream), static_cast<uint8_t>(2u));
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::HydroSlide), static_cast<uint8_t>(1u));
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::HydroSpiral), static_cast<uint8_t>(1u));
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::SolarBurst), static_cast<uint8_t>(1u));
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::BioDisc), static_cast<uint8_t>(2u));
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::VineTether), static_cast<uint8_t>(2u));
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::PyroFlame), static_cast<uint8_t>(2u));
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::FlareBlitz), static_cast<uint8_t>(2u));
+    EXPECT_EQ(special_behavior_phase_count(SpecialBehavior::PyroAscent), static_cast<uint8_t>(1u));
+
+    // 3. All 3 Fluxo form definitions: exact heights, grounded feet, jumps, specials & sanitizer stability
+    const SimRules rules = SimRules::defaults();
+    const CharacterDef& hydro = rules.character(CharacterId::Fluxo);
+    const CharacterDef& bio = detail::kFluxoAltDefs[0];
+    const CharacterDef& pyro = detail::kFluxoAltDefs[1];
+
+    auto check_rig_grounded = [](const CharacterDef& def, Fixed32 expected_h) {
+        const Fixed32 crown =
+            def.rest_offsets[static_cast<std::size_t>(BoneId::Pelvis)].y +
+            def.rest_offsets[static_cast<std::size_t>(BoneId::Spine)].y +
+            def.rest_offsets[static_cast<std::size_t>(BoneId::Chest)].y +
+            def.rest_offsets[static_cast<std::size_t>(BoneId::Neck)].y +
+            def.rest_offsets[static_cast<std::size_t>(BoneId::Head)].y;
+        const Fixed32 foot_l =
+            def.rest_offsets[static_cast<std::size_t>(BoneId::Pelvis)].y +
+            def.rest_offsets[static_cast<std::size_t>(BoneId::HipL)].y +
+            def.rest_offsets[static_cast<std::size_t>(BoneId::KneeL)].y +
+            def.rest_offsets[static_cast<std::size_t>(BoneId::FootL)].y;
+        const Fixed32 foot_r =
+            def.rest_offsets[static_cast<std::size_t>(BoneId::Pelvis)].y +
+            def.rest_offsets[static_cast<std::size_t>(BoneId::HipR)].y +
+            def.rest_offsets[static_cast<std::size_t>(BoneId::KneeR)].y +
+            def.rest_offsets[static_cast<std::size_t>(BoneId::FootR)].y;
+        // Fixed32::from_ratio(n, 100) truncates toward zero (<= 2 LSB per bone, ~0.00006u total).
+        const int64_t crown_diff = static_cast<int64_t>(crown.raw) - static_cast<int64_t>(expected_h.raw);
+        EXPECT_TRUE(crown_diff >= -4 && crown_diff <= 4);
+        EXPECT_EQ(def.ecb_height, expected_h);
+        EXPECT_TRUE(foot_l.raw >= -4 && foot_l.raw <= 4);
+        EXPECT_TRUE(foot_r.raw >= -4 && foot_r.raw <= 4);
+    };
+
+    check_rig_grounded(hydro, Fixed32::from_ratio(155, 100));
+    check_rig_grounded(bio, Fixed32::from_ratio(176, 100));
+    check_rig_grounded(pyro, Fixed32::from_ratio(208, 100));
+
+    EXPECT_EQ(hydro.anim_style, AnimStyle::FluxHydro);
+    EXPECT_EQ(bio.anim_style, AnimStyle::FluxBio);
+    EXPECT_EQ(pyro.anim_style, AnimStyle::FluxPyro);
+    EXPECT_EQ(hydro.max_jumps, static_cast<uint8_t>(2u));
+    EXPECT_EQ(bio.max_jumps, static_cast<uint8_t>(2u));
+    EXPECT_EQ(pyro.max_jumps, static_cast<uint8_t>(3u));
+    EXPECT_EQ(hydro.weight_factor, Fixed32::from_ratio(116, 100));
+    EXPECT_EQ(bio.weight_factor, Fixed32::from_ratio(100, 100));
+    EXPECT_EQ(pyro.weight_factor, Fixed32::from_ratio(85, 100));
+    EXPECT_EQ(hydro.jumpsquat_frames, static_cast<uint8_t>(3u));
+    EXPECT_EQ(bio.jumpsquat_frames, static_cast<uint8_t>(4u));
+    EXPECT_EQ(pyro.jumpsquat_frames, static_cast<uint8_t>(5u));
+
+    EXPECT_EQ(hydro.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior, SpecialBehavior::HydroStream);
+    EXPECT_EQ(hydro.moves[static_cast<std::size_t>(MoveId::SideSpecial)].special_behavior, SpecialBehavior::HydroSlide);
+    EXPECT_EQ(hydro.moves[static_cast<std::size_t>(MoveId::UpSpecial)].special_behavior, SpecialBehavior::HydroSpiral);
+    EXPECT_EQ(hydro.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior, SpecialBehavior::PhaseShift);
+    EXPECT_EQ(bio.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior, SpecialBehavior::SolarBurst);
+    EXPECT_EQ(bio.moves[static_cast<std::size_t>(MoveId::SideSpecial)].special_behavior, SpecialBehavior::BioDisc);
+    EXPECT_EQ(bio.moves[static_cast<std::size_t>(MoveId::UpSpecial)].special_behavior, SpecialBehavior::VineTether);
+    EXPECT_EQ(bio.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior, SpecialBehavior::PhaseShift);
+    EXPECT_EQ(bio.moves[static_cast<std::size_t>(MoveId::Grab)].hitboxes[0].local_offset.x, Fixed32::from_ratio(65, 100));
+    EXPECT_EQ(bio.moves[static_cast<std::size_t>(MoveId::Grab)].hitboxes[0].radius, Fixed32::from_ratio(50, 100));
+    EXPECT_EQ(pyro.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior, SpecialBehavior::PyroFlame);
+    EXPECT_EQ(pyro.moves[static_cast<std::size_t>(MoveId::SideSpecial)].special_behavior, SpecialBehavior::FlareBlitz);
+    EXPECT_EQ(pyro.moves[static_cast<std::size_t>(MoveId::UpSpecial)].special_behavior, SpecialBehavior::PyroAscent);
+    EXPECT_EQ(pyro.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior, SpecialBehavior::PhaseShift);
+
+    // Sanitizer preserves all 3 AnimStyles and all 10 new SpecialBehaviors without clamping
+    for (const CharacterDef* form_def : {&hydro, &bio, &pyro}) {
+        CharacterDef san = *form_def;
+        sanitize_character_def(san);
+        EXPECT_EQ(san.anim_style, form_def->anim_style);
+        EXPECT_EQ(san.weight_factor, form_def->weight_factor);
+        EXPECT_EQ(san.ecb_height, form_def->ecb_height);
+        EXPECT_EQ(san.max_jumps, form_def->max_jumps);
+        EXPECT_EQ(san.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior,
+                  form_def->moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior);
+        EXPECT_EQ(san.moves[static_cast<std::size_t>(MoveId::SideSpecial)].special_behavior,
+                  form_def->moves[static_cast<std::size_t>(MoveId::SideSpecial)].special_behavior);
+        EXPECT_EQ(san.moves[static_cast<std::size_t>(MoveId::UpSpecial)].special_behavior,
+                  form_def->moves[static_cast<std::size_t>(MoveId::UpSpecial)].special_behavior);
+        EXPECT_EQ(san.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior,
+                  form_def->moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior);
+    }
+
+    // 4. Form/cooldown bit-packing in weapon_holstered
+    FighterState fl{};
+    fl.active = 1u;
+    fl.character_id = CharacterId::Fluxo;
+    fl.facing = 1;
+    fl.weapon_holstered = make_fluxo_state(kFluxoFormHydro, kFluxoSwapCooldownTicks);
+    EXPECT_EQ(fluxo_form(fl), kFluxoFormHydro);
+    EXPECT_EQ(fluxo_swap_cd(fl), kFluxoSwapCooldownTicks);
+    fl.weapon_holstered = make_fluxo_state(kFluxoFormBio, 12u);
+    EXPECT_EQ(fluxo_form(fl), kFluxoFormBio);
+    EXPECT_EQ(fluxo_swap_cd(fl), static_cast<uint8_t>(12u));
+    fl.weapon_holstered = make_fluxo_state(kFluxoFormPyro, 63u);
+    EXPECT_EQ(fluxo_form(fl), kFluxoFormPyro);
+    EXPECT_EQ(fluxo_swap_cd(fl), static_cast<uint8_t>(63u));
+    fl.weapon_holstered = make_fluxo_state(3u, 7u);  // invalid form clamps to Hydro (0)
+    EXPECT_EQ(fluxo_form(fl), kFluxoFormHydro);
+    EXPECT_EQ(fluxo_swap_cd(fl), static_cast<uint8_t>(7u));
+
+    // 5. effective_character_def & effective_move_def routing (incl. Zephyr copied Fluxo + Custom1 isolation)
+    fl.weapon_holstered = make_fluxo_state(kFluxoFormHydro, 0u);
+    EXPECT_EQ(effective_character_def(fl, rules).anim_style, AnimStyle::FluxHydro);
+    EXPECT_EQ(effective_move_def(fl, MoveId::NeutralSpecial, rules).special_behavior, SpecialBehavior::HydroStream);
+    fl.weapon_holstered = make_fluxo_state(kFluxoFormBio, 0u);
+    EXPECT_EQ(effective_character_def(fl, rules).anim_style, AnimStyle::FluxBio);
+    EXPECT_EQ(effective_move_def(fl, MoveId::NeutralSpecial, rules).special_behavior, SpecialBehavior::SolarBurst);
+    EXPECT_EQ(effective_move_def(fl, MoveId::UpSpecial, rules).special_behavior, SpecialBehavior::VineTether);
+    fl.weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+    EXPECT_EQ(effective_character_def(fl, rules).anim_style, AnimStyle::FluxPyro);
+    EXPECT_EQ(effective_move_def(fl, MoveId::NeutralSpecial, rules).special_behavior, SpecialBehavior::PyroFlame);
+    EXPECT_EQ(effective_move_def(fl, MoveId::SideSpecial, rules).special_behavior, SpecialBehavior::FlareBlitz);
+
+    // Custom1..Custom6 remain strictly single-form even if weapon_holstered has form bits set
+    for (uint8_t slot = static_cast<uint8_t>(CharacterId::Custom1); slot < kCharacterCount; ++slot) {
+        FighterState cust{};
+        cust.character_id = static_cast<CharacterId>(slot);
+        cust.weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+        EXPECT_EQ(effective_character_def(cust, rules).anim_style, rules.character(cust.character_id).anim_style);
+        EXPECT_EQ(effective_move_def(cust, MoveId::NeutralSpecial, rules).special_behavior,
+                  rules.move(cust.character_id, MoveId::NeutralSpecial).special_behavior);
+    }
+
+    // Zephyr copying Fluxo routes NeutralSpecial to the copied form stored in weapon_holstered
+    FighterState zeph{};
+    zeph.character_id = CharacterId::Zephyr;
+    zeph.copied_character = static_cast<int8_t>(CharacterId::Fluxo);
+    zeph.special_flags = kSpecialFlagUsingCopy;
+    zeph.weapon_holstered = kFluxoFormHydro;
+    EXPECT_EQ(effective_move_def(zeph, MoveId::NeutralSpecial, rules).special_behavior, SpecialBehavior::HydroStream);
+    zeph.weapon_holstered = kFluxoFormBio;
+    EXPECT_EQ(effective_move_def(zeph, MoveId::NeutralSpecial, rules).special_behavior, SpecialBehavior::SolarBurst);
+    zeph.weapon_holstered = kFluxoFormPyro;
+    EXPECT_EQ(effective_move_def(zeph, MoveId::NeutralSpecial, rules).special_behavior, SpecialBehavior::PyroFlame);
+    // Non-NeutralSpecial still uses Zephyr's own move
+    EXPECT_EQ(effective_move_def(zeph, MoveId::UpSpecial, rules).special_behavior,
+              rules.move(CharacterId::Zephyr, MoveId::UpSpecial).special_behavior);
+    // Copying another fighter still uses effective_move_character
+    zeph.copied_character = static_cast<int8_t>(CharacterId::Titan);
+    EXPECT_EQ(effective_move_def(zeph, MoveId::NeutralSpecial, rules).special_behavior,
+              SpecialBehavior::ChargePunch);
+
+    // 6. Fluxo projectile & melee KO sentinels + flag isolation
+    EXPECT_EQ(kProjMoveIdHydroStream, static_cast<uint16_t>(0x8010u));
+    EXPECT_EQ(kProjMoveIdBioDisc, static_cast<uint16_t>(0x8011u));
+    EXPECT_EQ(kProjMoveIdSolarBurst, static_cast<uint16_t>(0x8012u));
+    EXPECT_EQ(kProjMoveIdPyroFlame, static_cast<uint16_t>(0x8013u));
+    EXPECT_EQ(kProjMoveIdHydroSlide, static_cast<uint16_t>(0x8014u));
+    EXPECT_EQ(kProjMoveIdHydroSpiral, static_cast<uint16_t>(0x8015u));
+    EXPECT_EQ(kProjMoveIdVineTether, static_cast<uint16_t>(0x8016u));
+    EXPECT_EQ(kProjMoveIdFlareBlitz, static_cast<uint16_t>(0x8017u));
+    EXPECT_EQ(kProjMoveIdPyroAscent, static_cast<uint16_t>(0x8018u));
+    EXPECT_TRUE(!is_fluxo_proj_sentinel(0u));
+    EXPECT_TRUE(!is_fluxo_proj_sentinel(kProjMoveIdPocketShot));
+    EXPECT_TRUE(!is_fluxo_proj_sentinel(kProjMoveIdHydroSlide));
+    for (uint16_t mid : {kProjMoveIdHydroStream, kProjMoveIdBioDisc, kProjMoveIdSolarBurst, kProjMoveIdPyroFlame}) {
+        EXPECT_TRUE(is_fluxo_proj_sentinel(mid));
+        ProjectileState p{};
+        p.move_id = mid;
+        p.flags = make_proj_flags(CharacterId::Fluxo, 0x0Eu);
+        EXPECT_TRUE(!proj_is_seismic(p));
+        EXPECT_TRUE(!proj_is_spit_star(p));
+        EXPECT_TRUE(!proj_is_crescent(p));
+    }
+    ProjectileState hs{};
+    hs.move_id = kProjMoveIdHydroStream;
+    hs.flags = make_proj_flags(CharacterId::Fluxo, 0u);
+    EXPECT_TRUE(!proj_hydro_is_charged(hs));
+    hs.flags = make_proj_flags(CharacterId::Fluxo, kProjFlagHydroCharged);
+    EXPECT_TRUE(proj_hydro_is_charged(hs));
+    EXPECT_EQ(proj_source_char(hs), CharacterId::Fluxo);
+    // Custom6 nibble (14) round-trips cleanly through flags high nibble
+    ProjectileState c6{};
+    c6.flags = make_proj_flags(CharacterId::Custom6, 0u);
+    EXPECT_EQ(proj_source_char(c6), CharacterId::Custom6);
+
+    // 7. 3-stance pose evaluation yields distinct crown heights & Ultimate animation runs cleanly
+    fl.action_state = ActionState::Idle;
+    fl.state_frame = 0u;
+    fl.weapon_holstered = make_fluxo_state(kFluxoFormHydro, 0u);
+    const SkeletonWorldPose p_hydro = sample_fighter_pose(fl, rules);
+    fl.weapon_holstered = make_fluxo_state(kFluxoFormBio, 0u);
+    const SkeletonWorldPose p_bio = sample_fighter_pose(fl, rules);
+    fl.weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+    const SkeletonWorldPose p_pyro = sample_fighter_pose(fl, rules);
+    EXPECT_TRUE(p_hydro.bones[static_cast<std::size_t>(BoneId::Head)].pos.y <
+                p_bio.bones[static_cast<std::size_t>(BoneId::Head)].pos.y);
+    EXPECT_TRUE(p_bio.bones[static_cast<std::size_t>(BoneId::Head)].pos.y <
+                p_pyro.bones[static_cast<std::size_t>(BoneId::Head)].pos.y);
+    fl.action_state = ActionState::Ultimate;
+    fl.special_phase = 1u;
+    fl.state_frame = 18u;
+    const SkeletonWorldPose p_ult = sample_fighter_pose(fl, rules);
+    EXPECT_TRUE(p_pyro.bones[static_cast<std::size_t>(BoneId::HandR)].pos.x !=
+                p_ult.bones[static_cast<std::size_t>(BoneId::HandR)].pos.x);
 }
 
 int main() {

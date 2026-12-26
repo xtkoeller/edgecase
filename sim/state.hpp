@@ -82,6 +82,22 @@ inline constexpr uint16_t kProjMoveIdHoloTreeSeed = 0x800Cu;
 inline constexpr uint16_t kProjMoveIdHoloTree = 0x800Du;
 inline constexpr uint16_t kProjMoveIdHoloTreeFall = 0x800Eu;
 inline constexpr uint16_t kProjMoveIdPocketShot = 0x800Fu;
+inline constexpr uint16_t kProjMoveIdHydroStream = 0x8010u;
+inline constexpr uint16_t kProjMoveIdBioDisc = 0x8011u;
+inline constexpr uint16_t kProjMoveIdSolarBurst = 0x8012u;
+inline constexpr uint16_t kProjMoveIdPyroFlame = 0x8013u;
+// Melee KO sentinels (last_hit_move_id / KO Feed only; never spawned in ProjectileState pool).
+inline constexpr uint16_t kProjMoveIdHydroSlide = 0x8014u;
+inline constexpr uint16_t kProjMoveIdHydroSpiral = 0x8015u;
+inline constexpr uint16_t kProjMoveIdVineTether = 0x8016u;
+inline constexpr uint16_t kProjMoveIdFlareBlitz = 0x8017u;
+inline constexpr uint16_t kProjMoveIdPyroAscent = 0x8018u;
+
+inline constexpr uint8_t kFluxoFormHydro = 0u;
+inline constexpr uint8_t kFluxoFormBio = 1u;
+inline constexpr uint8_t kFluxoFormPyro = 2u;
+inline constexpr uint8_t kFluxoFormCount = 3u;
+inline constexpr uint8_t kFluxoSwapCooldownTicks = 45u;
 
 inline constexpr std::size_t kMaxKoEvents = 24u;
 
@@ -137,6 +153,7 @@ inline constexpr uint8_t kProjFlagCrescentWave = 0x08u;
 inline constexpr uint8_t kProjFlagSlingshotBack = 0x02u;
 inline constexpr uint8_t kProjFlagRocketRidden = 0x02u;
 inline constexpr uint8_t kProjFlagTreeChipped = 0x02u;
+inline constexpr uint8_t kProjFlagHydroCharged = 0x02u;
 
 static_assert(kCharacterCount <= 16u);
 
@@ -204,6 +221,22 @@ static_assert(std::is_trivially_copyable_v<FighterState>);
 static_assert(std::is_standard_layout_v<FighterState>);
 static_assert(std::has_unique_object_representations_v<FighterState>);
 
+// Fluxo form (bits 0..1) and swap cooldown (bits 2..7, ticked every 2nd sim frame -> 45 ticks = 90f)
+// packed inside FighterState::weapon_holstered with zero struct growth.
+[[nodiscard]] constexpr uint8_t fluxo_form(const FighterState& f) noexcept {
+    const uint8_t raw = static_cast<uint8_t>(f.weapon_holstered & 0x03u);
+    return (raw < kFluxoFormCount) ? raw : kFluxoFormHydro;
+}
+
+[[nodiscard]] constexpr uint8_t fluxo_swap_cd(const FighterState& f) noexcept {
+    return static_cast<uint8_t>((f.weapon_holstered >> 2u) & 0x3Fu);
+}
+
+[[nodiscard]] constexpr uint8_t make_fluxo_state(uint8_t form, uint8_t cd) noexcept {
+    return static_cast<uint8_t>(((form < kFluxoFormCount ? form : kFluxoFormHydro) & 0x03u) |
+                                ((cd & 0x3Fu) << 2u));
+}
+
 struct ProjectileState {
     Vec2 pos{};
     Vec2 vel{};
@@ -212,7 +245,7 @@ struct ProjectileState {
     int8_t owner{-1};
     int8_t facing{1};
     uint8_t active{0};
-    // Bits 0..3: kProjFlag* (or Civic sentinel sub-flags); Bits 4..7: source CharacterId nibble (0..13).
+    // Bits 0..3: kProjFlag* (or Civic/Fluxo sentinel sub-flags); Bits 4..7: source CharacterId nibble (0..14).
     uint8_t flags{0};
 
     [[nodiscard]] constexpr bool operator==(const ProjectileState&) const noexcept = default;
@@ -234,20 +267,31 @@ struct ProjectileState {
     return move_id >= kProjMoveIdSlingshot && move_id <= kProjMoveIdPocketShot;
 }
 
+[[nodiscard]] constexpr bool is_fluxo_proj_sentinel(uint16_t move_id) noexcept {
+    return move_id >= kProjMoveIdHydroStream && move_id <= kProjMoveIdPyroFlame;
+}
+
+[[nodiscard]] constexpr bool proj_hydro_is_charged(const ProjectileState& p) noexcept {
+    return p.move_id == kProjMoveIdHydroStream && (p.flags & kProjFlagHydroCharged) != 0u;
+}
+
 [[nodiscard]] constexpr bool proj_is_reflected(const ProjectileState& p) noexcept {
     return (p.flags & kProjFlagReflected) != 0u;
 }
 
 [[nodiscard]] constexpr bool proj_is_seismic(const ProjectileState& p) noexcept {
-    return !is_civic_proj_sentinel(p.move_id) && (p.flags & kProjFlagSeismicWave) != 0u;
+    return !is_civic_proj_sentinel(p.move_id) && !is_fluxo_proj_sentinel(p.move_id) &&
+           (p.flags & kProjFlagSeismicWave) != 0u;
 }
 
 [[nodiscard]] constexpr bool proj_is_spit_star(const ProjectileState& p) noexcept {
-    return !is_civic_proj_sentinel(p.move_id) && (p.flags & kProjFlagSpitStar) != 0u;
+    return !is_civic_proj_sentinel(p.move_id) && !is_fluxo_proj_sentinel(p.move_id) &&
+           (p.flags & kProjFlagSpitStar) != 0u;
 }
 
 [[nodiscard]] constexpr bool proj_is_crescent(const ProjectileState& p) noexcept {
-    return !is_civic_proj_sentinel(p.move_id) && (p.flags & kProjFlagCrescentWave) != 0u;
+    return !is_civic_proj_sentinel(p.move_id) && !is_fluxo_proj_sentinel(p.move_id) &&
+           (p.flags & kProjFlagCrescentWave) != 0u;
 }
 
 [[nodiscard]] constexpr bool proj_rocket_is_ridden(const ProjectileState& p) noexcept {

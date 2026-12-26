@@ -22,6 +22,7 @@ namespace {
         case sim::CharacterId::Quake: return "Quake";
         case sim::CharacterId::Esper: return "Esper";
         case sim::CharacterId::Civic: return "Civic";
+        case sim::CharacterId::Fluxo: return "Fluxo";
         default: return "Custom Fighter";
     }
 }
@@ -718,7 +719,7 @@ void SessionController::reset_dummy(std::size_t dummy_slot, sim::Fixed32 reset_d
     sim::clear_fighter_held_item_on_ko(current_state_, dummy_slot);
 
     sim::FighterState& f = current_state_.fighters[dummy_slot];
-    const sim::CharacterDef& def = rules_.character(f.character_id);
+    const sim::CharacterDef& def = sim::effective_character_def(f, rules_);
     const sim::StageDef& st = rules_.stage(static_cast<sim::StageId>(current_state_.stage.stage_id));
     const sim::Fixed32 clamped_dmg = sim::clamp(reset_damage, sim::Fixed32::zero(), sim::Fixed32::from_int(999));
 

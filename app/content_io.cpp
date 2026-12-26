@@ -153,7 +153,7 @@ void read_vec3_array(const nlohmann::json& arr, sim::Vec3& dst) noexcept {
 }
 
 [[nodiscard]] std::optional<sim::AnimStyle> parse_anim_style(const std::string& name) noexcept {
-    for (uint8_t i = 0u; i <= static_cast<uint8_t>(sim::AnimStyle::Architect); ++i) {
+    for (uint8_t i = 0u; i <= static_cast<uint8_t>(sim::AnimStyle::FluxPyro); ++i) {
         const auto s = static_cast<sim::AnimStyle>(i);
         if (name == anim_style_name(s)) {
             return s;
@@ -397,6 +397,7 @@ ContentMetadata ContentMetadata::defaults() {
         "Quake",
         "Esper",
         "Civic",
+        "Fluxo",
         "Custom 1",
         "Custom 2",
         "Custom 3",
@@ -457,6 +458,9 @@ const char* anim_style_name(sim::AnimStyle style) noexcept {
         case sim::AnimStyle::Siege: return "Siege";
         case sim::AnimStyle::Psychic: return "Psychic";
         case sim::AnimStyle::Architect: return "Architect";
+        case sim::AnimStyle::FluxHydro: return "FluxHydro";
+        case sim::AnimStyle::FluxBio: return "FluxBio";
+        case sim::AnimStyle::FluxPyro: return "FluxPyro";
     }
     return "Balanced";
 }
@@ -497,6 +501,16 @@ const char* special_behavior_name(sim::SpecialBehavior behavior) noexcept {
         case sim::SpecialBehavior::DroneRocket: return "DroneRocket";
         case sim::SpecialBehavior::BalloonLift: return "BalloonLift";
         case sim::SpecialBehavior::HoloTree: return "HoloTree";
+        case sim::SpecialBehavior::PhaseShift: return "PhaseShift";
+        case sim::SpecialBehavior::HydroStream: return "HydroStream";
+        case sim::SpecialBehavior::HydroSlide: return "HydroSlide";
+        case sim::SpecialBehavior::HydroSpiral: return "HydroSpiral";
+        case sim::SpecialBehavior::SolarBurst: return "SolarBurst";
+        case sim::SpecialBehavior::BioDisc: return "BioDisc";
+        case sim::SpecialBehavior::VineTether: return "VineTether";
+        case sim::SpecialBehavior::PyroFlame: return "PyroFlame";
+        case sim::SpecialBehavior::FlareBlitz: return "FlareBlitz";
+        case sim::SpecialBehavior::PyroAscent: return "PyroAscent";
     }
     return "Standard";
 }

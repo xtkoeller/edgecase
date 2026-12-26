@@ -113,6 +113,39 @@ static_assert(sizeof(SimRules) <= 64u * 1024u);
     return f.character_id;
 }
 
+// Strictly restricted to CharacterId::Fluxo so Custom1..Custom6 remain single-form custom slots.
+[[nodiscard]] constexpr const CharacterDef& effective_character_def(
+    const FighterState& f,
+    const SimRules& rules) noexcept {
+    if (f.character_id == CharacterId::Fluxo) {
+        const uint8_t form = fluxo_form(f);
+        if (form > 0u) {
+            return detail::kFluxoAltDefs[form - 1u];
+        }
+        return rules.character(CharacterId::Fluxo);
+    }
+    return rules.character(f.character_id);
+}
+
+[[nodiscard]] constexpr const MoveDef& effective_move_def(
+    const FighterState& f,
+    MoveId mid,
+    const SimRules& rules) noexcept {
+    if (mid == MoveId::NeutralSpecial && (f.special_flags & kSpecialFlagUsingCopy) != 0u) {
+        if (f.copied_character == static_cast<int8_t>(CharacterId::Fluxo)) {
+            const uint8_t form = fluxo_form(f);
+            const CharacterDef& src =
+                (form > 0u) ? detail::kFluxoAltDefs[form - 1u] : rules.character(CharacterId::Fluxo);
+            const std::size_t idx = static_cast<std::size_t>(mid);
+            return (idx < kMoveCount) ? src.moves[idx] : src.moves[static_cast<std::size_t>(MoveId::None)];
+        }
+        return rules.move(effective_move_character(f, mid, rules), mid);
+    }
+    const CharacterDef& ch = effective_character_def(f, rules);
+    const std::size_t idx = static_cast<std::size_t>(mid);
+    return (idx < kMoveCount) ? ch.moves[idx] : ch.moves[static_cast<std::size_t>(MoveId::None)];
+}
+
 [[nodiscard]] constexpr HitboxDef scale_charge_punch_hitbox(
     const HitboxDef& hb,
     uint8_t release_charge) noexcept {
@@ -600,6 +633,96 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
             m.boost_vel_x = F::zero();
             m.boost_vel_y = F::zero();
             break;
+        case SpecialBehavior::PhaseShift:
+            m.total_frames = 20u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::HydroStream:
+            m.total_frames = 28u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::HydroSlide:
+            m.total_frames = 26u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::HydroSpiral:
+            m.total_frames = 34u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::SolarBurst:
+            m.total_frames = 30u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::BioDisc:
+            m.total_frames = 28u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::VineTether:
+            m.total_frames = 32u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::PyroFlame:
+            m.total_frames = 66u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::FlareBlitz:
+            m.total_frames = 38u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
+        case SpecialBehavior::PyroAscent:
+            m.total_frames = 36u;
+            m.landing_lag_frames = 0u;
+            m.is_aerial = 0u;
+            m.spawns_projectile = 0u;
+            m.boost_mode = MoveBoostMode::None;
+            m.boost_vel_x = F::zero();
+            m.boost_vel_y = F::zero();
+            break;
         default:
             break;
     }
@@ -638,7 +761,7 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
         return 0u;
     }
     const CharacterId eff_cid = effective_move_character(f, move_id, rules);
-    const MoveDef& m = rules.move(eff_cid, move_id);
+    const MoveDef& m = effective_move_def(f, move_id, rules);
     const uint16_t fr = f.state_frame;
     const uint8_t ph = f.special_phase;
 
@@ -895,6 +1018,16 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
         case SpecialBehavior::PocketVault:
         case SpecialBehavior::DroneRocket:
         case SpecialBehavior::BalloonLift:
+        case SpecialBehavior::PhaseShift:
+        case SpecialBehavior::HydroStream:
+        case SpecialBehavior::HydroSlide:
+        case SpecialBehavior::HydroSpiral:
+        case SpecialBehavior::SolarBurst:
+        case SpecialBehavior::BioDisc:
+        case SpecialBehavior::VineTether:
+        case SpecialBehavior::PyroFlame:
+        case SpecialBehavior::FlareBlitz:
+        case SpecialBehavior::PyroAscent:
             return 0u;
 
         case SpecialBehavior::HoloTree:
@@ -1019,6 +1152,12 @@ constexpr void apply_special_behavior_preset(MoveDef& m, SpecialBehavior sb) noe
         case SpecialBehavior::PocketVault:
         case SpecialBehavior::DroneRocket:
         case SpecialBehavior::BalloonLift:
+        case SpecialBehavior::PhaseShift:
+        case SpecialBehavior::HydroStream:
+        case SpecialBehavior::BioDisc:
+        case SpecialBehavior::VineTether:
+        case SpecialBehavior::PyroFlame:
+        case SpecialBehavior::FlareBlitz:
             return 2u;
         case SpecialBehavior::SplitDiveKick:
         case SpecialBehavior::ArcPlungeWave:
@@ -1295,7 +1434,7 @@ constexpr void sanitize_character_def(CharacterDef& c) noexcept {
     } else if (c.jumpsquat_frames > 15u) {
         c.jumpsquat_frames = 15u;
     }
-    if (static_cast<uint8_t>(c.anim_style) > static_cast<uint8_t>(AnimStyle::Architect)) {
+    if (static_cast<uint8_t>(c.anim_style) > static_cast<uint8_t>(AnimStyle::FluxPyro)) {
         c.anim_style = AnimStyle::Balanced;
     }
 
