@@ -8298,6 +8298,51 @@ EDGECASE_TEST(PocketVaultItemReleaseFullPoolPreservesVaultAndCapsWeaponCharges) 
         EXPECT_EQ(st.items[1].aux, static_cast<uint16_t>(item_initial_aux(ItemKind::ArcBlaster) / 2u));
         EXPECT_TRUE((st.items[1].flags & kItemFlagPocketBoosted) != 0u);
     }
+
+    // 4. Fix Round 1: pocket-boosted thrown PrismBlade & ArcBlaster apply 1.5x dmg & 1.35x kb_base
+    //    BEFORE clearing kItemFlagPocketBoosted on the dropped weapon!
+    {
+        auto verify_boosted_weapon = [&](ItemKind kind, uint16_t aux,
+                                         Fixed32 base_dmg, Fixed32 base_kb_base, Fixed32 kb_scaling) {
+            GameState st = init_game_state(8033u + static_cast<uint32_t>(kind), 2u, roster, 3u,
+                                           StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+            st.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+            st.fighters[1].pos = Vec2{Fixed32::from_int(0), Fixed32::zero()};
+            st.items[0] = ItemState{};
+            st.items[0].kind = kind;
+            st.items[0].phase = ItemPhase::Thrown;
+            st.items[0].owner = 0;
+            st.items[0].facing = 1;
+            st.items[0].aux = aux;
+            st.items[0].flags = kItemFlagPocketBoosted;
+            st.items[0].pos = Vec2{Fixed32::from_int(0), Fixed32::from_ratio(95, 100)};
+            st.items[0].vel = Vec2{Fixed32::from_ratio(98, 100), Fixed32::zero()};
+            st.items[0].timer = 120u;
+
+            step_combat(st, rules);
+
+            const Fixed32 exp_dmg = scale_fixed_pct(base_dmg, 150);
+            const Fixed32 exp_kb_base = scale_fixed_pct(base_kb_base, 135);
+            const Fixed32 def_w = rules.character(CharacterId::Base).weight_factor;
+            const Fixed32 unboosted_kb = compute_knockback(
+                exp_dmg, exp_dmg, def_w, kb_scaling, base_kb_base, Fixed32::one());
+            const Fixed32 boosted_kb = compute_knockback(
+                exp_dmg, exp_dmg, def_w, kb_scaling, exp_kb_base, Fixed32::one());
+
+            EXPECT_EQ(st.fighters[1].damage, exp_dmg);
+            const Fixed32 actual_vel = st.fighters[1].knockback_vel.length();
+            const Fixed32 unboosted_vel = unboosted_kb * rules.physics.kb_to_vel_scale;
+            const Fixed32 boosted_vel = boosted_kb * rules.physics.kb_to_vel_scale;
+            EXPECT_TRUE(actual_vel > unboosted_vel + Fixed32::from_ratio(1, 100));
+            EXPECT_TRUE(abs(actual_vel - boosted_vel) <= Fixed32::from_ratio(1, 100));
+            EXPECT_EQ(st.items[0].phase, ItemPhase::Falling);
+            EXPECT_TRUE((st.items[0].flags & kItemFlagPocketBoosted) == 0u);
+        };
+        verify_boosted_weapon(ItemKind::PrismBlade, 6u,
+                              Fixed32::from_int(13), Fixed32::from_int(30), Fixed32::from_ratio(88, 100));
+        verify_boosted_weapon(ItemKind::ArcBlaster, 5u,
+                              Fixed32::from_int(9), Fixed32::from_int(22), Fixed32::from_ratio(72, 100));
+    }
 }
 
 EDGECASE_TEST(CivicDroneRocketTapRideBailAndMaxOneCap) {
@@ -8643,6 +8688,59 @@ EDGECASE_TEST(CrossCharacterCountersSafeAgainstHoloTreeAndRiddenDroneRocket) {
         step_frame(st, FrameInputs{}, rules);
         EXPECT_EQ(st.projectiles[0].active, static_cast<uint8_t>(1u));
         EXPECT_TRUE(!proj_rocket_is_ridden(st.projectiles[0]));
+    }
+
+    // 3. Fix Round 1: non-sprout HoloTree spares adjacent PulseMine, while HoloTreeFall (TIMBER!)
+    //    breaks/detonates DataCrate & PulseMine AND still hits fighters without consuming the tree!
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Civic, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(8072u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(220, 100), Fixed32::zero()};
+
+        // Non-sprout grown HoloTree (lifetime=600) next to armed PulseMine -> PulseMine stays Armed!
+        st.projectiles[0].active = 1u;
+        st.projectiles[0].owner = 0;
+        st.projectiles[0].facing = 1;
+        st.projectiles[0].move_id = kProjMoveIdHoloTree;
+        st.projectiles[0].flags = make_proj_flags(CharacterId::Civic, 0u);
+        st.projectiles[0].pos = Vec2{Fixed32::from_int(0), Fixed32::zero()};
+        st.projectiles[0].vel = Vec2::zero();
+        st.projectiles[0].lifetime_frames = 600u;
+
+        st.items[0] = ItemState{};
+        st.items[0].kind = ItemKind::PulseMine;
+        st.items[0].phase = ItemPhase::Armed;
+        st.items[0].flags = kItemFlagArmedLive;
+        st.items[0].timer = 600u;
+        st.items[0].pos = Vec2{Fixed32::from_int(0), Fixed32::zero()};
+
+        st.items[1] = ItemState{};
+        st.items[1].kind = ItemKind::DataCrate;
+        st.items[1].phase = ItemPhase::Grounded;
+        st.items[1].aux = 14u;
+        st.items[1].timer = 600u;
+        st.items[1].pos = Vec2{Fixed32::from_ratio(210, 100), Fixed32::zero()};
+
+        step_combat(st, rules);
+        EXPECT_EQ(st.items[0].phase, ItemPhase::Armed);
+        EXPECT_EQ(st.items[1].phase, ItemPhase::Grounded);
+
+        // Now transform tree into HoloTreeFall (lifetime=12 -> sweep_x = 2.22, r = 0.90)
+        // Put PulseMine at x=1.90, DataCrate at x=2.10, P1 at x=2.20 -> ALL triggered/hit, tree NOT consumed!
+        st.projectiles[0].move_id = kProjMoveIdHoloTreeFall;
+        st.projectiles[0].lifetime_frames = 12u;
+        st.items[0].pos = Vec2{Fixed32::from_ratio(190, 100), Fixed32::zero()};
+
+        step_combat(st, rules);
+        EXPECT_EQ(st.items[0].phase, ItemPhase::Exploding);
+        EXPECT_EQ(st.items[1].phase, ItemPhase::Exploding);
+        EXPECT_EQ(st.fighters[1].damage, Fixed32::from_int(24));
+        EXPECT_EQ(st.projectiles[0].active, static_cast<uint8_t>(1u));
+        EXPECT_EQ(st.projectiles[0].move_id, kProjMoveIdHoloTreeFall);
     }
 }
 

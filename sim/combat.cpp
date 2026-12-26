@@ -1305,6 +1305,51 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             }
             const Fixed32 tcx = proj.pos.x + (thb.local_offset.x * Fixed32::from_int(proj.facing));
             const Fixed32 tcy = proj.pos.y + thb.local_offset.y;
+            if (proj.move_id == kProjMoveIdHoloTreeFall) {
+                // Falling TIMBER! breaks/detonates world items without consuming the sweeping tree.
+                for (std::size_t s = 0u; s < kMaxItems; ++s) {
+                    ItemState& it = state.items[s];
+                    if (it.phase != ItemPhase::Grounded && it.phase != ItemPhase::Falling &&
+                        it.phase != ItemPhase::Armed && it.phase != ItemPhase::Thrown) {
+                        continue;
+                    }
+                    if (it.kind != ItemKind::DataCrate &&
+                        it.kind != ItemKind::PulseMine &&
+                        it.kind != ItemKind::VoidBomb) {
+                        continue;
+                    }
+                    if ((it.flags & kItemFlagPickupGrace) != 0u) {
+                        continue;
+                    }
+                    const Fixed32 ir = (it.kind == ItemKind::DataCrate)
+                                           ? Fixed32::from_ratio(55, 100)
+                                           : Fixed32::from_ratio(45, 100);
+                    const Fixed32 top_y = (it.kind == ItemKind::DataCrate)
+                                              ? (it.pos.y + Fixed32::from_ratio(95, 100))
+                                              : (it.pos.y + Fixed32::from_ratio(80, 100));
+                    const Fixed32 item_cy = clamp(tcy, it.pos.y + Fixed32::from_ratio(20, 100), top_y);
+                    if (!circles_overlap_2d(tcx, tcy, thb.radius, it.pos.x, item_cy, ir)) {
+                        continue;
+                    }
+                    if (it.kind == ItemKind::DataCrate) {
+                        const int32_t dmg_hp = (round_int(thb.damage) > 1) ? round_int(thb.damage) : 1;
+                        if (static_cast<uint32_t>(dmg_hp) >= it.aux) {
+                            it.aux = 0u;
+                            it.phase = ItemPhase::Exploding;
+                            it.hit_targets_mask = 0u;
+                            if ((it.flags & kItemFlagVolatileCrate) != 0u) {
+                                it.flags = static_cast<uint8_t>(it.flags | kItemFlagBlastHitsAll);
+                            }
+                        } else {
+                            it.aux = static_cast<uint16_t>(it.aux - static_cast<uint16_t>(dmg_hp));
+                        }
+                    } else {
+                        it.phase = ItemPhase::Exploding;
+                        it.flags = static_cast<uint8_t>(it.flags | kItemFlagBlastHitsAll);
+                        it.hit_targets_mask = 0u;
+                    }
+                }
+            }
             for (std::size_t d = 0u; d < kMaxPlayers; ++d) {
                 if (static_cast<int8_t>(d) == proj.owner || !vulnerable[d] || pending[d].valid) {
                     continue;
@@ -1612,6 +1657,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             continue;
         }
 
+        const bool pocket_boosted = (it.flags & kItemFlagPocketBoosted) != 0u;
         HitboxDef ihb{};
         if (it.kind == ItemKind::DataCrate) {
             ihb.damage = Fixed32::from_int(16);
@@ -1662,7 +1708,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             it.vel = Vec2{Fixed32::from_int(-hit_face) * Fixed32::from_ratio(14, 100), Fixed32::from_ratio(20, 100)};
         }
 
-        if ((it.flags & kItemFlagPocketBoosted) != 0u) {
+        if (pocket_boosted) {
             ihb.damage = clamp(scale_fixed_pct(ihb.damage, 150), Fixed32::zero(), Fixed32::from_int(99));
             ihb.kb_base = clamp(scale_fixed_pct(ihb.kb_base, 135), Fixed32::zero(), Fixed32::from_int(250));
         }
