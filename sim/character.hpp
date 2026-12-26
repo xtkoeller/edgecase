@@ -18,15 +18,17 @@ enum class CharacterId : uint8_t {
     Titan = 4,    // Titan    (Heavyweight Bruiser)
     Quake = 5,    // Quake    (Heavyweight Siege Sentinel)
     Esper = 6,    // Esper    (Agile Psychic Prodigy)
-    Custom1 = 7,
-    Custom2 = 8,
-    Custom3 = 9,
-    Custom4 = 10,
-    Custom5 = 11,
-    Custom6 = 12,
-    Count = 13,
+    Civic = 7,    // Civic    (Urban Architect Trap/Toolkit Zoner)
+    Custom1 = 8,
+    Custom2 = 9,
+    Custom3 = 10,
+    Custom4 = 11,
+    Custom5 = 12,
+    Custom6 = 13,
+    Count = 14,
 };
 
+inline constexpr std::size_t kBuiltInCharacterCount = 8u;
 inline constexpr std::size_t kCharacterCount = static_cast<std::size_t>(CharacterId::Count);
 inline constexpr std::size_t kMaxHurtboxes = 7;
 
@@ -38,6 +40,7 @@ enum class AnimStyle : uint8_t {
     Heavy = 4,
     Siege = 5,
     Psychic = 6,
+    Architect = 7,
 };
 
 struct HurtboxDef {
@@ -1545,6 +1548,379 @@ namespace detail {
     return def;
 }
 
+[[nodiscard]] constexpr CharacterDef make_civic_character_def() noexcept {
+    using F = Fixed32;
+    CharacterDef def = make_base_character_def();
+
+    // Compact floaty-midweight Urban Architect trap/toolkit zoner (weight ~97 -> 1.03)
+    def.weight_factor = F::from_ratio(103, 100);
+    def.gravity = F::from_ratio(19, 1000);
+    def.max_fall_speed = F::from_ratio(30, 100);
+    def.fast_fall_speed = F::from_ratio(50, 100);
+
+    def.walk_speed = F::from_ratio(16, 100);
+    def.run_speed = F::from_ratio(28, 100);
+    def.ground_accel = F::from_ratio(42, 1000);
+    def.ground_friction = F::from_ratio(30, 1000);
+
+    def.air_speed = F::from_ratio(25, 100);
+    def.air_accel = F::from_ratio(26, 1000);
+    def.air_friction = F::from_ratio(5, 1000);
+
+    def.full_hop_vel = F::from_ratio(53, 100);
+    def.short_hop_vel = F::from_ratio(34, 100);
+    def.double_jump_vel = F::from_ratio(55, 100);
+
+    def.ecb_half_width = F::from_ratio(44, 100);
+    def.ecb_height = F::from_ratio(170, 100);
+    def.ledge_grab_offset_x = F::from_ratio(54, 100);
+    def.ledge_grab_offset_y = F::from_ratio(136, 100);
+
+    def.max_jumps = 2;
+    def.jumpsquat_frames = 4;
+    def.anim_style = AnimStyle::Architect;
+
+    // Compact 1.70u builder rig (feet grounded cleanly at y = 0.00, crown at y = 1.70)
+    def.rest_offsets[static_cast<std::size_t>(BoneId::Pelvis)] = Vec3{F::zero(), F::from_ratio(87, 100), F::zero()};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::Spine)] = Vec3{F::zero(), F::from_ratio(20, 100), F::zero()};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::Chest)] = Vec3{F::zero(), F::from_ratio(24, 100), F::zero()};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::Neck)] = Vec3{F::zero(), F::from_ratio(14, 100), F::zero()};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::Head)] = Vec3{F::zero(), F::from_ratio(25, 100), F::zero()};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::ShoulderL)] =
+        Vec3{F::zero(), F::from_ratio(4, 100), F::from_ratio(-21, 100)};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::ShoulderR)] =
+        Vec3{F::zero(), F::from_ratio(4, 100), F::from_ratio(21, 100)};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::ElbowL)] = Vec3{F::zero(), F::from_ratio(-27, 100), F::zero()};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::HandL)] = Vec3{F::zero(), F::from_ratio(-27, 100), F::zero()};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::ElbowR)] = Vec3{F::zero(), F::from_ratio(-27, 100), F::zero()};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::HandR)] = Vec3{F::zero(), F::from_ratio(-27, 100), F::zero()};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::HipL)] =
+        Vec3{F::zero(), F::from_ratio(-5, 100), F::from_ratio(-13, 100)};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::HipR)] =
+        Vec3{F::zero(), F::from_ratio(-5, 100), F::from_ratio(13, 100)};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::KneeL)] = Vec3{F::zero(), F::from_ratio(-41, 100), F::zero()};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::FootL)] = Vec3{F::zero(), F::from_ratio(-41, 100), F::zero()};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::KneeR)] = Vec3{F::zero(), F::from_ratio(-41, 100), F::zero()};
+    def.rest_offsets[static_cast<std::size_t>(BoneId::FootR)] = Vec3{F::zero(), F::from_ratio(-41, 100), F::zero()};
+
+    def.hurtboxes[0] = HurtboxDef{BoneId::Head, Vec3::zero(), F::from_ratio(25, 100)};
+    def.hurtboxes[1] = HurtboxDef{BoneId::Chest, Vec3::zero(), F::from_ratio(26, 100)};
+    def.hurtboxes[2] = HurtboxDef{BoneId::Pelvis, Vec3::zero(), F::from_ratio(25, 100)};
+    def.hurtboxes[3] = HurtboxDef{BoneId::ElbowL, Vec3::zero(), F::from_ratio(16, 100)};
+    def.hurtboxes[4] = HurtboxDef{BoneId::ElbowR, Vec3::zero(), F::from_ratio(16, 100)};
+    def.hurtboxes[5] = HurtboxDef{BoneId::KneeL, Vec3::zero(), F::from_ratio(18, 100)};
+    def.hurtboxes[6] = HurtboxDef{BoneId::KneeR, Vec3::zero(), F::from_ratio(18, 100)};
+
+    // Crisp utility ground normals (umbrella/wrench sweeps & quick pokes)
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::Jab)];
+        m.total_frames = 14;
+        m.hitbox_count = 2;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(14, 100), F::zero(), F::zero()},
+            F::from_ratio(34, 100), 3, 5,
+            F::from_int(3), F::from_int(11), F::from_ratio(32, 100),
+            degrees_to_bam(48), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::Chest, Vec3{F::from_ratio(14, 100), F::zero(), F::zero()},
+            F::from_ratio(34, 100), 3, 5,
+            F::from_int(3), F::from_int(10), F::from_ratio(30, 100),
+            degrees_to_bam(48), 1, 0, 0};
+    }
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardTilt)];
+        m.total_frames = 22;
+        m.hitbox_count = 2;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(22, 100), F::zero(), F::zero()},
+            F::from_ratio(40, 100), 5, 9,
+            F::from_int(8), F::from_int(19), F::from_ratio(72, 100),
+            degrees_to_bam(40), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::ElbowR, Vec3{F::from_ratio(8, 100), F::zero(), F::zero()},
+            F::from_ratio(38, 100), 5, 9,
+            F::from_int(7), F::from_int(17), F::from_ratio(66, 100),
+            degrees_to_bam(40), 1, 0, 0};
+    }
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::UpTilt)];
+        m.total_frames = 21;
+        m.hitbox_count = 2;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(12, 100), F::from_ratio(16, 100), F::zero()},
+            F::from_ratio(40, 100), 4, 9,
+            F::from_int(7), F::from_int(23), F::from_ratio(74, 100),
+            degrees_to_bam(86), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::Chest, Vec3{F::from_ratio(10, 100), F::from_ratio(12, 100), F::zero()},
+            F::from_ratio(38, 100), 4, 9,
+            F::from_int(6), F::from_int(20), F::from_ratio(68, 100),
+            degrees_to_bam(86), 1, 0, 0};
+    }
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::DownTilt)];
+        m.total_frames = 20;
+        m.hitbox_count = 2;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(18, 100), F::from_ratio(-10, 100), F::zero()},
+            F::from_ratio(36, 100), 5, 8,
+            F::from_int(6), F::from_int(17), F::from_ratio(62, 100),
+            degrees_to_bam(74), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::KneeR, Vec3{F::from_ratio(8, 100), F::zero(), F::zero()},
+            F::from_ratio(34, 100), 5, 8,
+            F::from_int(5), F::from_int(15), F::from_ratio(58, 100),
+            degrees_to_bam(74), 1, 0, 0};
+    }
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::DashAttack)];
+        m.total_frames = 26;
+        m.boost_mode = MoveBoostMode::LungeNoHelpless;
+        m.boost_frame = 3;
+        m.boost_vel_x = F::from_ratio(32, 100);
+        m.boost_vel_y = F::zero();
+        m.hitbox_count = 2;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(16, 100), F::zero(), F::zero()},
+            F::from_ratio(38, 100), 5, 12,
+            F::from_int(8), F::from_int(21), F::from_ratio(68, 100),
+            degrees_to_bam(52), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::Chest, Vec3{F::from_ratio(10, 100), F::zero(), F::zero()},
+            F::from_ratio(38, 100), 5, 12,
+            F::from_int(7), F::from_int(19), F::from_ratio(64, 100),
+            degrees_to_bam(52), 1, 0, 0};
+    }
+
+    // Strongs: Gravity Bowling Core F-Strong, Flare Up-Strong, Excavator Shovel D-Strong
+    {
+        // Chargeable Gravity Bowling Core (Task 2 spawns kProjMoveIdBowlingCore at frame 16)
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardStrong)];
+        m.total_frames = 44;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(20, 100), F::from_ratio(-12, 100), F::zero()},
+            F::from_ratio(38, 100), 16, 19,
+            F::from_int(8), F::from_int(22), F::from_ratio(78, 100),
+            degrees_to_bam(42), 0, 0, 0};
+    }
+    {
+        // Upward burst flare sweep
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::UpStrong)];
+        m.total_frames = 36;
+        m.hitbox_count = 2;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::Head, Vec3{F::from_ratio(8, 100), F::from_ratio(24, 100), F::zero()},
+            F::from_ratio(48, 100), 8, 13,
+            F::from_int(14), F::from_int(29), F::from_ratio(106, 100),
+            degrees_to_bam(88), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::Chest, Vec3{F::from_ratio(8, 100), F::from_ratio(12, 100), F::zero()},
+            F::from_ratio(44, 100), 8, 13,
+            F::from_int(12), F::from_int(25), F::from_ratio(96, 100),
+            degrees_to_bam(88), 1, 0, 0};
+    }
+    {
+        // Dual-sided Excavator Shovel pop-up (82 deg, 12%)
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::DownStrong)];
+        m.total_frames = 38;
+        m.hitbox_count = 2;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(20, 100), F::from_ratio(-10, 100), F::zero()},
+            F::from_ratio(42, 100), 8, 13,
+            F::from_int(12), F::from_int(28), F::from_ratio(92, 100),
+            degrees_to_bam(82), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::HandL, Vec3{F::from_ratio(-20, 100), F::from_ratio(-10, 100), F::zero()},
+            F::from_ratio(42, 100), 8, 13,
+            F::from_int(12), F::from_int(28), F::from_ratio(92, 100),
+            degrees_to_bam(98), 1, 0, 0};
+    }
+
+    // Distinct aerials (paired uniqueness against all 7 other built-ins)
+    {
+        // 360 deg rapid spin poke
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::NeutralAir)];
+        m.total_frames = 24;
+        m.landing_lag_frames = 8;
+        m.is_aerial = 1;
+        m.hitbox_count = 2;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(10, 100), F::zero(), F::zero()},
+            F::from_ratio(42, 100), 3, 15,
+            F::from_int(8), F::from_int(16), F::from_ratio(66, 100),
+            degrees_to_bam(50), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::Pelvis, Vec3::zero(),
+            F::from_ratio(40, 100), 3, 15,
+            F::from_int(6), F::from_int(14), F::from_ratio(58, 100),
+            degrees_to_bam(50), 1, 0, 0};
+    }
+    {
+        // Holo-Slingshot forward (Task 2 spawns kProjMoveIdSlingshot at frame 8)
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardAir)];
+        m.total_frames = 30;
+        m.landing_lag_frames = 10;
+        m.is_aerial = 1;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(16, 100), F::zero(), F::zero()},
+            F::from_ratio(34, 100), 8, 11,
+            F::from_int(7), F::from_int(16), F::from_ratio(64, 100),
+            degrees_to_bam(40), 0, 0, 0};
+    }
+    {
+        // Holo-Slingshot backward (Task 2 spawns kProjMoveIdSlingshot at frame 8)
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::BackAir)];
+        m.total_frames = 30;
+        m.landing_lag_frames = 10;
+        m.is_aerial = 1;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandL, Vec3{F::from_ratio(-16, 100), F::zero(), F::zero()},
+            F::from_ratio(34, 100), 8, 11,
+            F::from_int(8), F::from_int(20), F::from_ratio(86, 100),
+            degrees_to_bam(140), 0, 0, 0};
+    }
+    {
+        // Data-Pod overhead arc (11%, 85 deg)
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::UpAir)];
+        m.total_frames = 25;
+        m.landing_lag_frames = 9;
+        m.is_aerial = 1;
+        m.hitbox_count = 2;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::zero(), F::from_ratio(16, 100), F::zero()},
+            F::from_ratio(44, 100), 5, 10,
+            F::from_int(11), F::from_int(24), F::from_ratio(90, 100),
+            degrees_to_bam(85), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::Head, Vec3{F::zero(), F::from_ratio(12, 100), F::zero()},
+            F::from_ratio(40, 100), 5, 10,
+            F::from_int(9), F::from_int(20), F::from_ratio(82, 100),
+            degrees_to_bam(85), 1, 0, 0};
+    }
+    {
+        // Data-Pod downward meteor spike (13%, 272 deg)
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::DownAir)];
+        m.total_frames = 33;
+        m.landing_lag_frames = 12;
+        m.is_aerial = 1;
+        m.hitbox_count = 2;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::FootR, Vec3{F::zero(), F::from_ratio(-12, 100), F::zero()},
+            F::from_ratio(44, 100), 9, 14,
+            F::from_int(13), F::from_int(25), F::from_ratio(98, 100),
+            degrees_to_bam(272), 0, 0, 0};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::KneeR, Vec3{F::zero(), F::from_ratio(-6, 100), F::zero()},
+            F::from_ratio(40, 100), 9, 14,
+            F::from_int(11), F::from_int(22), F::from_ratio(90, 100),
+            degrees_to_bam(272), 1, 0, 0};
+    }
+
+    // Extended-reach Holo-Net Grab & rewarding throws
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::Grab)];
+        m.total_frames = 28;
+        m.hitbox_count = 2;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::from_ratio(52, 100), F::zero(), F::zero()},
+            F::from_ratio(56, 100), 10, 15,
+            F::zero(), F::zero(), F::zero(),
+            0u, 0, 1, 1};
+        m.hitboxes[1] = HitboxDef{
+            BoneId::Chest, Vec3{F::from_ratio(26, 100), F::zero(), F::zero()},
+            F::from_ratio(44, 100), 10, 15,
+            F::zero(), F::zero(), F::zero(),
+            0u, 1, 1, 1};
+    }
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::ForwardThrow)];
+        m.total_frames = 20;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3::zero(),
+            F::from_ratio(50, 100), 8, 8,
+            F::from_int(11), F::from_int(34), F::from_ratio(90, 100),
+            degrees_to_bam(40), 0, 0, 1};
+    }
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::BackThrow)];
+        m.total_frames = 22;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandL, Vec3::zero(),
+            F::from_ratio(50, 100), 9, 9,
+            F::from_int(14), F::from_int(38), F::from_ratio(106, 100),
+            degrees_to_bam(138), 0, 0, 1};
+    }
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::UpThrow)];
+        m.total_frames = 22;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::HandR, Vec3{F::zero(), F::from_ratio(25, 100), F::zero()},
+            F::from_ratio(50, 100), 8, 8,
+            F::from_int(12), F::from_int(36), F::from_ratio(96, 100),
+            degrees_to_bam(88), 0, 0, 1};
+    }
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::DownThrow)];
+        m.total_frames = 22;
+        m.hitbox_count = 1;
+        m.hitboxes[0] = HitboxDef{
+            BoneId::Pelvis, Vec3{F::from_ratio(18, 100), F::zero(), F::zero()},
+            F::from_ratio(50, 100), 9, 9,
+            F::from_int(9), F::from_int(26), F::from_ratio(56, 100),
+            degrees_to_bam(78), 0, 0, 1};
+    }
+
+    // 4 Urban Architect Specials (state machines implemented in Task 2)
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)];
+        m.total_frames = 28;
+        m.spawns_projectile = 0;
+        m.special_behavior = SpecialBehavior::PocketVault;
+        m.boost_mode = MoveBoostMode::None;
+        m.boost_vel_x = F::zero();
+        m.boost_vel_y = F::zero();
+        m.hitbox_count = 0;
+    }
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::SideSpecial)];
+        m.total_frames = 32;
+        m.spawns_projectile = 0;
+        m.special_behavior = SpecialBehavior::DroneRocket;
+        m.boost_mode = MoveBoostMode::None;
+        m.boost_vel_x = F::zero();
+        m.boost_vel_y = F::zero();
+        m.hitbox_count = 0;
+    }
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::UpSpecial)];
+        m.total_frames = 145;
+        m.spawns_projectile = 0;
+        m.special_behavior = SpecialBehavior::BalloonLift;
+        m.boost_mode = MoveBoostMode::None;
+        m.boost_vel_x = F::zero();
+        m.boost_vel_y = F::zero();
+        m.hitbox_count = 0;
+    }
+    {
+        auto& m = def.moves[static_cast<std::size_t>(MoveId::DownSpecial)];
+        m.total_frames = 28;
+        m.spawns_projectile = 0;
+        m.special_behavior = SpecialBehavior::HoloTree;
+        m.boost_mode = MoveBoostMode::None;
+        m.boost_vel_x = F::zero();
+        m.boost_vel_y = F::zero();
+        m.hitbox_count = 0;
+    }
+
+    return def;
+}
+
 inline constexpr std::array<CharacterDef, kCharacterCount> kCharacterDefs = {
     make_base_character_def(),
     make_striker_character_def(),
@@ -1553,6 +1929,7 @@ inline constexpr std::array<CharacterDef, kCharacterCount> kCharacterDefs = {
     make_titan_character_def(),
     make_quake_character_def(),
     make_esper_character_def(),
+    make_civic_character_def(),
     make_base_character_def(),  // Custom1
     make_base_character_def(),  // Custom2
     make_base_character_def(),  // Custom3

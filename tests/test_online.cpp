@@ -1927,7 +1927,7 @@ EDGECASE_TEST(test_protocol_mismatch_hello_handshake) {
 }
 
 EDGECASE_TEST(test_protocol_v3_hazards_enabled_roundtrip_lobby_sync_and_v2_rejection) {
-    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(11u));
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(12u));
 
     // 1. Wire round-trip for hazards_enabled = 0u and 1u across all 5 room/match messages
     for (uint8_t hz = 0u; hz <= 1u; ++hz) {
@@ -2403,7 +2403,7 @@ EDGECASE_TEST(test_pass63_protocol_v5_items_mode_roundtrip_lobby_and_ranked_lock
 }
 
 EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) {
-    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(11u));
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(12u));
 
     // 1. ultimates_enabled wire round-trip across all 5 room/match messages
     for (uint8_t ult = 0u; ult <= 1u; ++ult) {
@@ -2531,7 +2531,7 @@ EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) 
     EXPECT_TRUE(pump_until(srv, both, now_ms, 80, [&] {
         return host.current_room().members.size() == 2u &&
                host.current_room().members[0].character_id == 6u &&
-               host.current_room().members[1].character_id == 12u;
+               host.current_room().members[1].character_id == 13u;
     }));
 
     // 3. Legacy 12->13 slot migration in accounts.tsv and matches.tsv (#schema=2)
@@ -2567,15 +2567,16 @@ EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) 
     if (acc != nullptr) {
         EXPECT_EQ(acc->char_picks[0], 1u);
         EXPECT_EQ(acc->char_picks[5], 6u);
-        EXPECT_EQ(acc->char_picks[6], 0u);  // Esper inserted as 0!
-        EXPECT_EQ(acc->char_picks[7], 7u);  // old Custom1 -> Custom1 (7)
-        EXPECT_EQ(acc->char_picks[12], 12u); // old Custom6 -> Custom6 (12)
+        EXPECT_EQ(acc->char_picks[6], 0u);   // Esper inserted as 0!
+        EXPECT_EQ(acc->char_picks[7], 0u);   // Civic inserted as 0!
+        EXPECT_EQ(acc->char_picks[8], 7u);   // old Custom1 -> Custom1 (8)
+        EXPECT_EQ(acc->char_picks[13], 12u); // old Custom6 -> Custom6 (13)
     }
     StoreProfileSummary prof{};
     std::vector<StoreRecentMatch> recent{};
     EXPECT_TRUE(store.get_profile("OldCustom", prof, recent, 5u));
     EXPECT_EQ(recent.size(), static_cast<std::size_t>(1u));
-    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(7u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(8u));
 
     // Recording a new match with Esper (6) writes #schema=2 so reload MUST NOT shift Esper!
     MatchRecordInput nm{};
@@ -2596,7 +2597,119 @@ EDGECASE_TEST(test_pass70_protocol_v9_ultimates_ranked_lock_and_slot_migration) 
     EXPECT_TRUE(reloaded.get_profile("OldCustom", prof, recent, 5u));
     EXPECT_EQ(recent.size(), static_cast<std::size_t>(2u));
     EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(6u));  // Esper stayed 6!
-    EXPECT_EQ(recent[1].character_id, static_cast<uint8_t>(7u));  // Legacy Custom1 stayed 7!
+    EXPECT_EQ(recent[1].character_id, static_cast<uint8_t>(8u));  // Legacy Custom1 stayed 8!
+    std::filesystem::remove_all(tmp_dir, ec);
+}
+
+EDGECASE_TEST(AccountStoreDualMigration12And13To14SchemaV3) {
+    EXPECT_EQ(kProtocolVersion, static_cast<uint8_t>(12u));
+    const std::filesystem::path tmp_dir =
+        std::filesystem::temp_directory_path() / "edgecase_test_account_store_pass80";
+    std::error_code ec{};
+    std::filesystem::remove_all(tmp_dir, ec);
+    std::filesystem::create_directories(tmp_dir, ec);
+
+    const std::string hex16(32u, 'c');
+    const std::string hex32(64u, 'd');
+    const std::string hex32_zero(64u, '0');
+    {
+        std::ofstream ofs(tmp_dir / "accounts.tsv", std::ios::binary | std::ios::trunc);
+        ofs << "#EDGECASE_ACCOUNTS_V1\n";
+        // Row 1: pre-v0.7.0 12-col pick history (0..5 built-ins, 6..11 Custom1..6)
+        ofs << "1\tLegacyV6\t" << hex16 << "\t" << hex32 << "\t" << hex32_zero
+            << "\t1100\t1\t0\t0\t1\t10\t20\t30\t40\t50\t60\t70\t80\t90\t100\t110\t120\n";
+        // Row 2: v0.7.x 13-col pick history (0..6 built-ins incl. Esper=6, 7..12 Custom1..6)
+        ofs << "2\tLegacyV7\t" << hex16 << "\t" << hex32 << "\t" << hex32_zero
+            << "\t1250\t2\t1\t0\t3\t1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t12\t13\n";
+    }
+    {
+        // First load v1 (unversioned) match file: cid 5 stays 5, cid 6 shifts +2 -> 8
+        std::ofstream ofs(tmp_dir / "matches.tsv", std::ios::binary | std::ios::trunc);
+        ofs << "#EDGECASE_MATCHES_V1\n";
+        ofs << "1\t1700001000\t0\t3\t0\t2\t0\t250"
+            << "\t1\tLegacyV6\t6\t1\t1100\t0\t2"
+            << "\t2\tLegacyV7\t5\t2\t1250\t0\t0\n";
+    }
+
+    AccountStore store_v1{};
+    EXPECT_TRUE(store_v1.init(tmp_dir.string()));
+    const AccountRecord* v6 = store_v1.find_by_username("LegacyV6");
+    const AccountRecord* v7 = store_v1.find_by_username("LegacyV7");
+    EXPECT_TRUE(v6 != nullptr && v7 != nullptr);
+    if (v6 != nullptr) {
+        EXPECT_EQ(v6->char_picks[5], 60u);
+        EXPECT_EQ(v6->char_picks[6], 0u);
+        EXPECT_EQ(v6->char_picks[7], 0u);
+        EXPECT_EQ(v6->char_picks[8], 70u);
+        EXPECT_EQ(v6->char_picks[13], 120u);
+    }
+    if (v7 != nullptr) {
+        EXPECT_EQ(v7->char_picks[5], 6u);
+        EXPECT_EQ(v7->char_picks[6], 7u);
+        EXPECT_EQ(v7->char_picks[7], 0u);
+        EXPECT_EQ(v7->char_picks[8], 8u);
+        EXPECT_EQ(v7->char_picks[13], 13u);
+    }
+    StoreProfileSummary prof{};
+    std::vector<StoreRecentMatch> recent{};
+    EXPECT_TRUE(store_v1.get_profile("LegacyV6", prof, recent, 5u));
+    EXPECT_EQ(recent.size(), static_cast<std::size_t>(1u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(8u));
+    EXPECT_TRUE(store_v1.get_profile("LegacyV7", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(5u));
+
+    // Now test v0.7.x #schema=2 matches: Esper (6) stays 6, v0.7.x Custom1 (7) shifts +1 -> 8, Custom6 (12) -> 13
+    {
+        std::ofstream ofs(tmp_dir / "matches.tsv", std::ios::binary | std::ios::trunc);
+        ofs << "#EDGECASE_MATCHES_V1\n#schema=2\n";
+        ofs << "2\t1700002000\t0\t3\t0\t2\t0\t260"
+            << "\t2\tLegacyV7\t6\t1\t1250\t0\t1"
+            << "\t1\tLegacyV6\t7\t2\t1100\t0\t0\n";
+    }
+    AccountStore store_v2{};
+    EXPECT_TRUE(store_v2.init(tmp_dir.string()));
+    EXPECT_TRUE(store_v2.get_profile("LegacyV7", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(6u));
+    EXPECT_TRUE(store_v2.get_profile("LegacyV6", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(8u));
+
+    // Save a new match with Civic (7) and Custom6 (13) -> writes #schema=3 and reloads unchanged!
+    MatchRecordInput nm{};
+    nm.timestamp_unix_s = 1700003000u;
+    nm.stage_id = 0u;
+    nm.stocks = 3u;
+    nm.ranked = 0u;
+    nm.player_count = 2u;
+    nm.winner_slot = 0u;
+    nm.final_frame = 270u;
+    nm.slots[0] = MatchRecordSlotInput{0u, 1u, "LegacyV6", static_cast<uint8_t>(edgecase::sim::CharacterId::Civic), 1u, 2u};
+    nm.slots[1] = MatchRecordSlotInput{1u, 2u, "LegacyV7", static_cast<uint8_t>(edgecase::sim::CharacterId::Custom6), 2u, 0u};
+    MatchRatedBroadcastData rated{};
+    EXPECT_TRUE(store_v2.record_completed_match(nm, rated));
+
+    {
+        std::ifstream ifs(tmp_dir / "matches.tsv");
+        std::string hdr1, hdr2;
+        std::getline(ifs, hdr1);
+        std::getline(ifs, hdr2);
+        EXPECT_EQ(hdr1, std::string("#EDGECASE_MATCHES_V1"));
+        EXPECT_EQ(hdr2, std::string("#schema=3"));
+    }
+
+    AccountStore reloaded{};
+    EXPECT_TRUE(reloaded.init(tmp_dir.string()));
+    EXPECT_TRUE(reloaded.get_profile("LegacyV6", prof, recent, 5u));
+    EXPECT_EQ(recent.size(), static_cast<std::size_t>(2u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(7u));   // Civic stays 7
+    EXPECT_EQ(recent[1].character_id, static_cast<uint8_t>(8u));   // migrated Custom1 stays 8
+    EXPECT_TRUE(reloaded.get_profile("LegacyV7", prof, recent, 5u));
+    EXPECT_EQ(recent[0].character_id, static_cast<uint8_t>(13u));  // Custom6 stays 13
+    EXPECT_EQ(recent[1].character_id, static_cast<uint8_t>(6u));   // Esper stays 6
+    const AccountRecord* reloaded_v6 = reloaded.find_by_username("LegacyV6");
+    EXPECT_TRUE(reloaded_v6 != nullptr);
+    if (reloaded_v6 != nullptr) {
+        EXPECT_EQ(reloaded_v6->char_picks[7], 1u);
+    }
     std::filesystem::remove_all(tmp_dir, ec);
 }
 

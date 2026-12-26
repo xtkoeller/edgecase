@@ -642,7 +642,7 @@ bool AccountStore::load_accounts() {
         bool picks_ok = true;
         const std::size_t raw_pick_cols = cols.size() - 10u;
         if (raw_pick_cols == 12u) {
-            // Legacy pre-v0.7.0 12-slot row: preserve 0..5, insert Esper=0 at slot 6, shift 6..11 -> 7..12.
+            // Legacy pre-v0.7.0 12-slot row: preserve 0..5, insert Esper=0 (6) & Civic=0 (7), shift 6..11 -> 8..13.
             for (std::size_t c = 0; c < 6u; ++c) {
                 if (!parse_u32(cols[10u + c], rec.char_picks[c])) {
                     picks_ok = false;
@@ -650,8 +650,26 @@ bool AccountStore::load_accounts() {
                 }
             }
             rec.char_picks[6u] = 0u;
+            rec.char_picks[7u] = 0u;
             if (picks_ok) {
                 for (std::size_t c = 6u; c < 12u; ++c) {
+                    if (!parse_u32(cols[10u + c], rec.char_picks[c + 2u])) {
+                        picks_ok = false;
+                        break;
+                    }
+                }
+            }
+        } else if (raw_pick_cols == 13u) {
+            // v0.7.x 13-slot row: preserve 0..6, insert Civic=0 (7), shift 7..12 -> 8..13.
+            for (std::size_t c = 0; c < 7u; ++c) {
+                if (!parse_u32(cols[10u + c], rec.char_picks[c])) {
+                    picks_ok = false;
+                    break;
+                }
+            }
+            rec.char_picks[7u] = 0u;
+            if (picks_ok) {
+                for (std::size_t c = 7u; c < 13u; ++c) {
                     if (!parse_u32(cols[10u + c], rec.char_picks[c + 1u])) {
                         picks_ok = false;
                         break;
@@ -695,7 +713,7 @@ bool AccountStore::load_matches() {
 
     std::string line;
     bool first_line = true;
-    bool schema_v2 = false;
+    int schema_ver = 1;
     while (std::getline(ifs, line)) {
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
@@ -708,14 +726,20 @@ bool AccountStore::load_matches() {
             if (line == kMatchesHeader) {
                 continue;
             }
+            if (line.find("#schema=3") != std::string::npos) {
+                schema_ver = 3;
+                continue;
+            }
             if (line.find("#schema=2") != std::string::npos) {
-                schema_v2 = true;
+                schema_ver = 2;
                 continue;
             }
         }
         if (line[0] == '#') {
-            if (line.find("#schema=2") != std::string::npos) {
-                schema_v2 = true;
+            if (line.find("#schema=3") != std::string::npos) {
+                schema_ver = 3;
+            } else if (line.find("#schema=2") != std::string::npos) {
+                schema_ver = 2;
             }
             continue;
         }
@@ -761,8 +785,9 @@ bool AccountStore::load_matches() {
             if (!parse_i32(cols[base + 4u], m.slots[i].elo_before)) { slots_ok = false; break; }
             if (!parse_i32(cols[base + 5u], delta_i32)) { slots_ok = false; break; }
             if (!parse_u32(cols[base + 6u], rem_s)) { slots_ok = false; break; }
-            if (!schema_v2 && cid >= static_cast<uint32_t>(sim::CharacterId::Esper) &&
-                cid + 1u < sim::kCharacterCount) {
+            if (schema_ver == 1 && cid >= 6u && cid + 2u < sim::kCharacterCount) {
+                cid += 2u;
+            } else if (schema_ver == 2 && cid >= 7u && cid + 1u < sim::kCharacterCount) {
                 cid += 1u;
             }
             m.slots[i].character_id = static_cast<uint8_t>(cid);
@@ -805,7 +830,7 @@ bool AccountStore::save_accounts() const {
 
 bool AccountStore::save_matches() const {
     std::ostringstream oss;
-    oss << kMatchesHeader << '\n' << "#schema=2\n";
+    oss << kMatchesHeader << '\n' << "#schema=3\n";
     for (const MatchHistoryRecord& m : matches_) {
         oss << m.match_seq << '\t'
             << m.timestamp_unix_s << '\t'

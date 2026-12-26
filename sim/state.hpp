@@ -54,6 +54,7 @@ inline constexpr uint8_t kItemFlagArmedLive = 0x02u;
 inline constexpr uint8_t kItemFlagPickupBurst = 0x04u;
 inline constexpr uint8_t kItemFlagVolatileCrate = 0x08u;
 inline constexpr uint8_t kItemFlagBlastHitsAll = 0x10u;
+inline constexpr uint8_t kItemFlagPocketBoosted = 0x20u;
 
 // FighterState::item_flags:
 // Low nibble (0x0F): 1-tick presentation pulses cleared at top of step_physics (even during hitlag).
@@ -74,6 +75,13 @@ inline constexpr uint16_t kProjMoveIdPsiThunder = 0x8005u;
 inline constexpr uint16_t kProjMoveIdUltimate = 0x8006u;
 inline constexpr uint16_t kProjMoveIdChargedBlastMid = 0x8007u;
 inline constexpr uint16_t kProjMoveIdPsiFirePillar = 0x8008u;
+inline constexpr uint16_t kProjMoveIdSlingshot = 0x8009u;
+inline constexpr uint16_t kProjMoveIdBowlingCore = 0x800Au;
+inline constexpr uint16_t kProjMoveIdDroneRocket = 0x800Bu;
+inline constexpr uint16_t kProjMoveIdHoloTreeSeed = 0x800Cu;
+inline constexpr uint16_t kProjMoveIdHoloTree = 0x800Du;
+inline constexpr uint16_t kProjMoveIdHoloTreeFall = 0x800Eu;
+inline constexpr uint16_t kProjMoveIdPocketShot = 0x800Fu;
 
 inline constexpr std::size_t kMaxKoEvents = 24u;
 
@@ -126,6 +134,8 @@ inline constexpr uint8_t kProjFlagReflected = 0x01u;
 inline constexpr uint8_t kProjFlagSeismicWave = 0x02u;
 inline constexpr uint8_t kProjFlagSpitStar = 0x04u;
 inline constexpr uint8_t kProjFlagCrescentWave = 0x08u;
+inline constexpr uint8_t kProjFlagRocketRidden = 0x02u;
+inline constexpr uint8_t kProjFlagTreeChipped = 0x02u;
 
 static_assert(kCharacterCount <= 16u);
 
@@ -201,7 +211,7 @@ struct ProjectileState {
     int8_t owner{-1};
     int8_t facing{1};
     uint8_t active{0};
-    // Bits 0..3: kProjFlag* bits; Bits 4..7: source CharacterId nibble (0..11).
+    // Bits 0..3: kProjFlag* (or Civic sentinel sub-flags); Bits 4..7: source CharacterId nibble (0..13).
     uint8_t flags{0};
 
     [[nodiscard]] constexpr bool operator==(const ProjectileState&) const noexcept = default;
@@ -219,20 +229,51 @@ struct ProjectileState {
                : CharacterId::Base;
 }
 
+[[nodiscard]] constexpr bool is_civic_proj_sentinel(uint16_t move_id) noexcept {
+    return move_id >= kProjMoveIdSlingshot && move_id <= kProjMoveIdPocketShot;
+}
+
 [[nodiscard]] constexpr bool proj_is_reflected(const ProjectileState& p) noexcept {
     return (p.flags & kProjFlagReflected) != 0u;
 }
 
 [[nodiscard]] constexpr bool proj_is_seismic(const ProjectileState& p) noexcept {
-    return (p.flags & kProjFlagSeismicWave) != 0u;
+    return !is_civic_proj_sentinel(p.move_id) && (p.flags & kProjFlagSeismicWave) != 0u;
 }
 
 [[nodiscard]] constexpr bool proj_is_spit_star(const ProjectileState& p) noexcept {
-    return (p.flags & kProjFlagSpitStar) != 0u;
+    return !is_civic_proj_sentinel(p.move_id) && (p.flags & kProjFlagSpitStar) != 0u;
 }
 
 [[nodiscard]] constexpr bool proj_is_crescent(const ProjectileState& p) noexcept {
-    return (p.flags & kProjFlagCrescentWave) != 0u;
+    return !is_civic_proj_sentinel(p.move_id) && (p.flags & kProjFlagCrescentWave) != 0u;
+}
+
+[[nodiscard]] constexpr bool proj_rocket_is_ridden(const ProjectileState& p) noexcept {
+    return p.move_id == kProjMoveIdDroneRocket && (p.flags & kProjFlagRocketRidden) != 0u;
+}
+
+[[nodiscard]] constexpr bool proj_tree_is_chipped(const ProjectileState& p) noexcept {
+    return p.move_id == kProjMoveIdHoloTree && (p.flags & kProjFlagTreeChipped) != 0u;
+}
+
+[[nodiscard]] constexpr uint8_t proj_pocket_class(const ProjectileState& p) noexcept {
+    return static_cast<uint8_t>((p.flags >> 1u) & 0x07u);
+}
+
+[[nodiscard]] constexpr uint8_t proj_bowling_charge_tier(const ProjectileState& p) noexcept {
+    return static_cast<uint8_t>((p.flags >> 1u) & 0x07u);
+}
+
+[[nodiscard]] constexpr uint8_t proj_tree_hit_mask(const ProjectileState& p) noexcept {
+    return static_cast<uint8_t>(p.vel.y.raw & 0x3F);
+}
+
+constexpr void proj_tree_mark_hit(ProjectileState& p, uint8_t victim_idx) noexcept {
+    if (victim_idx < 6u) {
+        p.vel.y.raw |= static_cast<int32_t>(1u << victim_idx);
+        p.vel.x = Fixed32::zero();
+    }
 }
 
 [[nodiscard]] constexpr bool proj_is_arc_bolt(const ProjectileState& p) noexcept {

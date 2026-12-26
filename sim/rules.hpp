@@ -1102,7 +1102,7 @@ constexpr void sanitize_character_def(CharacterDef& c) noexcept {
     } else if (c.jumpsquat_frames > 15u) {
         c.jumpsquat_frames = 15u;
     }
-    if (static_cast<uint8_t>(c.anim_style) > static_cast<uint8_t>(AnimStyle::Psychic)) {
+    if (static_cast<uint8_t>(c.anim_style) > static_cast<uint8_t>(AnimStyle::Architect)) {
         c.anim_style = AnimStyle::Balanced;
     }
 

@@ -2141,7 +2141,8 @@ bool draw_match_hud_and_lab_ui(
                             "MultiHitRise", "CounterRiposte", "CommandGrabRise", "SplitDiveKick",
                             "AimableDashRise", "ArcPlungeWave", "MonolithDrop", "HelicopterSpin",
                             "DrumSlam", "ArmoredRise", "CitadelAnchor",
-                            "BlasterChargeOrMelee", "PsiFlash", "PsiBurn", "PsiRocket", "PsiMagnet"};
+                            "BlasterChargeOrMelee", "PsiFlash", "PsiBurn", "PsiRocket", "PsiMagnet",
+                            "PocketVault", "DroneRocket", "BalloonLift", "HoloTree"};
                         static_assert(IM_ARRAYSIZE(spec_labels) == sim::kSpecialBehaviorCount);
                         int spb = static_cast<int>(mv.special_behavior);
                         ImGui::SetNextItemWidth(195.0f);

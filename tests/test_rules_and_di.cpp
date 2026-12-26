@@ -424,7 +424,8 @@ EDGECASE_TEST(test_articulated_walk_run_knees_and_elbows) {
 
 EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     // 1. Multi-slot capacities & stack-safe POD guarantees
-    EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(13));
+    EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(14));
+    EXPECT_EQ(kBuiltInCharacterCount, static_cast<std::size_t>(8));
     EXPECT_EQ(kStageCount, static_cast<std::size_t>(12));
     EXPECT_EQ(kMoveCount, static_cast<std::size_t>(25));
     EXPECT_TRUE(sizeof(SimRules) <= 64u * 1024u);
@@ -462,8 +463,9 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
               static_cast<uint8_t>(0));
     EXPECT_EQ(static_cast<uint8_t>(CharacterId::Quake), static_cast<uint8_t>(5));
     EXPECT_EQ(static_cast<uint8_t>(CharacterId::Esper), static_cast<uint8_t>(6));
-    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom1), static_cast<uint8_t>(7));
-    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom6), static_cast<uint8_t>(12));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Civic), static_cast<uint8_t>(7));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom1), static_cast<uint8_t>(8));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Custom6), static_cast<uint8_t>(13));
     EXPECT_EQ(quake.anim_style, AnimStyle::Siege);
     EXPECT_EQ(quake.weight_factor, Fixed32::from_ratio(74, 100));
     EXPECT_EQ(quake.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior,
@@ -490,13 +492,13 @@ EDGECASE_TEST(test_multislot_roster_stages_per_character_moves_and_sanitizers) {
     EXPECT_EQ(esper.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior,
               SpecialBehavior::PsiMagnet);
 
-    // Every pair of the 7 built-in fighters has distinct aerial kits
+    // Every pair of the 8 built-in fighters has distinct aerial kits
     constexpr std::array<MoveId, 5> kAerials = {
         MoveId::NeutralAir, MoveId::ForwardAir, MoveId::BackAir, MoveId::UpAir, MoveId::DownAir,
     };
-    for (std::size_t a = 0; a < 7u; ++a) {
+    for (std::size_t a = 0; a < kBuiltInCharacterCount; ++a) {
         const CharacterDef& ca = rules.character(static_cast<CharacterId>(a));
-        for (std::size_t b = a + 1u; b < 7u; ++b) {
+        for (std::size_t b = a + 1u; b < kBuiltInCharacterCount; ++b) {
             const CharacterDef& cb = rules.character(static_cast<CharacterId>(b));
             bool any_diff = false;
             for (MoveId mid : kAerials) {
@@ -1875,6 +1877,172 @@ EDGECASE_TEST(test_pass63_item_state_layout_arc_bolt_and_prism_blade_hitboxes) {
     EXPECT_TRUE(spawn_item(st, ItemKind::VoidBomb, Vec2::zero(), stg) >= 0);
     EXPECT_TRUE(spawn_item(st, ItemKind::MendCore, Vec2::zero(), stg) >= 0);
     EXPECT_EQ(spawn_item(st, ItemKind::OverclockShard, Vec2::zero(), stg), static_cast<int8_t>(-1));
+}
+
+EDGECASE_TEST(CivicCharacterDefAndSentinelFlagIsolation) {
+    // 1. Roster count & zero-bloat POD invariants
+    EXPECT_EQ(kBuiltInCharacterCount, static_cast<std::size_t>(8u));
+    EXPECT_EQ(kCharacterCount, static_cast<std::size_t>(14u));
+    EXPECT_EQ(static_cast<uint8_t>(CharacterId::Civic), static_cast<uint8_t>(7u));
+    EXPECT_EQ(static_cast<uint8_t>(AnimStyle::Architect), static_cast<uint8_t>(7u));
+    EXPECT_EQ(kSpecialBehaviorCount, static_cast<std::size_t>(25u));
+    EXPECT_EQ(sizeof(FighterState), static_cast<std::size_t>(100));
+    EXPECT_EQ(sizeof(ProjectileState), static_cast<std::size_t>(24));
+    EXPECT_EQ(sizeof(ItemState), static_cast<std::size_t>(28));
+    EXPECT_EQ(sizeof(StageState), static_cast<std::size_t>(16));
+    EXPECT_EQ(sizeof(KoEvent), static_cast<std::size_t>(12));
+    EXPECT_EQ(sizeof(GameState), static_cast<std::size_t>(1468));
+    EXPECT_TRUE(std::is_trivially_copyable_v<FighterState> && std::is_standard_layout_v<FighterState> &&
+                std::has_unique_object_representations_v<FighterState>);
+    EXPECT_TRUE(std::is_trivially_copyable_v<ProjectileState> && std::is_standard_layout_v<ProjectileState> &&
+                std::has_unique_object_representations_v<ProjectileState>);
+    EXPECT_TRUE(std::is_trivially_copyable_v<ItemState> && std::is_standard_layout_v<ItemState> &&
+                std::has_unique_object_representations_v<ItemState>);
+    EXPECT_TRUE(std::is_trivially_copyable_v<StageState> && std::is_standard_layout_v<StageState> &&
+                std::has_unique_object_representations_v<StageState>);
+    EXPECT_TRUE(std::is_trivially_copyable_v<KoEvent> && std::is_standard_layout_v<KoEvent> &&
+                std::has_unique_object_representations_v<KoEvent>);
+    EXPECT_TRUE(std::is_trivially_copyable_v<GameState> && std::is_standard_layout_v<GameState> &&
+                std::has_unique_object_representations_v<GameState>);
+
+    // 2. Civic attributes, specials, grab & sanitizer acceptance
+    const SimRules rules = SimRules::defaults();
+    const CharacterDef& civic = rules.character(CharacterId::Civic);
+    EXPECT_EQ(civic.anim_style, AnimStyle::Architect);
+    EXPECT_EQ(civic.weight_factor, Fixed32::from_ratio(103, 100));
+    EXPECT_EQ(civic.gravity, Fixed32::from_ratio(19, 1000));
+    EXPECT_EQ(civic.max_fall_speed, Fixed32::from_ratio(30, 100));
+    EXPECT_EQ(civic.fast_fall_speed, Fixed32::from_ratio(50, 100));
+    EXPECT_EQ(civic.walk_speed, Fixed32::from_ratio(16, 100));
+    EXPECT_EQ(civic.run_speed, Fixed32::from_ratio(28, 100));
+    EXPECT_EQ(civic.air_speed, Fixed32::from_ratio(25, 100));
+    EXPECT_EQ(civic.full_hop_vel, Fixed32::from_ratio(53, 100));
+    EXPECT_EQ(civic.short_hop_vel, Fixed32::from_ratio(34, 100));
+    EXPECT_EQ(civic.double_jump_vel, Fixed32::from_ratio(55, 100));
+    EXPECT_EQ(civic.max_jumps, static_cast<uint8_t>(2u));
+    EXPECT_EQ(civic.jumpsquat_frames, static_cast<uint8_t>(4u));
+    EXPECT_EQ(civic.ecb_half_width, Fixed32::from_ratio(44, 100));
+    EXPECT_EQ(civic.ecb_height, Fixed32::from_ratio(170, 100));
+    EXPECT_EQ(civic.ledge_grab_offset_x, Fixed32::from_ratio(54, 100));
+    EXPECT_EQ(civic.ledge_grab_offset_y, Fixed32::from_ratio(136, 100));
+
+    EXPECT_EQ(civic.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior,
+              SpecialBehavior::PocketVault);
+    EXPECT_EQ(civic.moves[static_cast<std::size_t>(MoveId::SideSpecial)].special_behavior,
+              SpecialBehavior::DroneRocket);
+    EXPECT_EQ(civic.moves[static_cast<std::size_t>(MoveId::UpSpecial)].special_behavior,
+              SpecialBehavior::BalloonLift);
+    EXPECT_EQ(civic.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior,
+              SpecialBehavior::HoloTree);
+    EXPECT_TRUE(is_state_machine_special_behavior(SpecialBehavior::PocketVault));
+    EXPECT_TRUE(is_state_machine_special_behavior(SpecialBehavior::DroneRocket));
+    EXPECT_TRUE(is_state_machine_special_behavior(SpecialBehavior::BalloonLift));
+    EXPECT_TRUE(is_state_machine_special_behavior(SpecialBehavior::HoloTree));
+    EXPECT_TRUE(is_recovery_up_behavior(SpecialBehavior::BalloonLift));
+    EXPECT_TRUE(!is_recovery_up_behavior(SpecialBehavior::PocketVault));
+    EXPECT_TRUE(!is_recovery_up_behavior(SpecialBehavior::DroneRocket));
+    EXPECT_TRUE(!is_recovery_up_behavior(SpecialBehavior::HoloTree));
+
+    const MoveDef& grab = civic.moves[static_cast<std::size_t>(MoveId::Grab)];
+    EXPECT_EQ(grab.hitboxes[0].is_grab, static_cast<uint8_t>(1u));
+    EXPECT_EQ(grab.hitboxes[0].local_offset.x, Fixed32::from_ratio(52, 100));
+    EXPECT_EQ(grab.hitboxes[0].radius, Fixed32::from_ratio(56, 100));
+    EXPECT_EQ(grab.hitboxes[0].start_frame, static_cast<uint16_t>(10u));
+    EXPECT_EQ(grab.hitboxes[0].end_frame, static_cast<uint16_t>(15u));
+
+    CharacterDef sanitized = civic;
+    sanitize_character_def(sanitized);
+    EXPECT_EQ(sanitized.anim_style, AnimStyle::Architect);
+    EXPECT_EQ(sanitized.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior,
+              SpecialBehavior::HoloTree);
+    EXPECT_EQ(sanitized.weight_factor, civic.weight_factor);
+
+    // 3. Sentinels, ItemState flag & flag isolation vs legacy move_id == 0
+    EXPECT_EQ(kItemFlagPocketBoosted, static_cast<uint8_t>(0x20u));
+    constexpr std::array<uint16_t, 7> kCivicSentinels = {
+        kProjMoveIdSlingshot,
+        kProjMoveIdBowlingCore,
+        kProjMoveIdDroneRocket,
+        kProjMoveIdHoloTreeSeed,
+        kProjMoveIdHoloTree,
+        kProjMoveIdHoloTreeFall,
+        kProjMoveIdPocketShot,
+    };
+    EXPECT_EQ(kProjMoveIdSlingshot, static_cast<uint16_t>(0x8009u));
+    EXPECT_EQ(kProjMoveIdPocketShot, static_cast<uint16_t>(0x800Fu));
+    EXPECT_TRUE(!is_civic_proj_sentinel(0u));
+    EXPECT_TRUE(!is_civic_proj_sentinel(kProjMoveIdPsiFirePillar));
+    EXPECT_TRUE(!is_civic_proj_sentinel(static_cast<uint16_t>(0x8010u)));
+    for (uint16_t mid : kCivicSentinels) {
+        EXPECT_TRUE(is_civic_proj_sentinel(mid));
+        ProjectileState p{};
+        p.move_id = mid;
+        p.flags = make_proj_flags(CharacterId::Civic, 0x0Eu);
+        EXPECT_TRUE(!proj_is_seismic(p));
+        EXPECT_TRUE(!proj_is_spit_star(p));
+        EXPECT_TRUE(!proj_is_crescent(p));
+    }
+
+    // Legacy move_id == 0 flags remain true
+    ProjectileState legacy{};
+    legacy.move_id = 0u;
+    legacy.flags = static_cast<uint8_t>(kProjFlagSeismicWave | kProjFlagSpitStar | kProjFlagCrescentWave);
+    EXPECT_TRUE(proj_is_seismic(legacy));
+    EXPECT_TRUE(proj_is_spit_star(legacy));
+    EXPECT_TRUE(proj_is_crescent(legacy));
+
+    // Civic helper predicates
+    ProjectileState rocket{};
+    rocket.move_id = kProjMoveIdDroneRocket;
+    rocket.flags = make_proj_flags(CharacterId::Civic, 0u);
+    EXPECT_TRUE(!proj_rocket_is_ridden(rocket));
+    rocket.flags = make_proj_flags(CharacterId::Civic, kProjFlagRocketRidden);
+    EXPECT_TRUE(proj_rocket_is_ridden(rocket));
+
+    ProjectileState tree{};
+    tree.move_id = kProjMoveIdHoloTree;
+    tree.flags = make_proj_flags(CharacterId::Civic, kProjFlagTreeChipped);
+    tree.vel = Vec2::zero();
+    EXPECT_TRUE(proj_tree_is_chipped(tree));
+    EXPECT_TRUE(!proj_rocket_is_ridden(tree));
+    EXPECT_EQ(proj_tree_hit_mask(tree), static_cast<uint8_t>(0u));
+    proj_tree_mark_hit(tree, 0u);
+    proj_tree_mark_hit(tree, 5u);
+    proj_tree_mark_hit(tree, 6u);  // out-of-range ignored
+    EXPECT_EQ(proj_tree_hit_mask(tree), static_cast<uint8_t>(0x21u));
+    EXPECT_EQ(tree.vel.x, Fixed32::zero());
+
+    ProjectileState shot{};
+    shot.move_id = kProjMoveIdPocketShot;
+    shot.flags = make_proj_flags(CharacterId::Civic, static_cast<uint8_t>(6u << 1u));
+    EXPECT_EQ(proj_pocket_class(shot), static_cast<uint8_t>(6u));
+    EXPECT_EQ(proj_source_char(shot), CharacterId::Civic);
+
+    ProjectileState core{};
+    core.move_id = kProjMoveIdBowlingCore;
+    core.flags = make_proj_flags(CharacterId::Civic, static_cast<uint8_t>(7u << 1u));
+    EXPECT_EQ(proj_bowling_charge_tier(core), static_cast<uint8_t>(7u));
+
+    // 4. Architect clips evaluate cleanly across key states
+    FighterState arch{};
+    arch.active = 1u;
+    arch.character_id = CharacterId::Civic;
+    arch.facing = 1;
+    arch.action_state = ActionState::Idle;
+    const SkeletonWorldPose idle_pose = sample_fighter_pose(arch, rules);
+    arch.action_state = ActionState::Attack;
+    arch.active_move_id = static_cast<uint16_t>(MoveId::SideSpecial);
+    arch.special_phase = 1u;
+    arch.state_frame = 14u;
+    const SkeletonWorldPose rocket_pose = sample_fighter_pose(arch, rules);
+    EXPECT_TRUE(idle_pose.bones[static_cast<std::size_t>(BoneId::KneeR)].pos.y !=
+                rocket_pose.bones[static_cast<std::size_t>(BoneId::KneeR)].pos.y);
+    arch.action_state = ActionState::Ultimate;
+    arch.special_phase = 1u;
+    arch.state_frame = 12u;
+    const SkeletonWorldPose ult_pose = sample_fighter_pose(arch, rules);
+    EXPECT_TRUE(idle_pose.bones[static_cast<std::size_t>(BoneId::HandR)].pos.x !=
+                ult_pose.bones[static_cast<std::size_t>(BoneId::HandR)].pos.x);
 }
 
 int main() {

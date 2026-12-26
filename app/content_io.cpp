@@ -153,7 +153,7 @@ void read_vec3_array(const nlohmann::json& arr, sim::Vec3& dst) noexcept {
 }
 
 [[nodiscard]] std::optional<sim::AnimStyle> parse_anim_style(const std::string& name) noexcept {
-    for (uint8_t i = 0u; i <= static_cast<uint8_t>(sim::AnimStyle::Psychic); ++i) {
+    for (uint8_t i = 0u; i <= static_cast<uint8_t>(sim::AnimStyle::Architect); ++i) {
         const auto s = static_cast<sim::AnimStyle>(i);
         if (name == anim_style_name(s)) {
             return s;
@@ -396,6 +396,7 @@ ContentMetadata ContentMetadata::defaults() {
         "Titan",
         "Quake",
         "Esper",
+        "Civic",
         "Custom 1",
         "Custom 2",
         "Custom 3",
@@ -455,6 +456,7 @@ const char* anim_style_name(sim::AnimStyle style) noexcept {
         case sim::AnimStyle::Heavy: return "Heavy";
         case sim::AnimStyle::Siege: return "Siege";
         case sim::AnimStyle::Psychic: return "Psychic";
+        case sim::AnimStyle::Architect: return "Architect";
     }
     return "Balanced";
 }
@@ -491,6 +493,10 @@ const char* special_behavior_name(sim::SpecialBehavior behavior) noexcept {
         case sim::SpecialBehavior::PsiBurn: return "PsiBurn";
         case sim::SpecialBehavior::PsiRocket: return "PsiRocket";
         case sim::SpecialBehavior::PsiMagnet: return "PsiMagnet";
+        case sim::SpecialBehavior::PocketVault: return "PocketVault";
+        case sim::SpecialBehavior::DroneRocket: return "DroneRocket";
+        case sim::SpecialBehavior::BalloonLift: return "BalloonLift";
+        case sim::SpecialBehavior::HoloTree: return "HoloTree";
     }
     return "Standard";
 }
@@ -1346,7 +1352,7 @@ void autoload_custom_content(
         }
     }
 
-    // 2. Auto-load characters (+ animations): protect built-in slots [0..6];
+    // 2. Auto-load characters (+ animations): protect built-in slots [0..7];
     //    Pass 1 honors explicit preferred_slot [Custom1..kCharacterCount-1]; Pass 2 spills all others into custom slots.
     {
         struct LoadedChar {

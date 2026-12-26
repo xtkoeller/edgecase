@@ -69,16 +69,20 @@ enum class SpecialBehavior : uint8_t {
     PsiBurn = 18,
     PsiRocket = 19,
     PsiMagnet = 20,
+    PocketVault = 21,
+    DroneRocket = 22,
+    BalloonLift = 23,
+    HoloTree = 24,
 };
 
-inline constexpr std::size_t kSpecialBehaviorCount = 21u;
+inline constexpr std::size_t kSpecialBehaviorCount = 25u;
 
 [[nodiscard]] constexpr bool is_state_machine_special_behavior(SpecialBehavior sb) noexcept {
     const uint8_t v = static_cast<uint8_t>(sb);
     return (v >= static_cast<uint8_t>(SpecialBehavior::MultiHitRise) &&
             v <= static_cast<uint8_t>(SpecialBehavior::CitadelAnchor)) ||
            (v >= static_cast<uint8_t>(SpecialBehavior::PsiFlash) &&
-            v <= static_cast<uint8_t>(SpecialBehavior::PsiMagnet));
+            v <= static_cast<uint8_t>(SpecialBehavior::HoloTree));
 }
 
 [[nodiscard]] constexpr bool is_recovery_up_behavior(SpecialBehavior sb) noexcept {
@@ -90,6 +94,7 @@ inline constexpr std::size_t kSpecialBehaviorCount = 21u;
         case SpecialBehavior::HelicopterSpin:
         case SpecialBehavior::ArmoredRise:
         case SpecialBehavior::PsiRocket:
+        case SpecialBehavior::BalloonLift:
             return true;
         default:
             return false;

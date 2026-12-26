@@ -21,6 +21,7 @@ namespace {
         case sim::CharacterId::Titan: return "Titan";
         case sim::CharacterId::Quake: return "Quake";
         case sim::CharacterId::Esper: return "Esper";
+        case sim::CharacterId::Civic: return "Civic";
         default: return "Custom Fighter";
     }
 }

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release SemVer (e.g. 0.7.2)'
+        description: 'Release SemVer (e.g. 0.8.0)'
         required: true
-        default: '0.7.2'
+        default: '0.8.0'
       notes:
         description: 'Short release notes shown in-client'
         required: false
