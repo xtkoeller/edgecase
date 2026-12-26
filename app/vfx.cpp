@@ -645,7 +645,7 @@ void VfxSystem::on_state_step(
             const sim::MoveId sp_mid = static_cast<sim::MoveId>(cf.active_move_id);
             sim::SpecialBehavior sp_b =
                 (cf.action_state == sim::ActionState::Attack)
-                    ? rules.move(sim::effective_move_character(cf, sp_mid, rules), sp_mid).special_behavior
+                    ? sim::effective_move_def(cf, sp_mid, rules).special_behavior
                     : sim::SpecialBehavior::Standard;
             // Final BalloonLift pop (1 -> 0) transitions Civic to Fall/None on the same tick kSpecialFlagSpecialBurst fires.
             if (cf.action_state != sim::ActionState::Attack &&
@@ -653,7 +653,7 @@ void VfxSystem::on_state_step(
                 pf.special_aux > 0u &&
                 cf.action_state == sim::ActionState::Fall) {
                 const sim::MoveId prev_mid = static_cast<sim::MoveId>(pf.active_move_id);
-                if (rules.move(sim::effective_move_character(pf, prev_mid, rules), prev_mid).special_behavior ==
+                if (sim::effective_move_def(pf, prev_mid, rules).special_behavior ==
                     sim::SpecialBehavior::BalloonLift) {
                     sp_b = sim::SpecialBehavior::BalloonLift;
                 }
@@ -733,10 +733,46 @@ void VfxSystem::on_state_step(
                     r_end = 1.85f;
                     spark_n = 9;
                     break;
+                case sim::SpecialBehavior::PhaseShift: {
+                    // Hexagonal prism-shatter morph strictly on frame 8 morph (never on cooldown fizzle!)
+                    if (cf.special_phase != 1u) {
+                        emit_burst = false;
+                        break;
+                    }
+                    const uint8_t fm = sim::fluxo_form(cf);
+                    b_col = (fm == sim::kFluxoFormHydro) ? std::array<float, 3>{0.0f, 0.831f, 1.0f}
+                          : ((fm == sim::kFluxoFormBio) ? std::array<float, 3>{0.063f, 0.725f, 0.506f}
+                                                        : std::array<float, 3>{1.0f, 0.302f, 0.102f});
+                    r_end = 2.45f;
+                    spark_n = 12;
+                    spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {0.231f, 0.510f, 0.965f}, 0.30f, 2.95f, 0.0f, 0.30f, true, true});
+                    break;
+                }
+                case sim::SpecialBehavior::HydroStream:
+                case sim::SpecialBehavior::SolarBurst:
+                case sim::SpecialBehavior::BioDisc:
+                case sim::SpecialBehavior::PyroFlame:
+                    emit_burst = false;
+                    break;
+                case sim::SpecialBehavior::VineTether:
+                    b_col = {0.063f, 0.725f, 0.506f};
+                    r_end = 1.70f;
+                    spark_n = 8;
+                    break;
                 default:
-                    b_col = {1.0f, 0.92f, 0.56f};
-                    r_end = 1.60f;
-                    spark_n = 6;
+                    if (cf.action_state == sim::ActionState::Ultimate &&
+                        cf.character_id == sim::CharacterId::Fluxo) {
+                        // Tri-Core Convergence tri-color overload pulse rings
+                        spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {0.0f, 0.831f, 1.0f}, 0.30f, 3.20f, 0.0f, 0.28f, true, true});
+                        spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {0.063f, 0.725f, 0.506f}, 0.24f, 2.55f, 0.0f, 0.24f, true, true});
+                        b_col = {1.0f, 0.302f, 0.102f};
+                        r_end = 2.10f;
+                        spark_n = 10;
+                    } else {
+                        b_col = {1.0f, 0.92f, 0.56f};
+                        r_end = 1.60f;
+                        spark_n = 6;
+                    }
                     break;
             }
             if (emit_burst) {
@@ -757,7 +793,7 @@ void VfxSystem::on_state_step(
         if (cf.action_state == sim::ActionState::Attack && (curr.frame % 2u == 0u)) {
             const sim::MoveId sp_mid = static_cast<sim::MoveId>(cf.active_move_id);
             const sim::SpecialBehavior sp_b =
-                rules.move(sim::effective_move_character(cf, sp_mid, rules), sp_mid).special_behavior;
+                sim::effective_move_def(cf, sp_mid, rules).special_behavior;
             if (sp_b == sim::SpecialBehavior::MultiHitRise && cf.state_frame >= 4u && cf.state_frame <= 18u) {
                 const float a = static_cast<float>(cf.state_frame) * 0.95f;
                 spawn_particle(VfxParticle{
@@ -794,14 +830,44 @@ void VfxSystem::on_state_step(
                     ((curr.frame & 2u) == 0u) ? std::array<float, 3>{0.16f, 0.92f, 0.76f}
                                               : std::array<float, 3>{0.706f, 0.973f, 0.165f},
                     0.075f, 0.0f, 0.22f, -3.2f, true, true, true});
+            } else if (sp_b == sim::SpecialBehavior::HydroSlide &&
+                       cf.state_frame >= 6u && cf.state_frame <= 20u) {
+                const float fdir = static_cast<float>(cf.facing);
+                spawn_particle(VfxParticle{
+                    Vec3f{c_feet.x - fdir * 0.35f, c_feet.y + 0.12f, next_signed() * 0.22f},
+                    Vec3f{-fdir * (4.2f + next_unit() * 2.2f), 1.6f + next_unit() * 1.4f, next_signed() * 0.6f},
+                    {0.0f, 0.831f, 1.0f}, 0.088f, 0.0f, 0.20f, -4.5f, true, true, true});
+            } else if (sp_b == sim::SpecialBehavior::HydroSpiral &&
+                       cf.state_frame >= 5u && cf.state_frame <= 26u) {
+                const float a = static_cast<float>(cf.state_frame) * 1.2f;
+                spawn_particle(VfxParticle{
+                    Vec3f{c_chest.x + std::cos(a) * 0.72f, c_chest.y, std::sin(a) * 0.55f},
+                    Vec3f{-std::sin(a) * 2.8f, -1.8f, std::cos(a) * 1.6f},
+                    {0.0f, 0.831f, 1.0f}, 0.090f, 0.0f, 0.18f, 0.0f, true, true, true});
+            } else if (sp_b == sim::SpecialBehavior::FlareBlitz && cf.special_phase == 1u &&
+                       cf.state_frame >= 12u && cf.state_frame <= 34u) {
+                const float fdir = static_cast<float>(cf.facing);
+                spawn_particle(VfxParticle{
+                    Vec3f{c_chest.x - fdir * 0.45f, c_chest.y + next_signed() * 0.45f, next_signed() * 0.30f},
+                    Vec3f{-fdir * (6.8f + next_unit() * 2.8f), next_signed() * 1.8f, next_signed() * 0.9f},
+                    ((curr.frame & 2u) == 0u) ? std::array<float, 3>{1.0f, 0.302f, 0.102f}
+                                              : std::array<float, 3>{1.0f, 0.74f, 0.20f},
+                    0.115f, 0.0f, 0.20f, 0.0f, true, true, true});
+            } else if (sp_b == sim::SpecialBehavior::PyroAscent &&
+                       cf.state_frame >= 6u && cf.state_frame <= 26u) {
+                spawn_particle(VfxParticle{
+                    Vec3f{c_feet.x + next_signed() * 0.32f, c_feet.y + 0.15f, next_signed() * 0.24f},
+                    Vec3f{next_signed() * 1.4f, -3.6f - next_unit() * 1.6f, next_signed() * 0.6f},
+                    ((curr.frame & 2u) == 0u) ? std::array<float, 3>{1.0f, 0.302f, 0.102f}
+                                              : std::array<float, 3>{1.0f, 0.72f, 0.20f},
+                    0.105f, 0.0f, 0.20f, 0.0f, true, true, true});
             }
         }
         // Civic Laser Hatchet chop spark burst
         if (cf.action_state == sim::ActionState::Attack &&
             cf.special_phase == 2u &&
             cf.state_frame >= 7u && cf.state_frame <= 11u &&
-            rules.move(sim::effective_move_character(cf, static_cast<sim::MoveId>(cf.active_move_id), rules),
-                       static_cast<sim::MoveId>(cf.active_move_id)).special_behavior ==
+            sim::effective_move_def(cf, static_cast<sim::MoveId>(cf.active_move_id), rules).special_behavior ==
                 sim::SpecialBehavior::HoloTree) {
             const float fdir = static_cast<float>(cf.facing);
             const Vec3f hp{c_chest.x + fdir * 0.95f, c_chest.y - 0.10f, 0.0f};
@@ -955,7 +1021,13 @@ void VfxSystem::on_state_step(
                     ? std::array<float, 3>{0.133f, 0.898f, 0.545f}
                     : ((cf.character_id == sim::CharacterId::Civic)
                            ? std::array<float, 3>{0.706f, 0.973f, 0.165f}
-                           : std::array<float, 3>{1.0f, 0.90f, 0.48f});
+                           : ((cf.character_id == sim::CharacterId::Fluxo)
+                                  ? ((sim::fluxo_form(cf) == sim::kFluxoFormHydro)
+                                         ? std::array<float, 3>{0.0f, 0.831f, 1.0f}
+                                         : ((sim::fluxo_form(cf) == sim::kFluxoFormBio)
+                                                ? std::array<float, 3>{0.063f, 0.725f, 0.506f}
+                                                : std::array<float, 3>{1.0f, 0.302f, 0.102f}))
+                                  : std::array<float, 3>{1.0f, 0.90f, 0.48f}));
             spawn_particle(VfxParticle{
                 Vec3f{c_foot.x + next_signed() * 0.42f, c_foot.y + 0.12f, next_signed() * 0.25f},
                 Vec3f{next_signed() * 0.5f, 3.2f + next_unit() * 1.8f, next_signed() * 0.4f},
@@ -1003,6 +1075,7 @@ void VfxSystem::on_state_step(
              cp.move_id == sim::kProjMoveIdPsiFirePillar ||
              cp.move_id == sim::kProjMoveIdPsiThunder);
         const bool is_civic_prop = sim::is_civic_proj_sentinel(cp.move_id);
+        const bool is_fluxo_prop = sim::is_fluxo_proj_sentinel(cp.move_id);
         const bool is_ult_proj = (cp.move_id == sim::kProjMoveIdUltimate);
         const sim::CharacterId src_cid = sim::proj_source_char(cp);
         const auto sig4 = character_signature_accent(src_cid);
@@ -1014,9 +1087,17 @@ void VfxSystem::on_state_step(
                    ? std::array<float, 3>{0.133f, 0.898f, 0.545f}
                    : (is_civic_prop
                           ? std::array<float, 3>{0.706f, 0.973f, 0.165f}
-                          : (is_ult_proj
-                                 ? std::array<float, 3>{sig4[0], sig4[1], sig4[2]}
-                                 : std::array<float, 3>{acc4[0], acc4[1], acc4[2]})));
+                          : (is_fluxo_prop
+                                 ? ((cp.move_id == sim::kProjMoveIdHydroStream)
+                                        ? std::array<float, 3>{0.0f, 0.831f, 1.0f}
+                                        : ((cp.move_id == sim::kProjMoveIdBioDisc)
+                                               ? std::array<float, 3>{0.063f, 0.725f, 0.506f}
+                                               : ((cp.move_id == sim::kProjMoveIdSolarBurst)
+                                                      ? std::array<float, 3>{0.62f, 0.96f, 0.34f}
+                                                      : std::array<float, 3>{1.0f, 0.302f, 0.102f})))
+                                 : (is_ult_proj
+                                        ? std::array<float, 3>{sig4[0], sig4[1], sig4[2]}
+                                        : std::array<float, 3>{acc4[0], acc4[1], acc4[2]}))));
         const std::array<float, 3> p_bright = is_arc_bolt
             ? std::array<float, 3>{1.0f, 0.76f, 0.94f}
             : (is_psi
@@ -1140,6 +1221,22 @@ void VfxSystem::on_state_step(
                 Vec3f{pos.x, pos.y - 0.32f, next_signed() * 0.14f},
                 Vec3f{-dir_x * 2.2f, 1.4f + next_unit() * 1.4f, next_signed() * 0.6f},
                 {0.706f, 0.973f, 0.165f}, 0.075f, 0.0f, 0.18f, -6.0f, true, true, true});
+        }
+        if (cp.move_id == sim::kProjMoveIdHydroStream && (curr.frame % 2u == 0u)) {
+            const bool charged = sim::proj_hydro_is_charged(cp);
+            spawn_particle(VfxParticle{
+                Vec3f{pos.x - dir_x * 0.25f, pos.y + next_signed() * 0.18f, next_signed() * 0.14f},
+                Vec3f{-dir_x * 3.0f, next_signed() * 1.4f, next_signed() * 0.5f},
+                charged ? std::array<float, 3>{0.58f, 0.96f, 1.0f} : std::array<float, 3>{0.0f, 0.831f, 1.0f},
+                charged ? 0.12f : 0.082f, 0.0f, 0.18f, -3.5f, true, true, true});
+        }
+        if (cp.move_id == sim::kProjMoveIdPyroFlame && (curr.frame % 2u == 0u)) {
+            spawn_particle(VfxParticle{
+                Vec3f{pos.x + next_signed() * 0.18f, pos.y + next_signed() * 0.18f, next_signed() * 0.14f},
+                Vec3f{-dir_x * 1.6f + next_signed() * 0.8f, 2.2f + next_unit() * 1.8f, next_signed() * 0.5f},
+                ((curr.frame & 2u) == 0u) ? std::array<float, 3>{1.0f, 0.302f, 0.102f}
+                                          : std::array<float, 3>{1.0f, 0.78f, 0.20f},
+                0.095f, 0.0f, 0.20f, 0.0f, true, true, true});
         }
         if (cp.move_id == sim::kProjMoveIdHoloTreeSeed ||
             cp.move_id == sim::kProjMoveIdHoloTree ||

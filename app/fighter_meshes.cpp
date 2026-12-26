@@ -960,6 +960,172 @@ void build_esper_head_accessory(std::vector<SculptedSubMesh>& dst, float y_offse
     append_submesh(dst, std::move(brim_edge), ArmorMaterialRole::Emissive, 0.94f, 0.72f);
 }
 
+void build_fluxo_hydro_head_accessory(std::vector<SculptedSubMesh>& dst, float y_offset, bool include_ear_mounts) {
+    // Concept B Hydro Stance: swept twin aqua-cyan dorsal/ear fins + sleek brow ridge fin
+    std::vector<MeshVertex> fin_emi;
+    std::vector<MeshVertex> mount_obs;
+    std::vector<MeshVertex> fin_acc;
+
+    // Central sleek swept brow fin crest
+    append_extruded_xy_profile(fin_acc, {
+        {0.055f,  y_offset + 0.045f},
+        {0.145f,  y_offset + 0.095f},
+        {0.025f,  y_offset + 0.165f},
+        {-0.165f, y_offset + 0.195f},
+        {-0.125f, y_offset + 0.085f},
+    }, 0.024f, 0.0f, 0.90f);
+
+    // Swept twin aerodynamic aqua-cyan ear-fins angled upward & sharply tapered backward
+    for (float side : {-1.0f, 1.0f}) {
+        if (include_ear_mounts) {
+            append_beveled_block(mount_obs, -0.015f, y_offset - 0.045f, side * 0.132f, 0.092f, 0.072f, 0.036f, 0.28f);
+        }
+        std::vector<MeshVertex> ear_fin;
+        append_extruded_xy_profile(ear_fin, {
+            {-0.015f, 0.00f},
+            {0.055f,  0.025f},
+            {-0.185f, 0.215f},
+            {-0.080f, 0.015f},
+        }, 0.013f, 0.0f, 0.80f);
+        transform_vertices(ear_fin, {0.0f, y_offset + 0.010f, side * 0.136f}, {1.0f, 1.0f, 1.0f}, side * -0.32f, 0.0f);
+        fin_emi.insert(fin_emi.end(), ear_fin.begin(), ear_fin.end());
+
+        std::vector<MeshVertex> brow_trim;
+        append_extruded_xy_profile(brow_trim, {
+            {0.075f,  y_offset + 0.068f},
+            {-0.075f, y_offset + 0.135f},
+            {-0.165f, y_offset + 0.145f},
+            {-0.035f, y_offset + 0.082f},
+        }, 0.009f, side * 0.028f, 0.86f);
+        fin_emi.insert(fin_emi.end(), brow_trim.begin(), brow_trim.end());
+    }
+    append_submesh(dst, std::move(mount_obs), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
+    append_submesh(dst, std::move(fin_acc), ArmorMaterialRole::Accent, 0.90f, 0.28f);
+    append_submesh(dst, std::move(fin_emi), ArmorMaterialRole::Emissive, 0.96f, 0.90f);
+}
+
+void build_fluxo_bio_head_accessory(std::vector<SculptedSubMesh>& dst, float y_offset, bool include_ear_mounts) {
+    // Concept B Bio Stance: swept emerald blade ear-crests + central faceted jade crystal prism
+    std::vector<MeshVertex> jade_emi;
+    std::vector<MeshVertex> blade_acc;
+    std::vector<MeshVertex> base_obs;
+
+    std::vector<MeshVertex> prism;
+    append_lofted_prism(prism, {
+        make_hex_ring(0.00f, 0.0f, 0.0f, 0.058f, 0.044f),
+        make_hex_ring(0.11f, -0.01f, 0.0f, 0.040f, 0.030f),
+        make_hex_ring(0.17f, -0.02f, 0.0f, 0.010f, 0.010f),
+    });
+    transform_vertices(prism, {0.075f, y_offset + 0.04f, 0.0f}, {1.0f, 1.0f, 1.0f}, 0.0f, 0.28f);
+    jade_emi.insert(jade_emi.end(), prism.begin(), prism.end());
+
+    for (float side : {-1.0f, 1.0f}) {
+        if (include_ear_mounts) {
+            append_beveled_block(base_obs, -0.010f, y_offset - 0.030f, side * 0.138f, 0.088f, 0.068f, 0.036f, 0.28f);
+        }
+        std::vector<MeshVertex> blade;
+        append_extruded_xy_profile(blade, {
+            {-0.045f, -0.02f},
+            {0.055f,   0.04f},
+            {-0.045f,  0.29f},
+            {-0.115f,  0.14f},
+        }, 0.017f, 0.0f, 0.85f);
+        transform_vertices(blade, {0.0f, y_offset + 0.01f, side * 0.145f}, {1.0f, 1.0f, 1.0f}, side * -0.20f, 0.0f);
+        blade_acc.insert(blade_acc.end(), blade.begin(), blade.end());
+
+        std::vector<MeshVertex> edge;
+        append_extruded_xy_profile(edge, {
+            {0.038f,  0.045f},
+            {-0.042f, 0.295f},
+            {-0.068f, 0.220f},
+            {0.008f,  0.040f},
+        }, 0.011f, 0.0f, 0.90f);
+        transform_vertices(edge, {0.006f, y_offset + 0.01f, side * 0.147f}, {1.0f, 1.0f, 1.0f}, side * -0.20f, 0.0f);
+        jade_emi.insert(jade_emi.end(), edge.begin(), edge.end());
+    }
+    append_submesh(dst, std::move(base_obs), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
+    append_submesh(dst, std::move(blade_acc), ArmorMaterialRole::Accent, 0.90f, 0.34f);
+    append_submesh(dst, std::move(jade_emi), ArmorMaterialRole::Emissive, 0.96f, 0.92f);
+}
+
+void build_fluxo_pyro_head_accessory(std::vector<SculptedSubMesh>& dst, float y_offset, bool include_brow_socket) {
+    // Concept B Pyro Stance: twin swept molten crown horns curving upward + glowing ember brow peak
+    std::vector<MeshVertex> horn_acc;
+    std::vector<MeshVertex> horn_emi;
+    std::vector<MeshVertex> mount_obs;
+
+    if (include_brow_socket) {
+        append_beveled_block(mount_obs, 0.05f, y_offset + 0.025f, 0.0f, 0.14f, 0.052f, 0.22f, 0.24f);
+    }
+
+    std::vector<MeshVertex> peak;
+    append_extruded_xy_profile(peak, {
+        {0.075f,  y_offset + 0.025f},
+        {0.165f,  y_offset + 0.055f},
+        {0.105f,  y_offset + 0.165f},
+        {0.015f,  y_offset + 0.095f},
+    }, 0.024f, 0.0f, 0.88f);
+    horn_emi.insert(horn_emi.end(), peak.begin(), peak.end());
+
+    for (float side : {-1.0f, 1.0f}) {
+        std::vector<MeshVertex> lower;
+        append_lofted_prism(lower, {
+            make_hex_ring(0.00f,  0.00f,  0.0f, 0.048f, 0.042f),
+            make_hex_ring(0.14f,  0.02f,  0.0f, 0.036f, 0.032f),
+            make_hex_ring(0.28f, -0.02f,  0.0f, 0.024f, 0.022f),
+            make_hex_ring(0.39f, -0.04f,  0.0f, 0.009f, 0.009f),
+        });
+        transform_vertices(lower, {0.030f, y_offset + 0.015f, side * 0.142f}, {1.0f, 1.0f, 1.0f}, side * 0.34f, -0.10f);
+        horn_acc.insert(horn_acc.end(), lower.begin(), lower.end());
+
+        std::vector<MeshVertex> core;
+        append_lofted_prism(core, {
+            make_hex_ring(0.06f,  0.015f, 0.0f, 0.028f, 0.024f),
+            make_hex_ring(0.26f, -0.010f, 0.0f, 0.022f, 0.018f),
+            make_hex_ring(0.41f, -0.038f, 0.0f, 0.008f, 0.008f),
+        });
+        transform_vertices(core, {0.048f, y_offset + 0.025f, side * 0.142f}, {1.0f, 1.0f, 1.0f}, side * 0.34f, -0.10f);
+        horn_emi.insert(horn_emi.end(), core.begin(), core.end());
+    }
+    append_submesh(dst, std::move(mount_obs), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
+    append_submesh(dst, std::move(horn_acc), ArmorMaterialRole::Accent, 0.90f, 0.42f);
+    append_submesh(dst, std::move(horn_emi), ArmorMaterialRole::Emissive, 0.96f, 0.95f);
+}
+
+void rotate_verts_y(std::vector<MeshVertex>& verts, float yaw_rad) noexcept {
+    const float cy = std::cos(yaw_rad), sy = std::sin(yaw_rad);
+    for (MeshVertex& v : verts) {
+        const float px = v.px * cy + v.pz * sy;
+        const float pz = -v.px * sy + v.pz * cy;
+        v.px = px;
+        v.pz = pz;
+        const float nx = v.nx * cy + v.nz * sy;
+        const float nz = -v.nx * sy + v.nz * cy;
+        v.nx = nx;
+        v.nz = nz;
+    }
+}
+
+void append_hex_flux_core(
+    std::vector<MeshVertex>& bezel_obs,
+    std::vector<MeshVertex>& core_emi,
+    float x_front,
+    float y_center,
+    float radius,
+    float depth) {
+    // Vertical regular hexagon in YZ facing +X (Concept B signature chest Flux Core)
+    std::vector<P2> outer_zy;
+    std::vector<P2> inner_zy;
+    constexpr float kStep = 6.28318530717958647692f / 6.0f;
+    for (int i = 0; i < 6; ++i) {
+        const float a = static_cast<float>(i) * kStep + 0.5235988f;
+        outer_zy.push_back(P2{std::cos(a) * radius * 1.24f, y_center + std::sin(a) * radius * 1.24f});
+        inner_zy.push_back(P2{std::cos(a) * radius * 0.86f, y_center + std::sin(a) * radius * 0.86f});
+    }
+    append_extruded_zy_profile(bezel_obs, outer_zy, depth, x_front);
+    append_extruded_zy_profile(core_emi, inner_zy, depth * 1.16f, x_front + 0.008f);
+}
+
 void build_civic_head_accessory(std::vector<SculptedSubMesh>& dst, float y_offset, bool include_ear_hubs) {
     // Concept B Urban Architect Hard-Hat: faceted warm titanium-cream dome with central & flanking ridges,
     // dark collar band, round ear-hub discs with glowing chartreuse centers, and translucent glowing visor brim!
@@ -2226,6 +2392,779 @@ ArchetypeMeshKitData build_civic_kit() {
     return kit;
 }
 
+ArchetypeMeshKitData build_fluxo_hydro_kit() {
+    // Concept B Hydro Stance (~1.55u compact crouched speedster):
+    // Matte pale white-silver Shell + dark Obsidian inner frame + electric aqua-cyan (#00D4FF) Emissive trim.
+    ArchetypeMeshKitData kit{};
+
+    {
+        std::vector<MeshVertex> helm_shell;
+        append_lofted_prism(helm_shell, {
+            make_tapered_front_ring(-0.135f, 0.015f, 0.105f, 0.088f, 0.090f, 0.34f, 0.58f),
+            make_tapered_front_ring(-0.045f, 0.018f, 0.145f, 0.132f, 0.128f, 0.42f, 0.62f),
+            make_tapered_front_ring(0.055f,  0.008f, 0.146f, 0.138f, 0.130f, 0.44f, 0.62f),
+            make_tapered_front_ring(0.118f, -0.006f, 0.105f, 0.110f, 0.096f, 0.48f, 0.64f),
+        });
+        append_submesh(kit.head, std::move(helm_shell), ArmorMaterialRole::Shell, 0.72f, 0.0f);
+
+        std::vector<MeshVertex> face_obs;
+        append_extruded_zy_profile(face_obs, {
+            {-0.105f, 0.042f},
+            {0.105f,  0.042f},
+            {0.088f, -0.080f},
+            {0.000f, -0.125f},
+            {-0.088f,-0.080f},
+        }, 0.022f, 0.136f);
+        append_submesh(kit.head, std::move(face_obs), ArmorMaterialRole::Obsidian, 0.88f, 0.0f);
+
+        std::vector<MeshVertex> visor_emi;
+        for (float side : {-1.0f, 1.0f}) {
+            append_extruded_zy_profile(visor_emi, {
+                {side * 0.012f, -0.028f},
+                {side * 0.096f,  0.026f},
+                {side * 0.092f, -0.014f},
+                {side * 0.020f, -0.052f},
+            }, 0.016f, 0.152f);
+        }
+        append_submesh(kit.head, std::move(visor_emi), ArmorMaterialRole::Emissive, 0.96f, 0.94f);
+    }
+    build_fluxo_hydro_head_accessory(kit.head_accessory, 0.082f, true);
+
+    {
+        std::vector<MeshVertex> inner_obs;
+        append_lofted_prism(inner_obs, {
+            make_tapered_front_ring(-0.36f, 0.0f, 0.090f, 0.084f, 0.104f, 0.48f, 0.62f),
+            make_tapered_front_ring(-0.24f, 0.002f, 0.092f, 0.086f, 0.106f, 0.46f, 0.62f),
+            make_tapered_front_ring(-0.14f, 0.005f, 0.102f, 0.092f, 0.118f, 0.46f, 0.62f),
+            make_tapered_front_ring(0.11f,  0.002f, 0.096f, 0.090f, 0.125f, 0.48f, 0.64f),
+            make_tapered_front_ring(0.145f, 0.0f, 0.070f, 0.070f, 0.082f, 0.50f, 0.64f),
+        });
+
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_tapered_front_ring(-0.12f, 0.010f, 0.112f, 0.098f, 0.130f, 0.44f, 0.64f),
+            make_tapered_front_ring(0.02f,  0.020f, 0.142f, 0.116f, 0.162f, 0.42f, 0.64f),
+            make_tapered_front_ring(0.105f, 0.008f, 0.114f, 0.102f, 0.148f, 0.46f, 0.64f),
+        });
+
+        std::vector<MeshVertex> core_emi;
+        append_hex_flux_core(inner_obs, core_emi, 0.144f, 0.010f, 0.056f, 0.020f);
+        for (float side : {-1.0f, 1.0f}) {
+            append_beveled_block(core_emi, 0.068f, 0.086f, side * 0.102f, 0.082f, 0.020f, 0.044f, 0.22f);
+            append_beveled_block(core_emi, 0.032f, -0.095f, side * 0.126f, 0.056f, 0.016f, 0.020f, 0.22f);
+        }
+        append_submesh(kit.chest, std::move(inner_obs), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
+        append_submesh(kit.chest, std::move(shell), ArmorMaterialRole::Shell, 0.72f, 0.0f);
+        append_submesh(kit.chest, std::move(core_emi), ArmorMaterialRole::Emissive, 0.96f, 0.94f);
+    }
+
+    {
+        std::vector<MeshVertex> pack_shell;
+        append_extruded_xy_profile(pack_shell, {
+            {-0.10f, -0.13f},
+            {-0.22f, -0.07f},
+            {-0.21f,  0.10f},
+            {-0.10f,  0.11f},
+        }, 0.095f, 0.0f, 0.84f);
+        std::vector<MeshVertex> pack_obs;
+        std::vector<MeshVertex> pack_emi;
+        for (float side : {-1.0f, 1.0f}) {
+            append_beveled_block(pack_obs, -0.205f, -0.03f, side * 0.068f, 0.058f, 0.13f, 0.056f, 0.24f);
+            std::vector<MeshVertex> wfin;
+            append_extruded_xy_profile(wfin, {
+                {-0.17f,  0.03f},
+                {-0.39f,  0.29f},
+                {-0.43f,  0.23f},
+                {-0.22f, -0.03f},
+            }, 0.014f, 0.0f, 0.86f);
+            transform_vertices(wfin, {0.0f, 0.0f, side * 0.092f}, {1.0f, 1.0f, 1.0f}, side * -0.42f, 0.0f);
+            pack_emi.insert(pack_emi.end(), wfin.begin(), wfin.end());
+
+            std::vector<MeshVertex> jet;
+            append_lofted_prism(jet, {
+                make_hex_ring(-0.18f, 0.0f, 0.0f, 0.012f, 0.012f),
+                make_hex_ring(-0.07f, 0.0f, 0.0f, 0.042f, 0.042f),
+            });
+            transform_vertices(jet, {-0.22f, -0.06f, side * 0.068f}, {1.0f, 1.0f, 1.0f}, 0.0f, 0.22f);
+            pack_emi.insert(pack_emi.end(), jet.begin(), jet.end());
+        }
+        append_submesh(kit.back_gear, std::move(pack_shell), ArmorMaterialRole::Shell, 0.72f, 0.0f);
+        append_submesh(kit.back_gear, std::move(pack_obs), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
+        append_submesh(kit.back_gear, std::move(pack_emi), ArmorMaterialRole::Emissive, 0.96f, 0.94f);
+    }
+
+    {
+        std::vector<MeshVertex> pelv_obs;
+        append_lofted_prism(pelv_obs, {
+            make_oct_ring(-0.065f, 0.0f, 0.0f, 0.092f, 0.088f, 0.098f, 0.098f, 0.26f),
+            make_oct_ring(0.055f,  0.0f, 0.0f, 0.106f, 0.098f, 0.118f, 0.118f, 0.26f),
+        });
+        std::vector<MeshVertex> pelv_shell;
+        append_beveled_block(pelv_shell, 0.092f, 0.012f, 0.0f, 0.040f, 0.068f, 0.092f, 0.20f);
+        std::vector<MeshVertex> pelv_emi;
+        for (float side : {-1.0f, 1.0f}) {
+            append_beveled_block(pelv_emi, 0.010f, 0.015f, side * 0.118f, 0.052f, 0.020f, 0.018f, 0.22f);
+        }
+        append_submesh(kit.pelvis, std::move(pelv_obs), ArmorMaterialRole::Obsidian, 0.82f, 0.0f);
+        append_submesh(kit.pelvis, std::move(pelv_shell), ArmorMaterialRole::Shell, 0.72f, 0.0f);
+        append_submesh(kit.pelvis, std::move(pelv_emi), ArmorMaterialRole::Emissive, 0.94f, 0.84f);
+    }
+
+    {
+        std::vector<MeshVertex> cap;
+        append_beveled_block(cap, 0.0f, 0.032f, 0.020f, 0.108f, 0.068f, 0.102f, 0.26f);
+        append_submesh(kit.pauldron_r, std::move(cap), ArmorMaterialRole::Shell, 0.74f, 0.0f);
+        std::vector<MeshVertex> strip;
+        append_beveled_block(strip, 0.0f, 0.064f, 0.028f, 0.096f, 0.020f, 0.088f, 0.22f);
+        append_submesh(kit.pauldron_r, std::move(strip), ArmorMaterialRole::Emissive, 0.96f, 0.88f);
+    }
+    mirror_submeshes_z(kit.pauldron_r, kit.pauldron_l);
+
+    {
+        const float r = 0.056f;
+        std::vector<MeshVertex> obs;
+        append_lofted_prism(obs, {
+            make_hex_ring(-0.48f, 0.0f, 0.0f, r * 0.92f, r * 0.88f),
+            make_hex_ring(0.48f,  0.0f, 0.0f, r * 0.64f, r * 0.62f),
+        });
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_hex_ring(-0.32f, 0.004f, 0.0f, r * 1.06f, r * 1.00f),
+            make_hex_ring(0.18f,  0.002f, 0.0f, r * 0.84f, r * 0.82f),
+        });
+        std::vector<MeshVertex> glow;
+        append_beveled_block(glow, 0.0f, 0.44f, 0.0f, 0.042f, 0.042f, 0.084f, 0.30f);
+        append_submesh(kit.upper_arm, std::move(obs), ArmorMaterialRole::Obsidian, 0.82f, 0.0f);
+        append_submesh(kit.upper_arm, std::move(shell), ArmorMaterialRole::Shell, 0.72f, 0.0f);
+        append_submesh(kit.upper_arm, std::move(glow), ArmorMaterialRole::Emissive, 0.96f, 0.84f);
+    }
+
+    {
+        const float r = 0.062f;
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_sym_oct_ring(-0.46f, 0.0f, 0.0f, r * 0.68f, r * 0.66f, 0.26f),
+            make_oct_ring(-0.08f, 0.01f * r, 0.0f, r * 0.98f, r * 0.92f, r * 0.90f, r * 0.90f, 0.24f),
+            make_sym_oct_ring(0.32f, 0.0f, 0.0f, r * 1.02f, r * 0.96f, 0.24f),
+            make_sym_oct_ring(0.46f, 0.0f, 0.0f, r * 0.78f, r * 0.76f, 0.26f),
+        });
+        std::vector<MeshVertex> mount_obs;
+        append_beveled_block(mount_obs, -r * 0.96f, 0.02f, 0.0f, 0.044f, 0.56f, 0.048f, 0.24f);
+        std::vector<MeshVertex> blade_emi;
+        append_extruded_xy_profile(blade_emi, {
+            {-r * 1.05f,  0.54f},
+            {-r * 2.15f,  0.08f},
+            {-r * 2.85f, -0.78f},
+            {-r * 1.38f, -0.44f},
+            {-r * 0.98f,  0.22f},
+        }, 0.014f, 0.0f, 0.86f);
+        append_beveled_block(blade_emi, r * 0.96f, 0.06f, 0.0f, 0.018f, 0.34f, 0.018f, 0.20f);
+        append_submesh(kit.forearm, std::move(shell), ArmorMaterialRole::Shell, 0.74f, 0.0f);
+        append_submesh(kit.forearm, std::move(mount_obs), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
+        append_submesh(kit.forearm, std::move(blade_emi), ArmorMaterialRole::Emissive, 0.96f, 0.95f);
+    }
+
+    {
+        const float s = 0.148f;
+        std::vector<MeshVertex> fist;
+        append_lofted_prism(fist, {
+            make_oct_ring(-s * 0.40f, 0.0f, 0.0f, s * 0.40f, s * 0.35f, s * 0.36f, s * 0.36f, 0.26f),
+            make_oct_ring(s * 0.08f, s * 0.02f, 0.0f, s * 0.46f, s * 0.40f, s * 0.42f, s * 0.42f, 0.24f),
+            make_oct_ring(s * 0.42f, 0.0f, 0.0f, s * 0.32f, s * 0.28f, s * 0.30f, s * 0.30f, 0.26f),
+        });
+        std::vector<MeshVertex> plate;
+        append_beveled_block(plate, s * 0.32f, 0.0f, 0.0f, s * 0.20f, s * 0.48f, s * 0.64f, 0.20f);
+        append_submesh(kit.hand, std::move(fist), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
+        append_submesh(kit.hand, std::move(plate), ArmorMaterialRole::Shell, 0.74f, 0.0f);
+    }
+
+    {
+        const float r = 0.076f;
+        std::vector<MeshVertex> obs;
+        append_lofted_prism(obs, {
+            make_oct_ring(-0.48f, 0.0f, 0.0f, r * 0.96f, r * 0.88f, r * 0.90f, r * 0.90f, 0.28f),
+            make_sym_oct_ring(0.48f, 0.0f, 0.0f, r * 0.64f, r * 0.62f, 0.28f),
+        });
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_oct_ring(-0.34f, 0.01f, 0.0f, r * 1.12f, r * 0.92f, r * 0.98f, r * 0.98f, 0.24f),
+            make_oct_ring(0.24f,  0.005f, 0.0f, r * 0.82f, r * 0.74f, r * 0.76f, r * 0.76f, 0.26f),
+        });
+        std::vector<MeshVertex> glow;
+        append_beveled_block(glow, 0.020f, 0.0f, 0.074f, 0.020f, 0.28f, 0.016f, 0.22f);
+        append_beveled_block(glow, 0.020f, 0.0f, -0.074f, 0.020f, 0.28f, 0.016f, 0.22f);
+        append_submesh(kit.thigh, std::move(obs), ArmorMaterialRole::Obsidian, 0.82f, 0.0f);
+        append_submesh(kit.thigh, std::move(shell), ArmorMaterialRole::Shell, 0.72f, 0.0f);
+        append_submesh(kit.thigh, std::move(glow), ArmorMaterialRole::Emissive, 0.96f, 0.86f);
+    }
+
+    add_knee_shield(kit.knee_guard, 0.074f, 0.112f, 0.078f, true);
+
+    {
+        const float r = 0.070f;
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_oct_ring(-0.48f, 0.01f * r, 0.0f, r * 0.68f, r * 0.62f, r * 0.66f, r * 0.66f, 0.28f),
+            make_oct_ring(-0.14f, 0.05f * r, 0.0f, r * 1.14f, r * 0.90f, r * 0.86f, r * 0.86f, 0.24f),
+            make_oct_ring(0.24f,  0.01f * r, 0.0f, r * 0.68f, r * 0.62f, r * 0.62f, r * 0.62f, 0.26f),
+            make_oct_ring(0.46f,  0.0f, 0.0f, r * 0.52f, r * 0.50f, r * 0.52f, r * 0.52f, 0.28f),
+        });
+        std::vector<MeshVertex> band;
+        append_beveled_block(band, 0.0f, 0.28f, 0.0f, r * 1.48f, 0.042f, r * 1.38f, 0.22f);
+        append_submesh(kit.shin, std::move(shell), ArmorMaterialRole::Shell, 0.74f, 0.0f);
+        append_submesh(kit.shin, std::move(band), ArmorMaterialRole::Emissive, 0.96f, 0.88f);
+    }
+
+    {
+        const float len = 0.34f, h = 0.120f, w = 0.146f;
+        const float sole_h = h * 0.26f;
+        std::vector<MeshVertex> sole;
+        append_lofted_prism(sole, {
+            make_tapered_front_ring(0.0f,   len * 0.15f, len * 0.60f, len * 0.34f, w * 0.48f, 0.54f, 0.66f),
+            make_tapered_front_ring(sole_h, len * 0.14f, len * 0.58f, len * 0.33f, w * 0.46f, 0.52f, 0.64f),
+        });
+        std::vector<MeshVertex> upper;
+        append_lofted_prism(upper, {
+            make_tapered_front_ring(sole_h,   len * 0.13f, len * 0.54f, len * 0.31f, w * 0.44f, 0.50f, 0.62f),
+            make_tapered_front_ring(h * 0.58f, len * 0.06f, len * 0.38f, len * 0.26f, w * 0.38f, 0.48f, 0.60f),
+            make_tapered_front_ring(h * 0.82f, 0.0f,        len * 0.18f, len * 0.18f, w * 0.30f, 0.54f, 0.66f),
+        });
+        std::vector<MeshVertex> obs_trim;
+        append_beveled_block(obs_trim, len * 0.16f, h * 0.48f, 0.0f, len * 0.20f, h * 0.15f, w * 0.56f, 0.20f);
+        std::vector<MeshVertex> heel_fin;
+        append_extruded_xy_profile(heel_fin, {
+            {-len * 0.18f, sole_h},
+            {-len * 0.34f, h * 0.72f},
+            {-len * 0.56f, h * 1.48f},
+            {-len * 0.30f, h * 0.44f},
+            {-len * 0.06f, sole_h + 0.01f},
+        }, 0.015f, 0.0f, 0.86f);
+        sole.insert(sole.end(), heel_fin.begin(), heel_fin.end());
+        append_submesh(kit.foot, std::move(sole), ArmorMaterialRole::Emissive, 0.96f, 0.92f);
+        append_submesh(kit.foot, std::move(upper), ArmorMaterialRole::Shell, 0.74f, 0.0f);
+        append_submesh(kit.foot, std::move(obs_trim), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
+    }
+    return kit;
+}
+
+ArchetypeMeshKitData build_fluxo_bio_kit() {
+    // Concept B Bio Stance (~1.76u poised midrange whip-zoner):
+    // Matte slate-teal Shell + dark Obsidian inner frame + vivid neon-jade (#10B981) Emissive crystal trim.
+    ArchetypeMeshKitData kit{};
+
+    {
+        std::vector<MeshVertex> helm_shell;
+        append_lofted_prism(helm_shell, {
+            make_tapered_front_ring(-0.150f, 0.016f, 0.112f, 0.094f, 0.096f, 0.34f, 0.58f),
+            make_tapered_front_ring(-0.050f, 0.018f, 0.150f, 0.138f, 0.134f, 0.40f, 0.62f),
+            make_tapered_front_ring(0.062f,  0.008f, 0.152f, 0.144f, 0.138f, 0.44f, 0.64f),
+            make_tapered_front_ring(0.128f, -0.006f, 0.110f, 0.116f, 0.102f, 0.48f, 0.64f),
+        });
+        append_submesh(kit.head, std::move(helm_shell), ArmorMaterialRole::Shell, 0.76f, 0.0f);
+
+        std::vector<MeshVertex> face_obs;
+        append_extruded_zy_profile(face_obs, {
+            {-0.112f, 0.046f},
+            {0.112f,  0.046f},
+            {0.092f, -0.088f},
+            {0.000f, -0.138f},
+            {-0.092f,-0.088f},
+        }, 0.022f, 0.142f);
+        append_submesh(kit.head, std::move(face_obs), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
+
+        std::vector<MeshVertex> visor_emi;
+        for (float side : {-1.0f, 1.0f}) {
+            append_extruded_zy_profile(visor_emi, {
+                {side * 0.012f, -0.032f},
+                {side * 0.100f,  0.026f},
+                {side * 0.096f, -0.014f},
+                {side * 0.022f, -0.056f},
+            }, 0.016f, 0.158f);
+        }
+        append_submesh(kit.head, std::move(visor_emi), ArmorMaterialRole::Emissive, 0.96f, 0.94f);
+    }
+    build_fluxo_bio_head_accessory(kit.head_accessory, 0.086f, true);
+
+    {
+        std::vector<MeshVertex> inner_obs;
+        append_lofted_prism(inner_obs, {
+            make_tapered_front_ring(-0.40f, 0.0f, 0.100f, 0.094f, 0.114f, 0.48f, 0.62f),
+            make_tapered_front_ring(-0.26f, 0.002f, 0.100f, 0.094f, 0.116f, 0.46f, 0.62f),
+            make_tapered_front_ring(-0.15f, 0.006f, 0.110f, 0.098f, 0.128f, 0.46f, 0.62f),
+            make_tapered_front_ring(0.115f, 0.002f, 0.104f, 0.098f, 0.142f, 0.48f, 0.64f),
+            make_tapered_front_ring(0.155f, 0.0f, 0.078f, 0.078f, 0.090f, 0.50f, 0.64f),
+        });
+
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_tapered_front_ring(-0.14f, 0.010f, 0.122f, 0.106f, 0.142f, 0.44f, 0.64f),
+            make_tapered_front_ring(0.025f, 0.022f, 0.154f, 0.126f, 0.182f, 0.42f, 0.64f),
+            make_tapered_front_ring(0.118f, 0.008f, 0.124f, 0.110f, 0.166f, 0.46f, 0.64f),
+        });
+        append_beveled_block(shell, 0.118f, -0.14f, 0.0f, 0.056f, 0.088f, 0.118f, 0.24f);
+
+        std::vector<MeshVertex> core_emi;
+        append_hex_flux_core(inner_obs, core_emi, 0.156f, 0.012f, 0.062f, 0.022f);
+        for (float side : {-1.0f, 1.0f}) {
+            append_beveled_block(core_emi, 0.082f, -0.11f, side * 0.106f, 0.052f, 0.020f, 0.024f, 0.22f);
+        }
+        append_submesh(kit.chest, std::move(inner_obs), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
+        append_submesh(kit.chest, std::move(shell), ArmorMaterialRole::Shell, 0.74f, 0.0f);
+        append_submesh(kit.chest, std::move(core_emi), ArmorMaterialRole::Emissive, 0.96f, 0.94f);
+    }
+
+    {
+        std::vector<MeshVertex> pack_obs;
+        append_beveled_block(pack_obs, -0.175f, 0.00f, 0.0f, 0.105f, 0.24f, 0.165f, 0.24f);
+        std::vector<MeshVertex> crystal_emi;
+        for (int k = -1; k <= 1; ++k) {
+            std::vector<MeshVertex> shard;
+            append_lofted_prism(shard, {
+                make_hex_ring(0.00f, 0.0f, 0.0f, 0.036f, 0.030f),
+                make_hex_ring(0.16f, -0.02f, 0.0f, 0.050f, 0.034f),
+                make_hex_ring(0.29f, -0.04f, 0.0f, 0.010f, 0.010f),
+            });
+            transform_vertices(shard, {-0.21f, 0.02f, static_cast<float>(k) * 0.082f}, {1.0f, 1.0f, 1.0f},
+                               static_cast<float>(k) * 0.42f, 0.36f);
+            crystal_emi.insert(crystal_emi.end(), shard.begin(), shard.end());
+        }
+        append_submesh(kit.back_gear, std::move(pack_obs), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
+        append_submesh(kit.back_gear, std::move(crystal_emi), ArmorMaterialRole::Emissive, 0.96f, 0.90f);
+    }
+
+    {
+        std::vector<MeshVertex> pelv_obs;
+        append_lofted_prism(pelv_obs, {
+            make_oct_ring(-0.072f, 0.0f, 0.0f, 0.102f, 0.096f, 0.114f, 0.114f, 0.26f),
+            make_oct_ring(0.064f,  0.0f, 0.0f, 0.120f, 0.112f, 0.136f, 0.136f, 0.26f),
+        });
+        std::vector<MeshVertex> pelv_shell;
+        append_beveled_block(pelv_shell, 0.110f, 0.010f, 0.0f, 0.044f, 0.076f, 0.104f, 0.22f);
+        std::vector<MeshVertex> pelv_emi;
+        for (float side : {-1.0f, 1.0f}) {
+            append_beveled_block(pelv_emi, 0.016f, 0.016f, side * 0.136f, 0.056f, 0.022f, 0.020f, 0.22f);
+        }
+        append_submesh(kit.pelvis, std::move(pelv_obs), ArmorMaterialRole::Obsidian, 0.82f, 0.0f);
+        append_submesh(kit.pelvis, std::move(pelv_shell), ArmorMaterialRole::Shell, 0.74f, 0.0f);
+        append_submesh(kit.pelvis, std::move(pelv_emi), ArmorMaterialRole::Emissive, 0.94f, 0.84f);
+    }
+
+    {
+        std::vector<MeshVertex> anchor_obs;
+        std::vector<MeshVertex> petal_acc;
+        std::vector<MeshVertex> petal_emi;
+
+        append_beveled_block(anchor_obs, 0.0f, 0.020f, 0.024f, 0.118f, 0.072f, 0.110f, 0.26f);
+        std::vector<MeshVertex> p_main;
+        append_extruded_zy_profile(p_main, {
+            {-0.03f, 0.03f},
+            {0.19f,  0.07f},
+            {0.28f,  0.22f},
+            {0.08f,  0.18f},
+            {-0.05f, 0.10f},
+        }, 0.095f, 0.0f);
+        petal_acc.insert(petal_acc.end(), p_main.begin(), p_main.end());
+
+        std::vector<MeshVertex> p_edge;
+        append_extruded_zy_profile(p_edge, {
+            {0.04f, 0.13f},
+            {0.26f, 0.20f},
+            {0.31f, 0.25f},
+            {0.11f, 0.22f},
+            {-0.01f, 0.16f},
+        }, 0.068f, 0.010f);
+        petal_emi.insert(petal_emi.end(), p_edge.begin(), p_edge.end());
+
+        std::vector<MeshVertex> p_rear;
+        append_extruded_zy_profile(p_rear, {
+            {-0.02f, 0.04f},
+            {0.15f,  0.02f},
+            {0.21f,  0.15f},
+            {0.03f,  0.12f},
+        }, 0.052f, -0.095f);
+        petal_emi.insert(petal_emi.end(), p_rear.begin(), p_rear.end());
+
+        append_submesh(kit.pauldron_r, std::move(anchor_obs), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
+        append_submesh(kit.pauldron_r, std::move(petal_acc), ArmorMaterialRole::Accent, 0.90f, 0.42f);
+        append_submesh(kit.pauldron_r, std::move(petal_emi), ArmorMaterialRole::Emissive, 0.96f, 0.94f);
+    }
+    mirror_submeshes_z(kit.pauldron_r, kit.pauldron_l);
+
+    {
+        const float r = 0.062f;
+        std::vector<MeshVertex> obs;
+        append_lofted_prism(obs, {
+            make_hex_ring(-0.48f, 0.0f, 0.0f, r * 0.94f, r * 0.90f),
+            make_hex_ring(0.48f,  0.0f, 0.0f, r * 0.64f, r * 0.62f),
+        });
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_hex_ring(-0.30f, 0.004f, 0.0f, r * 1.08f, r * 1.02f),
+            make_hex_ring(0.18f,  0.002f, 0.0f, r * 0.86f, r * 0.82f),
+        });
+        std::vector<MeshVertex> glow;
+        append_beveled_block(glow, 0.0f, 0.44f, 0.0f, 0.044f, 0.044f, 0.090f, 0.30f);
+        append_submesh(kit.upper_arm, std::move(obs), ArmorMaterialRole::Obsidian, 0.82f, 0.0f);
+        append_submesh(kit.upper_arm, std::move(shell), ArmorMaterialRole::Shell, 0.74f, 0.0f);
+        append_submesh(kit.upper_arm, std::move(glow), ArmorMaterialRole::Emissive, 0.96f, 0.88f);
+    }
+
+    {
+        const float r = 0.068f;
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_sym_oct_ring(-0.46f, 0.0f, 0.0f, r * 0.68f, r * 0.66f, 0.26f),
+            make_oct_ring(-0.08f, 0.01f * r, 0.0f, r * 1.02f, r * 0.94f, r * 0.92f, r * 0.92f, 0.24f),
+            make_sym_oct_ring(0.32f, 0.0f, 0.0f, r * 1.06f, r * 1.00f, 0.24f),
+            make_sym_oct_ring(0.46f, 0.0f, 0.0f, r * 0.80f, r * 0.78f, 0.26f),
+        });
+        std::vector<MeshVertex> fin_emi;
+        append_extruded_xy_profile(fin_emi, {
+            {-r * 0.86f,  0.26f},
+            {-r * 1.58f, -0.02f},
+            {-r * 1.92f, -0.46f},
+            {-r * 0.92f, -0.24f},
+        }, 0.016f, 0.0f, 0.86f);
+        append_submesh(kit.forearm, std::move(shell), ArmorMaterialRole::Shell, 0.76f, 0.0f);
+        append_submesh(kit.forearm, std::move(fin_emi), ArmorMaterialRole::Emissive, 0.96f, 0.92f);
+    }
+
+    add_armored_fist(kit.hand, 0.165f, false);
+    {
+        std::vector<MeshVertex> ring_obs;
+        std::vector<MeshVertex> ring_emi;
+        std::vector<MeshVertex> ring_acc;
+        append_segmented_halo_ring(
+            ring_obs, ring_emi, ring_acc,
+            P3{0.0f, 0.105f, 0.0f}, 0.128f, 10, 0.028f, 0.028f,
+            false, 0.10f, 0.12f);
+        append_beveled_block(ring_emi, 0.092f, 0.004f, 0.0f, 0.024f, 0.056f, 0.056f, 0.28f);
+        append_submesh(kit.hand, std::move(ring_emi), ArmorMaterialRole::Emissive, 0.96f, 0.96f);
+    }
+
+    {
+        const float r = 0.084f;
+        std::vector<MeshVertex> obs;
+        append_lofted_prism(obs, {
+            make_oct_ring(-0.48f, 0.0f, 0.0f, r * 0.96f, r * 0.88f, r * 0.90f, r * 0.90f, 0.28f),
+            make_sym_oct_ring(0.48f, 0.0f, 0.0f, r * 0.64f, r * 0.62f, 0.28f),
+        });
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_oct_ring(-0.34f, 0.01f, 0.0f, r * 1.14f, r * 0.94f, r * 1.00f, r * 1.00f, 0.24f),
+            make_oct_ring(0.24f,  0.005f, 0.0f, r * 0.84f, r * 0.76f, r * 0.78f, r * 0.78f, 0.26f),
+        });
+        std::vector<MeshVertex> glow;
+        append_beveled_block(glow, 0.022f, 0.0f, 0.080f, 0.022f, 0.30f, 0.018f, 0.22f);
+        append_beveled_block(glow, 0.022f, 0.0f, -0.080f, 0.022f, 0.30f, 0.018f, 0.22f);
+        append_submesh(kit.thigh, std::move(obs), ArmorMaterialRole::Obsidian, 0.82f, 0.0f);
+        append_submesh(kit.thigh, std::move(shell), ArmorMaterialRole::Shell, 0.74f, 0.0f);
+        append_submesh(kit.thigh, std::move(glow), ArmorMaterialRole::Emissive, 0.96f, 0.86f);
+    }
+
+    add_knee_shield(kit.knee_guard, 0.084f, 0.128f, 0.088f, true);
+
+    {
+        const float r = 0.076f;
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_oct_ring(-0.48f, 0.01f * r, 0.0f, r * 0.68f, r * 0.62f, r * 0.66f, r * 0.66f, 0.28f),
+            make_oct_ring(-0.14f, 0.05f * r, 0.0f, r * 1.16f, r * 0.92f, r * 0.88f, r * 0.88f, 0.24f),
+            make_oct_ring(0.24f,  0.01f * r, 0.0f, r * 0.70f, r * 0.64f, r * 0.64f, r * 0.64f, 0.26f),
+            make_oct_ring(0.46f,  0.0f, 0.0f, r * 0.54f, r * 0.52f, r * 0.54f, r * 0.54f, 0.28f),
+        });
+        std::vector<MeshVertex> band;
+        append_beveled_block(band, 0.0f, 0.28f, 0.0f, r * 1.50f, 0.044f, r * 1.40f, 0.22f);
+        append_submesh(kit.shin, std::move(shell), ArmorMaterialRole::Shell, 0.74f, 0.0f);
+        append_submesh(kit.shin, std::move(band), ArmorMaterialRole::Emissive, 0.96f, 0.88f);
+    }
+
+    {
+        const float len = 0.36f, h = 0.132f, w = 0.162f;
+        const float sole_h = h * 0.26f;
+        std::vector<MeshVertex> sole;
+        append_lofted_prism(sole, {
+            make_tapered_front_ring(0.0f,   len * 0.15f, len * 0.60f, len * 0.34f, w * 0.50f, 0.54f, 0.66f),
+            make_tapered_front_ring(sole_h, len * 0.14f, len * 0.58f, len * 0.33f, w * 0.48f, 0.52f, 0.64f),
+        });
+        std::vector<MeshVertex> upper;
+        append_lofted_prism(upper, {
+            make_tapered_front_ring(sole_h,   len * 0.13f, len * 0.54f, len * 0.31f, w * 0.45f, 0.50f, 0.62f),
+            make_tapered_front_ring(h * 0.56f, len * 0.06f, len * 0.40f, len * 0.26f, w * 0.40f, 0.48f, 0.60f),
+            make_tapered_front_ring(h * 0.82f, 0.0f,        len * 0.20f, len * 0.20f, w * 0.32f, 0.54f, 0.66f),
+        });
+        std::vector<MeshVertex> obs_trim;
+        append_beveled_block(obs_trim, len * 0.18f, h * 0.48f, 0.0f, len * 0.22f, h * 0.16f, w * 0.56f, 0.20f);
+        append_submesh(kit.foot, std::move(sole), ArmorMaterialRole::Emissive, 0.96f, 0.90f);
+        append_submesh(kit.foot, std::move(upper), ArmorMaterialRole::Shell, 0.76f, 0.0f);
+        append_submesh(kit.foot, std::move(obs_trim), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
+    }
+    return kit;
+}
+
+ArchetypeMeshKitData build_fluxo_pyro_kit() {
+    // Concept B Pyro Stance (~2.08u towering broad-shouldered winged heavy):
+    // Matte volcanic-charcoal Shell + dark Obsidian frame + blazing molten orange-crimson (#FF4D1A) Emissive trim
+    // + giant sweeping faceted angular hard-light photon wings!
+    ArchetypeMeshKitData kit{};
+
+    {
+        std::vector<MeshVertex> helm_shell;
+        append_lofted_prism(helm_shell, {
+            make_tapered_front_ring(-0.175f, 0.018f, 0.132f, 0.114f, 0.118f, 0.38f, 0.62f),
+            make_tapered_front_ring(-0.055f, 0.020f, 0.176f, 0.162f, 0.158f, 0.42f, 0.64f),
+            make_tapered_front_ring(0.072f,  0.008f, 0.178f, 0.168f, 0.162f, 0.46f, 0.66f),
+            make_tapered_front_ring(0.145f, -0.008f, 0.132f, 0.138f, 0.122f, 0.50f, 0.66f),
+        });
+        append_submesh(kit.head, std::move(helm_shell), ArmorMaterialRole::Shell, 0.78f, 0.0f);
+
+        std::vector<MeshVertex> face_obs;
+        append_extruded_zy_profile(face_obs, {
+            {-0.130f, 0.052f},
+            {0.130f,  0.052f},
+            {0.112f, -0.095f},
+            {0.000f, -0.156f},
+            {-0.112f,-0.095f},
+        }, 0.026f, 0.165f);
+        append_submesh(kit.head, std::move(face_obs), ArmorMaterialRole::Obsidian, 0.88f, 0.0f);
+
+        std::vector<MeshVertex> visor_emi;
+        for (float side : {-1.0f, 1.0f}) {
+            append_extruded_zy_profile(visor_emi, {
+                {side * 0.014f, -0.036f},
+                {side * 0.118f,  0.028f},
+                {side * 0.110f, -0.018f},
+                {side * 0.022f, -0.062f},
+            }, 0.018f, 0.184f);
+            append_beveled_block(visor_emi, 0.168f, -0.110f, side * 0.044f, 0.024f, 0.030f, 0.018f, 0.20f);
+        }
+        append_submesh(kit.head, std::move(visor_emi), ArmorMaterialRole::Emissive, 0.96f, 0.96f);
+    }
+    build_fluxo_pyro_head_accessory(kit.head_accessory, 0.098f, true);
+
+    {
+        std::vector<MeshVertex> inner_obs;
+        append_lofted_prism(inner_obs, {
+            make_tapered_front_ring(-0.46f, 0.0f, 0.132f, 0.126f, 0.156f, 0.48f, 0.64f),
+            make_tapered_front_ring(-0.32f, 0.004f, 0.134f, 0.126f, 0.156f, 0.48f, 0.64f),
+            make_tapered_front_ring(-0.18f, 0.008f, 0.146f, 0.132f, 0.172f, 0.46f, 0.64f),
+            make_tapered_front_ring(0.145f, 0.004f, 0.138f, 0.130f, 0.188f, 0.48f, 0.66f),
+            make_tapered_front_ring(0.190f, 0.0f, 0.100f, 0.100f, 0.116f, 0.50f, 0.66f),
+        });
+
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_tapered_front_ring(-0.16f, 0.014f, 0.166f, 0.142f, 0.188f, 0.46f, 0.66f),
+            make_tapered_front_ring(0.035f, 0.028f, 0.208f, 0.168f, 0.240f, 0.44f, 0.66f),
+            make_tapered_front_ring(0.152f, 0.012f, 0.168f, 0.146f, 0.218f, 0.48f, 0.66f),
+        });
+        for (float side : {-1.0f, 1.0f}) {
+            append_beveled_block(shell, 0.055f, 0.168f, side * 0.145f, 0.168f, 0.064f, 0.102f, 0.22f);
+        }
+
+        std::vector<MeshVertex> core_emi;
+        append_hex_flux_core(inner_obs, core_emi, 0.206f, 0.022f, 0.080f, 0.026f);
+        for (float side : {-1.0f, 1.0f}) {
+            append_beveled_block(core_emi, 0.150f, 0.088f, side * 0.142f, 0.072f, 0.026f, 0.096f, 0.22f);
+            append_beveled_block(core_emi, 0.132f, -0.095f, side * 0.122f, 0.060f, 0.022f, 0.082f, 0.22f);
+        }
+        append_beveled_block(core_emi, 0.152f, -0.178f, 0.0f, 0.048f, 0.024f, 0.122f, 0.20f);
+        append_beveled_block(core_emi, 0.138f, -0.245f, 0.0f, 0.042f, 0.022f, 0.098f, 0.20f);
+
+        append_submesh(kit.chest, std::move(inner_obs), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
+        append_submesh(kit.chest, std::move(shell), ArmorMaterialRole::Shell, 0.76f, 0.0f);
+        append_submesh(kit.chest, std::move(core_emi), ArmorMaterialRole::Emissive, 0.96f, 0.96f);
+    }
+
+    {
+        std::vector<MeshVertex> mount_shell;
+        append_beveled_block(mount_shell, -0.20f, 0.04f, 0.0f, 0.14f, 0.30f, 0.24f, 0.24f);
+        std::vector<MeshVertex> mount_obs;
+        append_beveled_block(mount_obs, -0.24f, 0.06f, 0.0f, 0.10f, 0.22f, 0.28f, 0.22f);
+
+        std::vector<MeshVertex> wing_acc;
+        std::vector<MeshVertex> wing_emi;
+        auto push_wing_blade_r = [&](const std::vector<P2>& poly_zy, float thick_x, float yaw_y,
+                                     float x_off, std::vector<MeshVertex>& dst_mesh) {
+            std::vector<MeshVertex> w;
+            append_extruded_zy_profile(w, poly_zy, thick_x, 0.0f);
+            rotate_verts_y(w, yaw_y);
+            for (MeshVertex& v : w) {
+                v.px += x_off;
+                v.pz += 0.12f;
+            }
+            dst_mesh.insert(dst_mesh.end(), w.begin(), w.end());
+        };
+        push_wing_blade_r({{0.00f, 0.08f}, {0.86f, 0.88f}, {0.98f, 0.64f}, {0.22f, 0.06f}}, 0.022f, -0.34f, -0.24f, wing_emi);
+        push_wing_blade_r({{0.02f, 0.04f}, {0.94f, 0.50f}, {0.86f, 0.28f}, {0.16f, -0.02f}}, 0.020f, -0.28f, -0.26f, wing_acc);
+        push_wing_blade_r({{0.02f, -0.04f}, {0.78f, 0.18f}, {0.62f, -0.02f}, {0.10f, -0.10f}}, 0.018f, -0.24f, -0.27f, wing_emi);
+        push_wing_blade_r({{0.00f, -0.06f}, {0.58f, -0.28f}, {0.42f, -0.44f}, {0.04f, -0.16f}}, 0.018f, -0.26f, -0.25f, wing_acc);
+        push_wing_blade_r({{-0.02f, -0.10f}, {0.36f, -0.58f}, {0.18f, -0.48f}, {0.00f, -0.18f}}, 0.016f, -0.22f, -0.24f, wing_emi);
+        push_wing_blade_r({{0.00f, 0.08f}, {0.46f, 0.44f}, {0.38f, 0.28f}, {0.04f, -0.02f}}, 0.030f, -0.34f, -0.22f, wing_emi);
+
+        std::vector<SculptedSubMesh> wing_r_acc;
+        std::vector<SculptedSubMesh> wing_r_emi;
+        append_submesh(wing_r_acc, std::move(wing_acc), ArmorMaterialRole::Accent, 0.92f, 0.52f);
+        append_submesh(wing_r_emi, std::move(wing_emi), ArmorMaterialRole::Emissive, 0.98f, 0.95f);
+
+        std::vector<SculptedSubMesh> wing_l_acc;
+        std::vector<SculptedSubMesh> wing_l_emi;
+        mirror_submeshes_z(wing_r_acc, wing_l_acc);
+        mirror_submeshes_z(wing_r_emi, wing_l_emi);
+
+        append_submesh(kit.back_gear, std::move(mount_shell), ArmorMaterialRole::Shell, 0.76f, 0.0f);
+        append_submesh(kit.back_gear, std::move(mount_obs), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
+        kit.back_gear.insert(kit.back_gear.end(), wing_r_acc.begin(), wing_r_acc.end());
+        kit.back_gear.insert(kit.back_gear.end(), wing_l_acc.begin(), wing_l_acc.end());
+        kit.back_gear.insert(kit.back_gear.end(), wing_r_emi.begin(), wing_r_emi.end());
+        kit.back_gear.insert(kit.back_gear.end(), wing_l_emi.begin(), wing_l_emi.end());
+    }
+
+    {
+        std::vector<MeshVertex> pelv_obs;
+        append_lofted_prism(pelv_obs, {
+            make_oct_ring(-0.090f, 0.0f, 0.0f, 0.132f, 0.124f, 0.156f, 0.156f, 0.26f),
+            make_oct_ring(0.082f,  0.0f, 0.0f, 0.154f, 0.144f, 0.184f, 0.184f, 0.26f),
+        });
+        std::vector<MeshVertex> pelv_shell;
+        append_beveled_block(pelv_shell, 0.144f, 0.008f, 0.0f, 0.056f, 0.112f, 0.148f, 0.22f);
+        for (float side : {-1.0f, 1.0f}) {
+            append_beveled_block(pelv_shell, 0.015f, -0.025f, side * 0.174f, 0.165f, 0.128f, 0.048f, 0.22f);
+        }
+        std::vector<MeshVertex> pelv_emi;
+        append_beveled_block(pelv_emi, 0.176f, 0.016f, 0.0f, 0.024f, 0.042f, 0.072f, 0.22f);
+        for (float side : {-1.0f, 1.0f}) {
+            append_beveled_block(pelv_emi, 0.020f, -0.020f, side * 0.200f, 0.078f, 0.026f, 0.018f, 0.22f);
+        }
+        append_submesh(kit.pelvis, std::move(pelv_obs), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
+        append_submesh(kit.pelvis, std::move(pelv_shell), ArmorMaterialRole::Shell, 0.76f, 0.0f);
+        append_submesh(kit.pelvis, std::move(pelv_emi), ArmorMaterialRole::Emissive, 0.96f, 0.92f);
+    }
+
+    {
+        std::vector<MeshVertex> pauld_shell;
+        append_lofted_prism(pauld_shell, {
+            make_oct_ring(-0.02f, 0.0f, 0.06f, 0.162f, 0.162f, 0.155f, 0.120f, 0.22f),
+            make_oct_ring(0.11f,  0.0f, 0.12f, 0.195f, 0.195f, 0.190f, 0.110f, 0.20f),
+            make_oct_ring(0.17f,  0.0f, 0.16f, 0.152f, 0.152f, 0.145f, 0.095f, 0.22f),
+        });
+        std::vector<MeshVertex> pauld_emi;
+        append_beveled_block(pauld_emi, 0.0f, 0.125f, 0.195f, 0.205f, 0.032f, 0.036f, 0.20f);
+        append_beveled_block(pauld_emi, 0.168f, 0.088f, 0.088f, 0.036f, 0.090f, 0.120f, 0.22f);
+        append_submesh(kit.pauldron_r, std::move(pauld_shell), ArmorMaterialRole::Shell, 0.78f, 0.0f);
+        append_submesh(kit.pauldron_r, std::move(pauld_emi), ArmorMaterialRole::Emissive, 0.96f, 0.94f);
+    }
+    mirror_submeshes_z(kit.pauldron_r, kit.pauldron_l);
+
+    {
+        const float r = 0.098f;
+        std::vector<MeshVertex> obs;
+        append_lofted_prism(obs, {
+            make_hex_ring(-0.48f, 0.0f, 0.0f, r * 0.96f, r * 0.92f),
+            make_hex_ring(0.48f,  0.0f, 0.0f, r * 0.70f, r * 0.68f),
+        });
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_hex_ring(-0.30f, 0.006f, 0.0f, r * 1.12f, r * 1.06f),
+            make_hex_ring(0.20f,  0.004f, 0.0f, r * 0.92f, r * 0.88f),
+        });
+        std::vector<MeshVertex> glow;
+        append_beveled_block(glow, r * 0.96f, -0.02f, 0.0f, 0.026f, 0.24f, 0.032f, 0.22f);
+        append_submesh(kit.upper_arm, std::move(obs), ArmorMaterialRole::Obsidian, 0.84f, 0.0f);
+        append_submesh(kit.upper_arm, std::move(shell), ArmorMaterialRole::Shell, 0.76f, 0.0f);
+        append_submesh(kit.upper_arm, std::move(glow), ArmorMaterialRole::Emissive, 0.96f, 0.90f);
+    }
+
+    {
+        const float r = 0.118f;
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_sym_oct_ring(-0.46f, 0.0f, 0.0f, r * 0.74f, r * 0.72f, 0.24f),
+            make_oct_ring(-0.08f, 0.02f * r, 0.0f, r * 1.14f, r * 1.02f, r * 1.04f, r * 1.04f, 0.20f),
+            make_sym_oct_ring(0.26f, 0.02f * r, 0.0f, r * 1.24f, r * 1.16f, 0.20f),
+            make_sym_oct_ring(0.46f, 0.0f, 0.0f, r * 0.92f, r * 0.90f, 0.24f),
+        });
+        std::vector<MeshVertex> glow;
+        append_beveled_block(glow, r * 1.12f, 0.04f, 0.0f, 0.036f, 0.42f, 0.044f, 0.18f);
+        append_beveled_block(glow, 0.0f, 0.30f, 0.0f, r * 2.42f, 0.056f, r * 2.30f, 0.20f);
+        append_submesh(kit.forearm, std::move(shell), ArmorMaterialRole::Shell, 0.78f, 0.0f);
+        append_submesh(kit.forearm, std::move(glow), ArmorMaterialRole::Emissive, 0.96f, 0.94f);
+    }
+
+    {
+        const float s = 0.268f;
+        std::vector<MeshVertex> fist;
+        append_lofted_prism(fist, {
+            make_oct_ring(-s * 0.42f, 0.0f, 0.0f, s * 0.44f, s * 0.38f, s * 0.40f, s * 0.40f, 0.24f),
+            make_oct_ring(s * 0.04f, s * 0.03f, 0.0f, s * 0.52f, s * 0.44f, s * 0.46f, s * 0.46f, 0.20f),
+            make_oct_ring(s * 0.44f, 0.0f, 0.0f, s * 0.38f, s * 0.34f, s * 0.36f, s * 0.36f, 0.24f),
+        });
+        std::vector<MeshVertex> knuck;
+        append_beveled_block(knuck, s * 0.40f, 0.0f, 0.0f, s * 0.24f, s * 0.52f, s * 0.70f, 0.18f);
+        append_submesh(kit.hand, std::move(fist), ArmorMaterialRole::Shell, 0.78f, 0.0f);
+        append_submesh(kit.hand, std::move(knuck), ArmorMaterialRole::Emissive, 0.96f, 0.92f);
+    }
+
+    {
+        const float r = 0.122f;
+        std::vector<MeshVertex> obs;
+        append_lofted_prism(obs, {
+            make_oct_ring(-0.48f, 0.0f, 0.0f, r * 0.98f, r * 0.90f, r * 0.92f, r * 0.92f, 0.26f),
+            make_sym_oct_ring(0.48f, 0.0f, 0.0f, r * 0.68f, r * 0.66f, 0.26f),
+        });
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_oct_ring(-0.34f, 0.012f, 0.0f, r * 1.16f, r * 0.96f, r * 1.04f, r * 1.04f, 0.22f),
+            make_oct_ring(0.24f,  0.006f, 0.0f, r * 0.88f, r * 0.80f, r * 0.82f, r * 0.82f, 0.24f),
+        });
+        std::vector<MeshVertex> glow;
+        append_beveled_block(glow, r * 0.96f, -0.02f, 0.0f, 0.032f, 0.30f, 0.038f, 0.20f);
+        append_submesh(kit.thigh, std::move(obs), ArmorMaterialRole::Obsidian, 0.86f, 0.0f);
+        append_submesh(kit.thigh, std::move(shell), ArmorMaterialRole::Shell, 0.76f, 0.0f);
+        append_submesh(kit.thigh, std::move(glow), ArmorMaterialRole::Emissive, 0.96f, 0.92f);
+    }
+
+    add_knee_shield(kit.knee_guard, 0.118f, 0.172f, 0.128f, true);
+
+    {
+        const float r = 0.112f;
+        std::vector<MeshVertex> shell;
+        append_lofted_prism(shell, {
+            make_oct_ring(-0.48f, 0.01f * r, 0.0f, r * 0.72f, r * 0.66f, r * 0.70f, r * 0.70f, 0.26f),
+            make_oct_ring(-0.14f, 0.05f * r, 0.0f, r * 1.22f, r * 0.96f, r * 0.94f, r * 0.94f, 0.22f),
+            make_oct_ring(0.24f,  0.01f * r, 0.0f, r * 0.78f, r * 0.70f, r * 0.70f, r * 0.70f, 0.24f),
+            make_oct_ring(0.46f,  0.0f, 0.0f, r * 0.60f, r * 0.58f, r * 0.60f, r * 0.60f, 0.26f),
+        });
+        std::vector<MeshVertex> glow;
+        append_beveled_block(glow, r * 0.84f, 0.02f, 0.0f, 0.032f, 0.36f, 0.036f, 0.20f);
+        append_beveled_block(glow, 0.0f, 0.30f, 0.0f, r * 1.62f, 0.052f, r * 1.52f, 0.22f);
+        append_submesh(kit.shin, std::move(shell), ArmorMaterialRole::Shell, 0.78f, 0.0f);
+        append_submesh(kit.shin, std::move(glow), ArmorMaterialRole::Emissive, 0.96f, 0.92f);
+    }
+
+    {
+        const float len = 0.42f, h = 0.165f, w = 0.225f;
+        const float sole_h = h * 0.28f;
+        std::vector<MeshVertex> sole;
+        append_lofted_prism(sole, {
+            make_tapered_front_ring(0.0f,   len * 0.16f, len * 0.60f, len * 0.34f, w * 0.50f, 0.56f, 0.68f),
+            make_tapered_front_ring(sole_h, len * 0.15f, len * 0.58f, len * 0.33f, w * 0.48f, 0.54f, 0.66f),
+        });
+        std::vector<MeshVertex> upper;
+        append_lofted_prism(upper, {
+            make_tapered_front_ring(sole_h,   len * 0.14f, len * 0.55f, len * 0.31f, w * 0.46f, 0.52f, 0.64f),
+            make_tapered_front_ring(h * 0.56f, len * 0.08f, len * 0.42f, len * 0.26f, w * 0.40f, 0.50f, 0.62f),
+            make_tapered_front_ring(h * 0.82f, 0.0f,        len * 0.22f, len * 0.20f, w * 0.34f, 0.56f, 0.68f),
+        });
+        std::vector<MeshVertex> trim;
+        append_beveled_block(trim, len * 0.22f, h * 0.48f, 0.0f, len * 0.26f, h * 0.16f, w * 0.58f, 0.20f);
+        sole.insert(sole.end(), trim.begin(), trim.end());
+        append_submesh(kit.foot, std::move(sole), ArmorMaterialRole::Emissive, 0.96f, 0.92f);
+        append_submesh(kit.foot, std::move(upper), ArmorMaterialRole::Shell, 0.78f, 0.0f);
+    }
+    return kit;
+}
+
 }  // namespace
 
 std::vector<MeshVertex> build_geodesic_icosphere_mesh(int subdivisions) {
@@ -2296,6 +3235,9 @@ ArchetypeMeshKitData build_archetype_mesh_kit(sim::AnimStyle style) {
         case sim::AnimStyle::Siege:    return build_quake_kit();
         case sim::AnimStyle::Psychic:  return build_esper_kit();
         case sim::AnimStyle::Architect: return build_civic_kit();
+        case sim::AnimStyle::FluxHydro: return build_fluxo_hydro_kit();
+        case sim::AnimStyle::FluxBio:   return build_fluxo_bio_kit();
+        case sim::AnimStyle::FluxPyro:  return build_fluxo_pyro_kit();
         case sim::AnimStyle::Balanced:
         default:                       return build_vanguard_kit();
     }
@@ -2327,6 +3269,15 @@ std::vector<SculptedSubMesh> build_copied_headgear_meshes(
             break;
         case sim::AnimStyle::Architect:
             build_civic_head_accessory(out, y_off, !for_round_core);
+            break;
+        case sim::AnimStyle::FluxHydro:
+            build_fluxo_hydro_head_accessory(out, y_off, !for_round_core);
+            break;
+        case sim::AnimStyle::FluxBio:
+            build_fluxo_bio_head_accessory(out, y_off, !for_round_core);
+            break;
+        case sim::AnimStyle::FluxPyro:
+            build_fluxo_pyro_head_accessory(out, y_off, !for_round_core);
             break;
         case sim::AnimStyle::Floaty:
         default:

@@ -334,6 +334,64 @@ constexpr PhonemeSeg kScriptCivicUltimate[] = {
     {85u,  0.00f, 0.00f, 3000.0f, 132.0f, 132.0f, 420.0f, 4.5f, 1780.0f, 5.5f, 2600.0f, 6.0f},
 };
 
+// "PHASE SHIFT!" (Fluxo stance morph)
+constexpr PhonemeSeg kScriptFluxoShift[] = {
+    {42u,  0.00f, 0.34f, 3300.0f, 146.0f, 150.0f, 480.0f, 4.6f, 1500.0f, 5.8f, 2500.0f, 6.0f},
+    {125u, 0.96f, 0.02f, 2900.0f, 150.0f, 166.0f, 510.0f, 5.4f, 1940.0f, 6.6f, 2560.0f, 6.6f},
+    {75u,  0.86f, 0.02f, 2900.0f, 166.0f, 154.0f, 390.0f, 5.4f, 2120.0f, 6.6f, 2640.0f, 6.6f},
+    {52u,  0.00f, 0.36f, 4200.0f, 152.0f, 148.0f, 420.0f, 4.6f, 1860.0f, 5.6f, 2640.0f, 6.0f},
+    {56u,  0.00f, 0.34f, 3900.0f, 148.0f, 146.0f, 390.0f, 4.6f, 1780.0f, 5.6f, 2580.0f, 6.0f},
+    {125u, 0.96f, 0.01f, 2800.0f, 146.0f, 134.0f, 395.0f, 5.4f, 2060.0f, 6.6f, 2620.0f, 6.6f},
+    {48u,  0.00f, 0.30f, 3400.0f, 132.0f, 126.0f, 420.0f, 4.6f, 1800.0f, 5.6f, 2560.0f, 6.0f},
+    {80u,  0.00f, 0.00f, 2600.0f, 126.0f, 126.0f, 420.0f, 4.5f, 1720.0f, 5.5f, 2500.0f, 6.0f},
+};
+
+// "HY-DRO!" (Fluxo Hydro)
+constexpr PhonemeSeg kScriptFluxoHydro[] = {
+    {40u,  0.00f, 0.28f, 2600.0f, 148.0f, 154.0f, 660.0f, 4.6f, 1200.0f, 5.8f, 2480.0f, 6.0f},
+    {145u, 0.98f, 0.01f, 2800.0f, 154.0f, 170.0f, 720.0f, 5.4f, 1140.0f, 6.5f, 2480.0f, 6.5f},
+    {80u,  0.86f, 0.01f, 2800.0f, 170.0f, 154.0f, 395.0f, 5.4f, 2040.0f, 6.6f, 2620.0f, 6.6f},
+    {38u,  0.56f, 0.20f, 2400.0f, 150.0f, 146.0f, 450.0f, 4.8f, 1300.0f, 5.8f, 1860.0f, 6.0f},
+    {165u, 0.98f, 0.01f, 2400.0f, 146.0f, 118.0f, 500.0f, 5.4f, 890.0f,  6.5f, 2360.0f, 6.5f},
+    {85u,  0.00f, 0.00f, 2400.0f, 118.0f, 118.0f, 460.0f, 4.5f, 880.0f,  5.5f, 2300.0f, 6.0f},
+};
+
+// "BI-O WHIP!" (Fluxo Bio)
+constexpr PhonemeSeg kScriptFluxoBio[] = {
+    {32u,  0.52f, 0.20f, 2000.0f, 142.0f, 148.0f, 600.0f, 4.6f, 1180.0f, 5.8f, 2440.0f, 6.0f},
+    {135u, 0.96f, 0.01f, 2800.0f, 148.0f, 162.0f, 725.0f, 5.4f, 1130.0f, 6.5f, 2460.0f, 6.5f},
+    {125u, 0.92f, 0.01f, 2500.0f, 162.0f, 148.0f, 505.0f, 5.3f, 890.0f,  6.4f, 2340.0f, 6.4f},
+    {36u,  0.00f, 0.00f, 2400.0f, 146.0f, 146.0f, 420.0f, 4.5f, 1300.0f, 5.5f, 2360.0f, 6.0f},
+    {44u,  0.64f, 0.16f, 2300.0f, 148.0f, 156.0f, 325.0f, 5.0f, 780.0f,  6.0f, 2300.0f, 6.2f},
+    {130u, 0.96f, 0.01f, 2800.0f, 156.0f, 128.0f, 395.0f, 5.4f, 2040.0f, 6.6f, 2600.0f, 6.6f},
+    {34u,  0.00f, 0.30f, 2400.0f, 124.0f, 120.0f, 440.0f, 4.6f, 1600.0f, 5.6f, 2440.0f, 6.0f},
+    {80u,  0.00f, 0.00f, 2400.0f, 120.0f, 120.0f, 420.0f, 4.5f, 1500.0f, 5.5f, 2400.0f, 6.0f},
+};
+
+// "FLARE BLITZ!" (Fluxo Pyro)
+constexpr PhonemeSeg kScriptFluxoPyro[] = {
+    {40u,  0.00f, 0.32f, 3200.0f, 138.0f, 142.0f, 480.0f, 4.6f, 1400.0f, 5.8f, 2440.0f, 6.0f},
+    {145u, 0.98f, 0.01f, 2700.0f, 142.0f, 156.0f, 560.0f, 5.4f, 1840.0f, 6.5f, 2480.0f, 6.4f},
+    {62u,  0.80f, 0.01f, 2400.0f, 156.0f, 146.0f, 460.0f, 5.1f, 1320.0f, 6.1f, 1780.0f, 6.2f},
+    {32u,  0.00f, 0.00f, 2400.0f, 144.0f, 144.0f, 420.0f, 4.5f, 1400.0f, 5.5f, 2320.0f, 6.0f},
+    {34u,  0.56f, 0.22f, 2100.0f, 146.0f, 154.0f, 360.0f, 4.8f, 1780.0f, 6.0f, 2500.0f, 6.2f},
+    {155u, 1.00f, 0.02f, 2900.0f, 154.0f, 166.0f, 410.0f, 5.4f, 2060.0f, 6.6f, 2680.0f, 6.6f},
+    {74u,  0.00f, 0.34f, 4300.0f, 138.0f, 128.0f, 420.0f, 4.6f, 1860.0f, 5.6f, 2680.0f, 6.2f},
+    {85u,  0.00f, 0.00f, 3000.0f, 128.0f, 128.0f, 420.0f, 4.5f, 1780.0f, 5.5f, 2600.0f, 6.0f},
+};
+
+// "TRI-CORE!" (Fluxo Ultimate — Tri-Core Convergence)
+constexpr PhonemeSeg kScriptFluxoUltimate[] = {
+    {32u,  0.00f, 0.34f, 3500.0f, 146.0f, 152.0f, 420.0f, 4.6f, 1520.0f, 5.8f, 2480.0f, 6.0f},
+    {52u,  0.76f, 0.02f, 2500.0f, 152.0f, 158.0f, 450.0f, 5.1f, 1320.0f, 6.1f, 1820.0f, 6.2f},
+    {150u, 0.98f, 0.01f, 2800.0f, 158.0f, 172.0f, 730.0f, 5.4f, 1140.0f, 6.5f, 2480.0f, 6.5f},
+    {85u,  0.88f, 0.01f, 2800.0f, 172.0f, 156.0f, 395.0f, 5.5f, 2060.0f, 6.6f, 2620.0f, 6.6f},
+    {34u,  0.00f, 0.32f, 2600.0f, 154.0f, 150.0f, 460.0f, 4.8f, 1480.0f, 5.8f, 2440.0f, 6.0f},
+    {215u, 1.00f, 0.01f, 2400.0f, 152.0f, 116.0f, 510.0f, 5.5f, 890.0f,  6.6f, 2360.0f, 6.6f},
+    {75u,  0.74f, 0.01f, 2300.0f, 116.0f, 108.0f, 470.0f, 5.1f, 1320.0f, 6.1f, 1760.0f, 6.2f},
+    {95u,  0.00f, 0.00f, 2400.0f, 108.0f, 108.0f, 440.0f, 4.5f, 1280.0f, 5.5f, 1800.0f, 6.0f},
+};
+
 struct VoiceProfile {
     float pitch_scale;
     float formant_scale;
@@ -394,6 +452,19 @@ constexpr VoiceProfile kAnnouncerProfile = {
         case FighterCalloutCue::CivicUltimate:
             return {1.48f, 1.14f, 1.0055f, 0.11f, 0.08f, 0.152f, 6.4f, 0.012f,
                     0.14f, 168u, 0.96f, 0.60f, 0.22f, 0.54f};
+        case FighterCalloutCue::FluxoShift:
+        case FighterCalloutCue::FluxoUltimate:
+            return {1.24f, 1.10f, 1.0062f, 0.18f, 0.14f, 0.148f, 5.8f, 0.011f,
+                    0.19f, 172u, 0.98f, 0.64f, 0.23f, 0.55f};
+        case FighterCalloutCue::FluxoHydro:
+            return {1.40f, 1.16f, 1.0058f, 0.14f, 0.10f, 0.158f, 6.2f, 0.010f,
+                    0.20f, 152u, 0.92f, 0.60f, 0.21f, 0.58f};
+        case FighterCalloutCue::FluxoBio:
+            return {1.18f, 1.08f, 1.0050f, 0.16f, 0.09f, 0.142f, 5.6f, 0.012f,
+                    0.16f, 196u, 0.94f, 0.62f, 0.22f, 0.52f};
+        case FighterCalloutCue::FluxoPyro:
+            return {0.88f, 0.94f, 1.0055f, 0.15f, 0.06f, 0.112f, 4.8f, 0.008f,
+                    0.15f, 260u, 1.08f, 0.66f, 0.24f, 0.44f};
         case FighterCalloutCue::None:
         default:
             return kAnnouncerProfile;
@@ -410,6 +481,7 @@ constexpr VoiceProfile kAnnouncerProfile = {
         case FighterCalloutCue::QuakeUltimate:
         case FighterCalloutCue::EsperUltimate:
         case FighterCalloutCue::CivicUltimate:
+        case FighterCalloutCue::FluxoUltimate:
             return true;
         default:
             return false;
@@ -540,6 +612,26 @@ void get_callout_script(FighterCalloutCue cue, const PhonemeSeg*& out_ptr, std::
             out_ptr = kScriptCivicUltimate;
             out_len = sizeof(kScriptCivicUltimate) / sizeof(kScriptCivicUltimate[0]);
             return;
+        case FighterCalloutCue::FluxoShift:
+            out_ptr = kScriptFluxoShift;
+            out_len = sizeof(kScriptFluxoShift) / sizeof(kScriptFluxoShift[0]);
+            return;
+        case FighterCalloutCue::FluxoHydro:
+            out_ptr = kScriptFluxoHydro;
+            out_len = sizeof(kScriptFluxoHydro) / sizeof(kScriptFluxoHydro[0]);
+            return;
+        case FighterCalloutCue::FluxoBio:
+            out_ptr = kScriptFluxoBio;
+            out_len = sizeof(kScriptFluxoBio) / sizeof(kScriptFluxoBio[0]);
+            return;
+        case FighterCalloutCue::FluxoPyro:
+            out_ptr = kScriptFluxoPyro;
+            out_len = sizeof(kScriptFluxoPyro) / sizeof(kScriptFluxoPyro[0]);
+            return;
+        case FighterCalloutCue::FluxoUltimate:
+            out_ptr = kScriptFluxoUltimate;
+            out_len = sizeof(kScriptFluxoUltimate) / sizeof(kScriptFluxoUltimate[0]);
+            return;
         case FighterCalloutCue::None:
         default:
             out_ptr = nullptr;
@@ -667,6 +759,16 @@ const char* fighter_callout_label(FighterCalloutCue cue) noexcept {
             return "TIM-BER!";
         case FighterCalloutCue::CivicUltimate:
             return "TOW-ER BLITZ!";
+        case FighterCalloutCue::FluxoShift:
+            return "PHASE SHIFT!";
+        case FighterCalloutCue::FluxoHydro:
+            return "HY-DRO!";
+        case FighterCalloutCue::FluxoBio:
+            return "BI-O WHIP!";
+        case FighterCalloutCue::FluxoPyro:
+            return "FLARE BLITZ!";
+        case FighterCalloutCue::FluxoUltimate:
+            return "TRI-CORE!";
         case FighterCalloutCue::None:
         default:
             return "";

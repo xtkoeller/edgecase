@@ -38,6 +38,11 @@ enum class FighterCalloutCue : uint8_t {
     CivicRocket = 18,       // "ROCK-ET!"
     CivicTimber = 19,       // "TIM-BER!"
     CivicUltimate = 20,     // "TOW-ER BLITZ!"
+    FluxoShift = 21,        // "PHASE SHIFT!"
+    FluxoHydro = 22,        // "HY-DRO!"
+    FluxoBio = 23,          // "BI-O WHIP!"
+    FluxoPyro = 24,         // "FLARE BLITZ!"
+    FluxoUltimate = 25,     // "TRI-CORE!"
 };
 
 [[nodiscard]] const char* announcer_cue_label(AnnouncerCue cue) noexcept;

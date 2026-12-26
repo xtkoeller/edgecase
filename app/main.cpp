@@ -612,9 +612,15 @@ int main(int argc, char** argv) {
         const bool civic_scale_shot = (capture_angle == "civic-scale");
         const bool civic_props_a_shot = (capture_angle == "civic-props-a");
         const bool civic_props_b_shot = (capture_angle == "civic-props-b");
+        const bool fluxo_trio_shot = (capture_angle == "fluxo-trio");
+        const bool fluxo_trio_front_shot = (capture_angle == "fluxo-trio-front");
+        const bool fluxo_trio_side_shot = (capture_angle == "fluxo-trio-side");
+        const bool fluxo_any_trio_shot = fluxo_trio_shot || fluxo_trio_front_shot || fluxo_trio_side_shot;
+        const bool fluxo_props_shot = (capture_angle == "fluxo-props");
         const bool esper_slot = (capture_slot == 6);
         const bool civic_slot = (capture_slot == 7);
-        const bool single_slot = (capture_slot >= 0 && capture_slot < 6) || esper_slot || civic_slot;
+        const bool fluxo_slot = (capture_slot == 8);
+        const bool single_slot = (capture_slot >= 0 && capture_slot < 6) || esper_slot || civic_slot || fluxo_slot;
         const StageDef& cap_arena = cap_rules.stage(StageId::Arena);
         if (civic_scale_shot) {
             // 4-fighter scale check [Vanguard, Esper, Civic, Titan] grounded at y = 0.00
@@ -763,11 +769,102 @@ int main(int argc, char** argv) {
             f.facing = 1;
             f.action_state = ActionState::Idle;
             f.pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        } else if (fluxo_any_trio_shot) {
+            // All 3 Fluxo Concept B stances side-by-side: Hydro (left), Bio (center), Pyro (right) grounded at y = 0.00
+            static constexpr std::array<int, 3> kTrioX100 = {{-250, 0, 260}};
+            static constexpr std::array<uint8_t, 3> kTrioForms = {{kFluxoFormHydro, kFluxoFormBio, kFluxoFormPyro}};
+            for (std::size_t idx = 0u; idx < 3u; ++idx) {
+                FighterState& f = cap_state.fighters[idx];
+                f.active = 1u;
+                f.stocks = 3u;
+                f.character_id = CharacterId::Fluxo;
+                f.weapon_holstered = make_fluxo_state(kTrioForms[idx], 0u);
+                f.grounded = 1u;
+                f.facing = 1;
+                f.action_state = ActionState::Idle;
+                f.pos = Vec2{Fixed32::from_ratio(kTrioX100[idx], 100), Fixed32::zero()};
+            }
+        } else if (fluxo_props_shot) {
+            // Showcase: Bio swinging VineTether whip, Zephyr wearing copied Pyro crown, HydroStream charged lance,
+            // BioDisc spinning razor ring, SolarBurst cluster, and PyroFlame embers!
+            FighterState& f_bio = cap_state.fighters[0];
+            f_bio.active = 1u;
+            f_bio.stocks = 3u;
+            f_bio.character_id = CharacterId::Fluxo;
+            f_bio.weapon_holstered = make_fluxo_state(kFluxoFormBio, 0u);
+            f_bio.grounded = 1u;
+            f_bio.facing = 1;
+            f_bio.action_state = ActionState::Attack;
+            f_bio.active_move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+            f_bio.special_phase = 1u;
+            f_bio.state_frame = 14u;
+            f_bio.pos = Vec2{Fixed32::from_ratio(-285, 100), Fixed32::zero()};
+
+            FighterState& f_zeph = cap_state.fighters[1];
+            f_zeph.active = 1u;
+            f_zeph.stocks = 3u;
+            f_zeph.character_id = CharacterId::Zephyr;
+            f_zeph.copied_character = static_cast<int8_t>(CharacterId::Fluxo);
+            f_zeph.weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+            f_zeph.grounded = 1u;
+            f_zeph.facing = 1;
+            f_zeph.action_state = ActionState::Idle;
+            f_zeph.pos = Vec2{Fixed32::from_ratio(240, 100), Fixed32::zero()};
+
+            auto& hs = cap_state.projectiles[0];
+            hs.active = 1u;
+            hs.owner = 0;
+            hs.facing = 1;
+            hs.move_id = kProjMoveIdHydroStream;
+            hs.lifetime_frames = 28u;
+            hs.vel = Vec2{Fixed32::from_ratio(72, 100), Fixed32::zero()};
+            hs.flags = make_proj_flags(CharacterId::Fluxo, kProjFlagHydroCharged);
+            hs.pos = Vec2{Fixed32::from_ratio(55, 100), Fixed32::from_ratio(260, 100)};
+
+            auto& bd = cap_state.projectiles[1];
+            bd.active = 1u;
+            bd.owner = 0;
+            bd.facing = 1;
+            bd.move_id = kProjMoveIdBioDisc;
+            bd.lifetime_frames = 35u;
+            bd.vel = Vec2{Fixed32::from_ratio(36, 100), Fixed32::zero()};
+            bd.flags = make_proj_flags(CharacterId::Fluxo, 0u);
+            bd.pos = Vec2{Fixed32::from_ratio(-45, 100), Fixed32::from_ratio(115, 100)};
+
+            auto& sb = cap_state.projectiles[2];
+            sb.active = 1u;
+            sb.owner = 0;
+            sb.facing = 1;
+            sb.move_id = kProjMoveIdSolarBurst;
+            sb.lifetime_frames = 40u;
+            sb.vel = Vec2{Fixed32::from_ratio(18, 100), Fixed32::from_ratio(10, 100)};
+            sb.flags = make_proj_flags(CharacterId::Fluxo, 0u);
+            sb.pos = Vec2{Fixed32::from_ratio(135, 100), Fixed32::from_ratio(175, 100)};
+
+            auto& pf = cap_state.projectiles[3];
+            pf.active = 1u;
+            pf.owner = 0;
+            pf.facing = 1;
+            pf.move_id = kProjMoveIdPyroFlame;
+            pf.lifetime_frames = 9u;
+            pf.vel = Vec2{Fixed32::from_ratio(34, 100), Fixed32::zero()};
+            pf.flags = make_proj_flags(CharacterId::Fluxo, 0u);
+            pf.pos = Vec2{Fixed32::from_ratio(105, 100), Fixed32::from_ratio(75, 100)};
         } else if (civic_slot) {
             FighterState& f = cap_state.fighters[0];
             f.active = 1u;
             f.stocks = 3u;
             f.character_id = CharacterId::Civic;
+            f.grounded = 1u;
+            f.facing = 1;
+            f.action_state = ActionState::Idle;
+            f.pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        } else if (fluxo_slot) {
+            FighterState& f = cap_state.fighters[0];
+            f.active = 1u;
+            f.stocks = 3u;
+            f.character_id = CharacterId::Fluxo;
+            f.weapon_holstered = make_fluxo_state(kFluxoFormHydro, 0u);
             f.grounded = 1u;
             f.facing = 1;
             f.action_state = ActionState::Idle;
@@ -817,6 +914,10 @@ int main(int argc, char** argv) {
             cap_hi.player_color_slots = {3u, 5u, 0u, 2u, 1u, 4u};  // Slot 3 green accent for Esper
         } else if (civic_slot) {
             cap_hi.player_color_slots = {3u, 5u, 0u, 2u, 1u, 4u};  // Slot 3 chartreuse-lime accent for Civic
+        } else if (fluxo_any_trio_shot) {
+            cap_hi.player_color_slots = {0u, 3u, 5u, 1u, 2u, 4u};  // Hydro Cyan, Bio Green, Pyro Flame
+        } else if (fluxo_props_shot || fluxo_slot) {
+            cap_hi.player_color_slots = {0u, 2u, 3u, 5u, 1u, 4u};  // Slot 0 cyan/azure, Slot 2 magenta Zephyr
         } else {
             cap_hi.player_color_slots = {1u, 5u, 0u, 2u, 1u, 4u};  // Amber, Coral, Cyan, Magenta, Gold/Amber, Violet
         }
@@ -840,6 +941,26 @@ int main(int argc, char** argv) {
             cap_cam_cfg.orbit_yaw_rad = 0.20f;
             cap_cam_cfg.orbit_pitch_rad = 0.08f;
             cap_cam_cfg.orbit_distance = 11.6f;
+        } else if (fluxo_trio_shot) {
+            cap_cam_cfg.orbit_target = Vec3f{0.05f, 1.05f, 0.0f};
+            cap_cam_cfg.orbit_yaw_rad = 0.52f;
+            cap_cam_cfg.orbit_pitch_rad = 0.06f;
+            cap_cam_cfg.orbit_distance = 9.0f;
+        } else if (fluxo_trio_front_shot) {
+            cap_cam_cfg.orbit_target = Vec3f{0.05f, 1.05f, 0.0f};
+            cap_cam_cfg.orbit_yaw_rad = 0.88f;
+            cap_cam_cfg.orbit_pitch_rad = 0.06f;
+            cap_cam_cfg.orbit_distance = 9.6f;
+        } else if (fluxo_trio_side_shot) {
+            cap_cam_cfg.orbit_target = Vec3f{0.05f, 1.05f, 0.0f};
+            cap_cam_cfg.orbit_yaw_rad = 0.0f;
+            cap_cam_cfg.orbit_pitch_rad = 0.05f;
+            cap_cam_cfg.orbit_distance = 10.2f;
+        } else if (fluxo_props_shot) {
+            cap_cam_cfg.orbit_target = Vec3f{-0.10f, 1.38f, 0.0f};
+            cap_cam_cfg.orbit_yaw_rad = 0.42f;
+            cap_cam_cfg.orbit_pitch_rad = 0.08f;
+            cap_cam_cfg.orbit_distance = 11.2f;
         } else if (ledgehang_shot) {
             cap_cam_cfg.orbit_target = Vec3f{
                 static_cast<float>(cap_arena.ledges[0].grab_pos.x.raw) / 65536.0f - 0.35f,

@@ -9550,8 +9550,8 @@ EDGECASE_TEST(test_pass71_shrink_players_clears_manual_slot_flag) {
 }
 
 EDGECASE_TEST(CivicMeshKitSilhouetteCopiedGearAndAccentDistinctness) {
-    // Task 4 expands kBuiltInArchetypeCount to 11 (kFighterMeshKitCount); Task 1 leaves renderer.hpp at kBuiltInCharacterCount (9).
-    EXPECT_EQ(TelemetryRenderer::kBuiltInArchetypeCount, static_cast<std::size_t>(9u));
+    EXPECT_EQ(TelemetryRenderer::kBuiltInArchetypeCount, static_cast<std::size_t>(11u));
+    EXPECT_EQ(TelemetryRenderer::kFighterMeshKitCount, static_cast<std::size_t>(11u));
     EXPECT_EQ(TelemetryRenderer::kPortraitCount, static_cast<std::size_t>(9u));
 
     const FighterSilhouetteSpec sil = fighter_silhouette_for(AnimStyle::Architect);
@@ -10184,6 +10184,305 @@ EDGECASE_TEST(CivicMoveListTwoColumnFitKoLabelsAndCustomSlotBadges) {
     EXPECT_EQ(compute_portrait_picker_columns(388.0f, 50.0f, 4.0f, kBuiltInCharacterCount), 3);
     EXPECT_EQ(compute_portrait_picker_columns(428.0f, 58.0f, 4.0f, kBuiltInCharacterCount), 3);
     EXPECT_EQ(compute_portrait_picker_columns(180.0f, 50.0f, 4.0f, kBuiltInCharacterCount), 3);
+}
+
+EDGECASE_TEST(FluxoThreeMeshKitsCopiedGearAccentAndTeleportGuard) {
+    EXPECT_EQ(TelemetryRenderer::kBuiltInArchetypeCount, static_cast<std::size_t>(11u));
+    EXPECT_EQ(TelemetryRenderer::kFighterMeshKitCount, static_cast<std::size_t>(11u));
+    EXPECT_EQ(TelemetryRenderer::kPortraitCount, static_cast<std::size_t>(9u));
+
+    const FighterSilhouetteSpec sil_h = fighter_silhouette_for(AnimStyle::FluxHydro);
+    const FighterSilhouetteSpec sil_b = fighter_silhouette_for(AnimStyle::FluxBio);
+    const FighterSilhouetteSpec sil_p = fighter_silhouette_for(AnimStyle::FluxPyro);
+    EXPECT_EQ(sil_h.accessory, HeadAccessory::HydroFins);
+    EXPECT_EQ(sil_b.accessory, HeadAccessory::BioPetals);
+    EXPECT_EQ(sil_p.accessory, HeadAccessory::PyroHorns);
+    EXPECT_TRUE(!sil_h.round_core && !sil_b.round_core && !sil_p.round_core);
+    EXPECT_TRUE(sil_h.chest_rz < sil_b.chest_rz && sil_b.chest_rz < sil_p.chest_rz);
+
+    EXPECT_EQ(
+        projectile_visual_style_for(CharacterId::Fluxo, AnimStyle::FluxHydro),
+        ProjectileVisualStyle::FluxPrism);
+    EXPECT_EQ(
+        projectile_visual_style_for(CharacterId::Fluxo, AnimStyle::FluxBio),
+        ProjectileVisualStyle::FluxPrism);
+    EXPECT_EQ(
+        projectile_visual_style_for(CharacterId::Fluxo, AnimStyle::FluxPyro),
+        ProjectileVisualStyle::FluxPrism);
+
+    auto check_submeshes = [](const std::vector<SculptedSubMesh>& parts) {
+        EXPECT_TRUE(!parts.empty());
+        std::size_t total_verts = 0u;
+        for (const SculptedSubMesh& sm : parts) {
+            EXPECT_TRUE(!sm.vertices.empty());
+            EXPECT_TRUE((sm.vertices.size() % 3u) == 0u);
+            for (const MeshVertex& v : sm.vertices) {
+                EXPECT_TRUE(std::isfinite(v.px) && std::isfinite(v.py) && std::isfinite(v.pz));
+                EXPECT_TRUE(std::isfinite(v.nx) && std::isfinite(v.ny) && std::isfinite(v.nz));
+                const float nlen = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+                EXPECT_TRUE(std::fabs(nlen - 1.0f) < 1e-2f);
+            }
+            total_verts += sm.vertices.size();
+        }
+        EXPECT_TRUE(total_verts >= 12u);
+    };
+    auto has_role = [](const std::vector<SculptedSubMesh>& parts, ArmorMaterialRole r) {
+        for (const SculptedSubMesh& sm : parts) {
+            if (sm.role == r) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    const AnimStyle kFluxStyles[3] = {
+        AnimStyle::FluxHydro, AnimStyle::FluxBio, AnimStyle::FluxPyro,
+    };
+    for (AnimStyle st : kFluxStyles) {
+        const ArchetypeMeshKitData kit = build_archetype_mesh_kit(st);
+        check_submeshes(kit.head);
+        check_submeshes(kit.head_accessory);
+        check_submeshes(kit.chest);
+        check_submeshes(kit.back_gear);
+        check_submeshes(kit.pelvis);
+        check_submeshes(kit.pauldron_l);
+        check_submeshes(kit.pauldron_r);
+        check_submeshes(kit.upper_arm);
+        check_submeshes(kit.forearm);
+        check_submeshes(kit.hand);
+        check_submeshes(kit.thigh);
+        check_submeshes(kit.knee_guard);
+        check_submeshes(kit.shin);
+        check_submeshes(kit.foot);
+
+        EXPECT_TRUE(has_role(kit.chest, ArmorMaterialRole::Shell));
+        EXPECT_TRUE(has_role(kit.chest, ArmorMaterialRole::Obsidian));
+        EXPECT_TRUE(has_role(kit.chest, ArmorMaterialRole::Emissive));
+        EXPECT_TRUE(has_role(kit.head, ArmorMaterialRole::Emissive));
+        EXPECT_TRUE(has_role(kit.head_accessory, ArmorMaterialRole::Emissive));
+        EXPECT_TRUE(has_role(kit.back_gear, ArmorMaterialRole::Emissive));
+
+        float shin_max_y = -10.0f;
+        for (const SculptedSubMesh& sm : kit.shin) {
+            for (const MeshVertex& v : sm.vertices) {
+                shin_max_y = std::max(shin_max_y, v.py);
+            }
+        }
+        EXPECT_TRUE(shin_max_y >= 0.42f);
+
+        float foot_min_y = 10.0f;
+        for (const SculptedSubMesh& sm : kit.foot) {
+            for (const MeshVertex& v : sm.vertices) {
+                foot_min_y = std::min(foot_min_y, v.py);
+            }
+        }
+        EXPECT_TRUE(foot_min_y >= -0.002f && foot_min_y <= 0.002f);
+
+        const std::vector<SculptedSubMesh> gear_round = build_copied_headgear_meshes(st, true);
+        const std::vector<SculptedSubMesh> gear_std = build_copied_headgear_meshes(st, false);
+        check_submeshes(gear_round);
+        check_submeshes(gear_std);
+        EXPECT_TRUE(has_role(gear_round, ArmorMaterialRole::Emissive));
+        for (const SculptedSubMesh& sm : gear_round) {
+            for (const MeshVertex& v : sm.vertices) {
+                EXPECT_TRUE(v.py >= -0.002f);
+            }
+        }
+    }
+
+    // Electric Prism-Azure (#3B82F6) distinct in RGB distance (>= 0.25) from all 8 other built-ins
+    const auto flux_col = character_signature_accent(CharacterId::Fluxo);
+    EXPECT_TRUE(std::fabs(flux_col[0] - 0.231f) < 0.01f);
+    EXPECT_TRUE(std::fabs(flux_col[1] - 0.510f) < 0.01f);
+    EXPECT_TRUE(std::fabs(flux_col[2] - 0.965f) < 0.01f);
+    const CharacterId others[] = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Blitz, CharacterId::Zephyr,
+        CharacterId::Titan, CharacterId::Quake, CharacterId::Esper, CharacterId::Civic,
+    };
+    for (CharacterId oc : others) {
+        const auto c = character_signature_accent(oc);
+        const float dr = flux_col[0] - c[0];
+        const float dg = flux_col[1] - c[1];
+        const float db = flux_col[2] - c[2];
+        EXPECT_TRUE(std::sqrt(dr * dr + dg * dg + db * db) >= 0.25f);
+    }
+
+    // Pose interpolation teleport guard snaps on Fluxo stance switch without stretching bones
+    const SimRules rules = SimRules::defaults();
+    FighterState f_prev{};
+    f_prev.active = 1u;
+    f_prev.character_id = CharacterId::Fluxo;
+    f_prev.action_state = ActionState::Attack;
+    f_prev.active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+    f_prev.state_frame = 7u;
+    f_prev.facing = 1;
+    f_prev.grounded = 1u;
+    f_prev.weapon_holstered = make_fluxo_state(kFluxoFormHydro, 0u);
+    FighterState f_curr = f_prev;
+    f_curr.state_frame = 8u;
+    f_curr.weapon_holstered = make_fluxo_state(kFluxoFormBio, kFluxoSwapCooldownTicks);
+
+    const RenderSkeletonPose morphed = interpolate_fighter_pose(f_prev, f_curr, rules, 0.5f);
+    EXPECT_TRUE(morphed.snapped);
+
+    FighterState f_same = f_prev;
+    f_same.state_frame = 8u;
+    const RenderSkeletonPose unmorphed = interpolate_fighter_pose(f_prev, f_same, rules, 0.5f);
+    EXPECT_TRUE(!unmorphed.snapped);
+}
+
+EDGECASE_TEST(FluxoVoiceCalloutsAudioIsolationAndMorphVfx) {
+    struct CalloutExpect {
+        FighterCalloutCue cue;
+        uint8_t raw_id;
+        const char* label;
+    };
+    const CalloutExpect kFluxoCallouts[] = {
+        {FighterCalloutCue::FluxoShift, 21u, "PHASE SHIFT!"},
+        {FighterCalloutCue::FluxoHydro, 22u, "HY-DRO!"},
+        {FighterCalloutCue::FluxoBio, 23u, "BI-O WHIP!"},
+        {FighterCalloutCue::FluxoPyro, 24u, "FLARE BLITZ!"},
+        {FighterCalloutCue::FluxoUltimate, 25u, "TRI-CORE!"},
+    };
+    for (const CalloutExpect& ce : kFluxoCallouts) {
+        EXPECT_EQ(static_cast<uint8_t>(ce.cue), ce.raw_id);
+        EXPECT_EQ(std::string(fighter_callout_label(ce.cue)), std::string(ce.label));
+        VoiceSynth vs{};
+        vs.trigger_callout(ce.cue);
+        EXPECT_TRUE(vs.is_active());
+        EXPECT_EQ(vs.active_callout(), ce.cue);
+        float peak = 0.0f;
+        for (int i = 0; i < 4096; ++i) {
+            float l = 0.0f, r = 0.0f;
+            vs.render_frame(l, r);
+            EXPECT_TRUE(std::isfinite(l) && std::isfinite(r));
+            EXPECT_TRUE(l >= -1.0f && l <= 1.0f && r >= -1.0f && r <= 1.0f);
+            peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
+        }
+        EXPECT_TRUE(peak > 0.01f);
+    }
+
+    const SimRules rules = SimRules::defaults();
+    const std::array<CharacterId, kMaxPlayers> roster = {
+        CharacterId::Fluxo, CharacterId::Base, CharacterId::Zephyr,
+        CharacterId::Base, CharacterId::Base, CharacterId::Base,
+    };
+    const GameState base = init_game_state(1u, 3u, roster, 4u, StageId::Arena, rules);
+    const std::array<uint8_t, kMaxPlayers> colors = {0u, 1u, 2u, 3u, 4u, 5u};
+
+    // weapon_holstered form & cooldown changes on Fluxo and Zephyr copying Fluxo NEVER trigger HolsterToggle
+    {
+        FeelAudio audio{};
+        GameState bio = base;
+        bio.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, kFluxoSwapCooldownTicks);
+        audio.on_state_step(base, bio, rules);
+        EXPECT_EQ(audio.last_triggered_count(), 0u);
+
+        GameState cd_tick = bio;
+        cd_tick.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, kFluxoSwapCooldownTicks - 1u);
+        audio.on_state_step(bio, cd_tick, rules);
+        EXPECT_EQ(audio.last_triggered_count(), 0u);
+
+        GameState z_prev = base;
+        z_prev.fighters[2].copied_character = static_cast<int8_t>(CharacterId::Fluxo);
+        GameState z_curr = z_prev;
+        z_curr.fighters[2].weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+        audio.on_state_step(z_prev, z_curr, rules);
+        EXPECT_EQ(audio.last_triggered_count(), 0u);
+    }
+
+    // PhaseShift cooldown fizzle (special_phase == 2u) stays silent and spawns zero morph VFX
+    {
+        FeelAudio audio{};
+        VfxSystem vfx{};
+        GameState p = base;
+        p.fighters[0].action_state = ActionState::Attack;
+        p.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::DownSpecial);
+        p.fighters[0].state_frame = 0u;
+        p.fighters[0].special_phase = 0u;
+        GameState c = p;
+        c.fighters[0].state_frame = 1u;
+        c.fighters[0].special_phase = 2u;
+        audio.on_state_step(base, p, rules);
+        EXPECT_EQ(audio.last_triggered_count(), 0u);
+        EXPECT_TRUE(!audio.is_callout_active());
+        audio.on_state_step(p, c, rules);
+        EXPECT_EQ(audio.last_triggered_count(), 0u);
+        EXPECT_TRUE(!audio.is_callout_active());
+        vfx.on_state_step(p, c, rules, colors);
+        EXPECT_EQ(vfx.active_ring_count(), 0u);
+        EXPECT_EQ(vfx.active_particle_count(), 0u);
+    }
+
+    // PhaseShift frame 8 morph emits single clean audio cue + FluxoShift callout + morph VFX rings/particles
+    {
+        FeelAudio audio{};
+        VfxSystem vfx{};
+        GameState p = base;
+        p.fighters[0].action_state = ActionState::Attack;
+        p.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::DownSpecial);
+        p.fighters[0].state_frame = 7u;
+        p.fighters[0].special_phase = 0u;
+        p.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormHydro, 0u);
+        GameState c = p;
+        c.fighters[0].state_frame = 8u;
+        c.fighters[0].special_phase = 1u;
+        c.fighters[0].special_flags = kSpecialFlagSpecialBurst;
+        c.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, kFluxoSwapCooldownTicks);
+        audio.on_state_step(p, c, rules);
+        EXPECT_EQ(audio.last_triggered_count(), 1u);
+        EXPECT_TRUE(audio.is_callout_active());
+        EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::FluxoShift);
+        vfx.on_state_step(p, c, rules, colors);
+        EXPECT_TRUE(vfx.active_ring_count() >= 1u);
+        EXPECT_TRUE(vfx.active_particle_count() >= 6u);
+    }
+
+    // HydroStream release, Bio VineTether, Pyro FlareBlitz, and Tri-Core Convergence callouts (no double triggers!)
+    {
+        FeelAudio audio{};
+        GameState p = base;
+        p.fighters[0].action_state = ActionState::Attack;
+        p.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+        p.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormHydro, 0u);
+        GameState c = p;
+        c.fighters[0].special_phase = 1u;
+        c.fighters[0].special_flags = kSpecialFlagSpecialBurst;
+        c.projectiles[0].active = 1u;
+        c.projectiles[0].owner = 0;
+        c.projectiles[0].move_id = kProjMoveIdHydroStream;
+        c.projectiles[0].flags = make_proj_flags(CharacterId::Fluxo, kProjFlagHydroCharged);
+        audio.on_state_step(p, c, rules);
+        EXPECT_EQ(audio.last_triggered_count(), 1u);
+        EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::FluxoHydro);
+    }
+    {
+        FeelAudio audio{};
+        GameState p = base;
+        p.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, 0u);
+        GameState c = p;
+        c.fighters[0].action_state = ActionState::Attack;
+        c.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+        audio.on_state_step(p, c, rules);
+        EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::FluxoBio);
+    }
+    {
+        FeelAudio audio{};
+        GameState p = base;
+        p.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+        GameState c = p;
+        c.fighters[0].action_state = ActionState::Attack;
+        c.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::SideSpecial);
+        audio.on_state_step(p, c, rules);
+        EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::FluxoPyro);
+    }
+    {
+        FeelAudio audio{};
+        GameState c = base;
+        c.fighters[0].action_state = ActionState::Ultimate;
+        audio.on_state_step(base, c, rules);
+        EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::FluxoUltimate);
+    }
 }
 
 int main() {
