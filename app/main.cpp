@@ -609,10 +609,132 @@ int main(int argc, char** argv) {
 
         const bool ledgehang_shot = (capture_angle == "ledgehang");
         const bool holster_shot = (capture_angle == "holster");
+        const bool civic_scale_shot = (capture_angle == "civic-scale");
+        const bool civic_props_a_shot = (capture_angle == "civic-props-a");
+        const bool civic_props_b_shot = (capture_angle == "civic-props-b");
         const bool esper_slot = (capture_slot == 6);
-        const bool single_slot = (capture_slot >= 0 && capture_slot < 6) || esper_slot;
+        const bool civic_slot = (capture_slot == 7);
+        const bool single_slot = (capture_slot >= 0 && capture_slot < 6) || esper_slot || civic_slot;
         const StageDef& cap_arena = cap_rules.stage(StageId::Arena);
-        if (holster_shot) {
+        if (civic_scale_shot) {
+            // 4-fighter scale check [Vanguard, Esper, Civic, Titan] grounded at y = 0.00
+            static constexpr std::array<CharacterId, 4> kScaleChars = {{
+                CharacterId::Base,
+                CharacterId::Esper,
+                CharacterId::Civic,
+                CharacterId::Titan,
+            }};
+            static constexpr std::array<int, 4> kScaleX100 = {{-285, -95, 95, 285}};
+            for (std::size_t idx = 0u; idx < 4u; ++idx) {
+                FighterState& f = cap_state.fighters[idx];
+                f.active = 1u;
+                f.stocks = 3u;
+                f.character_id = kScaleChars[idx];
+                f.grounded = 1u;
+                f.facing = 1;
+                f.action_state = ActionState::Idle;
+                f.pos = Vec2{Fixed32::from_ratio(kScaleX100[idx], 100), Fixed32::zero()};
+            }
+        } else if (civic_props_a_shot) {
+            // Showcase A: Civic (Pocket loaded + Slingshot ForwardAir pose), grown HoloTree, flying DroneRocket,
+            // Gravity Bowling Core, and Holo-Slingshot energy pellet!
+            FighterState& f = cap_state.fighters[0];
+            f.active = 1u;
+            f.stocks = 3u;
+            f.character_id = CharacterId::Civic;
+            f.grounded = 0u;
+            f.facing = 1;
+            f.action_state = ActionState::Attack;
+            f.active_move_id = static_cast<uint16_t>(MoveId::ForwardAir);
+            f.state_frame = 8u;
+            f.weapon_holstered = 0x80u;
+            f.pos = Vec2{Fixed32::from_ratio(-120, 100), Fixed32::from_ratio(115, 100)};
+
+            auto& tree = cap_state.projectiles[0];
+            tree.active = 1u;
+            tree.owner = 0;
+            tree.facing = 1;
+            tree.move_id = kProjMoveIdHoloTree;
+            tree.lifetime_frames = 500u;
+            tree.flags = make_proj_flags(CharacterId::Civic, 0u);
+            tree.pos = Vec2{Fixed32::from_ratio(260, 100), Fixed32::zero()};
+
+            auto& rocket = cap_state.projectiles[1];
+            rocket.active = 1u;
+            rocket.owner = 0;
+            rocket.facing = 1;
+            rocket.move_id = kProjMoveIdDroneRocket;
+            rocket.lifetime_frames = 80u;
+            rocket.vel = Vec2{Fixed32::from_ratio(28, 100), Fixed32::zero()};
+            rocket.flags = make_proj_flags(CharacterId::Civic, 0u);
+            rocket.pos = Vec2{Fixed32::from_ratio(-310, 100), Fixed32::from_ratio(215, 100)};
+
+            auto& bowl = cap_state.projectiles[2];
+            bowl.active = 1u;
+            bowl.owner = 0;
+            bowl.facing = 1;
+            bowl.move_id = kProjMoveIdBowlingCore;
+            bowl.lifetime_frames = 45u;
+            bowl.vel = Vec2{Fixed32::from_ratio(12, 100), Fixed32::zero()};
+            bowl.flags = make_proj_flags(CharacterId::Civic, static_cast<uint8_t>(6u << 1u));
+            bowl.pos = Vec2{Fixed32::from_ratio(65, 100), Fixed32::from_ratio(44, 100)};
+
+            auto& pellet = cap_state.projectiles[3];
+            pellet.active = 1u;
+            pellet.owner = 0;
+            pellet.facing = 1;
+            pellet.move_id = kProjMoveIdSlingshot;
+            pellet.lifetime_frames = 20u;
+            pellet.vel = Vec2{Fixed32::from_ratio(58, 100), Fixed32::zero()};
+            pellet.flags = make_proj_flags(CharacterId::Civic, 0u);
+            pellet.pos = Vec2{Fixed32::from_ratio(30, 100), Fixed32::from_ratio(205, 100)};
+        } else if (civic_props_b_shot) {
+            // Showcase B: airborne Civic in BalloonLift (both Twin Hover-Balloons), Civic swinging Laser Hatchet
+            // beside falling chipped HoloTreeFall (lifetime 14u mid-fall), and Zephyr wearing Civic's copied Hard-Hat!
+            FighterState& f_bal = cap_state.fighters[0];
+            f_bal.active = 1u;
+            f_bal.stocks = 3u;
+            f_bal.character_id = CharacterId::Civic;
+            f_bal.grounded = 0u;
+            f_bal.facing = 1;
+            f_bal.action_state = ActionState::Attack;
+            f_bal.active_move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+            f_bal.special_phase = 1u;
+            f_bal.special_aux = 2u;
+            f_bal.state_frame = 20u;
+            f_bal.pos = Vec2{Fixed32::from_ratio(-315, 100), Fixed32::from_ratio(145, 100)};
+
+            FighterState& f_zeph = cap_state.fighters[1];
+            f_zeph.active = 1u;
+            f_zeph.stocks = 3u;
+            f_zeph.character_id = CharacterId::Zephyr;
+            f_zeph.copied_character = static_cast<int8_t>(CharacterId::Civic);
+            f_zeph.grounded = 1u;
+            f_zeph.facing = 1;
+            f_zeph.action_state = ActionState::Idle;
+            f_zeph.pos = Vec2{Fixed32::from_ratio(-105, 100), Fixed32::zero()};
+
+            FighterState& f_chop = cap_state.fighters[2];
+            f_chop.active = 1u;
+            f_chop.stocks = 3u;
+            f_chop.character_id = CharacterId::Civic;
+            f_chop.grounded = 1u;
+            f_chop.facing = 1;
+            f_chop.action_state = ActionState::Attack;
+            f_chop.active_move_id = static_cast<uint16_t>(MoveId::DownSpecial);
+            f_chop.special_phase = 2u;
+            f_chop.state_frame = 9u;
+            f_chop.pos = Vec2{Fixed32::from_ratio(65, 100), Fixed32::zero()};
+
+            auto& tree_fall = cap_state.projectiles[0];
+            tree_fall.active = 1u;
+            tree_fall.owner = 2;
+            tree_fall.facing = 1;
+            tree_fall.move_id = kProjMoveIdHoloTreeFall;
+            tree_fall.lifetime_frames = 14u;
+            tree_fall.flags = make_proj_flags(CharacterId::Civic, 0u);
+            tree_fall.pos = Vec2{Fixed32::from_ratio(205, 100), Fixed32::zero()};
+        } else if (holster_shot) {
             static constexpr std::array<CharacterId, 4> kHolsterChars = {{
                 CharacterId::Base,
                 CharacterId::Base,
@@ -637,6 +759,15 @@ int main(int argc, char** argv) {
             f.active = 1u;
             f.stocks = 3u;
             f.character_id = CharacterId::Esper;
+            f.grounded = 1u;
+            f.facing = 1;
+            f.action_state = ActionState::Idle;
+            f.pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        } else if (civic_slot) {
+            FighterState& f = cap_state.fighters[0];
+            f.active = 1u;
+            f.stocks = 3u;
+            f.character_id = CharacterId::Civic;
             f.grounded = 1u;
             f.facing = 1;
             f.action_state = ActionState::Idle;
@@ -676,8 +807,16 @@ int main(int argc, char** argv) {
         EditorVisualHighlights cap_hi{};
         if (holster_shot) {
             cap_hi.player_color_slots = {1u, 1u, 0u, 0u, 4u, 3u};  // Amber Vanguard pair, Cyan Blitz pair
+        } else if (civic_scale_shot) {
+            cap_hi.player_color_slots = {1u, 0u, 3u, 4u, 2u, 5u};  // Vanguard Amber, Esper Cyan, Civic Lime, Titan Violet
+        } else if (civic_props_a_shot) {
+            cap_hi.player_color_slots = {3u, 2u, 0u, 1u, 4u, 5u};  // Slot 3 lime accent for Civic
+        } else if (civic_props_b_shot) {
+            cap_hi.player_color_slots = {3u, 2u, 3u, 1u, 4u, 5u};  // Civic Lime, Zephyr Magenta, Civic Lime
         } else if (esper_slot) {
             cap_hi.player_color_slots = {3u, 5u, 0u, 2u, 1u, 4u};  // Slot 3 green accent for Esper
+        } else if (civic_slot) {
+            cap_hi.player_color_slots = {3u, 5u, 0u, 2u, 1u, 4u};  // Slot 3 chartreuse-lime accent for Civic
         } else {
             cap_hi.player_color_slots = {1u, 5u, 0u, 2u, 1u, 4u};  // Amber, Coral, Cyan, Magenta, Gold/Amber, Violet
         }
@@ -686,7 +825,22 @@ int main(int argc, char** argv) {
         cap_cam_cfg.orbit_mode = true;
         cap_cam_cfg.orbit_target = Vec3f{0.0f, 1.05f, 0.0f};
         cap_cam_cfg.orbit_pitch_rad = 0.09f;
-        if (ledgehang_shot) {
+        if (civic_scale_shot) {
+            cap_cam_cfg.orbit_target = Vec3f{0.0f, 1.00f, 0.0f};
+            cap_cam_cfg.orbit_yaw_rad = 0.24f;
+            cap_cam_cfg.orbit_pitch_rad = 0.06f;
+            cap_cam_cfg.orbit_distance = 10.6f;
+        } else if (civic_props_a_shot) {
+            cap_cam_cfg.orbit_target = Vec3f{0.10f, 1.55f, 0.0f};
+            cap_cam_cfg.orbit_yaw_rad = 0.22f;
+            cap_cam_cfg.orbit_pitch_rad = 0.08f;
+            cap_cam_cfg.orbit_distance = 11.8f;
+        } else if (civic_props_b_shot) {
+            cap_cam_cfg.orbit_target = Vec3f{0.10f, 1.48f, 0.0f};
+            cap_cam_cfg.orbit_yaw_rad = 0.20f;
+            cap_cam_cfg.orbit_pitch_rad = 0.08f;
+            cap_cam_cfg.orbit_distance = 11.6f;
+        } else if (ledgehang_shot) {
             cap_cam_cfg.orbit_target = Vec3f{
                 static_cast<float>(cap_arena.ledges[0].grab_pos.x.raw) / 65536.0f - 0.35f,
                 static_cast<float>(cap_arena.ledges[0].grab_pos.y.raw) / 65536.0f - 0.65f,

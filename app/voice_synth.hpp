@@ -34,6 +34,10 @@ enum class FighterCalloutCue : uint8_t {
     EsperPsiBurn = 14,      // "PSI-BURN!"
     EsperPsiRocket = 15,    // "PSI-ROCK-ET!"
     EsperUltimate = 16,     // "AS-TRAL STORM!"
+    CivicPocket = 17,       // "POCK-ET!"
+    CivicRocket = 18,       // "ROCK-ET!"
+    CivicTimber = 19,       // "TIM-BER!"
+    CivicUltimate = 20,     // "TOW-ER BLITZ!"
 };
 
 [[nodiscard]] const char* announcer_cue_label(AnnouncerCue cue) noexcept;

@@ -1053,16 +1053,18 @@ void FeelAudio::on_state_step(
             case sim::CharacterId::Titan:   return FighterCalloutCue::TitanUltimate;
             case sim::CharacterId::Quake:   return FighterCalloutCue::QuakeUltimate;
             case sim::CharacterId::Esper:   return FighterCalloutCue::EsperUltimate;
+            case sim::CharacterId::Civic:   return FighterCalloutCue::CivicUltimate;
             default: {
                 switch (rules.character(cid).anim_style) {
-                    case sim::AnimStyle::Rushdown: return FighterCalloutCue::StrikerUltimate;
-                    case sim::AnimStyle::Spacie:   return FighterCalloutCue::BlitzUltimate;
-                    case sim::AnimStyle::Floaty:   return FighterCalloutCue::ZephyrUltimate;
-                    case sim::AnimStyle::Heavy:    return FighterCalloutCue::TitanUltimate;
-                    case sim::AnimStyle::Siege:    return FighterCalloutCue::QuakeUltimate;
-                    case sim::AnimStyle::Psychic:  return FighterCalloutCue::EsperUltimate;
+                    case sim::AnimStyle::Rushdown:  return FighterCalloutCue::StrikerUltimate;
+                    case sim::AnimStyle::Spacie:    return FighterCalloutCue::BlitzUltimate;
+                    case sim::AnimStyle::Floaty:    return FighterCalloutCue::ZephyrUltimate;
+                    case sim::AnimStyle::Heavy:     return FighterCalloutCue::TitanUltimate;
+                    case sim::AnimStyle::Siege:     return FighterCalloutCue::QuakeUltimate;
+                    case sim::AnimStyle::Psychic:   return FighterCalloutCue::EsperUltimate;
+                    case sim::AnimStyle::Architect: return FighterCalloutCue::CivicUltimate;
                     case sim::AnimStyle::Balanced:
-                    default:                       return FighterCalloutCue::VanguardUltimate;
+                    default:                        return FighterCalloutCue::VanguardUltimate;
                 }
             }
         }
@@ -1130,10 +1132,15 @@ void FeelAudio::on_state_step(
             ++last_triggered_count_;
         }
 
-        // Weapon holster magnetic stow/draw click
+        // Weapon holster magnetic stow/draw click (strictly gated on BlasterChargeOrMelee — never PocketVault!)
         if (p.weapon_holstered != c.weapon_holstered) {
-            trigger_cue(SoundCue::HolsterToggle, (c.weapon_holstered != 0u) ? 0.90f : 1.05f, pan);
-            ++last_triggered_count_;
+            const sim::CharacterId hol_cid =
+                sim::effective_move_character(c, sim::MoveId::NeutralSpecial, rules);
+            if (rules.move(hol_cid, sim::MoveId::NeutralSpecial).special_behavior ==
+                sim::SpecialBehavior::BlasterChargeOrMelee) {
+                trigger_cue(SoundCue::HolsterToggle, (c.weapon_holstered != 0u) ? 0.90f : 1.05f, pan);
+                ++last_triggered_count_;
+            }
         }
 
         // Strong charge anticipation turbine, threshold pulses & release emphasis
@@ -1216,6 +1223,32 @@ void FeelAudio::on_state_step(
                     case sim::SpecialBehavior::PsiMagnet:
                         trigger_cue(SoundCue::PsiEnergy, 0.90f, pan);
                         ++last_triggered_count_;
+                        break;
+                    case sim::SpecialBehavior::PocketVault:
+                        trigger_callout(FighterCalloutCue::CivicPocket);
+                        trigger_cue(SoundCue::Reflect, (c.weapon_holstered != 0u) ? 1.15f : 0.88f, pan);
+                        ++last_triggered_count_;
+                        break;
+                    case sim::SpecialBehavior::DroneRocket:
+                        trigger_callout(FighterCalloutCue::CivicRocket);
+                        trigger_cue(SoundCue::ThrusterIgnite, 0.95f, pan);
+                        ++last_triggered_count_;
+                        break;
+                    case sim::SpecialBehavior::BalloonLift:
+                        trigger_cue(SoundCue::Jump, 1.15f, pan);
+                        ++last_triggered_count_;
+                        break;
+                    case sim::SpecialBehavior::HoloTree:
+                        if (c.special_phase == 1u) {
+                            trigger_cue(SoundCue::PsiEnergy, 0.72f, pan);  // Water/charge spray hiss
+                            ++last_triggered_count_;
+                        } else if (c.special_phase == 2u) {
+                            trigger_cue(SoundCue::ArcBlaster, 0.88f, pan);  // Laser hatchet swing
+                            ++last_triggered_count_;
+                        } else {
+                            trigger_cue(SoundCue::ItemPickup, 0.92f, pan);  // Seed plant thump
+                            ++last_triggered_count_;
+                        }
                         break;
                     default:
                         break;
@@ -1335,6 +1368,36 @@ void FeelAudio::on_state_step(
             trigger_cue(SoundCue::Hit, 0.85f, pan);
             ++last_triggered_count_;
         }
+        // Civic BalloonLift pop SFX (special_aux drops 2->1 while airborne, or 1->0 into helpless Fall)
+        {
+            const bool prev_balloon =
+                (p.action_state == sim::ActionState::Attack &&
+                 rules.move(sim::effective_move_character(p, static_cast<sim::MoveId>(p.active_move_id), rules),
+                            static_cast<sim::MoveId>(p.active_move_id)).special_behavior ==
+                     sim::SpecialBehavior::BalloonLift);
+            const bool popped_one =
+                (prev_balloon && c.action_state == sim::ActionState::Attack &&
+                 c.active_move_id == p.active_move_id && c.special_aux < p.special_aux);
+            const bool popped_last =
+                (prev_balloon && p.special_aux == 1u && c.action_state == sim::ActionState::Fall &&
+                 c.helpless != 0u);
+            if (popped_one || popped_last) {
+                trigger_cue(SoundCue::CrateBreak, 1.15f, pan);
+                ++last_triggered_count_;
+            }
+        }
+        // Civic HoloTree chopped/sprouted transition audio checks happen in projectile loop below.
+        // Civic Laser Hatchet chop impact spark cue on frame 7 of DownSpecial phase 2
+        if (c.action_state == sim::ActionState::Attack &&
+            c.special_phase == 2u &&
+            c.state_frame == 7u && p.state_frame != 7u &&
+            rules.move(sim::effective_move_character(c, static_cast<sim::MoveId>(c.active_move_id), rules),
+                       static_cast<sim::MoveId>(c.active_move_id)).special_behavior ==
+                sim::SpecialBehavior::HoloTree) {
+            trigger_cue(SoundCue::ArcBlaster, 1.05f, pan);
+            ++last_triggered_count_;
+        }
+
         if ((c.special_flags & sim::kSpecialFlagSpecialBurst) != 0u) {
             if (c.action_state == sim::ActionState::InhaleCarry) {
                 if (c.special_phase == 0u) {
@@ -1381,6 +1444,18 @@ void FeelAudio::on_state_step(
                     case sim::SpecialBehavior::PsiMagnet:
                         burst_cue = SoundCue::PsiEnergy;
                         break;
+                    case sim::SpecialBehavior::PocketVault:
+                        burst_cue = SoundCue::CopyAcquire;
+                        break;
+                    case sim::SpecialBehavior::DroneRocket:
+                        burst_cue = SoundCue::ThrusterIgnite;
+                        break;
+                    case sim::SpecialBehavior::BalloonLift:
+                        burst_cue = SoundCue::CrateBreak;
+                        break;
+                    case sim::SpecialBehavior::HoloTree:
+                        burst_cue = SoundCue::MonolithSlam;
+                        break;
                     case sim::SpecialBehavior::BlasterChargeOrMelee:
                         // Charged shots emit tier-scaled ArcBlaster + callout on projectile spawn;
                         // holstered melee (special_phase == 2u) also skips the mismatched GrappleBlast burst.
@@ -1417,8 +1492,27 @@ void FeelAudio::on_state_step(
     }
 
     for (std::size_t p = 0; p < sim::kMaxProjectiles; ++p) {
-        if (curr.projectiles[p].active != 0u && prev.projectiles[p].active == 0u) {
-            const sim::ProjectileState& proj = curr.projectiles[p];
+        const sim::ProjectileState& prev_proj = prev.projectiles[p];
+        const sim::ProjectileState& proj = curr.projectiles[p];
+        if (proj.active != 0u && prev_proj.active != 0u) {
+            const float ppan = compute_stage_pan(to_f(proj.pos.x), stage);
+            if (prev_proj.move_id == sim::kProjMoveIdHoloTreeSeed &&
+                proj.move_id == sim::kProjMoveIdHoloTree) {
+                trigger_cue(SoundCue::ChargeReady, 1.05f, ppan);
+                ++last_triggered_count_;
+            } else if (prev_proj.move_id == sim::kProjMoveIdHoloTree &&
+                       proj.move_id == sim::kProjMoveIdHoloTree &&
+                       !sim::proj_tree_is_chipped(prev_proj) && sim::proj_tree_is_chipped(proj)) {
+                trigger_cue(SoundCue::CrateBreak, 1.10f, ppan);
+                ++last_triggered_count_;
+            } else if (prev_proj.move_id != sim::kProjMoveIdHoloTreeFall &&
+                       proj.move_id == sim::kProjMoveIdHoloTreeFall) {
+                trigger_callout(FighterCalloutCue::CivicTimber);
+                trigger_cue(SoundCue::MonolithSlam, 1.25f, ppan);
+                ++last_triggered_count_;
+            }
+        }
+        if (proj.active != 0u && prev_proj.active == 0u) {
             const float ppan = compute_stage_pan(to_f(proj.pos.x), stage);
             // Guard ALL sentinel move_ids (>= 0x8000u) BEFORE any rules.move(...) lookup!
             if (sim::proj_is_arc_bolt(proj)) {
@@ -1443,6 +1537,44 @@ void FeelAudio::on_state_step(
                 const float psi_i = (proj.move_id == sim::kProjMoveIdPsiFirePillar) ? 1.25f
                                   : ((proj.move_id == sim::kProjMoveIdPsiThunder) ? 1.15f : 1.00f);
                 trigger_cue(SoundCue::PsiEnergy, psi_i, ppan);
+                ++last_triggered_count_;
+                continue;
+            }
+            if (proj.move_id == sim::kProjMoveIdSlingshot) {
+                trigger_cue(SoundCue::Projectile, 1.20f, ppan);
+                ++last_triggered_count_;
+                continue;
+            }
+            if (proj.move_id == sim::kProjMoveIdBowlingCore) {
+                const float tier_b = 0.90f + 0.08f * static_cast<float>(sim::proj_bowling_charge_tier(proj));
+                trigger_cue(SoundCue::SeismicSlam, tier_b, ppan);
+                ++last_triggered_count_;
+                continue;
+            }
+            if (proj.move_id == sim::kProjMoveIdDroneRocket) {
+                trigger_cue(SoundCue::ThrusterIgnite, 1.05f, ppan);
+                ++last_triggered_count_;
+                continue;
+            }
+            if (proj.move_id == sim::kProjMoveIdHoloTreeSeed) {
+                trigger_cue(SoundCue::ItemPickup, 0.85f, ppan);
+                ++last_triggered_count_;
+                continue;
+            }
+            if (proj.move_id == sim::kProjMoveIdHoloTree) {
+                trigger_cue(SoundCue::ChargeReady, 1.05f, ppan);
+                ++last_triggered_count_;
+                continue;
+            }
+            if (proj.move_id == sim::kProjMoveIdHoloTreeFall) {
+                trigger_callout(FighterCalloutCue::CivicTimber);
+                trigger_cue(SoundCue::MonolithSlam, 1.25f, ppan);
+                ++last_triggered_count_;
+                continue;
+            }
+            if (proj.move_id == sim::kProjMoveIdPocketShot) {
+                trigger_callout(FighterCalloutCue::CivicPocket);
+                trigger_cue(SoundCue::ArcBlaster, 1.20f, ppan);
                 ++last_triggered_count_;
                 continue;
             }

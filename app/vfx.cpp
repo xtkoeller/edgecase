@@ -598,25 +598,46 @@ void VfxSystem::on_state_step(
             }
         }
         if ((cf.special_flags & sim::kSpecialFlagReflectBurst) != 0u) {
-            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {0.35f, 0.96f, 1.0f}, 0.32f, 1.85f, 0.0f, 0.24f, true, true});
+            const bool is_civic_pocket =
+                (cf.action_state == sim::ActionState::Attack &&
+                 rules.move(sim::effective_move_character(cf, static_cast<sim::MoveId>(cf.active_move_id), rules),
+                            static_cast<sim::MoveId>(cf.active_move_id)).special_behavior ==
+                     sim::SpecialBehavior::PocketVault);
+            const std::array<float, 3> rb_col = is_civic_pocket
+                                                    ? std::array<float, 3>{0.706f, 0.973f, 0.165f}
+                                                    : std::array<float, 3>{0.35f, 0.96f, 1.0f};
+            const std::array<float, 3> rb_alt = is_civic_pocket
+                                                    ? std::array<float, 3>{0.961f, 0.620f, 0.043f}
+                                                    : std::array<float, 3>{1.0f, 0.96f, 0.56f};
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, rb_col, 0.32f, 1.85f, 0.0f, 0.24f, true, true});
             for (int k = 0; k < 8; ++k) {
                 const float a = (static_cast<float>(k) / 8.0f) * kTwoPi;
                 spawn_particle(VfxParticle{
                     c_chest,
                     Vec3f{std::cos(a) * 6.8f, std::sin(a) * 6.8f, next_signed() * 1.6f},
-                    (k % 2 == 0) ? std::array<float, 3>{0.42f, 0.98f, 1.0f}
-                                 : std::array<float, 3>{1.0f, 0.96f, 0.56f},
+                    (k % 2 == 0) ? rb_col : rb_alt,
                     0.095f, 0.0f, 0.20f, 0.0f, true, true, true});
             }
         }
         if ((cf.special_flags & sim::kSpecialFlagCopyBurst) != 0u) {
-            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {1.0f, 0.92f, 0.36f}, 0.22f, 1.55f, 0.0f, 0.26f, true, true});
+            const bool is_civic_pocket_item =
+                (cf.action_state == sim::ActionState::Attack &&
+                 rules.move(sim::effective_move_character(cf, static_cast<sim::MoveId>(cf.active_move_id), rules),
+                            static_cast<sim::MoveId>(cf.active_move_id)).special_behavior ==
+                     sim::SpecialBehavior::PocketVault);
+            const std::array<float, 3> cb_col = is_civic_pocket_item
+                                                    ? std::array<float, 3>{0.706f, 0.973f, 0.165f}
+                                                    : std::array<float, 3>{1.0f, 0.92f, 0.36f};
+            const std::array<float, 3> cb_alt = is_civic_pocket_item
+                                                    ? std::array<float, 3>{0.961f, 0.620f, 0.043f}
+                                                    : std::array<float, 3>{1.0f, 0.96f, 0.72f};
+            spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, cb_col, 0.22f, 1.55f, 0.0f, 0.26f, true, true});
             for (int k = 0; k < 6; ++k) {
                 const float a = (static_cast<float>(k) / 6.0f) * kTwoPi + 0.2f;
                 spawn_particle(VfxParticle{
                     c_chest,
                     Vec3f{std::cos(a) * 5.0f, std::sin(a) * 5.0f, next_signed() * 1.5f},
-                    {1.0f, 0.96f, 0.72f}, 0.10f, 0.0f, 0.24f, 0.0f, true, true, true});
+                    (k % 2 == 0) ? cb_col : cb_alt, 0.10f, 0.0f, 0.24f, 0.0f, true, true, true});
             }
         }
         const Vec3f c_feet{to_f(cf.pos.x), to_f(cf.pos.y) + 0.05f, 0.0f};
@@ -676,6 +697,25 @@ void VfxSystem::on_state_step(
                     spark_n = 10;
                     spawn_ring(VfxRing{c_chest, Vec3f{0.0f, 0.0f, 1.0f}, {0.92f, 0.68f, 1.0f}, 0.28f, 2.25f, 0.0f, 0.26f, true, true});
                     break;
+                case sim::SpecialBehavior::BalloonLift:
+                    // Popped hover-balloon burst above Civic's pack!
+                    b_center = Vec3f{c_foot.x, c_foot.y + 2.25f, 0.0f};
+                    b_col = (cf.special_aux == 1u) ? std::array<float, 3>{0.961f, 0.620f, 0.043f}
+                                                   : std::array<float, 3>{0.706f, 0.973f, 0.165f};
+                    r_end = 1.65f;
+                    spark_n = 10;
+                    break;
+                case sim::SpecialBehavior::PocketVault:
+                    b_col = {0.706f, 0.973f, 0.165f};
+                    r_end = 1.75f;
+                    spark_n = 8;
+                    break;
+                case sim::SpecialBehavior::HoloTree:
+                    b_center = Vec3f{c_foot.x + static_cast<float>(cf.facing) * 1.15f, c_foot.y + 0.85f, 0.0f};
+                    b_col = {0.961f, 0.620f, 0.043f};
+                    r_end = 1.85f;
+                    spark_n = 9;
+                    break;
                 default:
                     b_col = {1.0f, 0.92f, 0.56f};
                     r_end = 1.60f;
@@ -725,6 +765,49 @@ void VfxSystem::on_state_step(
                     Vec3f{c_chest.x + std::cos(a) * 0.95f, c_chest.y, std::sin(a) * 0.65f},
                     Vec3f{-std::sin(a) * 3.2f, 0.8f, std::cos(a) * 2.0f},
                     {1.0f, 0.82f, 0.24f}, 0.09f, 0.0f, 0.15f, 0.0f, true, true, true});
+            } else if (sp_b == sim::SpecialBehavior::HoloTree && cf.special_phase == 1u &&
+                       cf.state_frame >= 7u && cf.state_frame <= 20u) {
+                // Emerald-cyan water-spray droplet stream
+                const float fdir = static_cast<float>(cf.facing);
+                spawn_particle(VfxParticle{
+                    Vec3f{c_chest.x + fdir * 0.48f, c_chest.y - 0.05f, next_signed() * 0.16f},
+                    Vec3f{fdir * (6.2f + next_unit() * 2.8f), next_signed() * 1.2f, next_signed() * 0.7f},
+                    ((curr.frame & 2u) == 0u) ? std::array<float, 3>{0.16f, 0.92f, 0.76f}
+                                              : std::array<float, 3>{0.706f, 0.973f, 0.165f},
+                    0.075f, 0.0f, 0.22f, -3.2f, true, true, true});
+            }
+        }
+        // Civic Laser Hatchet chop spark burst
+        if (cf.action_state == sim::ActionState::Attack &&
+            cf.special_phase == 2u &&
+            cf.state_frame >= 7u && cf.state_frame <= 11u &&
+            rules.move(sim::effective_move_character(cf, static_cast<sim::MoveId>(cf.active_move_id), rules),
+                       static_cast<sim::MoveId>(cf.active_move_id)).special_behavior ==
+                sim::SpecialBehavior::HoloTree) {
+            const float fdir = static_cast<float>(cf.facing);
+            const Vec3f hp{c_chest.x + fdir * 0.95f, c_chest.y - 0.10f, 0.0f};
+            spawn_particle(VfxParticle{
+                hp, Vec3f{fdir * (3.2f + next_unit() * 3.0f), 1.8f + next_unit() * 3.0f, next_signed() * 1.2f},
+                ((curr.frame & 1u) == 0u) ? std::array<float, 3>{0.706f, 0.973f, 0.165f}
+                                          : std::array<float, 3>{0.961f, 0.620f, 0.043f},
+                0.085f, 0.0f, 0.18f, -4.5f, true, true, true});
+        }
+        // Civic Tower Blitz overload detonation flash at frame 41
+        if (cf.character_id == sim::CharacterId::Civic &&
+            cf.action_state == sim::ActionState::Ultimate &&
+            cf.special_phase == 1u &&
+            cf.state_frame == 41u && pf.state_frame != 41u) {
+            const Vec3f tc{c_foot.x + static_cast<float>(cf.facing) * 1.15f, c_foot.y + 1.40f, 0.0f};
+            spawn_ring(VfxRing{tc, Vec3f{0.0f, 0.0f, 1.0f}, {0.706f, 0.973f, 0.165f}, 0.35f, 3.80f, 0.0f, 0.34f, true, true});
+            spawn_ring(VfxRing{tc, Vec3f{0.0f, 0.0f, 1.0f}, {0.961f, 0.620f, 0.043f}, 0.22f, 2.65f, 0.0f, 0.26f, true, true});
+            for (int k = 0; k < 14; ++k) {
+                const float a = (static_cast<float>(k) / 14.0f) * kTwoPi;
+                const float sp = 8.0f + next_unit() * 6.0f;
+                spawn_particle(VfxParticle{
+                    tc, Vec3f{std::cos(a) * sp, std::sin(a) * sp, next_signed() * 2.4f},
+                    (k % 2 == 0) ? std::array<float, 3>{0.706f, 0.973f, 0.165f}
+                                 : std::array<float, 3>{0.961f, 0.620f, 0.043f},
+                    0.12f, 0.0f, 0.28f, 0.0f, true, true, true});
             }
         }
 
@@ -846,7 +929,9 @@ void VfxSystem::on_state_step(
             const std::array<float, 3> aura_col =
                 (cf.character_id == sim::CharacterId::Esper)
                     ? std::array<float, 3>{0.133f, 0.898f, 0.545f}
-                    : std::array<float, 3>{1.0f, 0.90f, 0.48f};
+                    : ((cf.character_id == sim::CharacterId::Civic)
+                           ? std::array<float, 3>{0.706f, 0.973f, 0.165f}
+                           : std::array<float, 3>{1.0f, 0.90f, 0.48f});
             spawn_particle(VfxParticle{
                 Vec3f{c_foot.x + next_signed() * 0.42f, c_foot.y + 0.12f, next_signed() * 0.25f},
                 Vec3f{next_signed() * 0.5f, 3.2f + next_unit() * 1.8f, next_signed() * 0.4f},
@@ -893,6 +978,7 @@ void VfxSystem::on_state_step(
              cp.move_id == sim::kProjMoveIdPsiFire ||
              cp.move_id == sim::kProjMoveIdPsiFirePillar ||
              cp.move_id == sim::kProjMoveIdPsiThunder);
+        const bool is_civic_prop = sim::is_civic_proj_sentinel(cp.move_id);
         const bool is_ult_proj = (cp.move_id == sim::kProjMoveIdUltimate);
         const sim::CharacterId src_cid = sim::proj_source_char(cp);
         const auto sig4 = character_signature_accent(src_cid);
@@ -902,9 +988,11 @@ void VfxSystem::on_state_step(
             ? std::array<float, 3>{1.0f, 0.18f, 0.65f}
             : (is_psi
                    ? std::array<float, 3>{0.133f, 0.898f, 0.545f}
-                   : (is_ult_proj
-                          ? std::array<float, 3>{sig4[0], sig4[1], sig4[2]}
-                          : std::array<float, 3>{acc4[0], acc4[1], acc4[2]}));
+                   : (is_civic_prop
+                          ? std::array<float, 3>{0.706f, 0.973f, 0.165f}
+                          : (is_ult_proj
+                                 ? std::array<float, 3>{sig4[0], sig4[1], sig4[2]}
+                                 : std::array<float, 3>{acc4[0], acc4[1], acc4[2]})));
         const std::array<float, 3> p_bright = is_arc_bolt
             ? std::array<float, 3>{1.0f, 0.76f, 0.94f}
             : (is_psi
@@ -985,6 +1073,54 @@ void VfxSystem::on_state_step(
                 false,
                 true,
             });
+        }
+        if (cp.move_id == sim::kProjMoveIdHoloTree && pp.move_id == sim::kProjMoveIdHoloTreeSeed) {
+            spawn_ring(VfxRing{pos, Vec3f{0.0f, 1.0f, 0.0f}, {0.706f, 0.973f, 0.165f}, 0.25f, 2.20f, 0.0f, 0.28f, true, true});
+            for (int k = 0; k < 10; ++k) {
+                const float a = (static_cast<float>(k) / 10.0f) * kTwoPi;
+                spawn_particle(VfxParticle{
+                    Vec3f{pos.x + std::cos(a) * 0.45f, pos.y + 0.2f, std::sin(a) * 0.35f},
+                    Vec3f{std::cos(a) * 2.2f, 4.5f + next_unit() * 2.6f, std::sin(a) * 1.4f},
+                    (k % 2 == 0) ? std::array<float, 3>{0.706f, 0.973f, 0.165f}
+                                 : std::array<float, 3>{0.961f, 0.620f, 0.043f},
+                    0.095f, 0.0f, 0.30f, -4.0f, true, true, true});
+            }
+        }
+        if (cp.move_id == sim::kProjMoveIdHoloTree &&
+            pp.move_id == sim::kProjMoveIdHoloTree &&
+            sim::proj_tree_is_chipped(cp) && !sim::proj_tree_is_chipped(pp)) {
+            for (int k = 0; k < 8; ++k) {
+                const float a = next_signed() * 1.4f;
+                spawn_particle(VfxParticle{
+                    Vec3f{pos.x, pos.y + 0.85f, 0.0f},
+                    Vec3f{std::cos(a) * 5.2f, 2.0f + next_unit() * 3.2f, next_signed() * 1.8f},
+                    {0.961f, 0.620f, 0.043f}, 0.09f, 0.0f, 0.24f, -7.5f, true, true, true});
+            }
+        }
+        if (cp.move_id == sim::kProjMoveIdHoloTreeFall && pp.move_id != sim::kProjMoveIdHoloTreeFall) {
+            // TIMBER! ground shockwave ring & burst
+            const Vec3f fall_pt{pos.x + static_cast<float>(cp.facing) * 1.85f, pos.y + 0.12f, 0.0f};
+            spawn_ring(VfxRing{fall_pt, Vec3f{0.0f, 1.0f, 0.0f}, {0.706f, 0.973f, 0.165f}, 0.35f, 3.10f, 0.0f, 0.34f, true, true});
+            spawn_ring(VfxRing{Vec3f{pos.x, pos.y + 0.5f, 0.0f}, Vec3f{0.0f, 0.0f, 1.0f}, {0.961f, 0.620f, 0.043f}, 0.24f, 1.95f, 0.0f, 0.24f, true, true});
+        }
+        if (cp.move_id == sim::kProjMoveIdDroneRocket && (curr.frame % 2u == 0u)) {
+            spawn_particle(VfxParticle{
+                Vec3f{pos.x - dir_x * 0.58f, pos.y + next_signed() * 0.08f, next_signed() * 0.10f},
+                Vec3f{-dir_x * 4.5f, next_signed() * 0.9f, next_signed() * 0.5f},
+                ((curr.frame & 2u) == 0u) ? std::array<float, 3>{0.706f, 0.973f, 0.165f}
+                                          : std::array<float, 3>{0.961f, 0.620f, 0.043f},
+                0.105f, 0.0f, 0.18f, 0.0f, true, true, true});
+        }
+        if (cp.move_id == sim::kProjMoveIdBowlingCore && (curr.frame % 2u == 0u)) {
+            spawn_particle(VfxParticle{
+                Vec3f{pos.x, pos.y - 0.32f, next_signed() * 0.14f},
+                Vec3f{-dir_x * 2.2f, 1.4f + next_unit() * 1.4f, next_signed() * 0.6f},
+                {0.706f, 0.973f, 0.165f}, 0.075f, 0.0f, 0.18f, -6.0f, true, true, true});
+        }
+        if (cp.move_id == sim::kProjMoveIdHoloTreeSeed ||
+            cp.move_id == sim::kProjMoveIdHoloTree ||
+            cp.move_id == sim::kProjMoveIdHoloTreeFall) {
+            continue;
         }
         const float trail_spd = std::max(1.8f, spd * 6.0f);
         const float jitter = next_signed() * 0.35f;

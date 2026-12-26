@@ -291,6 +291,49 @@ constexpr PhonemeSeg kScriptEsperUltimate[] = {
     {90u,  0.00f, 0.00f, 2200.0f, 112.0f, 112.0f, 300.0f, 4.5f, 1080.0f, 5.5f, 2340.0f, 6.0f},
 };
 
+// "POCK-ET!" (Civic)
+constexpr PhonemeSeg kScriptCivicPocket[] = {
+    {32u,  0.00f, 0.30f, 2200.0f, 146.0f, 150.0f, 560.0f, 4.6f, 1060.0f, 5.8f, 2440.0f, 6.0f},
+    {125u, 0.96f, 0.01f, 2700.0f, 150.0f, 160.0f, 695.0f, 5.4f, 1090.0f, 6.5f, 2460.0f, 6.4f},
+    {28u,  0.00f, 0.28f, 2750.0f, 150.0f, 146.0f, 480.0f, 4.6f, 1780.0f, 5.8f, 2500.0f, 6.0f},
+    {105u, 0.90f, 0.01f, 2800.0f, 146.0f, 124.0f, 495.0f, 5.3f, 1840.0f, 6.4f, 2520.0f, 6.4f},
+    {34u,  0.00f, 0.32f, 3600.0f, 122.0f, 118.0f, 420.0f, 4.6f, 1820.0f, 5.6f, 2560.0f, 6.0f},
+    {80u,  0.00f, 0.00f, 2600.0f, 118.0f, 118.0f, 420.0f, 4.5f, 1720.0f, 5.5f, 2500.0f, 6.0f},
+};
+
+// "ROCK-ET!" (Civic)
+constexpr PhonemeSeg kScriptCivicRocket[] = {
+    {52u,  0.74f, 0.02f, 2500.0f, 146.0f, 154.0f, 440.0f, 5.0f, 1320.0f, 6.0f, 1820.0f, 6.2f},
+    {135u, 0.98f, 0.01f, 2600.0f, 154.0f, 162.0f, 690.0f, 5.4f, 1080.0f, 6.5f, 2440.0f, 6.5f},
+    {28u,  0.00f, 0.28f, 2650.0f, 148.0f, 146.0f, 430.0f, 4.6f, 1800.0f, 5.8f, 2500.0f, 6.0f},
+    {100u, 0.90f, 0.01f, 2800.0f, 146.0f, 128.0f, 415.0f, 5.2f, 1940.0f, 6.4f, 2560.0f, 6.4f},
+    {36u,  0.00f, 0.32f, 3600.0f, 126.0f, 120.0f, 420.0f, 4.6f, 1820.0f, 5.6f, 2560.0f, 6.0f},
+    {80u,  0.00f, 0.00f, 2600.0f, 120.0f, 120.0f, 420.0f, 4.5f, 1700.0f, 5.5f, 2500.0f, 6.0f},
+};
+
+// "TIM-BER!" (Civic)
+constexpr PhonemeSeg kScriptCivicTimber[] = {
+    {32u,  0.00f, 0.34f, 3500.0f, 152.0f, 158.0f, 380.0f, 4.6f, 1780.0f, 5.8f, 2520.0f, 6.0f},
+    {130u, 0.98f, 0.01f, 2800.0f, 158.0f, 166.0f, 395.0f, 5.4f, 2060.0f, 6.6f, 2620.0f, 6.6f},
+    {52u,  0.66f, 0.00f, 2100.0f, 158.0f, 148.0f, 300.0f, 4.9f, 1180.0f, 5.8f, 2360.0f, 6.0f},
+    {32u,  0.48f, 0.16f, 1950.0f, 146.0f, 142.0f, 460.0f, 4.8f, 1300.0f, 5.8f, 1820.0f, 6.0f},
+    {195u, 0.96f, 0.01f, 2400.0f, 142.0f, 108.0f, 480.0f, 5.4f, 1340.0f, 6.4f, 1720.0f, 6.5f},
+    {85u,  0.00f, 0.00f, 2200.0f, 108.0f, 108.0f, 460.0f, 4.5f, 1300.0f, 5.5f, 1760.0f, 6.0f},
+};
+
+// "TOW-ER BLITZ!" (Civic Ultimate)
+constexpr PhonemeSeg kScriptCivicUltimate[] = {
+    {32u,  0.00f, 0.34f, 3500.0f, 146.0f, 152.0f, 540.0f, 4.6f, 1380.0f, 5.8f, 2480.0f, 6.0f},
+    {135u, 0.98f, 0.01f, 2700.0f, 152.0f, 166.0f, 725.0f, 5.4f, 1120.0f, 6.5f, 2460.0f, 6.5f},
+    {78u,  0.88f, 0.01f, 2600.0f, 166.0f, 154.0f, 360.0f, 5.3f, 880.0f,  6.4f, 2320.0f, 6.4f},
+    {95u,  0.86f, 0.01f, 2400.0f, 152.0f, 144.0f, 475.0f, 5.2f, 1340.0f, 6.2f, 1740.0f, 6.3f},
+    {36u,  0.00f, 0.00f, 2400.0f, 146.0f, 146.0f, 440.0f, 4.5f, 1400.0f, 5.5f, 2300.0f, 6.0f},
+    {34u,  0.56f, 0.22f, 2100.0f, 148.0f, 156.0f, 360.0f, 4.8f, 1780.0f, 6.0f, 2500.0f, 6.2f},
+    {155u, 1.00f, 0.02f, 2900.0f, 156.0f, 168.0f, 410.0f, 5.4f, 2060.0f, 6.6f, 2680.0f, 6.6f},
+    {76u,  0.00f, 0.34f, 4350.0f, 140.0f, 132.0f, 420.0f, 4.6f, 1860.0f, 5.6f, 2680.0f, 6.2f},
+    {85u,  0.00f, 0.00f, 3000.0f, 132.0f, 132.0f, 420.0f, 4.5f, 1780.0f, 5.5f, 2600.0f, 6.0f},
+};
+
 struct VoiceProfile {
     float pitch_scale;
     float formant_scale;
@@ -345,6 +388,12 @@ constexpr VoiceProfile kAnnouncerProfile = {
         case FighterCalloutCue::EsperUltimate:
             return {1.92f, 1.24f, 1.0060f, 0.18f, 0.14f, 0.170f, 6.5f, 0.014f,
                     0.15f, 192u, 0.86f, 0.56f, 0.22f, 0.58f};
+        case FighterCalloutCue::CivicPocket:
+        case FighterCalloutCue::CivicRocket:
+        case FighterCalloutCue::CivicTimber:
+        case FighterCalloutCue::CivicUltimate:
+            return {1.48f, 1.14f, 1.0055f, 0.11f, 0.08f, 0.152f, 6.4f, 0.012f,
+                    0.14f, 168u, 0.96f, 0.60f, 0.22f, 0.54f};
         case FighterCalloutCue::None:
         default:
             return kAnnouncerProfile;
@@ -360,6 +409,7 @@ constexpr VoiceProfile kAnnouncerProfile = {
         case FighterCalloutCue::TitanUltimate:
         case FighterCalloutCue::QuakeUltimate:
         case FighterCalloutCue::EsperUltimate:
+        case FighterCalloutCue::CivicUltimate:
             return true;
         default:
             return false;
@@ -473,6 +523,22 @@ void get_callout_script(FighterCalloutCue cue, const PhonemeSeg*& out_ptr, std::
         case FighterCalloutCue::EsperUltimate:
             out_ptr = kScriptEsperUltimate;
             out_len = sizeof(kScriptEsperUltimate) / sizeof(kScriptEsperUltimate[0]);
+            return;
+        case FighterCalloutCue::CivicPocket:
+            out_ptr = kScriptCivicPocket;
+            out_len = sizeof(kScriptCivicPocket) / sizeof(kScriptCivicPocket[0]);
+            return;
+        case FighterCalloutCue::CivicRocket:
+            out_ptr = kScriptCivicRocket;
+            out_len = sizeof(kScriptCivicRocket) / sizeof(kScriptCivicRocket[0]);
+            return;
+        case FighterCalloutCue::CivicTimber:
+            out_ptr = kScriptCivicTimber;
+            out_len = sizeof(kScriptCivicTimber) / sizeof(kScriptCivicTimber[0]);
+            return;
+        case FighterCalloutCue::CivicUltimate:
+            out_ptr = kScriptCivicUltimate;
+            out_len = sizeof(kScriptCivicUltimate) / sizeof(kScriptCivicUltimate[0]);
             return;
         case FighterCalloutCue::None:
         default:
@@ -593,6 +659,14 @@ const char* fighter_callout_label(FighterCalloutCue cue) noexcept {
             return "PSI-ROCK-ET!";
         case FighterCalloutCue::EsperUltimate:
             return "AS-TRAL STORM!";
+        case FighterCalloutCue::CivicPocket:
+            return "POCK-ET!";
+        case FighterCalloutCue::CivicRocket:
+            return "ROCK-ET!";
+        case FighterCalloutCue::CivicTimber:
+            return "TIM-BER!";
+        case FighterCalloutCue::CivicUltimate:
+            return "TOW-ER BLITZ!";
         case FighterCalloutCue::None:
         default:
             return "";

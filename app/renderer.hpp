@@ -201,8 +201,9 @@ enum class ProjectileVisualStyle : uint8_t {
     PlasmaDart = 1,    // Striker (Rushdown) — elongated forward-aimed plasma bolt + tail ring
     LaserLance = 2,    // Blitz (Spacie) — razor-thin twin-fin high-speed energy lance
     SeismicCore = 3,   // Titan (Heavy) — dense spinning armored core + orbiting gyro ring
-    VortexStar = 4,    // Zephyr (Floaty) — twin crossed spinning star blades + outer halo
-    PsiOrb = 5,        // Esper (Psychic) — geodesic emerald psychic orb + orbiting halo ring
+    VortexStar = 4,      // Zephyr (Floaty) — twin crossed spinning star blades + outer halo
+    PsiOrb = 5,          // Esper (Psychic) — geodesic emerald psychic orb + orbiting halo ring
+    ArchitectPellet = 6, // Civic (Architect) — faceted electric chartreuse energy slingshot pellet
 };
 
 [[nodiscard]] ProjectileVisualStyle projectile_visual_style_for(
@@ -247,6 +248,7 @@ enum class HeadAccessory : uint8_t {
     HeavyHorns = 4,
     SiegeCrown = 5,
     CyberCap = 6,
+    HardHat = 7,
 };
 
 struct FighterSilhouetteSpec {
@@ -314,8 +316,8 @@ struct RoundCoreLayout {
 
 class TelemetryRenderer {
 public:
-    static constexpr std::size_t kBuiltInArchetypeCount = 7u;
-    static constexpr std::size_t kPortraitCount = 7u;
+    static constexpr std::size_t kBuiltInArchetypeCount = sim::kBuiltInCharacterCount;
+    static constexpr std::size_t kPortraitCount = sim::kBuiltInCharacterCount;
     static constexpr std::size_t kStageThumbCount = 8u;
 
     TelemetryRenderer() noexcept = default;

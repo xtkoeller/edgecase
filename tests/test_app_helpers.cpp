@@ -7588,12 +7588,17 @@ EDGECASE_TEST(test_pass70_voice_callouts_dual_channel_and_countdown_audio) {
         EXPECT_TRUE(audio.last_triggered_count() >= 1u);
     }
 
-    // 5e. weapon_holstered 0 -> 1 triggers HolsterToggle SFX
+    // 5e. weapon_holstered 0 -> 1 triggers HolsterToggle SFX strictly for BlasterChargeOrMelee (Vanguard)
     {
+        const std::array<CharacterId, kMaxPlayers> h_roster = {
+            CharacterId::Base, CharacterId::Blitz, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        const GameState h_base = init_game_state(1u, 2u, h_roster, 4u, StageId::Arena, rules);
         FeelAudio audio{};
-        GameState curr = base;
+        GameState curr = h_base;
         curr.fighters[0].weapon_holstered = 1u;
-        audio.on_state_step(base, curr, rules);
+        audio.on_state_step(h_base, curr, rules);
         EXPECT_TRUE(audio.last_triggered_count() >= 1u);
     }
 
@@ -9525,6 +9530,251 @@ EDGECASE_TEST(test_pass71_shrink_players_clears_manual_slot_flag) {
     // Expand 2P -> 3P auto-assigns slot 2 instead of leaving it stuck as None
     drv.configure_defaults_for_local(3u, true);
     EXPECT_TRUE(drv.slots()[2].kind != InputSourceKind::None);
+}
+
+EDGECASE_TEST(CivicMeshKitSilhouetteCopiedGearAndAccentDistinctness) {
+    EXPECT_EQ(TelemetryRenderer::kBuiltInArchetypeCount, static_cast<std::size_t>(8u));
+    EXPECT_EQ(TelemetryRenderer::kPortraitCount, static_cast<std::size_t>(8u));
+
+    const FighterSilhouetteSpec sil = fighter_silhouette_for(AnimStyle::Architect);
+    EXPECT_EQ(sil.accessory, HeadAccessory::HardHat);
+    EXPECT_TRUE(!sil.round_core);
+    EXPECT_TRUE(sil.knee_guard);
+    EXPECT_TRUE(sil.torso_rx > 0.05f && sil.chest_rx > 0.05f);
+    EXPECT_TRUE(sil.head_sx > 0.05f && sil.foot_len > 0.25f);
+
+    EXPECT_EQ(
+        projectile_visual_style_for(CharacterId::Civic, AnimStyle::Architect),
+        ProjectileVisualStyle::ArchitectPellet);
+
+    const ArchetypeMeshKitData kit = build_archetype_mesh_kit(AnimStyle::Architect);
+    auto check_submeshes = [](const std::vector<SculptedSubMesh>& parts) {
+        EXPECT_TRUE(!parts.empty());
+        std::size_t total_verts = 0u;
+        for (const SculptedSubMesh& sm : parts) {
+            EXPECT_TRUE(!sm.vertices.empty());
+            EXPECT_TRUE((sm.vertices.size() % 3u) == 0u);
+            for (const MeshVertex& v : sm.vertices) {
+                EXPECT_TRUE(std::isfinite(v.px) && std::isfinite(v.py) && std::isfinite(v.pz));
+                EXPECT_TRUE(std::isfinite(v.nx) && std::isfinite(v.ny) && std::isfinite(v.nz));
+                const float nlen = std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz);
+                EXPECT_TRUE(std::fabs(nlen - 1.0f) < 1e-2f);
+            }
+            total_verts += sm.vertices.size();
+        }
+        EXPECT_TRUE(total_verts >= 12u);
+    };
+    check_submeshes(kit.head);
+    check_submeshes(kit.head_accessory);
+    check_submeshes(kit.chest);
+    check_submeshes(kit.back_gear);
+    check_submeshes(kit.pelvis);
+    check_submeshes(kit.pauldron_l);
+    check_submeshes(kit.pauldron_r);
+    check_submeshes(kit.upper_arm);
+    check_submeshes(kit.forearm);
+    check_submeshes(kit.hand);
+    check_submeshes(kit.thigh);
+    check_submeshes(kit.knee_guard);
+    check_submeshes(kit.shin);
+    check_submeshes(kit.foot);
+
+    // Concept B material roles: warm titanium-cream Shell, HazardAmber diagonal sash, Emissive visor/brim/soles
+    auto has_role = [](const std::vector<SculptedSubMesh>& parts, ArmorMaterialRole r) {
+        for (const SculptedSubMesh& sm : parts) {
+            if (sm.role == r) {
+                return true;
+            }
+        }
+        return false;
+    };
+    EXPECT_TRUE(has_role(kit.head_accessory, ArmorMaterialRole::Shell));
+    EXPECT_TRUE(has_role(kit.head_accessory, ArmorMaterialRole::Emissive));
+    EXPECT_TRUE(has_role(kit.chest, ArmorMaterialRole::Shell));
+    EXPECT_TRUE(has_role(kit.chest, ArmorMaterialRole::HazardAmber));
+    EXPECT_TRUE(has_role(kit.chest, ArmorMaterialRole::Obsidian));
+    EXPECT_TRUE(has_role(kit.back_gear, ArmorMaterialRole::Shell));
+    EXPECT_TRUE(has_role(kit.back_gear, ArmorMaterialRole::Emissive));
+    EXPECT_TRUE(has_role(kit.foot, ArmorMaterialRole::Emissive));
+
+    // Shin top seats seamlessly into boot cuff; boot sole grounded flush at y = 0.00
+    float shin_max_y = -10.0f;
+    for (const SculptedSubMesh& sm : kit.shin) {
+        for (const MeshVertex& v : sm.vertices) {
+            shin_max_y = std::max(shin_max_y, v.py);
+        }
+    }
+    EXPECT_TRUE(shin_max_y >= 0.42f);
+
+    float foot_min_y = 10.0f;
+    for (const SculptedSubMesh& sm : kit.foot) {
+        for (const MeshVertex& v : sm.vertices) {
+            foot_min_y = std::min(foot_min_y, v.py);
+        }
+    }
+    EXPECT_TRUE(foot_min_y >= -0.002f && foot_min_y <= 0.002f);
+
+    // Copied hard-hat headgear for both round-core (Zephyr) and standard humanoid fighters
+    const std::vector<SculptedSubMesh> gear_round = build_copied_headgear_meshes(AnimStyle::Architect, true);
+    const std::vector<SculptedSubMesh> gear_std = build_copied_headgear_meshes(AnimStyle::Architect, false);
+    check_submeshes(gear_round);
+    check_submeshes(gear_std);
+    EXPECT_TRUE(has_role(gear_round, ArmorMaterialRole::Shell));
+    EXPECT_TRUE(has_role(gear_round, ArmorMaterialRole::Emissive));
+    for (const SculptedSubMesh& sm : gear_round) {
+        for (const MeshVertex& v : sm.vertices) {
+            EXPECT_TRUE(v.py >= -0.002f);
+        }
+    }
+
+    // Electric Chartreuse-Lime (#B4F82A) distinct in RGB distance (>= 0.25) from all 7 other built-ins
+    const auto civic_col = character_signature_accent(CharacterId::Civic);
+    EXPECT_TRUE(std::fabs(civic_col[0] - 0.706f) < 0.01f);
+    EXPECT_TRUE(std::fabs(civic_col[1] - 0.973f) < 0.01f);
+    EXPECT_TRUE(std::fabs(civic_col[2] - 0.165f) < 0.01f);
+    const CharacterId others[] = {
+        CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
+        CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake, CharacterId::Esper,
+    };
+    for (CharacterId oc : others) {
+        const auto c = character_signature_accent(oc);
+        const float dr = civic_col[0] - c[0];
+        const float dg = civic_col[1] - c[1];
+        const float db = civic_col[2] - c[2];
+        const float dist = std::sqrt(dr * dr + dg * dg + db * db);
+        EXPECT_TRUE(dist >= 0.25f);
+    }
+}
+
+EDGECASE_TEST(CivicVoiceCalloutsAndHolsterAudioIsolation) {
+    struct CalloutExpect {
+        FighterCalloutCue cue;
+        uint8_t raw_id;
+        const char* label;
+    };
+    const CalloutExpect kCivicCallouts[] = {
+        {FighterCalloutCue::CivicPocket, 17u, "POCK-ET!"},
+        {FighterCalloutCue::CivicRocket, 18u, "ROCK-ET!"},
+        {FighterCalloutCue::CivicTimber, 19u, "TIM-BER!"},
+        {FighterCalloutCue::CivicUltimate, 20u, "TOW-ER BLITZ!"},
+    };
+    for (const CalloutExpect& ce : kCivicCallouts) {
+        EXPECT_EQ(static_cast<uint8_t>(ce.cue), ce.raw_id);
+        EXPECT_EQ(std::string(fighter_callout_label(ce.cue)), std::string(ce.label));
+        VoiceSynth vs{};
+        vs.trigger_callout(ce.cue);
+        EXPECT_TRUE(vs.is_active());
+        EXPECT_EQ(vs.active_callout(), ce.cue);
+        float peak = 0.0f;
+        for (int i = 0; i < 4096; ++i) {
+            float l = 0.0f, r = 0.0f;
+            vs.render_frame(l, r);
+            EXPECT_TRUE(std::isfinite(l) && std::isfinite(r));
+            EXPECT_TRUE(l >= -1.0f && l <= 1.0f && r >= -1.0f && r <= 1.0f);
+            peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
+        }
+        EXPECT_TRUE(peak > 0.01f);
+    }
+
+    // Review Focus #5 Audio Isolation: HolsterToggle fires ONLY for BlasterChargeOrMelee, never PocketVault
+    const SimRules rules = SimRules::defaults();
+    {
+        const std::array<CharacterId, kMaxPlayers> roster = {
+            CharacterId::Civic, CharacterId::Base, CharacterId::Zephyr,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        const GameState base = init_game_state(1u, 3u, roster, 4u, StageId::Arena, rules);
+
+        // Civic PocketVault weapon_holstered 0 -> 0x80 and 0x80 -> 0 MUST NOT trigger HolsterToggle
+        {
+            FeelAudio audio{};
+            GameState loaded = base;
+            loaded.fighters[0].weapon_holstered = 0x80u;
+            audio.on_state_step(base, loaded, rules);
+            EXPECT_EQ(audio.last_triggered_count(), 0u);
+
+            GameState empty = loaded;
+            empty.fighters[0].weapon_holstered = 0u;
+            audio.on_state_step(loaded, empty, rules);
+            EXPECT_EQ(audio.last_triggered_count(), 0u);
+        }
+
+        // Zephyr copying Civic PocketVault MUST NOT trigger HolsterToggle either
+        {
+            FeelAudio audio{};
+            GameState p = base;
+            p.fighters[2].copied_character = static_cast<int8_t>(CharacterId::Civic);
+            GameState c = p;
+            c.fighters[2].weapon_holstered = 0x80u;
+            audio.on_state_step(p, c, rules);
+            EXPECT_EQ(audio.last_triggered_count(), 0u);
+        }
+
+        // Vanguard (BlasterChargeOrMelee) weapon_holstered 0 -> 1 MUST trigger HolsterToggle
+        {
+            FeelAudio audio{};
+            GameState c = base;
+            c.fighters[1].weapon_holstered = 1u;
+            audio.on_state_step(base, c, rules);
+            EXPECT_TRUE(audio.last_triggered_count() >= 1u);
+        }
+
+        // Civic callouts via FeelAudio::on_state_step
+        {
+            FeelAudio audio{};
+            GameState ult = base;
+            ult.fighters[0].action_state = ActionState::Ultimate;
+            audio.on_state_step(base, ult, rules);
+            EXPECT_TRUE(audio.is_callout_active());
+            EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::CivicUltimate);
+        }
+        {
+            FeelAudio audio{};
+            GameState pk = base;
+            pk.fighters[0].action_state = ActionState::Attack;
+            pk.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::NeutralSpecial);
+            audio.on_state_step(base, pk, rules);
+            EXPECT_TRUE(audio.is_callout_active());
+            EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::CivicPocket);
+        }
+        {
+            FeelAudio audio{};
+            GameState rk = base;
+            rk.fighters[0].action_state = ActionState::Attack;
+            rk.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::SideSpecial);
+            audio.on_state_step(base, rk, rules);
+            EXPECT_TRUE(audio.is_callout_active());
+            EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::CivicRocket);
+        }
+        {
+            FeelAudio audio{};
+            GameState tree_p = base;
+            tree_p.projectiles[0].active = 1u;
+            tree_p.projectiles[0].owner = 0;
+            tree_p.projectiles[0].move_id = kProjMoveIdHoloTree;
+            tree_p.projectiles[0].flags = make_proj_flags(CharacterId::Civic, kProjFlagTreeChipped);
+            GameState tree_c = tree_p;
+            tree_c.projectiles[0].move_id = kProjMoveIdHoloTreeFall;
+            tree_c.projectiles[0].lifetime_frames = 22u;
+            audio.on_state_step(tree_p, tree_c, rules);
+            EXPECT_TRUE(audio.is_callout_active());
+            EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::CivicTimber);
+            EXPECT_TRUE(audio.last_triggered_count() >= 1u);
+        }
+        // Balloon pop SFX (special_aux 2 -> 1 during BalloonLift)
+        {
+            FeelAudio audio{};
+            GameState b0 = base;
+            b0.fighters[0].action_state = ActionState::Attack;
+            b0.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+            b0.fighters[0].special_phase = 1u;
+            b0.fighters[0].special_aux = 2u;
+            GameState b1 = b0;
+            b1.fighters[0].special_aux = 1u;
+            audio.on_state_step(b0, b1, rules);
+            EXPECT_TRUE(audio.last_triggered_count() >= 1u);
+        }
+    }
 }
 
 int main() {

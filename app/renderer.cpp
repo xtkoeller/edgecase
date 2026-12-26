@@ -1693,6 +1693,8 @@ ProjectileVisualStyle projectile_visual_style_for(
             return ProjectileVisualStyle::VortexStar;
         case sim::CharacterId::Esper:
             return ProjectileVisualStyle::PsiOrb;
+        case sim::CharacterId::Civic:
+            return ProjectileVisualStyle::ArchitectPellet;
         default:
             break;
     }
@@ -1708,6 +1710,8 @@ ProjectileVisualStyle projectile_visual_style_for(
             return ProjectileVisualStyle::VortexStar;
         case sim::AnimStyle::Psychic:
             return ProjectileVisualStyle::PsiOrb;
+        case sim::AnimStyle::Architect:
+            return ProjectileVisualStyle::ArchitectPellet;
         case sim::AnimStyle::Balanced:
         default:
             return ProjectileVisualStyle::CyberCrystal;
@@ -2196,6 +2200,34 @@ FighterSilhouetteSpec fighter_silhouette_for(sim::AnimStyle style) noexcept {
             s.accessory = HeadAccessory::CyberCap;
             return s;
 
+        case sim::AnimStyle::Architect:
+            // Civic (Concept B): compact urban architect, hard-hat dome + glowing visor brim, collared vest, chunky boots
+            s.torso_rx = 0.24f;
+            s.torso_rz = 0.28f;
+            s.chest_rx = 0.30f;
+            s.chest_rz = 0.38f;
+            s.upper_arm_r = 0.105f;
+            s.forearm_r = 0.115f;
+            s.hand_scale = 0.195f;
+            s.hand_boxy = false;
+            s.thigh_r = 0.125f;
+            s.shin_r = 0.115f;
+            s.foot_len = 0.36f;
+            s.foot_h = 0.138f;
+            s.foot_w = 0.174f;
+            s.foot_round = false;
+            s.head_sx = 0.34f;
+            s.head_sy = 0.33f;
+            s.head_sz = 0.34f;
+            s.visor_w = 0.26f;
+            s.visor_h = 0.085f;
+            s.shoulder_pad_scale = 0.11f;
+            s.knee_guard = true;
+            s.has_tail = false;
+            s.round_core = false;
+            s.accessory = HeadAccessory::HardHat;
+            return s;
+
         case sim::AnimStyle::Balanced:
         default:
             // Vanguard: athletic armored hero, crested visor helmet, mid gloves & boots
@@ -2348,6 +2380,7 @@ std::array<float, 4> character_signature_accent(sim::CharacterId cid) noexcept {
         case sim::CharacterId::Titan:   return {0.980f, 0.780f, 0.140f, 1.0f};  // Titan Juggernaut Gold (#FAC724)
         case sim::CharacterId::Quake:   return {0.659f, 0.333f, 0.969f, 1.0f};  // Quake Citadel Violet (#A855F7)
         case sim::CharacterId::Esper:   return {0.133f, 0.898f, 0.545f, 1.0f};  // Esper Emerald-Mint (#22E58B)
+        case sim::CharacterId::Civic:   return {0.706f, 0.973f, 0.165f, 1.0f};  // Civic Electric Chartreuse-Lime (#B4F82A)
         default:                        return {0.580f, 0.680f, 0.820f, 1.0f};  // Custom Steel-Cyan
     }
 }
@@ -2737,6 +2770,11 @@ void TelemetryRenderer::generate_thumbnails() {
         } else if (cid == sim::CharacterId::Esper) {
             ccfg.orbit_target = Vec3f{-0.06f, 0.96f, 0.0f};
             ccfg.orbit_distance = 3.65f;
+        } else if (cid == sim::CharacterId::Civic) {
+            ccfg.orbit_yaw_rad = 0.76f;
+            ccfg.orbit_pitch_rad = 0.10f;
+            ccfg.orbit_target = Vec3f{0.02f, 1.02f, 0.0f};
+            ccfg.orbit_distance = 3.05f;
         } else {
             ccfg.orbit_target = Vec3f{0.0f, 0.98f, 0.0f};
             ccfg.orbit_distance = 3.70f;
@@ -4283,6 +4321,18 @@ void TelemetryRenderer::render_scene(
             std::min(1.0f, acc[1] * 0.68f + 0.32f),
             std::min(1.0f, acc[2] * 0.68f + 0.32f),
         };
+        std::array<float, 3> shell_base = {
+            std::min(1.0f, 0.72f + acc[0] * 0.08f),
+            std::min(1.0f, 0.68f + acc[1] * 0.08f),
+            std::min(1.0f, 0.58f + acc[2] * 0.08f),
+        };
+        std::array<float, 3> shell_rim = {
+            body_rim[0] * 0.55f + 0.38f,
+            body_rim[1] * 0.55f + 0.36f,
+            body_rim[2] * 0.55f + 0.30f,
+        };
+        std::array<float, 3> hazard_amber_base = {0.961f, 0.620f, 0.043f};
+        std::array<float, 3> hazard_amber_rim = {1.00f, 0.84f, 0.38f};
         float body_alpha = 1.0f;
         float emissive_scale = 1.0f;
         float bloom_scale = 1.0f;
@@ -4291,9 +4341,13 @@ void TelemetryRenderer::render_scene(
             obsidian_base = {0.10f, 0.11f, 0.13f};
             accent_base = {0.18f, 0.20f, 0.24f};
             emissive_base = {0.32f, 0.36f, 0.42f};
+            shell_base = {0.30f, 0.31f, 0.33f};
+            hazard_amber_base = {0.28f, 0.26f, 0.22f};
             body_rim = {0.32f, 0.37f, 0.44f};
             accent_rim = {0.42f, 0.48f, 0.56f};
             emissive_rim = {0.50f, 0.56f, 0.64f};
+            shell_rim = {0.44f, 0.46f, 0.50f};
+            hazard_amber_rim = {0.42f, 0.40f, 0.36f};
             emissive_scale = 0.18f;
             bloom_scale = 0.0f;
         }
@@ -4301,13 +4355,18 @@ void TelemetryRenderer::render_scene(
             obsidian_base = {0.48f, 0.56f, 0.64f};
             accent_base = {0.80f, 0.88f, 0.94f};
             emissive_base = {1.0f, 1.0f, 1.0f};
+            shell_base = {0.92f, 0.94f, 0.96f};
+            hazard_amber_base = {1.0f, 0.94f, 0.82f};
             body_rim = {1.0f, 1.0f, 1.0f};
             accent_rim = {1.0f, 1.0f, 1.0f};
             emissive_rim = {1.0f, 1.0f, 1.0f};
+            shell_rim = {1.0f, 1.0f, 1.0f};
+            hazard_amber_rim = {1.0f, 1.0f, 1.0f};
             emissive_scale = 1.40f;
         } else if (f.invuln_frames > 0u && ((render_tick / 3u) & 1u) == 0u) {
             body_rim = {0.75f, 0.96f, 1.0f};
             accent_rim = {0.88f, 0.98f, 1.0f};
+            shell_rim = {0.88f, 0.98f, 1.0f};
             body_alpha = 0.68f;
         }
 
@@ -4338,6 +4397,18 @@ void TelemetryRenderer::render_scene(
                     em = std::clamp(sm.emissive, 0.60f, 0.92f) * emissive_scale;
                     fc = 0.14f;
                     bb = 0.95f * bloom_scale;
+                } else if (role == ArmorMaterialRole::Shell) {
+                    col = shell_base;
+                    rim = (override_rim != nullptr) ? *override_rim : shell_rim;
+                    em = (f.hitlag_frames > 0u) ? 0.36f : (sm.emissive * 0.25f * emissive_scale);
+                    fc = 0.44f;
+                    bb = (f.hitlag_frames > 0u) ? 0.45f : 0.0f;
+                } else if (role == ArmorMaterialRole::HazardAmber) {
+                    col = hazard_amber_base;
+                    rim = (override_rim != nullptr) ? *override_rim : hazard_amber_rim;
+                    em = sm.emissive * 0.48f * emissive_scale;
+                    fc = 0.32f;
+                    bb = 0.28f * bloom_scale;
                 } else if (f.hitlag_frames > 0u) {
                     em = 0.32f;
                     bb = 0.50f;
@@ -4778,7 +4849,9 @@ void TelemetryRenderer::render_scene(
             const std::array<float, 3> r_col =
                 (f.character_id == sim::CharacterId::Esper)
                     ? std::array<float, 3>{0.133f, 0.898f, 0.545f}
-                    : std::array<float, 3>{1.0f, 0.90f, 0.42f};
+                    : ((f.character_id == sim::CharacterId::Civic)
+                           ? std::array<float, 3>{0.706f, 0.973f, 0.165f}
+                           : std::array<float, 3>{1.0f, 0.90f, 0.42f});
             push_circle_xz(additive_lines_, pose.root_pos.x, pose.root_pos.y + 0.07f, 0.0f,
                            (0.68f + 0.14f * ready_p) * mod, 22, r_col[0], r_col[1], r_col[2], 0.42f + 0.32f * ready_p);
             const Vec3f rc = add(bone_pos(sim::BoneId::Chest), jitter);
@@ -4786,7 +4859,200 @@ void TelemetryRenderer::render_scene(
                            (0.76f + 0.12f * ready_p) * mod, 20, r_col[0], r_col[1], r_col[2], 0.28f + 0.26f * ready_p);
         }
 
-        // Esper Specials & All 7 Bespoke Ultimates Fighter-Side VFX
+        // Civic Floating Pocket Vault Diamond Hip Tag (scales 1.6x & pulses lime/amber when loaded!)
+        const sim::CharacterId eff_ns_cid =
+            sim::effective_move_character(f, sim::MoveId::NeutralSpecial, rules);
+        if (f.character_id == sim::CharacterId::Civic ||
+            rules.move(eff_ns_cid, sim::MoveId::NeutralSpecial).special_behavior ==
+                sim::SpecialBehavior::PocketVault) {
+            const bool loaded = (f.weapon_holstered != 0u);
+            const float bob = std::sin(anim_t * (loaded ? 7.5f : 3.2f) + static_cast<float>(i)) * 0.032f;
+            const float pulse = loaded ? (0.94f + 0.14f * std::sin(anim_t * 14.0f)) : 1.0f;
+            const float tag_s = (loaded ? 0.176f : 0.110f) * pulse * mod;
+            const Vec3f tag_pos = transform_bone_local_point(
+                pelvis_bt, Vec3f{0.02f * mod, (-0.02f + bob) * mod, 0.25f * mod});
+            const std::array<float, 3> lime_c{0.706f, 0.973f, 0.165f};
+            const std::array<float, 3> amber_c{0.961f, 0.620f, 0.043f};
+            const std::array<float, 3> tag_col = loaded
+                                                     ? ((std::sin(anim_t * 10.0f) > 0.2f) ? amber_c : lime_c)
+                                                     : lime_c;
+            alpha_solids_.push_back(SolidDraw{
+                &unit_octa_,
+                make_euler_trs(tag_pos, Vec3f{0.0f, anim_t * (loaded ? 3.0f : 1.1f), 0.0f},
+                               Vec3f{tag_s * 0.72f, tag_s * 1.10f, tag_s * 0.42f}),
+                tag_col,
+                {0.92f, 1.0f, 0.74f},
+                loaded ? 0.88f : 0.40f,
+                0.96f,
+                loaded ? 1.18f : 0.56f,
+                0.0f, 0.18f, loaded ? 1.25f : 0.38f,
+            });
+            // Subtle holo frame ring & connector dot
+            push_circle_xy(additive_lines_, tag_pos.x, tag_pos.y, tag_pos.z + 0.02f,
+                           tag_s * 1.38f, 4, tag_col[0], tag_col[1], tag_col[2], loaded ? 0.96f : 0.45f);
+            if (loaded) {
+                push_circle_xy(additive_lines_, tag_pos.x, tag_pos.y, tag_pos.z + 0.04f,
+                               tag_s * 1.78f, 4, lime_c[0], lime_c[1], lime_c[2], 0.78f);
+            }
+        }
+
+        // Civic Hand-Held Holo-Slingshot (ForwardAir / BackAir) & Water-Spray / Laser Hatchet (DownSpecial)
+        if (f.action_state == sim::ActionState::Attack) {
+            const sim::MoveId act_mid = static_cast<sim::MoveId>(f.active_move_id);
+            const sim::CharacterId act_cid = sim::effective_move_character(f, act_mid, rules);
+            const sim::SpecialBehavior act_b = rules.move(act_cid, act_mid).special_behavior;
+            const float fdir = (f.facing < 0) ? -1.0f : 1.0f;
+            const std::array<float, 3> lime_c{0.706f, 0.973f, 0.165f};
+            const std::array<float, 3> amber_c{0.961f, 0.620f, 0.043f};
+            const std::array<float, 3> cream_c{0.79f, 0.75f, 0.65f};
+            const std::array<float, 3> obs_c{0.14f, 0.16f, 0.19f};
+            const std::array<float, 3> water_c{0.18f, 0.92f, 0.76f};
+
+            if (act_cid == sim::CharacterId::Civic &&
+                (act_mid == sim::MoveId::ForwardAir || act_mid == sim::MoveId::BackAir) &&
+                f.state_frame <= 20u) {
+                const bool is_back = (act_mid == sim::MoveId::BackAir);
+                const auto& sh_hand = pose.bones[static_cast<std::size_t>(is_back ? sim::BoneId::HandL : sim::BoneId::HandR)];
+                const float aim_x = is_back ? -fdir : fdir;
+                const Vec3f grip_p = add(sh_hand.pos, jitter);
+                const Mat4 handle_m = make_euler_trs(
+                    Vec3f{grip_p.x + aim_x * 0.10f, grip_p.y + 0.04f, grip_p.z + 0.04f},
+                    Vec3f{0.0f, 0.0f, -aim_x * 0.22f},
+                    Vec3f{0.08f, 0.24f, 0.07f});
+                opaque_solids_.push_back(SolidDraw{&chamfer_box_, handle_m, obs_c, cream_c, body_alpha, 0.78f, 0.0f});
+                // Y-fork prongs
+                for (float z_side : {-1.0f, 1.0f}) {
+                    const Vec3f fork_p{grip_p.x + aim_x * 0.14f, grip_p.y + 0.22f, grip_p.z + 0.04f + z_side * 0.09f};
+                    opaque_solids_.push_back(SolidDraw{
+                        &chamfer_box_,
+                        make_euler_trs(fork_p, Vec3f{z_side * 0.42f, 0.0f, -aim_x * 0.20f}, Vec3f{0.055f, 0.22f, 0.055f}),
+                        cream_c, lime_c, body_alpha, 0.72f, 0.10f,
+                    });
+                }
+                // Glowing chartreuse elastic slingshot bands drawn back toward pouch
+                const Vec3f pouch{grip_p.x - aim_x * (f.state_frame < 9u ? 0.22f : 0.02f), grip_p.y + 0.28f, grip_p.z + 0.04f};
+                const Vec3f tip_l{grip_p.x + aim_x * 0.16f, grip_p.y + 0.30f, grip_p.z - 0.10f};
+                const Vec3f tip_r{grip_p.x + aim_x * 0.16f, grip_p.y + 0.30f, grip_p.z + 0.18f};
+                push_line(additive_lines_, tip_l, pouch, lime_c[0], lime_c[1], lime_c[2], 0.96f);
+                push_line(additive_lines_, tip_r, pouch, lime_c[0], lime_c[1], lime_c[2], 0.96f);
+                if (f.state_frame < 9u) {
+                    additive_solids_.push_back(SolidDraw{
+                        &unit_octa_, make_trs(pouch, Vec3f{0.09f, 0.09f, 0.09f}),
+                        lime_c, {0.95f, 1.0f, 0.85f}, 0.90f, 1.0f, 1.25f,
+                    });
+                }
+            } else if (act_b == sim::SpecialBehavior::BalloonLift && f.special_aux > 0u) {
+                // Twin Hover-Balloons tethered live above Civic's thruster pack (aux==2: lime+amber; aux==1: lime only!)
+                // Distinct horizontally separated saturated low-bloom geodesic orbs matching Concept B!
+                const Vec3f mount_w = transform_bone_local_point(
+                    chest_bt, Vec3f{-0.18f * mod, 0.12f * mod, 0.0f});
+                const float bob_a = std::sin(anim_t * 6.0f + static_cast<float>(i)) * 0.06f;
+                const float bob_b = std::sin(anim_t * 6.4f + 1.8f + static_cast<float>(i)) * 0.06f;
+                const std::array<float, 3> bal_lime{0.44f, 0.86f, 0.09f};
+                const std::array<float, 3> bal_amber{0.96f, 0.46f, 0.03f};
+                // Balloon 1 (Chartreuse-Lime)
+                const Vec3f b1_pos{mount_w.x - fdir * 0.50f, mount_w.y + 1.16f + bob_a, mount_w.z - 0.18f};
+                alpha_solids_.push_back(SolidDraw{
+                    &hex_shield_,
+                    make_euler_trs(b1_pos, Vec3f{0.0f, anim_t * 0.5f, 0.0f}, Vec3f{0.40f, 0.47f, 0.40f}),
+                    bal_lime, lime_c, 0.92f, 0.72f, 0.28f, 0.0f, 0.72f, 0.14f,
+                });
+                const Vec3f b1_knot{b1_pos.x, b1_pos.y - 0.44f, b1_pos.z};
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_taper_, make_trs(b1_knot, Vec3f{0.10f, 0.10f, 0.10f}),
+                    bal_lime, cream_c, body_alpha, 0.74f, 0.22f, 0.0f, 0.48f, 0.0f,
+                });
+                push_line(additive_lines_, mount_w, b1_knot, lime_c[0], lime_c[1], lime_c[2], 0.92f);
+                push_circle_xy(additive_lines_, b1_pos.x, b1_pos.y, b1_pos.z, 0.46f, 12,
+                               lime_c[0], lime_c[1], lime_c[2], 0.36f);
+                // Balloon 2 (Safety-Amber)
+                if (f.special_aux >= 2u) {
+                    const Vec3f b2_pos{mount_w.x + fdir * 0.50f, mount_w.y + 1.24f + bob_b, mount_w.z + 0.18f};
+                    alpha_solids_.push_back(SolidDraw{
+                        &hex_shield_,
+                        make_euler_trs(b2_pos, Vec3f{0.0f, -anim_t * 0.45f, 0.0f}, Vec3f{0.40f, 0.47f, 0.40f}),
+                        bal_amber, {1.0f, 0.78f, 0.22f}, 0.92f, 0.72f, 0.28f, 0.0f, 0.72f, 0.14f,
+                    });
+                    const Vec3f b2_knot{b2_pos.x, b2_pos.y - 0.44f, b2_pos.z};
+                    opaque_solids_.push_back(SolidDraw{
+                        &unit_taper_, make_trs(b2_knot, Vec3f{0.10f, 0.10f, 0.10f}),
+                        bal_amber, cream_c, body_alpha, 0.74f, 0.22f, 0.0f, 0.48f, 0.0f,
+                    });
+                    push_line(additive_lines_, mount_w, b2_knot, amber_c[0], amber_c[1], amber_c[2], 0.92f);
+                    push_circle_xy(additive_lines_, b2_pos.x, b2_pos.y, b2_pos.z, 0.46f, 12,
+                                   amber_c[0], amber_c[1], amber_c[2], 0.36f);
+                }
+            } else if (act_b == sim::SpecialBehavior::HoloTree) {
+                const Vec3f hand_r_w = add(pose.bones[static_cast<std::size_t>(sim::BoneId::HandR)].pos, jitter);
+                if (f.special_phase == 1u && f.state_frame >= 5u && f.state_frame <= 24u) {
+                    // Water / charge emerald-cyan energy spray cone extending 2.8u forward
+                    const Vec3f nozzle{hand_r_w.x + fdir * 0.16f, hand_r_w.y + 0.02f, hand_r_w.z};
+                    const Vec3f cone_end{nozzle.x + fdir * 2.75f, nozzle.y - 0.18f, nozzle.z};
+                    opaque_solids_.push_back(SolidDraw{
+                        &chamfer_box_,
+                        make_euler_trs(nozzle, Vec3f{0.0f, 0.0f, 0.0f}, Vec3f{0.22f, 0.12f, 0.12f}),
+                        cream_c, water_c, body_alpha, 0.78f, 0.25f,
+                    });
+                    alpha_solids_.push_back(SolidDraw{
+                        &unit_taper_,
+                        make_segment_mat(cone_end, nozzle, 0.58f, 0.58f),
+                        water_c, {0.82f, 1.0f, 0.96f}, 0.42f, 0.96f, 0.95f,
+                    });
+                    for (int st_i = 0; st_i < 4; ++st_i) {
+                        const float off = (static_cast<float>(st_i) - 1.5f) * 0.26f;
+                        push_line(additive_lines_, nozzle,
+                                  Vec3f{cone_end.x, cone_end.y + off, cone_end.z + (st_i % 2 == 0 ? 0.12f : -0.12f)},
+                                  water_c[0], water_c[1], water_c[2], 0.88f);
+                    }
+                } else if (f.special_phase == 2u && f.state_frame <= 22u) {
+                    // Laser Hatchet (Concept B: curved obsidian handle, amber pommel, cream cheek, glowing lime laser blade!)
+                    const Vec3f el_r_w = add(pose.bones[static_cast<std::size_t>(sim::BoneId::ElbowR)].pos, jitter);
+                    Vec3f arm_d = sub(hand_r_w, el_r_w);
+                    if (len_v(arm_d) < 1e-4f) {
+                        arm_d = Vec3f{fdir, 0.35f, 0.0f};
+                    } else {
+                        arm_d = norm_v(arm_d);
+                    }
+                    const Vec3f axe_up = norm_v(add(arm_d, Vec3f{fdir * 0.38f, 0.42f, 0.0f}));
+                    Vec3f axe_z{0.0f, 0.0f, fdir};
+                    Vec3f axe_x = norm_v(cross_v(axe_up, axe_z));
+                    axe_z = norm_v(cross_v(axe_x, axe_up));
+                    auto make_axe_mat = [&](Vec3f loff, Vec3f lscl) -> Mat4 {
+                        Mat4 m = Mat4::identity();
+                        m.m[0] = axe_x.x * lscl.x; m.m[1] = axe_x.y * lscl.x; m.m[2] = axe_x.z * lscl.x;
+                        m.m[4] = axe_up.x * lscl.y; m.m[5] = axe_up.y * lscl.y; m.m[6] = axe_up.z * lscl.y;
+                        m.m[8] = axe_z.x * lscl.z; m.m[9] = axe_z.y * lscl.z; m.m[10] = axe_z.z * lscl.z;
+                        m.m[12] = hand_r_w.x + axe_x.x * loff.x + axe_up.x * loff.y + axe_z.x * loff.z;
+                        m.m[13] = hand_r_w.y + axe_x.y * loff.x + axe_up.y * loff.y + axe_z.y * loff.z;
+                        m.m[14] = hand_r_w.z + axe_x.z * loff.x + axe_up.z * loff.y + axe_z.z * loff.z;
+                        return m;
+                    };
+                    // Handle shaft, amber pommel, cream cheek housing, glowing chartreuse blade!
+                    opaque_solids_.push_back(SolidDraw{
+                        &chamfer_box_, make_axe_mat(Vec3f{0.0f, 0.28f, 0.0f}, Vec3f{0.075f, 0.86f, 0.075f}),
+                        obs_c, cream_c, body_alpha, 0.82f, 0.0f,
+                    });
+                    opaque_solids_.push_back(SolidDraw{
+                        &chamfer_box_, make_axe_mat(Vec3f{0.0f, -0.14f, 0.0f}, Vec3f{0.10f, 0.09f, 0.09f}),
+                        amber_c, {1.0f, 0.90f, 0.55f}, body_alpha, 0.86f, 0.35f,
+                    });
+                    opaque_solids_.push_back(SolidDraw{
+                        &chamfer_box_, make_axe_mat(Vec3f{0.07f, 0.62f, 0.0f}, Vec3f{0.22f, 0.28f, 0.105f}),
+                        cream_c, lime_c, body_alpha, 0.72f, 0.08f,
+                    });
+                    opaque_solids_.push_back(SolidDraw{
+                        &unit_wedge_, make_axe_mat(Vec3f{0.26f, 0.64f, 0.0f}, Vec3f{0.26f, 0.44f, 0.055f}),
+                        {0.50f, 0.92f, 0.10f}, lime_c, body_alpha, 0.88f, 0.68f, 0.0f, 0.45f, 0.55f,
+                    });
+                    additive_solids_.push_back(SolidDraw{
+                        &chamfer_box_, make_axe_mat(Vec3f{0.34f, 0.64f, 0.0f}, Vec3f{0.10f, 0.46f, 0.068f}),
+                        lime_c, {0.92f, 1.0f, 0.72f}, 0.48f, 0.92f, 0.78f, 0.0f, 0.30f, 0.65f,
+                    });
+                }
+            }
+        }
+
+        // Esper Specials & All 8 Bespoke Ultimates Fighter-Side VFX
         if (f.action_state == sim::ActionState::Attack) {
             const sim::MoveId esp_mid = static_cast<sim::MoveId>(f.active_move_id);
             const sim::SpecialBehavior esp_b =
@@ -4906,6 +5172,68 @@ void TelemetryRenderer::render_scene(
                                    flare_r, 24, 0.133f, 0.898f, 0.545f, 0.96f);
                     push_circle_xy(additive_lines_, uc.x - fdir * 0.22f, uc.y + 0.22f, -0.12f,
                                    flare_r * 1.32f, 8, 0.68f, 1.0f, 0.86f, 0.84f);
+                    break;
+                }
+                case sim::CharacterId::Civic: {
+                    // Tower Blitz Ultimate: rapid stacking of chartreuse-lime & safety-amber holographic skyscraper tiers!
+                    if (f.state_frame >= 25u && f.state_frame <= 50u) {
+                        Vec3f vic_base{to_f(f.pos.x) + fdir * 1.15f, to_f(f.pos.y), 0.0f};
+                        if (f.special_aux > 0u && static_cast<std::size_t>(f.special_aux - 1u) < sim::kMaxPlayers) {
+                            const sim::FighterState& vf = state.fighters[static_cast<std::size_t>(f.special_aux - 1u)];
+                            if (vf.active != 0u) {
+                                vic_base = Vec3f{to_f(vf.pos.x), to_f(vf.pos.y), 0.0f};
+                            }
+                        }
+                        const float build_t = std::clamp(static_cast<float>(f.state_frame - 25u) / 14.0f, 0.0f, 1.0f);
+                        const bool detonating = (f.state_frame >= 40u && f.state_frame <= 45u);
+                        const float fade = (f.state_frame > 42u)
+                                               ? std::max(0.0f, static_cast<float>(50u - f.state_frame) / 8.0f)
+                                               : 1.0f;
+                        const std::array<float, 3> lime_c{0.706f, 0.973f, 0.165f};
+                        const std::array<float, 3> amber_c{0.961f, 0.620f, 0.043f};
+                        const float hw = detonating ? 1.32f : 0.98f;
+                        const float hd = 0.78f;
+                        const int tiers = 1 + static_cast<int>(build_t * 4.0f);
+                        for (int tr = 0; tr < tiers; ++tr) {
+                            const float y0 = vic_base.y + static_cast<float>(tr) * 1.05f;
+                            const float y1 = y0 + 1.02f;
+                            const auto& col = (tr % 2 == 0) ? lime_c : amber_c;
+                            // Translucent glowing floor slab
+                            alpha_solids_.push_back(SolidDraw{
+                                &unit_box_,
+                                make_trs(Vec3f{vic_base.x, y0 + 0.04f, 0.0f}, Vec3f{hw * 2.0f, 0.08f, hd * 1.6f}),
+                                col, {0.95f, 1.0f, 0.80f},
+                                (detonating ? 0.52f : 0.24f) * fade, 0.96f, detonating ? 1.35f : 0.85f,
+                            });
+                            // Corner columns + horizontal beams + diagonal cross-braces
+                            const float xs[2] = {vic_base.x - hw, vic_base.x + hw};
+                            const float zs[2] = {-hd, hd};
+                            for (float cx : xs) {
+                                for (float cz : zs) {
+                                    push_line(additive_lines_, Vec3f{cx, y0, cz}, Vec3f{cx, y1, cz},
+                                              col[0], col[1], col[2], 0.95f * fade);
+                                }
+                            }
+                            push_rect_xy(additive_lines_, xs[0], y0, xs[1], y1, zs[1],
+                                         col[0], col[1], col[2], 0.96f * fade);
+                            push_rect_xy(additive_lines_, xs[0], y0, xs[1], y1, zs[0],
+                                         col[0], col[1], col[2], 0.65f * fade);
+                            push_line(additive_lines_, Vec3f{xs[0], y0, zs[1]}, Vec3f{xs[1], y1, zs[1]},
+                                      col[0], col[1], col[2], 0.78f * fade);
+                            push_line(additive_lines_, Vec3f{xs[1], y0, zs[1]}, Vec3f{xs[0], y1, zs[1]},
+                                      col[0], col[1], col[2], 0.78f * fade);
+                        }
+                        if (detonating) {
+                            const float burst_r = 2.4f + static_cast<float>(f.state_frame - 40u) * 0.45f;
+                            push_circle_xy(additive_lines_, vic_base.x, vic_base.y + 1.8f, 0.20f,
+                                           burst_r, 24, lime_c[0], lime_c[1], lime_c[2], 0.98f * fade);
+                            additive_solids_.push_back(SolidDraw{
+                                &unit_sphere_,
+                                make_trs(Vec3f{vic_base.x, vic_base.y + 1.6f, 0.0f}, Vec3f{1.5f, 2.8f, 1.1f}),
+                                lime_c, {1.0f, 1.0f, 1.0f}, 0.46f * fade, 1.0f, 1.40f,
+                            });
+                        }
+                    }
                     break;
                 }
                 case sim::CharacterId::Blitz:
@@ -5604,6 +5932,260 @@ void TelemetryRenderer::render_scene(
                          Vec3f{t_ring.m[4], t_ring.m[5], t_ring.m[6]},
                          0.52f, 16, 0.133f, 0.898f, 0.545f, 0.95f);
             push_circle_xy(additive_lines_, pp.x, pp.y, 0.14f, 0.42f, 14, 0.72f, 1.0f, 0.88f, 0.90f);
+        } else if (sim::is_civic_proj_sentinel(proj.move_id)) {
+            const float fdir = (proj.facing < 0) ? -1.0f : 1.0f;
+            const std::array<float, 3> lime_c{0.706f, 0.973f, 0.165f};
+            const std::array<float, 3> amber_c{0.961f, 0.620f, 0.043f};
+            const std::array<float, 3> cream_c{0.79f, 0.75f, 0.65f};
+            const std::array<float, 3> obs_c{0.14f, 0.16f, 0.19f};
+            const std::array<float, 3> bark_c{0.26f, 0.20f, 0.14f};
+
+            auto draw_drone_rocket = [&](Vec3f rp, bool ridden, float aura_boost) {
+                const float r_yaw = (proj.facing < 0) ? kPi : 0.0f;
+                const Vec3f rc{rp.x, ridden ? (rp.y - 0.10f) : rp.y, rp.z};
+                // Faceted titanium-cream torpedo-bot fuselage
+                opaque_solids_.push_back(SolidDraw{
+                    &chamfer_box_,
+                    make_euler_trs(rc, Vec3f{0.0f, r_yaw, 0.0f}, Vec3f{0.96f, 0.44f, 0.44f}),
+                    cream_c, lime_c, 1.0f, 0.68f, 0.08f * aura_boost, 0.0f, 0.42f, 0.18f,
+                });
+                // Dark obsidian nose cone (+facing, seated flush against cream fuselage with zero seam gap)
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_taper_,
+                    make_euler_trs(Vec3f{rc.x + fdir * 0.54f, rc.y, rc.z},
+                                   Vec3f{0.0f, 0.0f, -fdir * kPi * 0.5f},
+                                   Vec3f{0.52f, 0.50f, 0.52f}),
+                    obs_c, lime_c, 1.0f, 0.86f, 0.0f,
+                });
+                // Mischievous glowing chartreuse visor eyes on nose cone sides
+                for (float ez : {-1.0f, 1.0f}) {
+                    opaque_solids_.push_back(SolidDraw{
+                        &unit_box_,
+                        make_euler_trs(Vec3f{rc.x + fdir * 0.54f, rc.y + 0.06f, rc.z + ez * 0.16f},
+                                       Vec3f{0.0f, 0.0f, fdir * 0.25f},
+                                       Vec3f{0.16f, 0.075f, 0.05f}),
+                        lime_c, {0.95f, 1.0f, 0.82f}, 1.0f, 0.94f, 0.88f, 0.0f, 0.30f, 0.60f,
+                    });
+                }
+                // Glowing chartreuse square side window/panel
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_box_,
+                    make_trs(Vec3f{rc.x + fdir * 0.08f, rc.y + 0.04f, rc.z}, Vec3f{0.18f, 0.18f, 0.47f}),
+                    lime_c, {0.95f, 1.0f, 0.82f}, 1.0f, 0.96f, 0.98f,
+                });
+                // Angled rear dorsal, side, and belly stabilizer fins
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_wedge_,
+                    make_euler_trs(Vec3f{rc.x - fdir * 0.40f, rc.y + 0.30f, rc.z},
+                                   Vec3f{0.0f, r_yaw, 0.0f}, Vec3f{0.34f, 0.30f, 0.07f}),
+                    obs_c, lime_c, 1.0f, 0.82f, 0.0f,
+                });
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_wedge_,
+                    make_euler_trs(Vec3f{rc.x - fdir * 0.40f, rc.y - 0.24f, rc.z},
+                                   Vec3f{kPi, r_yaw, 0.0f}, Vec3f{0.26f, 0.18f, 0.06f}),
+                    obs_c, lime_c, 1.0f, 0.82f, 0.0f,
+                });
+                for (float fz : {-1.0f, 1.0f}) {
+                    opaque_solids_.push_back(SolidDraw{
+                        &chamfer_box_,
+                        make_euler_trs(Vec3f{rc.x - fdir * 0.36f, rc.y - 0.02f, rc.z + fz * 0.32f},
+                                       Vec3f{0.0f, fz * fdir * -0.45f, 0.0f}, Vec3f{0.36f, 0.07f, 0.28f}),
+                        obs_c, cream_c, 1.0f, 0.82f, 0.0f,
+                    });
+                }
+                // Plasma thruster exhaust plume trailing out rear
+                const float plume_l = (ridden ? 0.95f : 0.72f) + 0.18f * std::sin(anim_t * 40.0f);
+                additive_solids_.push_back(SolidDraw{
+                    &unit_taper_,
+                    make_segment_mat(Vec3f{rc.x - fdir * 0.48f, rc.y, rc.z},
+                                     Vec3f{rc.x - fdir * (0.48f + plume_l), rc.y, rc.z},
+                                     ridden ? 0.28f : 0.22f, ridden ? 0.28f : 0.22f),
+                    lime_c, amber_c, 0.84f, 1.0f, 1.32f,
+                });
+                additive_solids_.push_back(SolidDraw{
+                    &unit_octa_,
+                    make_trs(Vec3f{rc.x - fdir * 0.56f, rc.y, rc.z}, Vec3f{0.24f, 0.18f, 0.18f}),
+                    amber_c, {1.0f, 1.0f, 1.0f}, 0.88f, 1.0f, 1.36f,
+                });
+            };
+
+            auto draw_bowling_core = [&](Vec3f bp, uint8_t tier, float extra_glow) {
+                const float t_norm = static_cast<float>(tier) / 7.0f;
+                const float glow_b = 0.72f + 0.58f * t_norm + extra_glow;
+                const float roll_z = -fdir * spin * 2.2f;
+                opaque_solids_.push_back(SolidDraw{
+                    &hex_shield_,
+                    make_euler_trs(bp, Vec3f{0.0f, spin * 0.4f, roll_z}, Vec3f{0.44f, 0.44f, 0.44f}),
+                    obs_c, lime_c, 1.0f, 0.90f, 0.14f + 0.22f * t_norm,
+                });
+                // Glowing chartreuse-lime circular seam rings
+                const Mat4 g1 = make_euler_trs(Vec3f{}, Vec3f{0.0f, 0.0f, roll_z}, Vec3f{1.0f, 1.0f, 1.0f});
+                const Mat4 g2 = make_euler_trs(Vec3f{}, Vec3f{kPi * 0.5f, 0.0f, roll_z}, Vec3f{1.0f, 1.0f, 1.0f});
+                const Mat4 g3 = make_euler_trs(Vec3f{}, Vec3f{0.42f, kPi * 0.5f, roll_z}, Vec3f{1.0f, 1.0f, 1.0f});
+                push_ring_3d(additive_lines_, bp,
+                             Vec3f{g1.m[0], g1.m[1], g1.m[2]}, Vec3f{g1.m[4], g1.m[5], g1.m[6]},
+                             0.46f, 20, lime_c[0], lime_c[1], lime_c[2], std::min(1.0f, 0.75f + 0.25f * t_norm));
+                push_ring_3d(additive_lines_, bp,
+                             Vec3f{g2.m[0], g2.m[1], g2.m[2]}, Vec3f{g2.m[4], g2.m[5], g2.m[6]},
+                             0.46f, 20, lime_c[0], lime_c[1], lime_c[2], std::min(1.0f, 0.65f + 0.30f * t_norm));
+                push_ring_3d(additive_lines_, bp,
+                             Vec3f{g3.m[0], g3.m[1], g3.m[2]}, Vec3f{g3.m[4], g3.m[5], g3.m[6]},
+                             0.46f, 18, tier >= 4u ? amber_c[0] : lime_c[0],
+                             tier >= 4u ? amber_c[1] : lime_c[1],
+                             tier >= 4u ? amber_c[2] : lime_c[2], std::min(1.0f, 0.65f + 0.35f * t_norm));
+                // Glowing recessed thumb/core spot
+                additive_solids_.push_back(SolidDraw{
+                    &unit_sphere_,
+                    make_trs(Vec3f{bp.x, bp.y, bp.z + 0.38f}, Vec3f{0.11f, 0.11f, 0.08f}),
+                    (tier >= 5u) ? amber_c : lime_c, {1.0f, 1.0f, 1.0f}, 0.85f, 1.0f, glow_b,
+                });
+            };
+
+            auto draw_slingshot_pellet = [&](Vec3f sp, float scl) {
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_octa_,
+                    make_euler_trs(sp, Vec3f{spin * 1.4f, spin * 1.8f, 0.0f}, Vec3f{0.15f * scl, 0.15f * scl, 0.15f * scl}),
+                    {0.62f, 0.96f, 0.14f}, lime_c, 1.0f, 0.92f, 0.80f, 0.0f, 0.45f, 0.55f,
+                });
+                alpha_solids_.push_back(SolidDraw{
+                    &unit_octa_,
+                    make_euler_trs(sp, Vec3f{-spin * 1.1f, spin * 1.2f, 0.0f}, Vec3f{0.26f * scl, 0.22f * scl, 0.22f * scl}),
+                    {0.44f, 0.86f, 0.09f}, lime_c, 0.58f, 0.88f, 0.45f, 0.0f, 0.40f, 0.35f,
+                });
+                push_line(additive_lines_, sub(sp, scale_v(dir, 0.42f * scl)), add(sp, scale_v(dir, 0.22f * scl)),
+                          lime_c[0], lime_c[1], lime_c[2], 0.90f);
+            };
+
+            if (proj.move_id == sim::kProjMoveIdHoloTreeSeed) {
+                const float pulse = 0.92f + 0.14f * std::sin(anim_t * 9.0f);
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_octa_,
+                    make_trs(Vec3f{pp.x, pp.y + 0.16f, 0.0f}, Vec3f{0.26f * pulse, 0.20f * pulse, 0.26f * pulse}),
+                    amber_c, lime_c, 1.0f, 0.90f, 0.85f,
+                });
+                // Small holographic triangular sprout wedges fanning upward
+                for (float side : {-1.0f, 1.0f}) {
+                    opaque_solids_.push_back(SolidDraw{
+                        &unit_wedge_,
+                        make_euler_trs(Vec3f{pp.x + side * 0.14f, pp.y + 0.34f, 0.0f},
+                                       Vec3f{0.0f, (side < 0.0f) ? kPi : 0.0f, -side * 0.35f},
+                                       Vec3f{0.22f, 0.26f, 0.08f}),
+                        lime_c, {0.95f, 1.0f, 0.82f}, 1.0f, 0.96f, 1.05f,
+                    });
+                }
+                push_circle_xz(additive_lines_, pp.x, pp.y + 0.04f, 0.0f, 0.46f * pulse, 16,
+                               lime_c[0], lime_c[1], lime_c[2], 0.90f);
+            } else if (proj.move_id == sim::kProjMoveIdHoloTree ||
+                       proj.move_id == sim::kProjMoveIdHoloTreeFall) {
+                const bool falling = (proj.move_id == sim::kProjMoveIdHoloTreeFall);
+                const bool chipped = (!falling && sim::proj_tree_is_chipped(proj));
+                float tilt_z = 0.0f;
+                if (falling) {
+                    const float fall_u = std::clamp(
+                        static_cast<float>(22u - std::min<uint16_t>(proj.lifetime_frames, 22u)) / 20.0f,
+                        0.0f, 1.0f);
+                    // Smooth ease-in gravity pivot 0 deg -> 88 deg forward in proj.facing direction around stump base
+                    tilt_z = -fdir * (fall_u * fall_u) * (88.0f * kPi / 180.0f);
+                }
+                const float ct = std::cos(tilt_z), st = std::sin(tilt_z);
+                auto emit_tree_part = [&](const Mesh* mesh, Vec3f loff, Vec3f lrot, Vec3f lscl,
+                                          const std::array<float, 3>& col, const std::array<float, 3>& rim,
+                                          float spec, float em, bool alpha = false) {
+                    // Apply chip notch offset on upper tree above y=0.65 when chipped!
+                    Vec3f off = loff;
+                    Vec3f rot = lrot;
+                    if (chipped && loff.y > 0.65f) {
+                        off.x += fdir * 0.14f;
+                        rot.z -= fdir * 0.12f;
+                    }
+                    // Pivot around stump base (pp.x, pp.y, 0) by tilt_z
+                    const Vec3f piv{
+                        pp.x + (off.x * ct - off.y * st),
+                        pp.y + (off.x * st + off.y * ct),
+                        pp.z + off.z,
+                    };
+                    rot.z += tilt_z;
+                    auto& dst = alpha ? alpha_solids_ : opaque_solids_;
+                    dst.push_back(SolidDraw{
+                        mesh, make_euler_trs(piv, rot, lscl),
+                        col, rim, alpha ? 0.94f : 1.0f, spec, em, 0.0f, 0.68f, em * 0.32f,
+                    });
+                };
+
+                // Flared root stump + twisting multi-segment dark bark/obsidian trunk
+                emit_tree_part(&unit_taper_, Vec3f{0.0f, 0.34f, 0.0f}, Vec3f{}, Vec3f{0.82f, 0.68f, 0.72f},
+                               bark_c, amber_c, 0.65f, 0.0f);
+                emit_tree_part(&unit_prism_, Vec3f{0.02f, 1.02f, 0.0f}, Vec3f{0.0f, 0.0f, -0.06f}, Vec3f{0.44f, 1.06f, 0.44f},
+                               bark_c, amber_c, 0.70f, 0.0f);
+                emit_tree_part(&unit_prism_, Vec3f{-0.04f, 1.82f, 0.0f}, Vec3f{0.0f, 0.25f, 0.10f}, Vec3f{0.34f, 0.88f, 0.36f},
+                               bark_c, lime_c, 0.72f, 0.0f);
+                // Glowing safety-amber energy crack veins flush on roots & trunk
+                emit_tree_part(&chamfer_box_, Vec3f{0.04f, 0.50f, 0.17f}, Vec3f{0.0f, 0.0f, 0.18f}, Vec3f{0.07f, 0.60f, 0.08f},
+                               amber_c, {1.0f, 0.82f, 0.34f}, 0.88f, chipped ? 0.88f : 0.62f);
+                emit_tree_part(&chamfer_box_, Vec3f{-0.06f, 1.18f, 0.14f}, Vec3f{0.0f, 0.0f, -0.24f}, Vec3f{0.06f, 0.56f, 0.07f},
+                               amber_c, {1.0f, 0.82f, 0.34f}, 0.88f, chipped ? 0.88f : 0.58f);
+                if (chipped) {
+                    // Bright wedge chip notch flash on trunk mid-section
+                    emit_tree_part(&unit_wedge_, Vec3f{fdir * 0.22f, 0.68f, 0.0f},
+                                   Vec3f{0.0f, 0.0f, 0.0f}, Vec3f{0.36f, 0.26f, 0.42f},
+                                   amber_c, {1.0f, 0.94f, 0.68f}, 0.92f, 0.92f);
+                }
+                // Angled side branch struts
+                emit_tree_part(&chamfer_box_, Vec3f{-0.48f, 1.88f, 0.0f}, Vec3f{0.0f, 0.0f, 0.78f}, Vec3f{0.18f, 0.82f, 0.22f},
+                               bark_c, lime_c, 0.72f, 0.0f);
+                emit_tree_part(&chamfer_box_, Vec3f{0.46f, 1.98f, 0.0f}, Vec3f{0.0f, 0.0f, -0.74f}, Vec3f{0.18f, 0.78f, 0.22f},
+                               bark_c, lime_c, 0.72f, 0.0f);
+                // 3 stacked angular faceted chartreuse-lime cyber-bonsai canopy tiers (crisp low-bloom facets!)
+                const std::array<float, 3> leaf_base{0.38f, 0.76f, 0.08f};
+                emit_tree_part(&faceted_armor_, Vec3f{-0.82f, 2.24f, 0.0f}, Vec3f{0.0f, 0.35f, 0.06f}, Vec3f{1.42f, 0.38f, 1.08f},
+                               leaf_base, lime_c, 0.70f, 0.22f, true);
+                emit_tree_part(&faceted_armor_, Vec3f{0.80f, 2.34f, 0.0f}, Vec3f{0.0f, -0.40f, -0.06f}, Vec3f{1.38f, 0.38f, 1.04f},
+                               leaf_base, lime_c, 0.70f, 0.24f, true);
+                emit_tree_part(&faceted_armor_, Vec3f{0.0f, 2.86f, 0.0f}, Vec3f{0.0f, 0.12f, 0.0f}, Vec3f{2.10f, 0.46f, 1.32f},
+                               {0.44f, 0.84f, 0.10f}, lime_c, 0.74f, 0.28f, true);
+                // Base hologram ring
+                push_circle_xz(additive_lines_, pp.x, pp.y + 0.04f, 0.0f, falling ? 0.96f : 0.72f, 18,
+                               chipped ? amber_c[0] : lime_c[0],
+                               chipped ? amber_c[1] : lime_c[1],
+                               chipped ? amber_c[2] : lime_c[2], 0.88f);
+            } else if (proj.move_id == sim::kProjMoveIdDroneRocket) {
+                draw_drone_rocket(pp, sim::proj_rocket_is_ridden(proj), 1.0f);
+            } else if (proj.move_id == sim::kProjMoveIdBowlingCore) {
+                draw_bowling_core(pp, sim::proj_bowling_charge_tier(proj), 0.0f);
+            } else if (proj.move_id == sim::kProjMoveIdSlingshot) {
+                draw_slingshot_pellet(pp, 1.0f);
+            } else if (proj.move_id == sim::kProjMoveIdPocketShot) {
+                const uint8_t pcls = sim::proj_pocket_class(proj);
+                if (pcls == 5u) {
+                    draw_drone_rocket(pp, false, 1.45f);
+                } else if (pcls == 6u) {
+                    draw_bowling_core(pp, 7u, 0.35f);
+                } else if (pcls == 2u) {
+                    opaque_solids_.push_back(SolidDraw{
+                        &unit_taper_,
+                        make_euler_trs(Vec3f{pp.x, pp.y + 0.08f, 0.0f}, Vec3f{0.0f, 0.0f, -fdir * 0.28f}, Vec3f{0.62f, 0.86f, 0.48f}),
+                        amber_c, lime_c, 1.0f, 0.94f, 1.08f,
+                    });
+                } else if (pcls == 1u) {
+                    additive_solids_.push_back(SolidDraw{
+                        &unit_sphere_, make_trs(pp, Vec3f{0.42f, 0.34f, 0.34f}),
+                        lime_c, {1.0f, 1.0f, 1.0f}, 0.82f, 1.0f, 1.32f,
+                    });
+                } else if (pcls == 7u) {
+                    opaque_solids_.push_back(SolidDraw{
+                        &chamfer_box_, make_euler_trs(pp, Vec3f{0.2f, 0.1f, spin * 1.9f}, Vec3f{0.68f, 0.14f, 0.14f}),
+                        lime_c, amber_c, 1.0f, 0.96f, 1.15f,
+                    });
+                } else {
+                    draw_slingshot_pellet(pp, 1.42f);
+                }
+                // Boosted glowing Pocket Vault chartreuse/amber aura ring around every PocketShot!
+                push_circle_xy(additive_lines_, pp.x, pp.y, 0.10f, 0.56f, 6,
+                               lime_c[0], lime_c[1], lime_c[2], 0.95f);
+                push_circle_xy(additive_lines_, pp.x, pp.y, 0.12f, 0.68f, 4,
+                               amber_c[0], amber_c[1], amber_c[2], 0.82f);
+            }
         } else if (proj.move_id == sim::kProjMoveIdUltimate) {
             switch (src_cid) {
                 case sim::CharacterId::Blitz: {
@@ -5869,6 +6451,21 @@ void TelemetryRenderer::render_scene(
                     {0.82f, 1.0f, 0.92f}, {1.0f, 1.0f, 1.0f}, 1.0f, 1.0f, 1.25f,
                 });
                 push_circle_xy(additive_lines_, pp.x, pp.y, 0.0f, 0.42f, 18, 0.133f, 0.898f, 0.545f, 0.90f);
+                break;
+            }
+            case ProjectileVisualStyle::ArchitectPellet: {
+                opaque_solids_.push_back(SolidDraw{
+                    &unit_octa_,
+                    make_euler_trs(pp, Vec3f{spin * 1.4f, spin * 1.8f, 0.0f}, Vec3f{0.16f, 0.16f, 0.16f}),
+                    {0.92f, 1.0f, 0.72f}, {1.0f, 1.0f, 1.0f}, 1.0f, 1.0f, 1.32f,
+                });
+                alpha_solids_.push_back(SolidDraw{
+                    &unit_octa_,
+                    make_euler_trs(pp, Vec3f{-spin * 1.1f, spin * 1.2f, 0.0f}, Vec3f{0.27f, 0.22f, 0.22f}),
+                    {0.706f, 0.973f, 0.165f}, {1.0f, 1.0f, 1.0f}, 0.68f, 0.96f, 1.08f,
+                });
+                push_line(additive_lines_, sub(pp, scale_v(dir, 0.42f)), add(pp, scale_v(dir, 0.22f)),
+                          0.706f, 0.973f, 0.165f, 0.92f);
                 break;
             }
             case ProjectileVisualStyle::CyberCrystal:

@@ -9,9 +9,11 @@
 namespace edgecase::app {
 
 enum class ArmorMaterialRole : uint8_t {
-    Obsidian = 0,  // Matte dark charcoal-obsidian faceted armor chassis
-    Accent = 1,    // Player-color tinted armor plates, crests, gauntlets, trims
-    Emissive = 2,  // High-intensity luminous visors, energy seams, lightning tail -> HDR bloom
+    Obsidian = 0,     // Matte dark charcoal-obsidian faceted armor chassis
+    Accent = 1,       // Player-color tinted armor plates, crests, gauntlets, trims
+    Emissive = 2,     // High-intensity luminous visors, energy seams, lightning tail -> HDR bloom
+    Shell = 3,        // Matte warm titanium-cream outer shell (Civic hard-hat, builder vest, gauntlets, pack)
+    HazardAmber = 4,  // High-visibility safety-amber structural trim (Civic hazard-chevron sash)
 };
 
 struct SculptedSubMesh {
