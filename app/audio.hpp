@@ -122,6 +122,7 @@ public:
     void mix_samples(float* out_mono, std::size_t frame_count) noexcept;
 
     [[nodiscard]] uint32_t last_triggered_count() const noexcept { return last_triggered_count_; }
+    [[nodiscard]] SoundCue last_triggered_cue() const noexcept { return last_triggered_cue_; }
 
 private:
     enum class SfxWave : uint8_t {
@@ -198,6 +199,7 @@ private:
     float smooth_callout_gain_{AudioSettings::defaults().announcer_volume};
     float ko_duck_{0.0f};
     uint32_t last_triggered_count_{0u};
+    SoundCue last_triggered_cue_{SoundCue::Hit};
     SDL_AudioStream* stream_{nullptr};
 };
 

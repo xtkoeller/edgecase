@@ -9761,7 +9761,7 @@ EDGECASE_TEST(CivicVoiceCalloutsAndHolsterAudioIsolation) {
             EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::CivicTimber);
             EXPECT_TRUE(audio.last_triggered_count() >= 1u);
         }
-        // Balloon pop SFX (special_aux 2 -> 1 during BalloonLift)
+        // Balloon pop SFX (special_aux 2 -> 1 and 1 -> 0 into helpless Fall; single CrateBreak, no double-trigger!)
         {
             FeelAudio audio{};
             GameState b0 = base;
@@ -9771,8 +9771,119 @@ EDGECASE_TEST(CivicVoiceCalloutsAndHolsterAudioIsolation) {
             b0.fighters[0].special_aux = 2u;
             GameState b1 = b0;
             b1.fighters[0].special_aux = 1u;
+            b1.fighters[0].special_flags = kSpecialFlagSpecialBurst;
             audio.on_state_step(b0, b1, rules);
-            EXPECT_TRUE(audio.last_triggered_count() >= 1u);
+            EXPECT_EQ(audio.last_triggered_count(), 1u);
+            EXPECT_EQ(audio.last_triggered_cue(), SoundCue::CrateBreak);
+
+            GameState b2 = b1;
+            b2.fighters[0].special_aux = 0u;
+            b2.fighters[0].helpless = 1u;
+            b2.fighters[0].action_state = ActionState::Fall;
+            b2.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::None);
+            b2.fighters[0].special_phase = 0u;
+            b2.fighters[0].special_flags = kSpecialFlagSpecialBurst;
+            audio.on_state_step(b1, b2, rules);
+            EXPECT_EQ(audio.last_triggered_count(), 1u);
+            EXPECT_EQ(audio.last_triggered_cue(), SoundCue::CrateBreak);
+        }
+
+        // HoloTree phase-specific SFX fires on state_frame 0 -> 1 (not frame 0):
+        // phase 0=ItemPickup (plant), phase 1=PsiEnergy (water hiss), phase 2=ArcBlaster (hatchet), phase 3=silent whiff
+        {
+            auto make_tree_entry = [&](uint8_t state_frame, uint8_t phase) {
+                GameState s = base;
+                s.fighters[0].action_state = ActionState::Attack;
+                s.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::DownSpecial);
+                s.fighters[0].state_frame = state_frame;
+                s.fighters[0].special_phase = phase;
+                return s;
+            };
+            // Frame 0 entry emits 0 cues (special_phase not yet assigned by sim/physics.cpp)
+            {
+                FeelAudio audio{};
+                audio.on_state_step(base, make_tree_entry(0u, 0u), rules);
+                EXPECT_EQ(audio.last_triggered_count(), 0u);
+            }
+            // Frame 0 -> 1, phase 0 (Plant) -> ItemPickup
+            {
+                FeelAudio audio{};
+                audio.on_state_step(make_tree_entry(0u, 0u), make_tree_entry(1u, 0u), rules);
+                EXPECT_EQ(audio.last_triggered_count(), 1u);
+                EXPECT_EQ(audio.last_triggered_cue(), SoundCue::ItemPickup);
+            }
+            // Frame 0 -> 1, phase 1 (Water spray) -> PsiEnergy (NOT ItemPickup)
+            {
+                FeelAudio audio{};
+                audio.on_state_step(make_tree_entry(0u, 0u), make_tree_entry(1u, 1u), rules);
+                EXPECT_EQ(audio.last_triggered_count(), 1u);
+                EXPECT_EQ(audio.last_triggered_cue(), SoundCue::PsiEnergy);
+            }
+            // Frame 0 -> 1, phase 2 (Laser Hatchet) -> ArcBlaster (NOT ItemPickup)
+            {
+                FeelAudio audio{};
+                audio.on_state_step(make_tree_entry(0u, 0u), make_tree_entry(1u, 2u), rules);
+                EXPECT_EQ(audio.last_triggered_count(), 1u);
+                EXPECT_EQ(audio.last_triggered_cue(), SoundCue::ArcBlaster);
+            }
+            // Frame 0 -> 1, phase 3 (Dry/airborne whiff) -> silent (NO ItemPickup)
+            {
+                FeelAudio audio{};
+                audio.on_state_step(make_tree_entry(0u, 0u), make_tree_entry(1u, 3u), rules);
+                EXPECT_EQ(audio.last_triggered_count(), 0u);
+            }
+        }
+
+        // BalloonLift VFX pop burst spawns at balloon height (y ~ 2.25f) for BOTH 2->1 and final 1->0 (Attack->Fall)
+        {
+            const std::array<uint8_t, kMaxPlayers> cols{3u, 1u, 2u, 0u, 4u, 5u};
+            auto verify_balloon_pop_vfx = [&](const GameState& p, const GameState& c,
+                                              const std::array<float, 3>& expected_col) {
+                VfxSystem vfx{};
+                vfx.on_state_step(p, c, rules, cols);
+                bool found_ring = false;
+                for (const VfxRing& r : vfx.rings()) {
+                    if (r.active && std::fabs(r.pos.y - 2.25f) < 0.05f &&
+                        std::fabs(r.color[0] - expected_col[0]) < 0.02f &&
+                        std::fabs(r.color[1] - expected_col[1]) < 0.02f &&
+                        std::fabs(r.color[2] - expected_col[2]) < 0.02f) {
+                        found_ring = true;
+                        break;
+                    }
+                }
+                EXPECT_TRUE(found_ring);
+                bool found_particle = false;
+                for (const VfxParticle& pt : vfx.particles()) {
+                    if (pt.active && std::fabs(pt.pos.y - 2.25f) < 0.05f &&
+                        std::fabs(pt.color[0] - expected_col[0]) < 0.02f &&
+                        std::fabs(pt.color[1] - expected_col[1]) < 0.02f &&
+                        std::fabs(pt.color[2] - expected_col[2]) < 0.02f) {
+                        found_particle = true;
+                        break;
+                    }
+                }
+                EXPECT_TRUE(found_particle);
+            };
+            GameState b0 = base;
+            b0.fighters[0].pos = Vec2::zero();
+            b0.fighters[0].action_state = ActionState::Attack;
+            b0.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::UpSpecial);
+            b0.fighters[0].special_phase = 1u;
+            b0.fighters[0].special_aux = 2u;
+
+            GameState b1 = b0;
+            b1.fighters[0].special_aux = 1u;
+            b1.fighters[0].special_flags = kSpecialFlagSpecialBurst;
+            verify_balloon_pop_vfx(b0, b1, {0.961f, 0.620f, 0.043f});  // Safety-amber balloon #2
+
+            GameState b2 = b1;
+            b2.fighters[0].special_aux = 0u;
+            b2.fighters[0].helpless = 1u;
+            b2.fighters[0].action_state = ActionState::Fall;
+            b2.fighters[0].active_move_id = static_cast<uint16_t>(MoveId::None);
+            b2.fighters[0].special_phase = 0u;
+            b2.fighters[0].special_flags = kSpecialFlagSpecialBurst;
+            verify_balloon_pop_vfx(b1, b2, {0.706f, 0.973f, 0.165f});  // Final chartreuse-lime balloon #1
         }
     }
 }

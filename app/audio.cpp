@@ -1019,6 +1019,7 @@ void FeelAudio::trigger_cue(SoundCue cue, float intensity, float pan) {
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
+    last_triggered_cue_ = cue;
     if (cue == SoundCue::KO) {
         ko_duck_ = std::max(ko_duck_, 0.42f);
     }
@@ -1239,16 +1240,8 @@ void FeelAudio::on_state_step(
                         ++last_triggered_count_;
                         break;
                     case sim::SpecialBehavior::HoloTree:
-                        if (c.special_phase == 1u) {
-                            trigger_cue(SoundCue::PsiEnergy, 0.72f, pan);  // Water/charge spray hiss
-                            ++last_triggered_count_;
-                        } else if (c.special_phase == 2u) {
-                            trigger_cue(SoundCue::ArcBlaster, 0.88f, pan);  // Laser hatchet swing
-                            ++last_triggered_count_;
-                        } else {
-                            trigger_cue(SoundCue::ItemPickup, 0.92f, pan);  // Seed plant thump
-                            ++last_triggered_count_;
-                        }
+                        // sim/physics.cpp assigns special_phase (0=plant, 1=water, 2=hatchet, 3=whiff)
+                        // on state_frame == 1u; emit phase-specific SFX there instead of frame 0.
                         break;
                     default:
                         break;
@@ -1369,6 +1362,7 @@ void FeelAudio::on_state_step(
             ++last_triggered_count_;
         }
         // Civic BalloonLift pop SFX (special_aux drops 2->1 while airborne, or 1->0 into helpless Fall)
+        bool emitted_balloon_pop = false;
         {
             const bool prev_balloon =
                 (p.action_state == sim::ActionState::Attack &&
@@ -1384,7 +1378,29 @@ void FeelAudio::on_state_step(
             if (popped_one || popped_last) {
                 trigger_cue(SoundCue::CrateBreak, 1.15f, pan);
                 ++last_triggered_count_;
+                emitted_balloon_pop = true;
             }
+        }
+        // Civic HoloTree phase-specific entry SFX on state_frame == 1u (when sim/physics.cpp assigns special_phase).
+        if (c.action_state == sim::ActionState::Attack &&
+            c.state_frame == 1u &&
+            (p.action_state != sim::ActionState::Attack ||
+             p.state_frame != 1u ||
+             p.active_move_id != c.active_move_id) &&
+            rules.move(sim::effective_move_character(c, static_cast<sim::MoveId>(c.active_move_id), rules),
+                       static_cast<sim::MoveId>(c.active_move_id)).special_behavior ==
+                sim::SpecialBehavior::HoloTree) {
+            if (c.special_phase == 0u) {
+                trigger_cue(SoundCue::ItemPickup, 0.92f, pan);  // Seed plant thump
+                ++last_triggered_count_;
+            } else if (c.special_phase == 1u) {
+                trigger_cue(SoundCue::PsiEnergy, 0.72f, pan);   // Water/charge spray hiss
+                ++last_triggered_count_;
+            } else if (c.special_phase == 2u) {
+                trigger_cue(SoundCue::ArcBlaster, 0.88f, pan);  // Laser hatchet swing
+                ++last_triggered_count_;
+            }
+            // special_phase == 3u (dry/airborne whiff): intentionally silent.
         }
         // Civic HoloTree chopped/sprouted transition audio checks happen in projectile loop below.
         // Civic Laser Hatchet chop impact spark cue on frame 7 of DownSpecial phase 2
@@ -1398,7 +1414,7 @@ void FeelAudio::on_state_step(
             ++last_triggered_count_;
         }
 
-        if ((c.special_flags & sim::kSpecialFlagSpecialBurst) != 0u) {
+        if ((c.special_flags & sim::kSpecialFlagSpecialBurst) != 0u && !emitted_balloon_pop) {
             if (c.action_state == sim::ActionState::InhaleCarry) {
                 if (c.special_phase == 0u) {
                     trigger_cue(SoundCue::Grab, 1.05f, pan);

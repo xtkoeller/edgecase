@@ -643,10 +643,21 @@ void VfxSystem::on_state_step(
         const Vec3f c_feet{to_f(cf.pos.x), to_f(cf.pos.y) + 0.05f, 0.0f};
         if ((cf.special_flags & sim::kSpecialFlagSpecialBurst) != 0u) {
             const sim::MoveId sp_mid = static_cast<sim::MoveId>(cf.active_move_id);
-            const sim::SpecialBehavior sp_b =
+            sim::SpecialBehavior sp_b =
                 (cf.action_state == sim::ActionState::Attack)
                     ? rules.move(sim::effective_move_character(cf, sp_mid, rules), sp_mid).special_behavior
                     : sim::SpecialBehavior::Standard;
+            // Final BalloonLift pop (1 -> 0) transitions Civic to Fall/None on the same tick kSpecialFlagSpecialBurst fires.
+            if (cf.action_state != sim::ActionState::Attack &&
+                pf.action_state == sim::ActionState::Attack &&
+                pf.special_aux > 0u &&
+                cf.action_state == sim::ActionState::Fall) {
+                const sim::MoveId prev_mid = static_cast<sim::MoveId>(pf.active_move_id);
+                if (rules.move(sim::effective_move_character(pf, prev_mid, rules), prev_mid).special_behavior ==
+                    sim::SpecialBehavior::BalloonLift) {
+                    sp_b = sim::SpecialBehavior::BalloonLift;
+                }
+            }
             std::array<float, 3> b_col = acc;
             float r_end = 1.85f;
             int spark_n = 8;
