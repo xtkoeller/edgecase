@@ -504,6 +504,57 @@ struct SolidDeckSpan {
     return rules.character(self.character_id).moves[static_cast<std::size_t>(MoveId::NeutralSpecial)];
 }
 
+[[nodiscard]] const ProjectileState* find_owned_proj(
+    const GameState& state,
+    std::size_t self_slot,
+    uint16_t move_id) noexcept {
+    for (std::size_t p = 0u; p < kMaxProjectiles; ++p) {
+        const ProjectileState& pr = state.projectiles[p];
+        if (pr.active != 0u && pr.owner == static_cast<int8_t>(self_slot) && pr.move_id == move_id) {
+            return &pr;
+        }
+    }
+    return nullptr;
+}
+
+[[nodiscard]] const ProjectileState* find_owned_holo_tree(
+    const GameState& state,
+    std::size_t self_slot) noexcept {
+    for (std::size_t p = 0u; p < kMaxProjectiles; ++p) {
+        const ProjectileState& pr = state.projectiles[p];
+        if (pr.active != 0u && pr.owner == static_cast<int8_t>(self_slot) &&
+            (pr.move_id == kProjMoveIdHoloTreeSeed ||
+             pr.move_id == kProjMoveIdHoloTree ||
+             pr.move_id == kProjMoveIdHoloTreeFall)) {
+            return &pr;
+        }
+    }
+    return nullptr;
+}
+
+[[nodiscard]] bool is_civic_pocketable_proj_ai(
+    const PerceivedProjectile& p,
+    int8_t self_slot) noexcept {
+    if (p.active == 0u || p.owner == self_slot) {
+        return false;
+    }
+    ProjectileState tmp{};
+    tmp.active = p.active;
+    tmp.move_id = p.move_id;
+    tmp.flags = p.flags;
+    if (p.move_id == kProjMoveIdUltimate ||
+        p.move_id == kProjMoveIdHoloTreeSeed ||
+        p.move_id == kProjMoveIdHoloTree ||
+        p.move_id == kProjMoveIdHoloTreeFall ||
+        p.move_id == kProjMoveIdPsiThunder ||
+        p.move_id == kProjMoveIdPsiFirePillar ||
+        (p.move_id == kProjMoveIdPsiFlash && !proj_is_reflected(tmp)) ||
+        proj_rocket_is_ridden(tmp)) {
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 void CpuBrain::reset(uint32_t seed) noexcept {
@@ -936,6 +987,24 @@ PlayerInput CpuBrain::compute_input(
             }
             return out;
         }
+        if (up_m.special_behavior == SpecialBehavior::BalloonLift) {
+            const bool safe_above =
+                is_over_safe_solid(stage, self.pos, Fixed32::from_ratio(30, 100)) &&
+                self.pos.y > target_ledge.y + Fixed32::from_ratio(180, 100);
+            if (self.special_phase == 1u) {
+                if (safe_above) {
+                    out.stick_x = sign_stick(stage_mid_x - self.pos.x);
+                } else {
+                    out.stick_x = sign_stick(target_ledge.x - self.pos.x);
+                    out.stick_y = 127;
+                    out.buttons |= InputButton::Jump;
+                }
+            } else {
+                out.stick_x = sign_stick(target_ledge.x - self.pos.x);
+                out.stick_y = 127;
+            }
+            return out;
+        }
         if (up_m.special_behavior == SpecialBehavior::AimableDashRise) {
             const Fixed32 aim_dx = target_ledge.x - self.pos.x;
             const Fixed32 aim_dy = (target_ledge.y + Fixed32::from_ratio(160, 100)) - self.pos.y;
@@ -943,6 +1012,38 @@ PlayerInput CpuBrain::compute_input(
         } else {
             out.stick_x = sign_stick(target_ledge.x - self.pos.x);
             out.stick_y = 64;
+        }
+        return out;
+    }
+
+    // Active DroneRocket hold-ride & safe ledge bail (Civic SideSpecial)
+    if (self.action_state == ActionState::Attack &&
+        self.active_move_id == static_cast<uint16_t>(MoveId::SideSpecial) &&
+        ch.moves[static_cast<std::size_t>(MoveId::SideSpecial)].special_behavior ==
+            SpecialBehavior::DroneRocket) {
+        const bool over_safe_now = is_over_safe_solid(stage, self.pos, Fixed32::from_ratio(30, 100));
+        const Vec2 rec_target = nearest_recovery_target(stage, self.pos);
+        const Fixed32 dx_to_ledge = rec_target.x - self.pos.x;
+        const int8_t inward_x = sign_stick(dx_to_ledge);
+        if (self.special_phase == 1u) {
+            const ProjectileState* rocket = find_owned_proj(state, self_slot, kProjMoveIdDroneRocket);
+            const bool flying_away =
+                (rocket != nullptr) && (inward_x != 0) &&
+                ((rocket->facing > 0 && inward_x < 0) || (rocket->facing < 0 && inward_x > 0));
+            const bool close_to_ledge = abs(dx_to_ledge) <= Fixed32::from_ratio(220, 100);
+            const bool expiring_soon = (rocket != nullptr && rocket->lifetime_frames <= 14u);
+            out.stick_x = inward_x;
+            if (over_safe_now || close_to_ledge || flying_away || expiring_soon) {
+                if (!self.prev_input.has_button(InputButton::Jump)) {
+                    out.buttons |= InputButton::Jump;
+                }
+            } else {
+                out.buttons |= InputButton::Special;
+            }
+        } else if (self.special_phase == 0u && !over_safe_now) {
+            // Keep Special held across startup frame 12 to mount DroneRocket for offstage recovery.
+            out.stick_x = inward_x;
+            out.buttons |= InputButton::Special;
         }
         return out;
     }
@@ -1179,6 +1280,23 @@ PlayerInput CpuBrain::compute_input(
 
         // Horizontal SideSpecial recovery option when far and high
         const MoveDef& side_m = ch.moves[static_cast<std::size_t>(MoveId::SideSpecial)];
+        const Fixed32 dist_past_edge =
+            (self.pos.x > stage.floor_x_max)
+                ? (self.pos.x - stage.floor_x_max)
+                : ((self.pos.x < stage.floor_x_min) ? (stage.floor_x_min - self.pos.x)
+                                                    : Fixed32::zero());
+        if (side_m.special_behavior == SpecialBehavior::DroneRocket &&
+            dist_past_edge > Fixed32::from_ratio(450, 100) &&
+            self.pos.y > stage.blast_y_min + Fixed32::from_int(3) &&
+            self.helpless == 0u &&
+            find_owned_proj(state, self_slot, kProjMoveIdDroneRocket) == nullptr &&
+            prof.recovery_skill_pct >= 65u &&
+            !self.prev_input.has_button(InputButton::Special)) {
+            out.stick_x = inward_x;
+            out.stick_y = 0;
+            out.buttons |= InputButton::Special;
+            return out;
+        }
         if (side_m.boost_mode == MoveBoostMode::LungeNoHelpless &&
             side_m.boost_vel_x >= Fixed32::from_ratio(45, 100) &&
             abs(dx_to_ledge) > Fixed32::from_ratio(540, 100) &&
@@ -1312,6 +1430,32 @@ PlayerInput CpuBrain::compute_input(
                             out.stick_y = -127;
                             out.buttons |= InputButton::Special;
                             return out;
+                        }
+                    }
+                    const MoveDef& neut_m = effective_neutral_special_move(self, rules);
+                    if (neut_m.special_behavior == SpecialBehavior::PocketVault &&
+                        self.weapon_holstered == 0u &&
+                        self.action_state != ActionState::Attack &&
+                        is_civic_pocketable_proj_ai(pr, static_cast<int8_t>(self_slot))) {
+                        const uint8_t pocket_pct = static_cast<uint8_t>(std::min<int>(
+                            100, (level >= 5u) ? (static_cast<int>(prof.special_pct) + 25)
+                                               : static_cast<int>(prof.special_pct)));
+                        if (roll_pct(pocket_pct)) {
+                            const bool in_front =
+                                ((pr.pos.x - self.pos.x) * Fixed32::from_int(self.facing)).raw >= 0;
+                            if (!in_front) {
+                                if (self.grounded != 0u) {
+                                    // Turn toward projectile first; next tick triggers NeutralSpecial cleanly.
+                                    dodge_cooldown_ = 0u;
+                                    out.stick_x = sign_stick(pr.pos.x - self.pos.x);
+                                    return out;
+                                }
+                            } else if (!self.prev_input.has_button(InputButton::Special)) {
+                                out.stick_x = 0;
+                                out.stick_y = 0;
+                                out.buttons |= InputButton::Special;
+                                return out;
+                            }
                         }
                     }
                     if (self.grounded != 0u && self.shield_hp > Fixed32::from_int(18) && roll_pct(55u)) {
@@ -1908,8 +2052,12 @@ PlayerInput CpuBrain::compute_input(
     const MoveDef& neut_sp = effective_neutral_special_move(self, rules);
     const MoveDef& side_sp = ch.moves[static_cast<std::size_t>(MoveId::SideSpecial)];
     const MoveDef& down_sp = ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)];
+    const bool has_loaded_pocket =
+        (neut_sp.special_behavior == SpecialBehavior::PocketVault && self.weapon_holstered != 0u);
     const bool has_projectile_sp =
-        (neut_sp.spawns_projectile != 0u || neut_sp.special_behavior == SpecialBehavior::SeismicWave);
+        (neut_sp.spawns_projectile != 0u ||
+         neut_sp.special_behavior == SpecialBehavior::SeismicWave ||
+         has_loaded_pocket);
 
     // Helper to record move selection & enforce cooldown + variety
     auto commit_move = [&](uint8_t move_tag) {
@@ -1938,6 +2086,46 @@ PlayerInput CpuBrain::compute_input(
     // Edgeguard check: if target is offstage, Lv 5+ may throw a projectile or jump/edgeguard safely
     const bool target_offstage = !is_over_safe_solid(stage, target.pos, Fixed32::from_ratio(40, 100));
     if (target_offstage && self.grounded != 0u) {
+        if (self.character_id == CharacterId::Civic &&
+            prof.edgeguard_pct > 0u &&
+            target.pos.y < nearest_recovery_target(stage, target.pos).y &&
+            adx <= Fixed32::from_ratio(520, 100) &&
+            decision_cooldown_ == 0u) {
+            Fixed32 deck_min_x = stage.floor_x_min;
+            Fixed32 deck_max_x = stage.floor_x_max;
+            SolidDeckSpan cur_deck{};
+            if (find_standing_solid_deck_span(stage, self.pos, cur_deck)) {
+                deck_min_x = cur_deck.x_min;
+                deck_max_x = cur_deck.x_max;
+            }
+            const Fixed32 edge_x = (target.pos.x >= stage_mid_x) ? deck_max_x : deck_min_x;
+            const Fixed32 drop_x = (target.pos.x >= stage_mid_x)
+                                       ? (deck_max_x - Fixed32::from_ratio(115, 100))
+                                       : (deck_min_x + Fixed32::from_ratio(115, 100));
+            const Fixed32 dist_to_edge = abs(self.pos.x - edge_x);
+            if (dist_to_edge <= Fixed32::from_ratio(220, 100)) {
+                if (!facing_target) {
+                    out.stick_x = static_cast<int8_t>(toward_dir > 0 ? 75 : -75);
+                    return out;
+                }
+                if (self.action_state == ActionState::Run || self.flick_tap_x > 2u) {
+                    // Reset flick_tap_x and exit Run so ForwardStrong fires instead of Tilt/DashAttack.
+                    out.stick_x = 0;
+                    return out;
+                }
+                if (!self.prev_input.has_button(InputButton::Attack) &&
+                    roll_pct(static_cast<uint8_t>(
+                        std::min<int>(100, static_cast<int>(prof.edgeguard_pct) + 25)))) {
+                    out.stick_x = toward_x;
+                    out.buttons |= InputButton::Attack;
+                    commit_move(4u);
+                    return out;
+                }
+            } else if (dist_to_edge <= Fixed32::from_ratio(480, 100)) {
+                navigate_toward(Vec2{drop_x, self.pos.y}, false);
+                return out;
+            }
+        }
         if (has_projectile_sp && facing_target && decision_cooldown_ == 0u &&
             adx <= Fixed32::from_int(11) && ady <= Fixed32::from_int(3) &&
             !self.prev_input.has_button(InputButton::Special) &&
@@ -1988,14 +2176,18 @@ PlayerInput CpuBrain::compute_input(
     }
 
     // Smart Overdrive Ultimate Activation (Lv 5+, ultimates_enabled, aligned grounded/safe target)
+    const Fixed32 ult_max_dx =
+        (self.character_id == CharacterId::Civic) ? Fixed32::from_int(6) : Fixed32::from_int(9);
+    const Fixed32 ult_max_dy =
+        (self.character_id == CharacterId::Civic) ? Fixed32::from_ratio(220, 100) : Fixed32::from_int(3);
     if (state.stage.ultimates_enabled != 0u &&
         self.overdrive_meter >= 1000u &&
         self.helpless == 0u &&
         level >= 5u &&
         !target_offstage &&
         (self.grounded != 0u || over_safe) &&
-        adx <= Fixed32::from_int(9) &&
-        ady <= Fixed32::from_int(3) &&
+        adx <= ult_max_dx &&
+        ady <= ult_max_dy &&
         (facing_target || adx <= Fixed32::from_ratio(250, 100)) &&
         decision_cooldown_ == 0u) {
         if (roll_pct(prof.kill_confirm_pct)) {
@@ -2028,6 +2220,17 @@ PlayerInput CpuBrain::compute_input(
                 commit_move(21u);
                 return out;
             }
+        }
+        // Civic mid-range Holo-Slingshot spacing (ForwardAir / BackAir projectile)
+        if (self.character_id == CharacterId::Civic &&
+            adx >= Fixed32::from_ratio(220, 100) && adx <= Fixed32::from_ratio(650, 100) &&
+            ady <= Fixed32::from_ratio(185, 100) &&
+            !self.prev_input.has_button(InputButton::Attack) &&
+            roll_pct(prof.aggression_pct)) {
+            out.stick_x = toward_x;
+            out.buttons |= InputButton::Attack;
+            commit_move(facing_target ? 24u : 23u);
+            return out;
         }
         // Mid-air melee engagement
         const Fixed32 air_reach = holding_blade ? Fixed32::from_ratio(300, 100) : Fixed32::from_ratio(235, 100);
@@ -2062,6 +2265,89 @@ PlayerInput CpuBrain::compute_input(
         self.action_state != ActionState::Attack) {
         const Fixed32 melee_reach = holding_blade ? Fixed32::from_ratio(315, 100) : Fixed32::from_ratio(235, 100);
         const bool target_killable = (target.damage >= Fixed32::from_int(85));
+
+        // 0. PocketVault loaded release & HoloTree Stage 1 (water) / Stage 2 (chop -> TIMBER!)
+        if (has_loaded_pocket &&
+            adx >= Fixed32::from_ratio(280, 100) && adx <= Fixed32::from_ratio(1200, 100) &&
+            ady <= Fixed32::from_ratio(240, 100) &&
+            !self.prev_input.has_button(InputButton::Special) &&
+            roll_pct(static_cast<uint8_t>(std::min<int>(100, static_cast<int>(prof.special_pct) + 20)))) {
+            if (!facing_target) {
+                out.stick_x = static_cast<int8_t>(toward_dir > 0 ? 75 : -75);
+                return out;
+            }
+            out.stick_x = 0;
+            out.stick_y = 0;
+            out.buttons |= InputButton::Special;
+            commit_move(10u);
+            return out;
+        }
+
+        const ProjectileState* owned_tree =
+            (down_sp.special_behavior == SpecialBehavior::HoloTree)
+                ? find_owned_holo_tree(state, self_slot)
+                : nullptr;
+        if (over_safe && owned_tree != nullptr) {
+            if (owned_tree->move_id == kProjMoveIdHoloTreeSeed && adx > Fixed32::from_ratio(220, 100)) {
+                const Fixed32 dx_seed = owned_tree->pos.x - self.pos.x;
+                const Fixed32 ady_seed = abs(owned_tree->pos.y - self.pos.y);
+                if (abs(dx_seed) > Fixed32::from_ratio(240, 100) ||
+                    ady_seed > Fixed32::from_ratio(110, 100)) {
+                    navigate_toward(owned_tree->pos, false);
+                    return out;
+                }
+                if (abs(dx_seed) > Fixed32::from_ratio(10, 100) &&
+                    ((dx_seed.raw > 0 && self.facing < 0) || (dx_seed.raw < 0 && self.facing > 0))) {
+                    out.stick_x = static_cast<int8_t>(dx_seed.raw > 0 ? 75 : -75);
+                    return out;
+                }
+                if (!self.prev_input.has_button(InputButton::Special) &&
+                    roll_pct(static_cast<uint8_t>(
+                        std::min<int>(100, static_cast<int>(prof.special_pct) + 20)))) {
+                    out.stick_x = 0;
+                    out.stick_y = -127;
+                    out.buttons |= InputButton::Special;
+                    commit_move(14u);
+                    return out;
+                }
+            } else if (owned_tree->move_id == kProjMoveIdHoloTree) {
+                const Fixed32 opp_from_tree = target.pos.x - owned_tree->pos.x;
+                if (abs(opp_from_tree) <= Fixed32::from_ratio(380, 100) &&
+                    abs(target.pos.y - owned_tree->pos.y) <= Fixed32::from_ratio(300, 100)) {
+                    const int8_t opp_side = (opp_from_tree.raw >= 0) ? static_cast<int8_t>(1)
+                                                                     : static_cast<int8_t>(-1);
+                    const Fixed32 chop_x =
+                        owned_tree->pos.x - Fixed32::from_int(opp_side) * Fixed32::from_ratio(95, 100);
+                    const bool chop_spot_safe = has_safe_surface_at_x(stage, chop_x, owned_tree->pos.y);
+                    const bool on_good_side =
+                        !chop_spot_safe ||
+                        ((self.pos.x - owned_tree->pos.x).raw * static_cast<int32_t>(opp_side)) <=
+                            Fixed32::from_ratio(15, 100).raw;
+                    const bool in_chop_range =
+                        abs(owned_tree->pos.x - self.pos.x) <= Fixed32::from_ratio(170, 100) &&
+                        abs(owned_tree->pos.y - self.pos.y) <= Fixed32::from_ratio(140, 100);
+                    if (!in_chop_range || !on_good_side) {
+                        navigate_toward(
+                            Vec2{chop_spot_safe ? chop_x : owned_tree->pos.x, owned_tree->pos.y},
+                            false);
+                        return out;
+                    }
+                    if (self.facing != opp_side) {
+                        out.stick_x = static_cast<int8_t>(opp_side > 0 ? 75 : -75);
+                        return out;
+                    }
+                    if (!self.prev_input.has_button(InputButton::Special) &&
+                        roll_pct(static_cast<uint8_t>(
+                            std::min<int>(100, static_cast<int>(prof.special_pct) + 20)))) {
+                        out.stick_x = 0;
+                        out.stick_y = -127;
+                        out.buttons |= InputButton::Special;
+                        commit_move(14u);
+                        return out;
+                    }
+                }
+            }
+        }
 
         // 1. Close-Range Combat (Melee / Grab / Close Specials / Kill Confirms)
         if (adx <= melee_reach && ady <= Fixed32::from_ratio(210, 100)) {
@@ -2211,6 +2497,19 @@ PlayerInput CpuBrain::compute_input(
         if (adx >= Fixed32::from_ratio(320, 100) && adx <= Fixed32::from_ratio(1150, 100) &&
             ady <= Fixed32::from_ratio(240, 100) &&
             !self.prev_input.has_button(InputButton::Special)) {
+            // Civic DroneRocket far-range zoning (6.0 - 11.5u; single active rocket cap)
+            if (side_sp.special_behavior == SpecialBehavior::DroneRocket &&
+                over_safe &&
+                adx >= Fixed32::from_ratio(600, 100) && adx <= Fixed32::from_ratio(1150, 100) &&
+                find_owned_proj(state, self_slot, kProjMoveIdDroneRocket) == nullptr &&
+                !(last_chosen_move_ == 13u && repeat_count_ >= 2u) &&
+                roll_pct(prof.special_pct)) {
+                out.stick_x = toward_x;
+                out.stick_y = 0;
+                out.buttons |= InputButton::Special;
+                commit_move(13u);
+                return out;
+            }
             // Esper PsiBurn at mid-range (3.5 - 8.0u)
             if (side_sp.special_behavior == SpecialBehavior::PsiBurn &&
                 adx >= Fixed32::from_ratio(350, 100) && adx <= Fixed32::from_ratio(800, 100) &&
@@ -2285,6 +2584,53 @@ PlayerInput CpuBrain::compute_input(
                     return out;
                 }
             }
+        }
+
+        // 3. Civic HoloTree Stage 0 seed planting & mid-range short-hop Holo-Slingshot spacing
+        bool incoming_proj_visible = false;
+        for (std::size_t pi = 0u; pi < kMaxProjectiles; ++pi) {
+            const PerceivedProjectile& pr = delayed.projectiles[pi];
+            if (pr.active == 0u || pr.owner == static_cast<int8_t>(self_slot)) {
+                continue;
+            }
+            const Fixed32 to_self_x = self.pos.x - pr.pos.x;
+            if (((to_self_x.raw > 0 && pr.vel.x.raw > 0) ||
+                 (to_self_x.raw < 0 && pr.vel.x.raw < 0)) &&
+                abs(to_self_x) <= Fixed32::from_int(7)) {
+                incoming_proj_visible = true;
+                break;
+            }
+        }
+        if (over_safe &&
+            down_sp.special_behavior == SpecialBehavior::HoloTree &&
+            owned_tree == nullptr &&
+            !incoming_proj_visible &&
+            adx >= Fixed32::from_ratio(260, 100) && adx <= Fixed32::from_ratio(950, 100) &&
+            ady <= Fixed32::from_ratio(300, 100) &&
+            last_chosen_move_ != 14u &&
+            !self.prev_input.has_button(InputButton::Special) &&
+            has_safe_surface_at_x(
+                stage,
+                self.pos.x + Fixed32::from_int(self.facing) * Fixed32::from_ratio(115, 100),
+                self.pos.y) &&
+            roll_pct(static_cast<uint8_t>(prof.special_pct / 2u + 15u))) {
+            out.stick_x = 0;
+            out.stick_y = -127;
+            out.buttons |= InputButton::Special;
+            commit_move(14u);
+            return out;
+        }
+        if (self.character_id == CharacterId::Civic &&
+            adx >= Fixed32::from_ratio(250, 100) && adx <= Fixed32::from_ratio(650, 100) &&
+            ady <= Fixed32::from_ratio(220, 100) &&
+            !(last_chosen_move_ == 6u && repeat_count_ >= 2u) &&
+            !self.prev_input.has_button(InputButton::Jump) &&
+            roll_pct(static_cast<uint8_t>(prof.aggression_pct / 2u + 12u))) {
+            out.stick_x = toward_x;
+            out.buttons |= InputButton::Jump;
+            jump_hold_frames_ = 0u;  // Short-hop into ForwardAir / BackAir Holo-Slingshot
+            commit_move(6u);
+            return out;
         }
     }
 

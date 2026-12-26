@@ -1419,13 +1419,13 @@ EDGECASE_TEST(test_pass70_esper_cpu_and_citadel_7_fighters_no_edge_plats) {
         EXPECT_TRUE(!magnet_on_seismic);
     }
 
-    // 3. Obsidian Citadel without platforms[4..5]: ALL 7 built-in fighters climb cleanly from x=-1.0 to upper battlements
+    // 3. Obsidian Citadel without platforms[4..5]: ALL 8 built-in fighters climb cleanly from x=-1.0 to upper battlements
     {
         const StageDef& spire = rules.stage(StageId::Spire);
         EXPECT_EQ(spire.platform_count, static_cast<uint8_t>(4u));
-        const std::array<CharacterId, 7> chars = {
-            CharacterId::Base, CharacterId::Striker, CharacterId::Blitz,
-            CharacterId::Zephyr, CharacterId::Titan, CharacterId::Quake, CharacterId::Esper,
+        const std::array<CharacterId, kBuiltInCharacterCount> chars = {
+            CharacterId::Base, CharacterId::Striker, CharacterId::Blitz, CharacterId::Zephyr,
+            CharacterId::Titan, CharacterId::Quake, CharacterId::Esper, CharacterId::Civic,
         };
         for (CharacterId cid : chars) {
             const auto roster = make_roster(cid, CharacterId::Base);
@@ -1484,6 +1484,388 @@ EDGECASE_TEST(test_pass70_esper_cpu_and_citadel_7_fighters_no_edge_plats) {
             }
         }
         EXPECT_TRUE(triggered_ult);
+    }
+}
+
+EDGECASE_TEST(CivicCpuRecoveryAndToolkitBehavior) {
+    const SimRules rules = SimRules::defaults();
+    const auto roster = make_roster(CharacterId::Civic, CharacterId::Base);
+
+    // 1. Far horizontal offstage recovery on Arena uses DroneRocket hold-ride & recovers safely
+    {
+        const StageDef& st = rules.stage(StageId::Arena);
+        GameState gs = init_game_state(0x8001u, 2u, roster, 3u, StageId::Arena, rules, false);
+        gs.fighters[0].pos = Vec2{st.floor_x_max + Fixed32::from_ratio(620, 100),
+                                  Fixed32::from_ratio(-150, 100)};
+        gs.fighters[0].vel = Vec2{Fixed32::from_ratio(6, 100), Fixed32::from_ratio(-6, 100)};
+        gs.fighters[0].grounded = 0u;
+        gs.fighters[0].action_state = ActionState::Fall;
+        gs.fighters[0].jumps_remaining = 1u;
+        gs.fighters[0].facing = -1;
+        gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+        gs.fighters[1].grounded = 1u;
+        gs.fighters[1].action_state = ActionState::Idle;
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x8011u);
+        bool saw_rocket_ride = false;
+        bool recovered = false;
+        for (int f = 0; f < 240; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+            gs.fighters[1].vel = Vec2::zero();
+            step_frame(gs, in, rules);
+            for (const ProjectileState& pr : gs.projectiles) {
+                if (pr.active != 0u && pr.owner == 0 &&
+                    pr.move_id == kProjMoveIdDroneRocket && proj_rocket_is_ridden(pr)) {
+                    saw_rocket_ride = true;
+                }
+            }
+            if (gs.fighters[0].grounded != 0u || gs.fighters[0].action_state == ActionState::LedgeHang) {
+                recovered = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(saw_rocket_ride);
+        EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+        EXPECT_TRUE(recovered);
+    }
+
+    // 2. Deep below-ledge recovery on Arena uses BalloonLift steering back to deck/ledge
+    {
+        const StageDef& st = rules.stage(StageId::Arena);
+        GameState gs = init_game_state(0x8002u, 2u, roster, 3u, StageId::Arena, rules, false);
+        gs.fighters[0].pos = Vec2{st.floor_x_max + Fixed32::from_ratio(220, 100),
+                                  Fixed32::from_ratio(-950, 100)};
+        gs.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-8, 100)};
+        gs.fighters[0].grounded = 0u;
+        gs.fighters[0].action_state = ActionState::Fall;
+        gs.fighters[0].jumps_remaining = 0u;
+        gs.fighters[0].facing = -1;
+        gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+        gs.fighters[1].grounded = 1u;
+        gs.fighters[1].action_state = ActionState::Idle;
+
+        CpuBrain cpu0{};
+        cpu0.reset(0x8012u);
+        bool saw_balloon_lift = false;
+        bool recovered = false;
+        for (int f = 0; f < 240; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+            gs.fighters[1].vel = Vec2::zero();
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].action_state == ActionState::Attack &&
+                gs.fighters[0].active_move_id == static_cast<uint16_t>(MoveId::UpSpecial) &&
+                gs.fighters[0].special_phase == 1u) {
+                saw_balloon_lift = true;
+            }
+            if (gs.fighters[0].grounded != 0u || gs.fighters[0].action_state == ActionState::LedgeHang) {
+                recovered = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(saw_balloon_lift);
+        EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+        EXPECT_TRUE(recovered);
+    }
+
+    // 3. Reactive PocketVault catches an incoming blaster bolt & releases PocketShot toward foe
+    {
+        bool pocketed_bolt = false;
+        for (uint32_t seed = 0x8020u; seed < 0x802Au && !pocketed_bolt; ++seed) {
+            GameState gs = init_game_state(seed, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+            gs.fighters[0].pos = Vec2::zero();
+            gs.fighters[0].facing = 1;
+            gs.fighters[1].pos = Vec2{Fixed32::from_int(13), Fixed32::zero()};
+            gs.fighters[1].facing = -1;
+
+            CpuBrain cpu0{};
+            cpu0.reset(seed ^ 0x1357u);
+            // Warm perception ring calmly so Civic starts Idle (not mid-DroneRocket) when the bolt spawns.
+            for (int f = 0; f < 12; ++f) {
+                (void)cpu0.compute_input(gs, 0u, 7u, rules);
+                FrameInputs in{};
+                step_frame(gs, in, rules);
+                gs.fighters[0].pos = Vec2::zero();
+                gs.fighters[0].vel = Vec2::zero();
+                gs.fighters[0].action_state = ActionState::Idle;
+                gs.fighters[0].facing = 1;
+                gs.fighters[1].pos = Vec2{Fixed32::from_int(13), Fixed32::zero()};
+                gs.fighters[1].vel = Vec2::zero();
+            }
+
+            gs.projectiles[0].active = 1u;
+            gs.projectiles[0].owner = 1;
+            gs.projectiles[0].facing = -1;
+            gs.projectiles[0].move_id = static_cast<uint16_t>(MoveId::NeutralSpecialProjectile);
+            gs.projectiles[0].pos = Vec2{Fixed32::from_ratio(660, 100), Fixed32::from_ratio(95, 100)};
+            gs.projectiles[0].vel = Vec2{Fixed32::from_ratio(-24, 100), Fixed32::zero()};
+            gs.projectiles[0].lifetime_frames = 60u;
+            gs.projectiles[0].flags = make_proj_flags(CharacterId::Base, 0u);
+
+            for (int f = 0; f < 36; ++f) {
+                FrameInputs in{};
+                in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+                step_frame(gs, in, rules);
+                if (gs.fighters[0].weapon_holstered != 0u) {
+                    pocketed_bolt = true;
+                    break;
+                }
+            }
+        }
+        EXPECT_TRUE(pocketed_bolt);
+
+        // Pre-loaded PocketVault releases boosted PocketShot toward mid-to-far opponent
+        GameState gs_rel = init_game_state(0x802Fu, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        gs_rel.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+        gs_rel.fighters[0].facing = 1;
+        gs_rel.fighters[0].weapon_holstered = 0x80u;  // Pocketed blaster bolt
+        gs_rel.fighters[1].pos = Vec2{Fixed32::from_int(3), Fixed32::zero()};
+        gs_rel.fighters[1].facing = -1;
+        CpuBrain cpu_rel{};
+        cpu_rel.reset(0x8030u);
+        bool fired_pocket_shot = false;
+        for (int f = 0; f < 80 && !fired_pocket_shot; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu_rel.compute_input(gs_rel, 0u, 7u, rules);
+            gs_rel.fighters[1].pos = Vec2{Fixed32::from_int(3), Fixed32::zero()};
+            gs_rel.fighters[1].vel = Vec2::zero();
+            step_frame(gs_rel, in, rules);
+            for (const ProjectileState& pr : gs_rel.projectiles) {
+                if (pr.active != 0u && pr.owner == 0 && pr.move_id == kProjMoveIdPocketShot) {
+                    fired_pocket_shot = true;
+                    break;
+                }
+            }
+        }
+        EXPECT_TRUE(fired_pocket_shot);
+    }
+
+    // 4. Far-range DroneRocket zoning (without riding it off into opponent)
+    {
+        GameState gs = init_game_state(0x8040u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        gs.fighters[0].pos = Vec2{Fixed32::from_int(-5), Fixed32::zero()};
+        gs.fighters[0].facing = 1;
+        gs.fighters[1].pos = Vec2{Fixed32::from_ratio(350, 100), Fixed32::zero()};  // dx = 8.5u
+        gs.fighters[1].facing = -1;
+        CpuBrain cpu0{};
+        cpu0.reset(0x8041u);
+        bool launched_zoning_rocket = false;
+        for (int f = 0; f < 100 && !launched_zoning_rocket; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            gs.fighters[0].pos = Vec2{Fixed32::from_int(-5), Fixed32::zero()};
+            gs.fighters[1].pos = Vec2{Fixed32::from_ratio(350, 100), Fixed32::zero()};
+            step_frame(gs, in, rules);
+            for (const ProjectileState& pr : gs.projectiles) {
+                if (pr.active != 0u && pr.owner == 0 &&
+                    pr.move_id == kProjMoveIdDroneRocket && !proj_rocket_is_ridden(pr)) {
+                    launched_zoning_rocket = true;
+                    break;
+                }
+            }
+        }
+        EXPECT_TRUE(launched_zoning_rocket);
+    }
+
+    // 5. HoloTree 3-stage loop: plant seed, water seed to sprout, chop grown tree to TIMBER!
+    {
+        // Stage 0: plant seed when safe & no active tree/seed
+        GameState gs_p = init_game_state(0x8050u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        gs_p.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        gs_p.fighters[0].facing = 1;
+        gs_p.fighters[1].pos = Vec2{Fixed32::from_ratio(350, 100), Fixed32::zero()};  // dx = 5.5u
+        CpuBrain cp{};
+        cp.reset(0x8051u);
+        bool planted_seed = false;
+        for (int f = 0; f < 120 && !planted_seed; ++f) {
+            FrameInputs in{};
+            in.players[0] = cp.compute_input(gs_p, 0u, 7u, rules);
+            gs_p.fighters[1].pos = Vec2{Fixed32::from_ratio(350, 100), Fixed32::zero()};
+            gs_p.fighters[1].vel = Vec2::zero();
+            step_frame(gs_p, in, rules);
+            for (const ProjectileState& pr : gs_p.projectiles) {
+                if (pr.active != 0u && pr.owner == 0 && pr.move_id == kProjMoveIdHoloTreeSeed) {
+                    planted_seed = true;
+                    break;
+                }
+            }
+        }
+        EXPECT_TRUE(planted_seed);
+
+        // Stage 1: water existing seed to sprout HoloTree
+        GameState gs_w = init_game_state(0x8052u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        gs_w.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        gs_w.fighters[0].facing = 1;
+        gs_w.fighters[1].pos = Vec2{Fixed32::from_int(3), Fixed32::zero()};
+        gs_w.projectiles[0].active = 1u;
+        gs_w.projectiles[0].owner = 0;
+        gs_w.projectiles[0].move_id = kProjMoveIdHoloTreeSeed;
+        gs_w.projectiles[0].pos = Vec2{Fixed32::from_ratio(-85, 100), Fixed32::zero()};
+        gs_w.projectiles[0].lifetime_frames = 600u;
+        gs_w.projectiles[0].flags = make_proj_flags(CharacterId::Civic, 0u);
+        CpuBrain cw{};
+        cw.reset(0x8053u);
+        bool sprouted_tree = false;
+        for (int f = 0; f < 100 && !sprouted_tree; ++f) {
+            FrameInputs in{};
+            in.players[0] = cw.compute_input(gs_w, 0u, 7u, rules);
+            gs_w.fighters[1].pos = Vec2{Fixed32::from_int(3), Fixed32::zero()};
+            gs_w.fighters[1].vel = Vec2::zero();
+            step_frame(gs_w, in, rules);
+            for (const ProjectileState& pr : gs_w.projectiles) {
+                if (pr.active != 0u && pr.owner == 0 && pr.move_id == kProjMoveIdHoloTree) {
+                    sprouted_tree = true;
+                    break;
+                }
+            }
+        }
+        EXPECT_TRUE(sprouted_tree);
+
+        // Stage 2: chop grown HoloTree twice when foe is on far side within ~3.8u -> HoloTreeFall!
+        GameState gs_c = init_game_state(0x8054u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        gs_c.fighters[0].pos = Vec2{Fixed32::from_ratio(-100, 100), Fixed32::zero()};
+        gs_c.fighters[0].facing = 1;
+        gs_c.fighters[1].pos = Vec2{Fixed32::from_ratio(220, 100), Fixed32::zero()};  // 2.2u past tree
+        gs_c.projectiles[0].active = 1u;
+        gs_c.projectiles[0].owner = 0;
+        gs_c.projectiles[0].move_id = kProjMoveIdHoloTree;
+        gs_c.projectiles[0].pos = Vec2::zero();
+        gs_c.projectiles[0].lifetime_frames = 600u;
+        gs_c.projectiles[0].flags = make_proj_flags(CharacterId::Civic, 0u);
+        CpuBrain cc{};
+        cc.reset(0x8055u);
+        bool felled_tree = false;
+        for (int f = 0; f < 160 && !felled_tree; ++f) {
+            FrameInputs in{};
+            in.players[0] = cc.compute_input(gs_c, 0u, 7u, rules);
+            gs_c.fighters[1].pos = Vec2{Fixed32::from_ratio(220, 100), Fixed32::zero()};
+            gs_c.fighters[1].vel = Vec2::zero();
+            step_frame(gs_c, in, rules);
+            for (const ProjectileState& pr : gs_c.projectiles) {
+                if (pr.active != 0u && pr.owner == 0 &&
+                    pr.move_id == kProjMoveIdHoloTreeFall && pr.facing == 1) {
+                    felled_tree = true;
+                    break;
+                }
+            }
+        }
+        EXPECT_TRUE(felled_tree);
+    }
+
+    // 6. Ledge edgeguard drops Gravity Bowling Core (ForwardStrong) straight off the ledge
+    {
+        const StageDef& st = rules.stage(StageId::Arena);
+        GameState gs = init_game_state(0x8060u, 2u, roster, 3u, StageId::Arena, rules, false);
+        gs.fighters[0].pos = Vec2{st.floor_x_max - Fixed32::from_ratio(120, 100), Fixed32::zero()};
+        gs.fighters[0].facing = 1;
+        gs.fighters[0].grounded = 1u;
+        gs.fighters[0].action_state = ActionState::Idle;
+        gs.fighters[1].pos = Vec2{st.floor_x_max + Fixed32::from_ratio(130, 100),
+                                  Fixed32::from_ratio(-280, 100)};
+        gs.fighters[1].grounded = 0u;
+        gs.fighters[1].action_state = ActionState::Fall;
+        CpuBrain cpu0{};
+        cpu0.reset(0x8061u);
+        bool dropped_bowling_core = false;
+        for (int f = 0; f < 100 && !dropped_bowling_core; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            gs.fighters[1].pos = Vec2{st.floor_x_max + Fixed32::from_ratio(130, 100),
+                                      Fixed32::from_ratio(-280, 100)};
+            gs.fighters[1].vel = Vec2::zero();
+            gs.fighters[1].grounded = 0u;
+            gs.fighters[1].action_state = ActionState::Fall;
+            step_frame(gs, in, rules);
+            for (const ProjectileState& pr : gs.projectiles) {
+                if (pr.active != 0u && pr.owner == 0 && pr.move_id == kProjMoveIdBowlingCore) {
+                    dropped_bowling_core = true;
+                    break;
+                }
+            }
+        }
+        EXPECT_TRUE(dropped_bowling_core);
+    }
+
+    // 7. Overdrive Tower Blitz triggers at overdrive_meter == 1000u within lunge range
+    {
+        GameState gs = init_game_state(0x8070u, 2u, roster, 3u, StageId::FinalGrid, rules,
+                                       false, ItemsMode::Off, true);
+        gs.fighters[0].overdrive_meter = 1000u;
+        gs.fighters[0].pos = Vec2{Fixed32::from_int(-2), Fixed32::zero()};
+        gs.fighters[0].facing = 1;
+        gs.fighters[1].pos = Vec2{Fixed32::from_ratio(250, 100), Fixed32::zero()};  // dx = 4.5u
+        gs.fighters[1].facing = -1;
+        CpuBrain cpu0{};
+        cpu0.reset(0x8071u);
+        bool triggered_ult = false;
+        for (int f = 0; f < 80; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            gs.fighters[1].pos = Vec2{Fixed32::from_ratio(250, 100), Fixed32::zero()};
+            gs.fighters[1].vel = Vec2::zero();
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].action_state == ActionState::Ultimate) {
+                triggered_ult = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(triggered_ult);
+    }
+
+    // 8. Mid-range Holo-Slingshot spacing (ForwardAir / BackAir projectile)
+    {
+        GameState gs = init_game_state(0x8078u, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+        gs.fighters[0].pos = Vec2{Fixed32::from_int(-3), Fixed32::from_ratio(180, 100)};
+        gs.fighters[0].grounded = 0u;
+        gs.fighters[0].action_state = ActionState::Jump;
+        gs.fighters[0].facing = 1;
+        gs.fighters[1].pos = Vec2{Fixed32::from_ratio(150, 100), Fixed32::zero()};  // dx = 4.5u
+        gs.fighters[1].facing = -1;
+        CpuBrain cpu0{};
+        cpu0.reset(0x8079u);
+        bool fired_slingshot = false;
+        for (int f = 0; f < 60 && !fired_slingshot; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            gs.fighters[1].pos = Vec2{Fixed32::from_ratio(150, 100), Fixed32::zero()};
+            gs.fighters[1].vel = Vec2::zero();
+            step_frame(gs, in, rules);
+            for (const ProjectileState& pr : gs.projectiles) {
+                if (pr.active != 0u && pr.owner == 0 && pr.move_id == kProjMoveIdSlingshot) {
+                    fired_slingshot = true;
+                    break;
+                }
+            }
+        }
+        EXPECT_TRUE(fired_slingshot);
+    }
+
+    // 9. Bit-exact determinism: two independent 300-frame Lv 7 Civic-vs-Civic matches match identically
+    {
+        const auto civic_mirror = make_roster(CharacterId::Civic, CharacterId::Civic);
+        auto run_match = [&]() -> GameState {
+            GameState gs = init_game_state(0x8080u, 2u, civic_mirror, 3u, StageId::Arena,
+                                           rules, false, ItemsMode::Off, true);
+            CpuBrain b0{};
+            CpuBrain b1{};
+            b0.reset(0x8080u ^ 0x9E3779B9u);
+            b1.reset(0x8080u ^ (0x9E3779B9u * 2u));
+            for (int f = 0; f < 300; ++f) {
+                FrameInputs in{};
+                in.players[0] = b0.compute_input(gs, 0u, 7u, rules);
+                in.players[1] = b1.compute_input(gs, 1u, 7u, rules);
+                step_frame(gs, in, rules);
+            }
+            return gs;
+        };
+        const GameState a = run_match();
+        const GameState b = run_match();
+        EXPECT_EQ(checksum_state(a), checksum_state(b));
+        EXPECT_TRUE(a == b);
     }
 }
 
