@@ -498,10 +498,41 @@ struct SolidDeckSpan {
     const SimRules& rules) noexcept {
     if (self.copied_character >= 0 &&
         static_cast<std::size_t>(self.copied_character) < kCharacterCount) {
+        if (self.copied_character == static_cast<int8_t>(CharacterId::Fluxo)) {
+            const uint8_t form = fluxo_form(self);
+            if (form > 0u) {
+                return detail::kFluxoAltDefs[form - 1u]
+                    .moves[static_cast<std::size_t>(MoveId::NeutralSpecial)];
+            }
+            return rules.character(CharacterId::Fluxo)
+                .moves[static_cast<std::size_t>(MoveId::NeutralSpecial)];
+        }
         return rules.character(static_cast<CharacterId>(self.copied_character))
             .moves[static_cast<std::size_t>(MoveId::NeutralSpecial)];
     }
-    return rules.character(self.character_id).moves[static_cast<std::size_t>(MoveId::NeutralSpecial)];
+    return effective_move_def(self, MoveId::NeutralSpecial, rules);
+}
+
+[[nodiscard]] bool has_tether_los(
+    const StageDef& stage,
+    Vec2 self_pos,
+    Vec2 ledge_pos) noexcept {
+    const Vec2 los_start{self_pos.x, self_pos.y + Fixed32::from_ratio(110, 100)};
+    const uint8_t sc = effective_solid_count(stage);
+    for (int k = 1; k <= 4; ++k) {
+        const Fixed32 sx_p =
+            los_start.x + ((ledge_pos.x - los_start.x) * Fixed32::from_int(k)) / Fixed32::from_int(5);
+        const Fixed32 sy_p =
+            los_start.y + ((ledge_pos.y - los_start.y) * Fixed32::from_int(k)) / Fixed32::from_int(5);
+        for (uint8_t s = 0u; s < sc; ++s) {
+            const SolidBlockDef blk = effective_solid(stage, s);
+            if (sx_p > blk.x_min && sx_p < blk.x_max &&
+                sy_p > blk.bottom_y && sy_p < sample_solid_top_y(blk, sx_p)) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 [[nodiscard]] const ProjectileState* find_owned_proj(
@@ -752,7 +783,7 @@ PlayerInput CpuBrain::compute_input(
     const CpuLevelProfile prof = cpu_level_profile(level);
     const PerceivedWorld& delayed = read_delayed_world(prof.reaction_delay_frames);
     const StageDef& stage = rules.stage(static_cast<StageId>(state.stage.stage_id));
-    const CharacterDef& ch = rules.character(self.character_id);
+    const CharacterDef& ch = effective_character_def(self, rules);
     const Fixed32 stage_mid_x = (stage.floor_x_min + stage.floor_x_max) / Fixed32::from_int(2);
 
     // =========================================================================
@@ -829,12 +860,15 @@ PlayerInput CpuBrain::compute_input(
                     self.grab_partner >= 0 &&
                     static_cast<std::size_t>(self.grab_partner) < kMaxPlayers) {
                     const FighterState& vic = state.fighters[static_cast<std::size_t>(self.grab_partner)];
-                    const MoveDef& v_neut = rules.move(vic.character_id, MoveId::NeutralSpecial);
+                    const MoveDef& v_neut = effective_move_def(vic, MoveId::NeutralSpecial, rules);
                     if (v_neut.special_behavior != SpecialBehavior::InhaleCopy) {
                         can_copy = true;
                         if (v_neut.spawns_projectile != 0u ||
                             v_neut.special_behavior == SpecialBehavior::SeismicWave ||
-                            v_neut.special_behavior == SpecialBehavior::ChargePunch) {
+                            v_neut.special_behavior == SpecialBehavior::ChargePunch ||
+                            v_neut.special_behavior == SpecialBehavior::HydroStream ||
+                            v_neut.special_behavior == SpecialBehavior::SolarBurst ||
+                            v_neut.special_behavior == SpecialBehavior::PyroFlame) {
                             copy_pct = 65u;
                         }
                     }
@@ -948,7 +982,7 @@ PlayerInput CpuBrain::compute_input(
     if (self.action_state == ActionState::Attack &&
         self.active_move_id == static_cast<uint16_t>(MoveId::UpSpecial)) {
         const Vec2 target_ledge = nearest_recovery_target(stage, self.pos);
-        const MoveDef& up_m = ch.moves[static_cast<std::size_t>(MoveId::UpSpecial)];
+        const MoveDef& up_m = effective_move_def(self, MoveId::UpSpecial, rules);
         if (up_m.special_behavior == SpecialBehavior::PsiRocket) {
             if (self.special_phase == 0u) {
                 const ProjectileState* orb = nullptr;
@@ -1019,7 +1053,7 @@ PlayerInput CpuBrain::compute_input(
     // Active DroneRocket hold-ride & safe ledge bail (Civic SideSpecial)
     if (self.action_state == ActionState::Attack &&
         self.active_move_id == static_cast<uint16_t>(MoveId::SideSpecial) &&
-        ch.moves[static_cast<std::size_t>(MoveId::SideSpecial)].special_behavior ==
+        effective_move_def(self, MoveId::SideSpecial, rules).special_behavior ==
             SpecialBehavior::DroneRocket) {
         const bool over_safe_now = is_over_safe_solid(stage, self.pos, Fixed32::from_ratio(30, 100));
         const Vec2 rec_target = nearest_recovery_target(stage, self.pos);
@@ -1092,7 +1126,7 @@ PlayerInput CpuBrain::compute_input(
     if (self.action_state == ActionState::Attack &&
         self.active_move_id == static_cast<uint16_t>(MoveId::DownSpecial) &&
         self.special_phase == 0u &&
-        ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior == SpecialBehavior::PsiMagnet) {
+        effective_move_def(self, MoveId::DownSpecial, rules).special_behavior == SpecialBehavior::PsiMagnet) {
         bool proj_near = false;
         for (std::size_t pi = 0u; pi < kMaxProjectiles; ++pi) {
             const PerceivedProjectile& pr = delayed.projectiles[pi];
@@ -1115,6 +1149,55 @@ PlayerInput CpuBrain::compute_input(
         return out;
     }
 
+    // Holdable HydroStream charge/release (Fluxo Hydro & Zephyr copy)
+    if (self.action_state == ActionState::Attack &&
+        self.active_move_id == static_cast<uint16_t>(MoveId::NeutralSpecial) &&
+        self.special_phase == 0u &&
+        effective_neutral_special_move(self, rules).special_behavior == SpecialBehavior::HydroStream) {
+        Fixed32 nearest_adx = Fixed32::from_int(100);
+        for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+            if (i == self_slot || !fighter_is_vulnerable_target(delayed.fighters[i])) {
+                continue;
+            }
+            const Fixed32 d = abs(delayed.fighters[i].pos.x - self.pos.x);
+            if (d < nearest_adx) {
+                nearest_adx = d;
+            }
+        }
+        if (nearest_adx >= Fixed32::from_ratio(500, 100) &&
+            self.special_charge < 25u &&
+            self.state_frame < 26u) {
+            out.buttons |= InputButton::Special;
+        }
+        return out;
+    }
+
+    // Holdable PyroFlame sustained stream while target is in front close/mid range (Fluxo Pyro & Zephyr copy)
+    if (self.action_state == ActionState::Attack &&
+        self.active_move_id == static_cast<uint16_t>(MoveId::NeutralSpecial) &&
+        self.special_phase <= 1u &&
+        effective_neutral_special_move(self, rules).special_behavior == SpecialBehavior::PyroFlame) {
+        bool target_in_flame = false;
+        for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
+            if (i == self_slot || !fighter_is_vulnerable_target(delayed.fighters[i])) {
+                continue;
+            }
+            const Fixed32 dx_fwd =
+                (delayed.fighters[i].pos.x - self.pos.x) * Fixed32::from_int(self.facing);
+            const Fixed32 ady_t = abs(delayed.fighters[i].pos.y - self.pos.y);
+            if (dx_fwd >= Fixed32::from_ratio(-30, 100) &&
+                dx_fwd <= Fixed32::from_ratio(520, 100) &&
+                ady_t <= Fixed32::from_ratio(240, 100)) {
+                target_in_flame = true;
+                break;
+            }
+        }
+        if (target_in_flame && self.state_frame < 26u) {
+            out.buttons |= InputButton::Special;
+        }
+        return out;
+    }
+
     const bool over_safe = is_over_safe_solid(stage, self.pos, Fixed32::from_ratio(30, 100));
 
     // Holdable InhaleCopy vortex sustain while a vulnerable target is inside the suction cone!
@@ -1122,7 +1205,7 @@ PlayerInput CpuBrain::compute_input(
         self.active_move_id == static_cast<uint16_t>(MoveId::NeutralSpecial) &&
         (self.special_flags & kSpecialFlagUsingCopy) == 0u &&
         self.special_phase == 0u &&
-        ch.moves[static_cast<std::size_t>(MoveId::NeutralSpecial)].special_behavior ==
+        effective_move_def(self, MoveId::NeutralSpecial, rules).special_behavior ==
             SpecialBehavior::InhaleCopy) {
         bool target_in_cone = false;
         for (std::size_t i = 0u; i < kMaxPlayers; ++i) {
@@ -1151,7 +1234,7 @@ PlayerInput CpuBrain::compute_input(
     // MonolithDrop (Zephyr DownSpecial) safe cancel: never sit frozen on ground or plummet offstage!
     if (self.action_state == ActionState::Attack &&
         self.active_move_id == static_cast<uint16_t>(MoveId::DownSpecial) &&
-        ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)].special_behavior ==
+        effective_move_def(self, MoveId::DownSpecial, rules).special_behavior ==
             SpecialBehavior::MonolithDrop) {
         const bool need_cancel =
             (self.special_phase == 2u && self.state_frame >= 14u) ||
@@ -1279,12 +1362,37 @@ PlayerInput CpuBrain::compute_input(
         out.stick_x = inward_x;
 
         // Horizontal SideSpecial recovery option when far and high
-        const MoveDef& side_m = ch.moves[static_cast<std::size_t>(MoveId::SideSpecial)];
+        const MoveDef& side_m = effective_move_def(self, MoveId::SideSpecial, rules);
+        const MoveDef& up_m = effective_move_def(self, MoveId::UpSpecial, rules);
         const Fixed32 dist_past_edge =
             (self.pos.x > stage.floor_x_max)
                 ? (self.pos.x - stage.floor_x_max)
                 : ((self.pos.x < stage.floor_x_min) ? (stage.floor_x_min - self.pos.x)
                                                     : Fixed32::zero());
+        if (side_m.special_behavior == SpecialBehavior::HydroSlide &&
+            dist_past_edge > Fixed32::from_ratio(300, 100) &&
+            self.pos.y > stage.blast_y_min + Fixed32::from_int(3) &&
+            dy_to_ledge <= Fixed32::from_ratio(500, 100) &&
+            self.helpless == 0u &&
+            prof.recovery_skill_pct >= 65u &&
+            !self.prev_input.has_button(InputButton::Special)) {
+            out.stick_x = inward_x;
+            out.stick_y = 0;
+            out.buttons |= InputButton::Special;
+            return out;
+        }
+        if (side_m.special_behavior == SpecialBehavior::FlareBlitz &&
+            dist_past_edge > Fixed32::from_ratio(450, 100) &&
+            self.pos.y > stage.blast_y_min + Fixed32::from_int(3) &&
+            dy_to_ledge <= Fixed32::from_ratio(300, 100) &&
+            self.helpless == 0u &&
+            prof.recovery_skill_pct >= 65u &&
+            !self.prev_input.has_button(InputButton::Special)) {
+            out.stick_x = inward_x;
+            out.stick_y = 0;
+            out.buttons |= InputButton::Special;
+            return out;
+        }
         if (side_m.special_behavior == SpecialBehavior::DroneRocket &&
             dist_past_edge > Fixed32::from_ratio(450, 100) &&
             self.pos.y > stage.blast_y_min + Fixed32::from_int(3) &&
@@ -1310,6 +1418,26 @@ PlayerInput CpuBrain::compute_input(
             return out;
         }
 
+        // Bio VineTether ledge grapple when within ~4.2u with clear LOS
+        if (up_m.special_behavior == SpecialBehavior::VineTether &&
+            self.helpless == 0u &&
+            self.ledge_cooldown == 0u &&
+            prof.recovery_skill_pct >= 60u &&
+            !self.prev_input.has_button(InputButton::Special)) {
+            const Fixed32 tether_dist = Vec2{dx_to_ledge, dy_to_ledge}.length();
+            if (tether_dist <= Fixed32::from_ratio(420, 100) &&
+                dy_to_ledge >= -Fixed32::from_ratio(45, 100) &&
+                (self.jumps_remaining == 0u || dy_to_ledge <= Fixed32::from_ratio(300, 100)) &&
+                has_tether_los(stage, self.pos, rec_target)) {
+                out.stick_x = (dx_to_ledge.raw != 0)
+                                  ? (dx_to_ledge.raw > 0 ? static_cast<int8_t>(45) : static_cast<int8_t>(-45))
+                                  : (stage_mid_x >= self.pos.x ? static_cast<int8_t>(45) : static_cast<int8_t>(-45));
+                out.stick_y = 127;
+                out.buttons |= InputButton::Special;
+                return out;
+            }
+        }
+
         // Midair jump when falling or below ledge height
         const bool want_air_jump =
             (self.jumps_remaining > 0u) &&
@@ -1323,13 +1451,17 @@ PlayerInput CpuBrain::compute_input(
             return out;
         }
 
-        // Up-Special once jumps spent or critically low
+        // Up-Special once jumps spent or critically close to bottom blast zone (let Pyro spend its 3rd jump first)
+        const bool up_sp_deep_override =
+            (up_m.special_behavior == SpecialBehavior::PyroAscent)
+                ? (self.pos.y <= stage.blast_y_min + Fixed32::from_int(6))
+                : (dy_to_ledge > Fixed32::from_ratio(360, 100));
         const bool need_up_special =
             self.helpless == 0u &&
             !self.prev_input.has_button(InputButton::Special) &&
             ((self.jumps_remaining == 0u &&
               (dy_to_ledge > -Fixed32::from_ratio(40, 100) || self.vel.y < -Fixed32::from_ratio(18, 100))) ||
-             dy_to_ledge > Fixed32::from_ratio(360, 100));
+             up_sp_deep_override);
         if (need_up_special) {
             if (prof.recovery_skill_pct < 90u && up_special_delay_ == 0u && !roll_pct(prof.recovery_skill_pct)) {
                 up_special_delay_ = static_cast<uint8_t>(4u + (100u - prof.recovery_skill_pct) / 8u);
@@ -1411,7 +1543,7 @@ PlayerInput CpuBrain::compute_input(
             if (adx <= Fixed32::from_ratio(550, 100) && ady <= Fixed32::from_ratio(185, 100)) {
                 dodge_cooldown_ = 14u;
                 if (roll_pct(prof.defense_pct)) {
-                    const MoveDef& down_m = ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)];
+                    const MoveDef& down_m = effective_move_def(self, MoveId::DownSpecial, rules);
                     if (down_m.special_behavior == SpecialBehavior::Reflector &&
                         !self.prev_input.has_button(InputButton::Special) &&
                         roll_pct(static_cast<uint8_t>(std::min<int>(100, static_cast<int>(prof.special_pct) + 20)))) {
@@ -1524,7 +1656,7 @@ PlayerInput CpuBrain::compute_input(
             if (opp_facing_me && abs(dx) <= Fixed32::from_ratio(320, 100) && dy <= Fixed32::from_ratio(200, 100)) {
                 dodge_cooldown_ = static_cast<uint8_t>(12u + prof.action_cooldown_frames / 2u);
                 if (roll_pct(prof.defense_pct)) {
-                    const MoveDef& down_m = ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)];
+                    const MoveDef& down_m = effective_move_def(self, MoveId::DownSpecial, rules);
                     if (down_m.special_behavior == SpecialBehavior::CounterRiposte &&
                         !self.prev_input.has_button(InputButton::Special) &&
                         roll_pct(prof.special_pct)) {
@@ -2050,8 +2182,10 @@ PlayerInput CpuBrain::compute_input(
     const bool facing_target = (self.facing == toward_dir);
 
     const MoveDef& neut_sp = effective_neutral_special_move(self, rules);
-    const MoveDef& side_sp = ch.moves[static_cast<std::size_t>(MoveId::SideSpecial)];
-    const MoveDef& down_sp = ch.moves[static_cast<std::size_t>(MoveId::DownSpecial)];
+    const MoveDef& side_sp = effective_move_def(self, MoveId::SideSpecial, rules);
+    const MoveDef& down_sp = effective_move_def(self, MoveId::DownSpecial, rules);
+    const bool is_fluxo_bio =
+        (self.character_id == CharacterId::Fluxo && fluxo_form(self) == kFluxoFormBio);
     const bool has_loaded_pocket =
         (neut_sp.special_behavior == SpecialBehavior::PocketVault && self.weapon_holstered != 0u);
     const bool has_projectile_sp =
@@ -2134,6 +2268,35 @@ PlayerInput CpuBrain::compute_input(
             commit_move(10u);
             return out;
         }
+        // Fluxo (and Zephyr-copied-Fluxo) offstage edgeguards / ledge traps
+        if (facing_target && decision_cooldown_ == 0u &&
+            !self.prev_input.has_button(InputButton::Special)) {
+            if (neut_sp.special_behavior == SpecialBehavior::HydroStream &&
+                adx <= Fixed32::from_int(10) && ady <= Fixed32::from_int(3) &&
+                roll_pct(prof.special_pct)) {
+                out.buttons |= InputButton::Special;
+                commit_move(10u);
+                return out;
+            }
+            if (side_sp.special_behavior == SpecialBehavior::BioDisc &&
+                find_owned_proj(state, self_slot, kProjMoveIdBioDisc) == nullptr &&
+                adx <= Fixed32::from_int(10) && ady <= Fixed32::from_ratio(260, 100) &&
+                roll_pct(prof.special_pct)) {
+                out.stick_x = toward_x;
+                out.stick_y = 0;
+                out.buttons |= InputButton::Special;
+                commit_move(13u);
+                return out;
+            }
+            if (neut_sp.special_behavior == SpecialBehavior::PyroFlame &&
+                adx >= Fixed32::from_ratio(150, 100) && adx <= Fixed32::from_ratio(450, 100) &&
+                ady <= Fixed32::from_ratio(220, 100) &&
+                roll_pct(prof.special_pct)) {
+                out.buttons |= InputButton::Special;
+                commit_move(10u);
+                return out;
+            }
+        }
         // Titan banks ChargePunch while target recovers far offstage!
         if (neut_sp.special_behavior == SpecialBehavior::ChargePunch &&
             self.special_charge < 85u &&
@@ -2177,9 +2340,14 @@ PlayerInput CpuBrain::compute_input(
 
     // Smart Overdrive Ultimate Activation (Lv 5+, ultimates_enabled, aligned grounded/safe target)
     const Fixed32 ult_max_dx =
-        (self.character_id == CharacterId::Civic) ? Fixed32::from_int(6) : Fixed32::from_int(9);
+        (self.character_id == CharacterId::Civic)
+            ? Fixed32::from_int(6)
+            : ((self.character_id == CharacterId::Fluxo) ? Fixed32::from_int(12)
+                                                         : Fixed32::from_int(9));
     const Fixed32 ult_max_dy =
-        (self.character_id == CharacterId::Civic) ? Fixed32::from_ratio(220, 100) : Fixed32::from_int(3);
+        (self.character_id == CharacterId::Civic || self.character_id == CharacterId::Fluxo)
+            ? Fixed32::from_ratio(220, 100)
+            : Fixed32::from_int(3);
     if (state.stage.ultimates_enabled != 0u &&
         self.overdrive_meter >= 1000u &&
         self.helpless == 0u &&
@@ -2232,8 +2400,11 @@ PlayerInput CpuBrain::compute_input(
             commit_move(facing_target ? 24u : 23u);
             return out;
         }
-        // Mid-air melee engagement
-        const Fixed32 air_reach = holding_blade ? Fixed32::from_ratio(300, 100) : Fixed32::from_ratio(235, 100);
+        // Mid-air melee engagement (extended reach for PrismBlade or Fluxo Bio whip aerials)
+        const Fixed32 air_reach = holding_blade
+                                      ? Fixed32::from_ratio(300, 100)
+                                      : (is_fluxo_bio ? Fixed32::from_ratio(270, 100)
+                                                      : Fixed32::from_ratio(235, 100));
         if (adx <= air_reach && ady <= Fixed32::from_ratio(200, 100) &&
             !self.prev_input.has_button(InputButton::Attack) &&
             roll_pct(prof.aggression_pct)) {
@@ -2349,6 +2520,29 @@ PlayerInput CpuBrain::compute_input(
             }
         }
 
+        // 0b. Fluxo Tactical Stance Switching (PhaseShift Down-B when safe & off cooldown)
+        if (self.character_id == CharacterId::Fluxo &&
+            down_sp.special_behavior == SpecialBehavior::PhaseShift &&
+            over_safe &&
+            level >= 4u &&
+            adx > Fixed32::from_ratio(320, 100) &&
+            fluxo_swap_cd(self) == 0u &&
+            !self.prev_input.has_button(InputButton::Special)) {
+            const uint8_t desired_form =
+                (target.damage >= Fixed32::from_int(95) || self.damage >= Fixed32::from_int(105))
+                    ? kFluxoFormPyro
+                    : ((target.damage >= Fixed32::from_int(45)) ? kFluxoFormBio : kFluxoFormHydro);
+            const uint8_t shift_pct = static_cast<uint8_t>(
+                std::min<int>(100, static_cast<int>(prof.special_pct) + 20));
+            if (fluxo_form(self) != desired_form && roll_pct(shift_pct)) {
+                out.stick_x = 0;
+                out.stick_y = -127;
+                out.buttons |= InputButton::Special;
+                commit_move(14u);
+                return out;
+            }
+        }
+
         // 1. Close-Range Combat (Melee / Grab / Close Specials / Kill Confirms)
         if (adx <= melee_reach && ady <= Fixed32::from_ratio(210, 100)) {
             if (!facing_target && adx > Fixed32::from_ratio(45, 100)) {
@@ -2374,7 +2568,9 @@ PlayerInput CpuBrain::compute_input(
                         commit_move(14u);
                         return out;
                     }
-                    if (adx <= Fixed32::from_ratio(175, 100) &&
+                    const Fixed32 shield_grab_reach =
+                        is_fluxo_bio ? Fixed32::from_ratio(215, 100) : Fixed32::from_ratio(175, 100);
+                    if (adx <= shield_grab_reach &&
                         !self.prev_input.has_button(InputButton::Grab)) {
                         out.stick_x = toward_x;
                         out.buttons |= InputButton::Grab;
@@ -2451,7 +2647,9 @@ PlayerInput CpuBrain::compute_input(
 
                 // Standard varied melee mix (anti-spam: avoid repeating same tag 3x in a row)
                 const uint32_t roll = rng_.next_u32() % 100u;
-                if (roll < 16u && adx <= Fixed32::from_ratio(160, 100) &&
+                const Fixed32 grab_reach =
+                    is_fluxo_bio ? Fixed32::from_ratio(215, 100) : Fixed32::from_ratio(160, 100);
+                if (roll < 16u && adx <= grab_reach &&
                     !self.prev_input.has_button(InputButton::Grab) && last_chosen_move_ != 9u) {
                     out.buttons |= InputButton::Grab;
                     commit_move(9u);
@@ -2490,6 +2688,115 @@ PlayerInput CpuBrain::compute_input(
             } else {
                 // Brief neutral pause at lower levels so bots leave openings
                 decision_cooldown_ = static_cast<uint8_t>(prof.action_cooldown_frames);
+            }
+        }
+
+        // 1b. Fluxo (and Zephyr-copied-Fluxo) Per-Stance Neutral, Zoning & Finisher Specials
+        if (!self.prev_input.has_button(InputButton::Special)) {
+            // Bio SolarBurst anti-air juggle & mid-range arc
+            if (neut_sp.special_behavior == SpecialBehavior::SolarBurst) {
+                const bool in_anti_air =
+                    dy > Fixed32::from_ratio(110, 100) && dy <= Fixed32::from_ratio(500, 100) &&
+                    adx <= Fixed32::from_ratio(580, 100);
+                const bool in_mid_arc =
+                    adx >= Fixed32::from_ratio(300, 100) && adx <= Fixed32::from_ratio(620, 100) &&
+                    dy >= -Fixed32::from_ratio(40, 100) && dy <= Fixed32::from_ratio(320, 100);
+                const uint8_t burst_pct =
+                    in_anti_air
+                        ? static_cast<uint8_t>(std::min<int>(100, static_cast<int>(prof.special_pct) + 15))
+                        : prof.special_pct;
+                if ((in_anti_air || in_mid_arc) &&
+                    !(last_chosen_move_ == 10u && repeat_count_ >= 2u) &&
+                    roll_pct(burst_pct)) {
+                    if (!facing_target) {
+                        out.stick_x = static_cast<int8_t>(toward_dir > 0 ? 75 : -75);
+                        return out;
+                    }
+                    out.buttons |= InputButton::Special;
+                    commit_move(10u);
+                    return out;
+                }
+            }
+            // Bio BioDisc horizontal zoning (strictly skip while an owned BioDisc is active)
+            if (side_sp.special_behavior == SpecialBehavior::BioDisc &&
+                find_owned_proj(state, self_slot, kProjMoveIdBioDisc) == nullptr &&
+                adx >= Fixed32::from_ratio(320, 100) && adx <= Fixed32::from_ratio(1050, 100) &&
+                ady <= Fixed32::from_ratio(240, 100) &&
+                !(last_chosen_move_ == 13u && repeat_count_ >= 2u) &&
+                roll_pct(prof.special_pct)) {
+                out.stick_x = toward_x;
+                out.stick_y = 0;
+                out.buttons |= InputButton::Special;
+                commit_move(13u);
+                return out;
+            }
+            // Hydro HydroStream tap/charge spacing (5.0 - 10.0u)
+            if (neut_sp.special_behavior == SpecialBehavior::HydroStream &&
+                adx >= Fixed32::from_ratio(500, 100) && adx <= Fixed32::from_ratio(1000, 100) &&
+                ady <= Fixed32::from_ratio(240, 100) &&
+                !(last_chosen_move_ == 10u && repeat_count_ >= 2u) &&
+                roll_pct(prof.special_pct)) {
+                if (!facing_target) {
+                    out.stick_x = static_cast<int8_t>(toward_dir > 0 ? 75 : -75);
+                    return out;
+                }
+                out.buttons |= InputButton::Special;
+                commit_move(10u);
+                return out;
+            }
+            // Hydro HydroSlide edge-safe approach (2.5 - 5.2u)
+            if (side_sp.special_behavior == SpecialBehavior::HydroSlide &&
+                adx >= Fixed32::from_ratio(250, 100) && adx <= Fixed32::from_ratio(520, 100) &&
+                ady <= Fixed32::from_ratio(160, 100) &&
+                !(last_chosen_move_ == 13u && repeat_count_ >= 2u)) {
+                const Fixed32 slide_end_x = self.pos.x + Fixed32::from_int(toward_dir) * Fixed32::from_ratio(420, 100);
+                const bool safe_slide =
+                    has_safe_surface_at_x(stage, slide_end_x, self.pos.y) &&
+                    !point_in_active_or_warning_hazard(stage, delayed.hazards_enabled, delayed.stage_timer,
+                                                       Vec2{slide_end_x, self.pos.y});
+                if (safe_slide && roll_pct(prof.special_pct)) {
+                    out.stick_x = toward_x;
+                    out.stick_y = 0;
+                    out.buttons |= InputButton::Special;
+                    commit_move(13u);
+                    return out;
+                }
+            }
+            // Pyro PyroFlame close-front / ledge-trap stream (1.5 - 4.5u)
+            if (neut_sp.special_behavior == SpecialBehavior::PyroFlame &&
+                adx >= Fixed32::from_ratio(150, 100) && adx <= Fixed32::from_ratio(450, 100) &&
+                ady <= Fixed32::from_ratio(220, 100) &&
+                !(last_chosen_move_ == 10u && repeat_count_ >= 2u) &&
+                roll_pct(prof.special_pct)) {
+                if (!facing_target) {
+                    out.stick_x = static_cast<int8_t>(toward_dir > 0 ? 75 : -75);
+                    return out;
+                }
+                out.buttons |= InputButton::Special;
+                commit_move(10u);
+                return out;
+            }
+            // Pyro FlareBlitz high-reward edge-safe mid-range punish (3.2 - 6.8u, boosted at high opponent %)
+            if (side_sp.special_behavior == SpecialBehavior::FlareBlitz &&
+                adx >= Fixed32::from_ratio(320, 100) && adx <= Fixed32::from_ratio(680, 100) &&
+                ady <= Fixed32::from_ratio(180, 100) &&
+                !(last_chosen_move_ == 13u && repeat_count_ >= 2u)) {
+                const Fixed32 blitz_end_x = self.pos.x + Fixed32::from_int(toward_dir) * Fixed32::from_ratio(520, 100);
+                const bool safe_blitz =
+                    has_safe_surface_at_x(stage, blitz_end_x, self.pos.y) &&
+                    !point_in_active_or_warning_hazard(stage, delayed.hazards_enabled, delayed.stage_timer,
+                                                       Vec2{blitz_end_x, self.pos.y});
+                const uint8_t blitz_pct =
+                    (target.damage >= Fixed32::from_int(70))
+                        ? static_cast<uint8_t>(std::min<int>(100, static_cast<int>(prof.special_pct) + 20))
+                        : static_cast<uint8_t>(prof.special_pct / 2u);
+                if (safe_blitz && roll_pct(blitz_pct)) {
+                    out.stick_x = toward_x;
+                    out.stick_y = 0;
+                    out.buttons |= InputButton::Special;
+                    commit_move(13u);
+                    return out;
+                }
             }
         }
 

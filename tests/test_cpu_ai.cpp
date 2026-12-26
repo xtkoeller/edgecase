@@ -1870,6 +1870,350 @@ EDGECASE_TEST(CivicCpuRecoveryAndToolkitBehavior) {
     }
 }
 
+EDGECASE_TEST(FluxoCpuStanceSwitchingRecoveryAndDeterminism) {
+    const SimRules rules = SimRules::defaults();
+    const auto roster = make_roster(CharacterId::Fluxo, CharacterId::Base);
+
+    // 1. Smart tactical stance switching via PhaseShift (Down-B)
+    {
+        auto run_shift_case = [&](uint8_t start_form, int self_dmg, int opp_dmg,
+                                  int frames, uint8_t expected_form) {
+            GameState gs = init_game_state(0x9100u + start_form * 17u + static_cast<uint32_t>(opp_dmg),
+                                           2u, roster, 3u, StageId::FinalGrid, rules, false);
+            gs.fighters[0].pos = Vec2{Fixed32::from_int(-4), Fixed32::zero()};
+            gs.fighters[0].facing = 1;
+            gs.fighters[0].weapon_holstered = make_fluxo_state(start_form, 0u);
+            gs.fighters[0].damage = Fixed32::from_int(self_dmg);
+            gs.fighters[1].pos = Vec2{Fixed32::from_int(2), Fixed32::zero()};  // adx = 6.0u > 3.2u
+            gs.fighters[1].facing = -1;
+            gs.fighters[1].damage = Fixed32::from_int(opp_dmg);
+
+            CpuBrain cpu0{};
+            cpu0.reset(0x9150u + start_form * 29u + static_cast<uint32_t>(self_dmg));
+            bool saw_expected = false;
+            for (int f = 0; f < frames; ++f) {
+                FrameInputs in{};
+                in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+                gs.fighters[1].pos = Vec2{Fixed32::from_int(2), Fixed32::zero()};
+                gs.fighters[1].vel = Vec2::zero();
+                gs.fighters[1].damage = Fixed32::from_int(opp_dmg);
+                step_frame(gs, in, rules);
+                if (fluxo_form(gs.fighters[0]) == expected_form) {
+                    saw_expected = true;
+                    break;
+                }
+            }
+            EXPECT_TRUE(saw_expected);
+        };
+
+        // Hydro -> Bio at opponent 65%
+        run_shift_case(kFluxoFormHydro, 0, 65, 90, kFluxoFormBio);
+        // Bio -> Pyro at opponent 115%
+        run_shift_case(kFluxoFormBio, 0, 115, 90, kFluxoFormPyro);
+        // Hydro -> Pyro (via Bio) when Fluxo self damage is 120% (survival)
+        run_shift_case(kFluxoFormHydro, 120, 0, 220, kFluxoFormPyro);
+        // Bio -> Hydro (via Pyro) when opponent is fresh (10%) and Fluxo is fresh (0%)
+        run_shift_case(kFluxoFormBio, 0, 10, 220, kFluxoFormHydro);
+    }
+
+    // 2. Offstage recovery in ALL 3 stances
+    {
+        const StageDef& st = rules.stage(StageId::Arena);
+
+        // 2a. Hydro far horizontal recovery uses HydroSlide then HydroSpiral
+        {
+            GameState gs = init_game_state(0x9201u, 2u, roster, 3u, StageId::Arena, rules, false);
+            gs.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormHydro, 0u);
+            gs.fighters[0].pos = Vec2{st.floor_x_max + Fixed32::from_ratio(450, 100),
+                                      Fixed32::from_ratio(-120, 100)};
+            gs.fighters[0].vel = Vec2{Fixed32::from_ratio(5, 100), Fixed32::from_ratio(-8, 100)};
+            gs.fighters[0].grounded = 0u;
+            gs.fighters[0].action_state = ActionState::Fall;
+            gs.fighters[0].jumps_remaining = 1u;
+            gs.fighters[0].facing = -1;
+            gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+
+            CpuBrain cpu0{};
+            cpu0.reset(0x9211u);
+            bool saw_hydro_slide = false;
+            bool saw_hydro_spiral = false;
+            bool recovered = false;
+            for (int f = 0; f < 240; ++f) {
+                FrameInputs in{};
+                in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+                gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+                gs.fighters[1].vel = Vec2::zero();
+                step_frame(gs, in, rules);
+                if (gs.fighters[0].action_state == ActionState::Attack) {
+                    if (gs.fighters[0].active_move_id == static_cast<uint16_t>(MoveId::SideSpecial)) {
+                        saw_hydro_slide = true;
+                    }
+                    if (gs.fighters[0].active_move_id == static_cast<uint16_t>(MoveId::UpSpecial)) {
+                        saw_hydro_spiral = true;
+                    }
+                }
+                if (gs.fighters[0].grounded != 0u ||
+                    gs.fighters[0].action_state == ActionState::LedgeHang) {
+                    recovered = true;
+                    break;
+                }
+            }
+            EXPECT_TRUE(saw_hydro_slide);
+            EXPECT_TRUE(saw_hydro_spiral);
+            EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+            EXPECT_TRUE(recovered);
+        }
+
+        // 2b. Bio offstage recovery fires VineTether and snaps cleanly to LedgeHang
+        {
+            GameState gs = init_game_state(0x9202u, 2u, roster, 3u, StageId::Arena, rules, false);
+            gs.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormBio, 0u);
+            gs.fighters[0].pos = Vec2{st.floor_x_max + Fixed32::from_ratio(280, 100),
+                                      Fixed32::from_ratio(-180, 100)};
+            gs.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-6, 100)};
+            gs.fighters[0].grounded = 0u;
+            gs.fighters[0].action_state = ActionState::Fall;
+            gs.fighters[0].jumps_remaining = 1u;
+            gs.fighters[0].facing = 1;  // Intentionally facing away; AI must turn toward ledge
+            gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+
+            CpuBrain cpu0{};
+            cpu0.reset(0x9212u);
+            bool saw_vine_tether = false;
+            bool snapped_ledge = false;
+            for (int f = 0; f < 120; ++f) {
+                FrameInputs in{};
+                in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+                gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+                gs.fighters[1].vel = Vec2::zero();
+                step_frame(gs, in, rules);
+                if (gs.fighters[0].action_state == ActionState::Attack &&
+                    gs.fighters[0].active_move_id == static_cast<uint16_t>(MoveId::UpSpecial)) {
+                    saw_vine_tether = true;
+                }
+                if (gs.fighters[0].action_state == ActionState::LedgeHang) {
+                    snapped_ledge = true;
+                    break;
+                }
+            }
+            EXPECT_TRUE(saw_vine_tether);
+            EXPECT_TRUE(snapped_ledge);
+            EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+        }
+
+        // 2c. Pyro uses both mid-air wing flaps (3rd jump) before committing PyroAscent
+        {
+            GameState gs = init_game_state(0x9203u, 2u, roster, 3u, StageId::Arena, rules, false);
+            gs.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+            // Deep enough below ledge (y = -11.5u, well above blast_y_min = -23u) that both mid-air
+            // wing flaps must be spent before PyroAscent finishes the recovery.
+            gs.fighters[0].pos = Vec2{st.floor_x_max + Fixed32::from_ratio(280, 100),
+                                      Fixed32::from_ratio(-1150, 100)};
+            gs.fighters[0].vel = Vec2{Fixed32::zero(), Fixed32::from_ratio(-8, 100)};
+            gs.fighters[0].grounded = 0u;
+            gs.fighters[0].action_state = ActionState::Fall;
+            gs.fighters[0].jumps_remaining = 2u;  // 2 mid-air wing flaps left
+            gs.fighters[0].facing = -1;
+            gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+
+            CpuBrain cpu0{};
+            cpu0.reset(0x9213u);
+            bool used_all_flaps_before_up_sp = false;
+            bool saw_pyro_ascent = false;
+            bool recovered = false;
+            for (int f = 0; f < 240; ++f) {
+                FrameInputs in{};
+                in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+                gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+                gs.fighters[1].vel = Vec2::zero();
+                step_frame(gs, in, rules);
+                if (gs.fighters[0].jumps_remaining == 0u && !saw_pyro_ascent) {
+                    used_all_flaps_before_up_sp = true;
+                }
+                if (gs.fighters[0].action_state == ActionState::Attack &&
+                    gs.fighters[0].active_move_id == static_cast<uint16_t>(MoveId::UpSpecial)) {
+                    saw_pyro_ascent = true;
+                }
+                if (gs.fighters[0].grounded != 0u ||
+                    gs.fighters[0].action_state == ActionState::LedgeHang) {
+                    recovered = true;
+                    break;
+                }
+            }
+            EXPECT_TRUE(used_all_flaps_before_up_sp);
+            EXPECT_TRUE(saw_pyro_ascent);
+            EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+            EXPECT_TRUE(recovered);
+        }
+
+        // 2d. Pyro far horizontal recovery can use FlareBlitz inward above bottom blast zone
+        {
+            GameState gs = init_game_state(0x9204u, 2u, roster, 3u, StageId::Arena, rules, false);
+            gs.fighters[0].weapon_holstered = make_fluxo_state(kFluxoFormPyro, 0u);
+            gs.fighters[0].pos = Vec2{st.floor_x_max + Fixed32::from_ratio(580, 100),
+                                      Fixed32::from_ratio(-100, 100)};
+            gs.fighters[0].vel = Vec2{Fixed32::from_ratio(4, 100), Fixed32::from_ratio(-6, 100)};
+            gs.fighters[0].grounded = 0u;
+            gs.fighters[0].action_state = ActionState::Fall;
+            gs.fighters[0].jumps_remaining = 2u;
+            gs.fighters[0].facing = -1;
+            gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+
+            CpuBrain cpu0{};
+            cpu0.reset(0x9214u);
+            bool saw_flare_blitz = false;
+            bool recovered = false;
+            for (int f = 0; f < 240; ++f) {
+                FrameInputs in{};
+                in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+                gs.fighters[1].pos = Vec2{Fixed32::from_int(-6), Fixed32::zero()};
+                gs.fighters[1].vel = Vec2::zero();
+                step_frame(gs, in, rules);
+                if (gs.fighters[0].action_state == ActionState::Attack &&
+                    gs.fighters[0].active_move_id == static_cast<uint16_t>(MoveId::SideSpecial)) {
+                    saw_flare_blitz = true;
+                }
+                if (gs.fighters[0].grounded != 0u ||
+                    gs.fighters[0].action_state == ActionState::LedgeHang) {
+                    recovered = true;
+                    break;
+                }
+            }
+            EXPECT_TRUE(saw_flare_blitz);
+            EXPECT_EQ(gs.fighters[0].stocks, static_cast<uint8_t>(3u));
+            EXPECT_TRUE(recovered);
+        }
+    }
+
+    // 3. Per-stance toolkit moves (HydroStream/HydroSlide, BioDisc/SolarBurst, PyroFlame/FlareBlitz)
+    {
+        auto check_proj = [&](uint8_t form, int opp_dmg, Fixed32 p0_x, Fixed32 p1_x, Fixed32 p1_y,
+                              uint16_t proj_id, uint32_t seed) -> bool {
+            GameState gs = init_game_state(seed, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+            gs.fighters[0].weapon_holstered = make_fluxo_state(form, 45u);
+            gs.fighters[0].pos = Vec2{p0_x, Fixed32::zero()};
+            gs.fighters[0].facing = 1;
+            gs.fighters[1].pos = Vec2{p1_x, p1_y};
+            gs.fighters[1].facing = -1;
+            gs.fighters[1].damage = Fixed32::from_int(opp_dmg);
+            gs.fighters[1].grounded = (p1_y == Fixed32::zero()) ? 1u : 0u;
+            gs.fighters[1].action_state = (p1_y == Fixed32::zero()) ? ActionState::Idle : ActionState::Fall;
+
+            CpuBrain cpu0{};
+            cpu0.reset(seed ^ 0x1234u);
+            for (int f = 0; f < 140; ++f) {
+                FrameInputs in{};
+                in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+                gs.fighters[1].pos = Vec2{p1_x, p1_y};
+                gs.fighters[1].vel = Vec2::zero();
+                gs.fighters[1].damage = Fixed32::from_int(opp_dmg);
+                step_frame(gs, in, rules);
+                for (const ProjectileState& pr : gs.projectiles) {
+                    if (pr.active != 0u && pr.owner == 0 && pr.move_id == proj_id) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        auto check_side_sp = [&](uint8_t form, int opp_dmg, Fixed32 p0_x, Fixed32 p1_x,
+                                 uint32_t seed) -> bool {
+            GameState gs = init_game_state(seed, 2u, roster, 3u, StageId::FinalGrid, rules, false);
+            gs.fighters[0].weapon_holstered = make_fluxo_state(form, 45u);
+            gs.fighters[0].pos = Vec2{p0_x, Fixed32::zero()};
+            gs.fighters[0].facing = 1;
+            gs.fighters[1].pos = Vec2{p1_x, Fixed32::zero()};
+            gs.fighters[1].facing = -1;
+            gs.fighters[1].damage = Fixed32::from_int(opp_dmg);
+
+            CpuBrain cpu0{};
+            cpu0.reset(seed ^ 0x5678u);
+            for (int f = 0; f < 120; ++f) {
+                FrameInputs in{};
+                in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+                gs.fighters[1].pos = Vec2{p1_x, Fixed32::zero()};
+                gs.fighters[1].vel = Vec2::zero();
+                gs.fighters[1].damage = Fixed32::from_int(opp_dmg);
+                step_frame(gs, in, rules);
+                if (gs.fighters[0].action_state == ActionState::Attack &&
+                    gs.fighters[0].active_move_id == static_cast<uint16_t>(MoveId::SideSpecial)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        EXPECT_TRUE(check_proj(kFluxoFormHydro, 10, Fixed32::from_int(-4), Fixed32::from_int(3),
+                               Fixed32::zero(), kProjMoveIdHydroStream, 0x9301u));
+        EXPECT_TRUE(check_side_sp(kFluxoFormHydro, 10, Fixed32::from_int(-2),
+                                  Fixed32::from_ratio(180, 100), 0x9302u));
+        EXPECT_TRUE(check_proj(kFluxoFormBio, 65, Fixed32::from_int(-4), Fixed32::from_int(3),
+                               Fixed32::zero(), kProjMoveIdBioDisc, 0x9303u));
+        bool saw_solar_burst = false;
+        for (uint32_t s = 0u; s < 4u && !saw_solar_burst; ++s) {
+            saw_solar_burst = check_proj(kFluxoFormBio, 65, Fixed32::from_int(-2),
+                                         Fixed32::from_int(1), Fixed32::from_ratio(280, 100),
+                                         kProjMoveIdSolarBurst, 0x9304u + s);
+        }
+        EXPECT_TRUE(saw_solar_burst);
+        EXPECT_TRUE(check_proj(kFluxoFormPyro, 105, Fixed32::from_int(-2), Fixed32::from_int(1),
+                               Fixed32::zero(), kProjMoveIdPyroFlame, 0x9305u));
+        EXPECT_TRUE(check_side_sp(kFluxoFormPyro, 105, Fixed32::from_int(-3), Fixed32::from_int(2),
+                                  0x9306u));
+    }
+
+    // 4. Overdrive Tri-Core Convergence activates at overdrive_meter == 1000u (up to 12.0u ahead)
+    {
+        GameState gs = init_game_state(0x9401u, 2u, roster, 3u, StageId::FinalGrid, rules,
+                                       false, ItemsMode::Off, true);
+        gs.fighters[0].overdrive_meter = 1000u;
+        gs.fighters[0].pos = Vec2{Fixed32::from_int(-5), Fixed32::zero()};
+        gs.fighters[0].facing = 1;
+        gs.fighters[1].pos = Vec2{Fixed32::from_int(5), Fixed32::zero()};  // adx = 10.0u <= 12.0u
+        gs.fighters[1].facing = -1;
+        CpuBrain cpu0{};
+        cpu0.reset(0x9402u);
+        bool triggered_ult = false;
+        for (int f = 0; f < 80; ++f) {
+            FrameInputs in{};
+            in.players[0] = cpu0.compute_input(gs, 0u, 7u, rules);
+            gs.fighters[1].pos = Vec2{Fixed32::from_int(5), Fixed32::zero()};
+            gs.fighters[1].vel = Vec2::zero();
+            step_frame(gs, in, rules);
+            if (gs.fighters[0].action_state == ActionState::Ultimate) {
+                triggered_ult = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(triggered_ult);
+    }
+
+    // 5. Bit-exact determinism: two independent 300-frame Lv 7 Fluxo-vs-Fluxo matches match identically
+    {
+        const auto fluxo_mirror = make_roster(CharacterId::Fluxo, CharacterId::Fluxo);
+        auto run_match = [&]() -> GameState {
+            GameState gs = init_game_state(0x9501u, 2u, fluxo_mirror, 3u, StageId::Arena,
+                                           rules, false, ItemsMode::Off, true);
+            CpuBrain b0{};
+            CpuBrain b1{};
+            b0.reset(0x9501u ^ 0x9E3779B9u);
+            b1.reset(0x9501u ^ (0x9E3779B9u * 2u));
+            for (int f = 0; f < 300; ++f) {
+                FrameInputs in{};
+                in.players[0] = b0.compute_input(gs, 0u, 7u, rules);
+                in.players[1] = b1.compute_input(gs, 1u, 7u, rules);
+                step_frame(gs, in, rules);
+            }
+            return gs;
+        };
+        const GameState a = run_match();
+        const GameState b = run_match();
+        EXPECT_EQ(checksum_state(a), checksum_state(b));
+        EXPECT_TRUE(a == b);
+    }
+}
+
 int main() {
     return edgecase::test::run_all();
 }
