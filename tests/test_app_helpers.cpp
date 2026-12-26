@@ -7874,8 +7874,8 @@ EDGECASE_TEST(test_pass70_voice_callouts_dual_channel_and_countdown_audio) {
 }
 
 EDGECASE_TEST(test_pass70_move_list_per_player_start_and_controller_hotswap) {
-    // 1. Built-in fighters (0..7; Fluxo profile/move list added in Task 5) have rich metadata and complete move list coverage
-    const std::array<const char*, 8u> expected_ultimates = {{
+    // 1. All built-in fighters (0..8) have rich metadata and complete move list coverage
+    const std::array<const char*, kBuiltInCharacterCount> expected_ultimates = {{
         "Aegis Hyperbeam",
         "Crimson Overdrive",
         "Orbital Laser Volley",
@@ -7884,6 +7884,7 @@ EDGECASE_TEST(test_pass70_move_list_per_player_start_and_controller_hotswap) {
         "Tectonic Spire Barrage",
         "Astral Comet Storm",
         "Tower Blitz",
+        "Tri-Core Convergence",
     }};
     ControlsConfig cfg = ControlsConfig::defaults();
     for (std::size_t i = 0u; i < expected_ultimates.size(); ++i) {
@@ -8538,8 +8539,7 @@ EDGECASE_TEST(test_pass71_screen_focus_tracker_and_tab_cycling) {
 
 EDGECASE_TEST(test_pass71_two_column_move_list_split_covers_all_fighters) {
     const ControlsConfig cfg = ControlsConfig::defaults();
-    // Fluxo move list specials are populated in Task 5.
-    for (int ci = static_cast<int>(CharacterId::Base); ci < 8; ++ci) {
+    for (int ci = static_cast<int>(CharacterId::Base); ci < static_cast<int>(kBuiltInCharacterCount); ++ci) {
         const auto cid = static_cast<CharacterId>(ci);
         const std::vector<MoveListEntry> all = get_fighter_move_list(cid, cfg, 0u, true);
         const MoveListColumnSplit split = split_move_list_two_columns(all);
@@ -10483,6 +10483,154 @@ EDGECASE_TEST(FluxoVoiceCalloutsAudioIsolationAndMorphVfx) {
         audio.on_state_step(base, c, rules);
         EXPECT_EQ(audio.active_callout_cue(), FighterCalloutCue::FluxoUltimate);
     }
+}
+
+EDGECASE_TEST(FluxoNineFighterThreeByThreeGridFitMoveListAndCustomBadges) {
+    // 1. Portrait picker columns return strictly 9 (wide) or 3 (compact) for 9 built-ins (never orphan rows)
+    EXPECT_EQ(compute_portrait_picker_columns(597.0f, 62.0f, 4.0f, kBuiltInCharacterCount), 9);
+    EXPECT_EQ(compute_portrait_picker_columns(567.0f, 62.0f, 4.0f, kBuiltInCharacterCount), 3);
+    EXPECT_EQ(compute_portrait_picker_columns(492.0f, 58.0f, 4.0f, kBuiltInCharacterCount), 3);
+    EXPECT_EQ(compute_portrait_picker_columns(388.0f, 50.0f, 4.0f, kBuiltInCharacterCount), 3);
+    EXPECT_EQ(compute_portrait_picker_columns(120.0f, 50.0f, 4.0f, kBuiltInCharacterCount), 3);
+    for (float w = 60.0f; w <= 700.0f; w += 17.0f) {
+        const int cols = compute_portrait_picker_columns(w, 58.0f, 4.0f, kBuiltInCharacterCount);
+        EXPECT_TRUE(cols == 9 || cols == 3);
+    }
+
+    // 2. Portrait picker cell height keeps 3 rows cleanly within 256px (2P) and 268px (3-6P) card heights
+    const PortraitPickerCellHeight cell_3_compact = compute_portrait_picker_cell_height(3, true);
+    EXPECT_TRUE(std::fabs(cell_3_compact.port_h - 30.0f) < 0.01f);
+    EXPECT_TRUE(std::fabs(cell_3_compact.label_h - 13.0f) < 0.01f);
+    EXPECT_TRUE(std::fabs(cell_3_compact.gap - 3.0f) < 0.01f);
+    const float three_row_compact_h =
+        3.0f * (cell_3_compact.port_h + cell_3_compact.label_h) + 2.0f * cell_3_compact.gap;
+    EXPECT_TRUE(std::fabs(three_row_compact_h - 135.0f) < 0.01f);
+    EXPECT_TRUE(three_row_compact_h <= 268.0f);
+    EXPECT_TRUE(268.0f - three_row_compact_h >= 120.0f);
+
+    const PortraitPickerCellHeight cell_3_wide = compute_portrait_picker_cell_height(3, false);
+    EXPECT_TRUE(std::fabs(cell_3_wide.port_h - 38.0f) < 0.01f);
+    EXPECT_TRUE(std::fabs(cell_3_wide.label_h - 13.0f) < 0.01f);
+    EXPECT_TRUE(std::fabs(cell_3_wide.gap - 3.0f) < 0.01f);
+    const float three_row_wide_h =
+        3.0f * (cell_3_wide.port_h + cell_3_wide.label_h) + 2.0f * cell_3_wide.gap;
+    EXPECT_TRUE(std::fabs(three_row_wide_h - 159.0f) < 0.01f);
+    EXPECT_TRUE(three_row_wide_h <= 256.0f);
+    EXPECT_TRUE(256.0f - three_row_wide_h >= 90.0f);
+
+    const PortraitPickerCellHeight cell_1_compact = compute_portrait_picker_cell_height(1, true);
+    EXPECT_TRUE(std::fabs(cell_1_compact.port_h - 44.0f) < 0.01f);
+    const PortraitPickerCellHeight cell_1_wide = compute_portrait_picker_cell_height(1, false);
+    EXPECT_TRUE(std::fabs(cell_1_wide.port_h - 54.0f) < 0.01f);
+
+    // 3. Custom slot badges map Custom1..Custom6 (9..14) to "C1".."C6" (never "C2".."C7")
+    for (std::size_t ci = 0u; ci < kBuiltInCharacterCount; ++ci) {
+        EXPECT_EQ(format_custom_slot_badge(ci), std::string(""));
+    }
+    const std::array<const char*, 6> expected_custom_badges = {{"C1", "C2", "C3", "C4", "C5", "C6"}};
+    for (std::size_t k = 0u; k < expected_custom_badges.size(); ++k) {
+        EXPECT_EQ(
+            format_custom_slot_badge(static_cast<std::size_t>(CharacterId::Custom1) + k),
+            std::string(expected_custom_badges[k]));
+    }
+    EXPECT_EQ(format_custom_slot_badge(kCharacterCount), std::string(""));
+
+    // 4. Fluxo profile metadata & Electric Prism-Azure accent (#3B82F6)
+    const FighterProfileMeta& meta = fighter_profile_meta(CharacterId::Fluxo);
+    EXPECT_EQ(meta.id, CharacterId::Fluxo);
+    EXPECT_EQ(std::string(meta.name), std::string("Fluxo"));
+    EXPECT_EQ(std::string(meta.archetype), std::string("PRISM EXO-SHIFTER"));
+    EXPECT_TRUE(meta.blurb != nullptr && meta.blurb[0] != '\0');
+    EXPECT_TRUE(std::fabs(meta.accent_rgb[0] - 0.231f) < 0.005f);
+    EXPECT_TRUE(std::fabs(meta.accent_rgb[1] - 0.510f) < 0.005f);
+    EXPECT_TRUE(std::fabs(meta.accent_rgb[2] - 0.965f) < 0.005f);
+
+    // 5. Ultimate, all 9 Fluxo sentinels (0x8010..0x8018), and all 4 special MoveIds
+    EXPECT_EQ(std::string(ultimate_display_name(CharacterId::Fluxo)), std::string("Tri-Core Convergence"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdUltimate, CharacterId::Fluxo)), std::string("Tri-Core Convergence"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdHydroStream, CharacterId::Fluxo)), std::string("Hydro Stream"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdBioDisc, CharacterId::Fluxo)), std::string("Bio Razor Disc"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdSolarBurst, CharacterId::Fluxo)), std::string("Solar Burst"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdPyroFlame, CharacterId::Fluxo)), std::string("Pyro Flame"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdHydroSlide, CharacterId::Fluxo)), std::string("Hydro Slide"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdHydroSpiral, CharacterId::Fluxo)), std::string("Hydro Spiral"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdVineTether, CharacterId::Fluxo)), std::string("Vine Tether"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdFlareBlitz, CharacterId::Fluxo)), std::string("Flare Blitz"));
+    EXPECT_EQ(std::string(move_id_display_name(kProjMoveIdPyroAscent, CharacterId::Fluxo)), std::string("Pyro Ascent"));
+    EXPECT_EQ(std::string(move_id_display_name(static_cast<uint16_t>(MoveId::NeutralSpecial), CharacterId::Fluxo)), std::string("Tri-Elemental Burst"));
+    EXPECT_EQ(std::string(move_id_display_name(static_cast<uint16_t>(MoveId::SideSpecial), CharacterId::Fluxo)), std::string("Stance Rush / Disc"));
+    EXPECT_EQ(std::string(move_id_display_name(static_cast<uint16_t>(MoveId::UpSpecial), CharacterId::Fluxo)), std::string("Stance Recovery"));
+    EXPECT_EQ(std::string(move_id_display_name(static_cast<uint16_t>(MoveId::DownSpecial), CharacterId::Fluxo)), std::string("Phase Shift"));
+
+    // 6. KO feed formatting for Fluxo sentinels
+    MatchResult mr{};
+    mr.player_count = 2u;
+    mr.characters = {CharacterId::Fluxo, CharacterId::Base, CharacterId::Base,
+                     CharacterId::Base, CharacterId::Base, CharacterId::Base};
+    const std::array<std::string, 6> names = {"P1", "P2", "P3", "P4", "P5", "P6"};
+    EXPECT_EQ(
+        format_ko_feed_line(KoEvent{1800u, kProjMoveIdHydroStream, 1100u, 0, 1u, 2u, 0u}, mr, names, false),
+        std::string("0:30  Fluxo KO'd Vanguard (Hydro Stream \xC2\xB7 110%)"));
+    EXPECT_EQ(
+        format_ko_feed_line(KoEvent{2400u, kProjMoveIdVineTether, 1280u, 0, 1u, 2u, 0u}, mr, names, false),
+        std::string("0:40  Fluxo KO'd Vanguard (Vine Tether \xC2\xB7 128%)"));
+    EXPECT_EQ(
+        format_ko_feed_line(KoEvent{3000u, kProjMoveIdFlareBlitz, 1020u, 0, 1u, 2u, 0u}, mr, names, false),
+        std::string("0:50  Fluxo KO'd Vanguard (Flare Blitz \xC2\xB7 102%)"));
+    EXPECT_EQ(
+        format_ko_feed_line(KoEvent{3600u, kProjMoveIdPyroAscent, 1340u, 0, 1u, 3u, 0u}, mr, names, false),
+        std::string("1:00  Fluxo KO'd Vanguard (Pyro Ascent \xC2\xB7 134%)"));
+    EXPECT_EQ(
+        format_ko_feed_line(KoEvent{4200u, kProjMoveIdUltimate, 1450u, 0, 1u, 3u, 0u}, mr, names, false),
+        std::string("1:10  Fluxo KO'd Vanguard (Tri-Core Convergence \xC2\xB7 145%)"));
+
+    // 7. Fluxo 2-column Move List content + 1280x720 zero-scroll vertical fit
+    const ControlsConfig cfg = ControlsConfig::defaults();
+    const auto all = get_fighter_move_list(CharacterId::Fluxo, cfg, 0u, false);
+    auto has_entry = [&](MoveListCategory cat, const char* name_substr, const char* tip_substr = nullptr) -> bool {
+        for (const MoveListEntry& e : all) {
+            if (e.category == cat && e.name.find(name_substr) != std::string::npos) {
+                return (tip_substr == nullptr) || (e.tip.find(tip_substr) != std::string::npos);
+            }
+        }
+        return false;
+    };
+    EXPECT_TRUE(has_entry(MoveListCategory::Specials, "Hydro Stance", "Hydro Stream"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Specials, "Bio Stance", "Bio Razor Disc"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Specials, "Pyro Stance", "Flare Blitz"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Specials, "Phase Shift", "KO"));
+    EXPECT_TRUE(has_entry(MoveListCategory::Ultimate, "Tri-Core Convergence"));
+
+    const MoveListColumnSplit split = split_move_list_two_columns(all);
+    EXPECT_TRUE(split.left_specials_and_ult.size() >= 5u && split.left_specials_and_ult.size() <= 7u);
+    auto est_lines = [](const std::string& s, float px, float max_w) -> int {
+        const float avg_char_w = px * 0.56f;
+        const std::size_t chars_per_line = std::max<std::size_t>(1u, static_cast<std::size_t>(max_w / avg_char_w));
+        return static_cast<int>((s.size() + chars_per_line - 1u) / chars_per_line);
+    };
+    constexpr float kMaxTableHeight1280x720 = 495.0f;
+    constexpr float kColWidth1280x720 = 432.0f;
+    float left_h = 18.0f;
+    for (const MoveListEntry& e : split.left_specials_and_ult) {
+        if (e.category == MoveListCategory::Ultimate) {
+            const int lines = std::max(1, est_lines(e.tip, 12.0f, kColWidth1280x720 - 18.0f));
+            left_h += 6.0f + 7.0f + 11.5f + 2.0f + 14.1f + 2.0f + static_cast<float>(lines) * 12.5f + 7.0f;
+        } else {
+            const int lines = std::max(1, est_lines(e.tip, 12.0f, kColWidth1280x720 - 6.0f));
+            left_h += 13.5f + static_cast<float>(lines) * 12.5f + 2.5f;
+        }
+    }
+    float right_h = 18.0f + 5.0f + 18.0f + 5.0f + 18.0f;
+    for (const MoveListEntry& e : split.right_normals_strongs_aerials) {
+        if (e.category == MoveListCategory::Aerials) {
+            const int lines = std::max(1, est_lines(e.tip, 11.7f, kColWidth1280x720 - 6.0f));
+            right_h += 13.5f + static_cast<float>(lines) * 12.2f + 2.0f;
+        } else {
+            right_h += 15.2f;
+        }
+    }
+    EXPECT_TRUE(left_h <= kMaxTableHeight1280x720);
+    EXPECT_TRUE(right_h <= kMaxTableHeight1280x720);
 }
 
 int main() {

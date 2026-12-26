@@ -27,6 +27,25 @@ namespace {
     return static_cast<float>(f.raw) / 65536.0f;
 }
 
+struct FluxoBadgeStyle {
+    const char* full_label;
+    const char* short_tag;
+    ui::UiColor accent;
+    ui::UiColor bg;
+};
+
+[[nodiscard]] FluxoBadgeStyle fluxo_badge_style(uint8_t form) noexcept {
+    switch (form) {
+        case sim::kFluxoFormBio:
+            return {"BIO", "BIO", ui::rgba_hex(0x10B981u), ui::UiColor{0.04f, 0.16f, 0.11f, 0.94f}};
+        case sim::kFluxoFormPyro:
+            return {"PYRO", "PYR", ui::rgba_hex(0xFF4D1Au), ui::UiColor{0.20f, 0.08f, 0.04f, 0.94f}};
+        case sim::kFluxoFormHydro:
+        default:
+            return {"HYDRO", "HYD", ui::rgba_hex(0x00D4FFu), ui::UiColor{0.03f, 0.14f, 0.20f, 0.94f}};
+    }
+}
+
 #if EDGECASE_ENABLE_STUDIO
 [[nodiscard]] sim::Fixed32 f_to_fx(float v) noexcept {
     const double scaled = static_cast<double>(v) * 65536.0;
@@ -1024,39 +1043,93 @@ bool draw_match_hud_and_lab_ui(
                 // Copied-ability pill badge floated cleanly above the HUD card top-left (never collides with damage % or overflows 6P compact cards)
                 if (f.copied_character >= 0 &&
                     static_cast<std::size_t>(f.copied_character) < sim::kCharacterCount) {
+                    const bool copied_fluxo =
+                        (f.copied_character == static_cast<int8_t>(sim::CharacterId::Fluxo));
                     const std::string& copy_name =
                         ui.content_meta.character_names[static_cast<std::size_t>(f.copied_character)];
+                    const FluxoBadgeStyle fx_style = fluxo_badge_style(sim::fluxo_form(f));
                     char copy_lbl[32]{};
-                    if (hud.compact) {
+                    if (copied_fluxo) {
+                        if (hud.compact) {
+                            std::snprintf(copy_lbl, sizeof(copy_lbl), "CPY:Flx(%s)", fx_style.short_tag);
+                        } else {
+                            std::snprintf(copy_lbl, sizeof(copy_lbl), "COPY: Fluxo (%s)", fx_style.short_tag);
+                        }
+                    } else if (hud.compact) {
                         std::snprintf(copy_lbl, sizeof(copy_lbl), "CPY:%.5s", copy_name.c_str());
                     } else {
                         std::snprintf(copy_lbl, sizeof(copy_lbl), "COPY: %.8s", copy_name.c_str());
                     }
                     const HudCopyBadgeRect br =
                         compute_hud_copy_badge_rect(win_pos.x, win_pos.y, hud.card_w, hud.compact);
-                    ImDrawList* bg_dl = ImGui::GetBackgroundDrawList();
-                    const ImVec2 b0(br.x0, br.y0);
-                    const ImVec2 b1(br.x1, br.y1);
-                    bg_dl->AddRectFilled(b0, b1, ui::to_col32(ui::UiColor{0.05f, 0.16f, 0.22f, 0.94f}), 4.0f);
-                    bg_dl->AddRect(b0, b1, ui::to_col32(ui::UiColor{0.36f, 0.92f, 1.0f, 0.90f}), 4.0f, 0, 1.2f);
                     ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
                     const float fpx = (hud.compact ? 11.5f : 12.5f) * io.FontGlobalScale;
                     const ImVec2 tsz = mf->CalcTextSizeA(fpx, FLT_MAX, 0.0f, copy_lbl, nullptr);
-                    const float tx = br.x0 + std::max(4.0f, ((br.x1 - br.x0) - tsz.x) * 0.5f);
+                    const float pill_x1 = copied_fluxo
+                        ? std::min(win_pos.x + hud.card_w, br.x0 + std::max(br.x1 - br.x0, tsz.x + 12.0f))
+                        : br.x1;
+                    const ui::UiColor pill_bg = copied_fluxo
+                        ? fx_style.bg
+                        : ui::UiColor{0.05f, 0.16f, 0.22f, 0.94f};
+                    const ui::UiColor pill_border = copied_fluxo
+                        ? fx_style.accent.with_alpha(0.92f)
+                        : ui::UiColor{0.36f, 0.92f, 1.0f, 0.90f};
+                    const ui::UiColor pill_fg = copied_fluxo
+                        ? fx_style.accent
+                        : ui::UiColor{0.52f, 0.98f, 1.0f, 1.0f};
+                    ImDrawList* bg_dl = ImGui::GetBackgroundDrawList();
+                    const ImVec2 b0(br.x0, br.y0);
+                    const ImVec2 b1(pill_x1, br.y1);
+                    bg_dl->AddRectFilled(b0, b1, ui::to_col32(pill_bg), 4.0f);
+                    bg_dl->AddRect(b0, b1, ui::to_col32(pill_border), 4.0f, 0, 1.2f);
+                    const float tx = br.x0 + std::max(4.0f, ((pill_x1 - br.x0) - tsz.x) * 0.5f);
                     const float ty = br.y0 + std::max(1.0f, ((br.y1 - br.y0) - tsz.y) * 0.5f);
                     bg_dl->PushClipRect(b0, b1, true);
-                    bg_dl->AddText(mf, fpx, ImVec2(tx, ty), ui::to_col32(ui::UiColor{0.52f, 0.98f, 1.0f, 1.0f}), copy_lbl);
+                    bg_dl->AddText(mf, fpx, ImVec2(tx, ty), ui::to_col32(pill_fg), copy_lbl);
                     bg_dl->PopClipRect();
                 }
 
-                // Compact POCKET (chartreuse-lime) or HOLSTERED / MELEE (amber) badge above top-right corner
+                // Compact stance pill (Fluxo HYDRO/BIO/PYRO) or POCKET / HOLSTERED / MELEE badge above top-right corner
                 const sim::CharacterId eff_ns_cid =
                     sim::effective_move_character(f, sim::MoveId::NeutralSpecial, session.rules());
                 const sim::SpecialBehavior eff_ns_sb =
                     session.rules().move(eff_ns_cid, sim::MoveId::NeutralSpecial).special_behavior;
-                if (f.weapon_holstered != 0u &&
-                    (eff_ns_sb == sim::SpecialBehavior::PocketVault ||
-                     eff_ns_sb == sim::SpecialBehavior::BlasterChargeOrMelee)) {
+                if (f.character_id == sim::CharacterId::Fluxo) {
+                    const FluxoBadgeStyle fx_style = fluxo_badge_style(sim::fluxo_form(f));
+                    const bool on_cd = (sim::fluxo_swap_cd(f) > 0u);
+                    char stance_lbl[20]{};
+                    if (on_cd && !hud.compact) {
+                        std::snprintf(stance_lbl, sizeof(stance_lbl), "%s CD", fx_style.full_label);
+                    } else {
+                        std::snprintf(stance_lbl, sizeof(stance_lbl), "%s", fx_style.full_label);
+                    }
+                    const float cd_alpha = on_cd ? 0.62f : 1.0f;
+                    const ui::UiColor badge_bg = fx_style.bg.with_alpha(on_cd ? 0.76f : 0.94f);
+                    const ui::UiColor badge_border = fx_style.accent.with_alpha(0.92f * cd_alpha);
+                    const ui::UiColor badge_fg = fx_style.accent.with_alpha(cd_alpha);
+                    ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
+                    const float hpx = (hud.compact ? 10.5f : 11.5f) * io.FontGlobalScale;
+                    const ImVec2 hsz = mf->CalcTextSizeA(hpx, FLT_MAX, 0.0f, stance_lbl, nullptr);
+                    const float bw = hsz.x + 12.0f;
+                    const float bh = hsz.y + 4.0f;
+                    const float bx1 = win_pos.x + hud.card_w - 4.0f;
+                    const float bx0 = bx1 - bw;
+                    const float by1 = win_pos.y - 3.0f;
+                    const float by0 = by1 - bh;
+                    ImDrawList* bg_dl = ImGui::GetBackgroundDrawList();
+                    bg_dl->AddRectFilled(
+                        ImVec2(bx0, by0), ImVec2(bx1, by1),
+                        ui::to_col32(badge_bg), 4.0f);
+                    bg_dl->AddRect(
+                        ImVec2(bx0, by0), ImVec2(bx1, by1),
+                        ui::to_col32(badge_border), 4.0f, 0, 1.2f);
+                    bg_dl->AddText(
+                        mf, hpx,
+                        ImVec2(bx0 + 6.0f, by0 + 2.0f),
+                        ui::to_col32(badge_fg), stance_lbl);
+                } else if (f.weapon_holstered != 0u &&
+                           (eff_ns_sb == sim::SpecialBehavior::PocketVault ||
+                            eff_ns_sb == sim::SpecialBehavior::BlasterChargeOrMelee)) {
                     const bool is_pocket = (eff_ns_sb == sim::SpecialBehavior::PocketVault);
                     const char* badge_lbl = is_pocket ? "POCKET" : (hud.compact ? "MELEE" : "HOLSTERED");
                     const auto civic_acc = character_signature_accent(sim::CharacterId::Civic);

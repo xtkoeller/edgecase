@@ -966,12 +966,32 @@ int compute_portrait_picker_columns(
         static_cast<int>(std::floor((safe_avail + safe_gap) / (safe_card + safe_gap))),
         2,
         max_cols);
+    if (max_cols == 9) {
+        return (raw_cols >= 9) ? 9 : 3;
+    }
     for (int c = raw_cols; c >= 2; --c) {
         if ((max_cols % c) == 0) {
             return c;
         }
     }
     return raw_cols;
+}
+
+PortraitPickerCellHeight compute_portrait_picker_cell_height(
+    int rows,
+    bool compact_card) noexcept {
+    if (rows >= 3) {
+        return PortraitPickerCellHeight{
+            compact_card ? 30.0f : 38.0f,
+            13.0f,
+            3.0f,
+        };
+    }
+    return PortraitPickerCellHeight{
+        compact_card ? 44.0f : 54.0f,
+        15.0f,
+        4.0f,
+    };
 }
 
 }  // namespace edgecase::app

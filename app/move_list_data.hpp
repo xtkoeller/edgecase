@@ -90,6 +90,8 @@ struct MoveListColumnSplit {
                  "Agile psionic striker steering Psi Flash orbs, igniting fire pillars, and absorbing energy."),
             make(sim::CharacterId::Civic, "Civic", "URBAN ARCHITECT",
                  "Trap zoner who pockets attacks and items, rides Drone Rockets, lifts on Hover-Balloons, and fells a Holo-Tree."),
+            make(sim::CharacterId::Fluxo, "Fluxo", "PRISM EXO-SHIFTER",
+                 "3-stance exo-shifter (Hydro speedster, Bio whip-zoner, Pyro 3-jump heavy) cycling via Phase Shift or KO."),
         }};
     }();
     static const FighterProfileMeta kCustomFallback = [] {
@@ -153,6 +155,7 @@ struct MoveListColumnSplit {
         case sim::CharacterId::Quake: return "Tectonic Spire Barrage";
         case sim::CharacterId::Esper: return "Astral Comet Storm";
         case sim::CharacterId::Civic: return "Tower Blitz";
+        case sim::CharacterId::Fluxo: return "Tri-Core Convergence";
         default: return "Aegis Hyperbeam";
     }
 }
@@ -176,6 +179,15 @@ struct MoveListColumnSplit {
         case sim::kProjMoveIdHoloTree: return "Holo-Tree Sprout";
         case sim::kProjMoveIdHoloTreeFall: return "Timber! Holo-Tree";
         case sim::kProjMoveIdPocketShot: return "Pocket Vault";
+        case sim::kProjMoveIdHydroStream: return "Hydro Stream";
+        case sim::kProjMoveIdBioDisc: return "Bio Razor Disc";
+        case sim::kProjMoveIdSolarBurst: return "Solar Burst";
+        case sim::kProjMoveIdPyroFlame: return "Pyro Flame";
+        case sim::kProjMoveIdHydroSlide: return "Hydro Slide";
+        case sim::kProjMoveIdHydroSpiral: return "Hydro Spiral";
+        case sim::kProjMoveIdVineTether: return "Vine Tether";
+        case sim::kProjMoveIdFlareBlitz: return "Flare Blitz";
+        case sim::kProjMoveIdPyroAscent: return "Pyro Ascent";
         default: break;
     }
 
@@ -212,6 +224,7 @@ struct MoveListColumnSplit {
                 case sim::CharacterId::Quake: return "Seismic Shot";
                 case sim::CharacterId::Esper: return "Psi Flash";
                 case sim::CharacterId::Civic: return "Pocket Vault";
+                case sim::CharacterId::Fluxo: return "Tri-Elemental Burst";
                 default: return "Neutral Special";
             }
         case sim::MoveId::NeutralSpecialProjectile:
@@ -228,6 +241,7 @@ struct MoveListColumnSplit {
                 case sim::CharacterId::Quake: return "Shoulder Ram";
                 case sim::CharacterId::Esper: return "Psi Burn";
                 case sim::CharacterId::Civic: return "Drone Rocket";
+                case sim::CharacterId::Fluxo: return "Stance Rush / Disc";
                 default: return "Side Special";
             }
         case sim::MoveId::UpSpecial:
@@ -240,6 +254,7 @@ struct MoveListColumnSplit {
                 case sim::CharacterId::Quake: return "Bastion Launch";
                 case sim::CharacterId::Esper: return "Psi Rocket";
                 case sim::CharacterId::Civic: return "Balloon Lift";
+                case sim::CharacterId::Fluxo: return "Stance Recovery";
                 default: return "Up Special";
             }
         case sim::MoveId::DownSpecial:
@@ -252,6 +267,7 @@ struct MoveListColumnSplit {
                 case sim::CharacterId::Quake: return "Citadel Anchor";
                 case sim::CharacterId::Esper: return "Psi Magnet";
                 case sim::CharacterId::Civic: return "Holo-Tree";
+                case sim::CharacterId::Fluxo: return "Phase Shift";
                 default: return "Down Special";
             }
         case sim::MoveId::None:
@@ -401,6 +417,18 @@ struct MoveListColumnSplit {
             out.push_back({MoveListCategory::Aerials, "Data-Pod Meteor (Dair)", "Air " + dir_down + " + " + atk,
                            "Downward pod crash that spikes offstage targets."});
             break;
+        case sim::CharacterId::Fluxo:
+            out.push_back({MoveListCategory::Aerials, "Prism Spin (Nair)", "Air + " + atk,
+                           "All-angle exo-frame whirl bridging stance transitions."});
+            out.push_back({MoveListCategory::Aerials, "Tri-Edge Slash (Fair)", "Air " + dir_fwd + " + " + atk,
+                           "Forward blade/whip/wing sweep tuned to active stance."});
+            out.push_back({MoveListCategory::Aerials, "Prism Back-Kick (Bair)", "Air " + dir_back + " + " + atk,
+                           "Rear KO burst scaling speed (Hydro) to power (Pyro)."});
+            out.push_back({MoveListCategory::Aerials, "Apex Arc (Uair)", "Air " + dir_up + " + " + atk,
+                           "Overhead juggle launcher built for aerial follow-ups."});
+            out.push_back({MoveListCategory::Aerials, "Tri-Drop Spike (Dair)", "Air " + dir_down + " + " + atk,
+                           "Downward diving strike threatening low offstage recoveries."});
+            break;
         case sim::CharacterId::Base:
         default:
             out.push_back({MoveListCategory::Aerials, "Aegis Cross Kick (Nair)", "Air + " + atk,
@@ -525,6 +553,16 @@ struct MoveListColumnSplit {
             out.push_back({MoveListCategory::Specials, "Holo-Tree", dir_down + " + " + spc,
                            "Plant seed -> Water sprout -> Chop for Timber!"});
             break;
+        case sim::CharacterId::Fluxo:
+            out.push_back({MoveListCategory::Specials, "Hydro Stance (Speed, 2J)", "N/S/U + " + spc,
+                           "Hydro Stream (charge) / Hydro Slide / Hydro Spiral rise."});
+            out.push_back({MoveListCategory::Specials, "Bio Stance (Zoner, 2J)", "N/S/U + " + spc,
+                           "Solar Burst / Bio Razor Disc (1 active) / Vine Tether."});
+            out.push_back({MoveListCategory::Specials, "Pyro Stance (Heavy, 3J)", "N/S/U + " + spc,
+                           "Pyro Flame / Flare Blitz (armored) / Pyro Ascent."});
+            out.push_back({MoveListCategory::Specials, "Phase Shift", dir_down + " + " + spc,
+                           "Hydro->Bio->Pyro morph (invuln, 1.5s cd); auto-shifts on KO."});
+            break;
         default:
             break;
     }
@@ -567,6 +605,9 @@ struct MoveListColumnSplit {
             break;
         case sim::CharacterId::Civic:
             ult_tip = "100% Overdrive: raises a towering dome that blasts rivals skyward.";
+            break;
+        case sim::CharacterId::Fluxo:
+            ult_tip = "100% Overdrive: all 3 holographic stances fire a unified Aqua/Jade/Molten beam.";
             break;
         default:
             break;

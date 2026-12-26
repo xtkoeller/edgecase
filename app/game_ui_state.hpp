@@ -403,11 +403,22 @@ struct SplitPaneWidths {
 // Maps custom fighter slot indices [kBuiltInCharacterCount..kCharacterCount) to "C1".."C6".
 [[nodiscard]] std::string format_custom_slot_badge(std::size_t char_idx);
 
-// Chooses a balanced column count (e.g., 8x1, 4x2, or 2x4 for 8 fighters) avoiding orphan rows.
+// Chooses a balanced column count (e.g., 9x1 or 3x3 for 9 fighters) avoiding orphan rows.
 [[nodiscard]] int compute_portrait_picker_columns(
     float avail_w,
     float card_w,
     float gap,
     std::size_t builtin_count) noexcept;
+
+struct PortraitPickerCellHeight {
+    float port_h{44.0f};
+    float label_h{15.0f};
+    float gap{4.0f};
+};
+
+// Returns portrait height, label height, and inter-row gap so 3x3 grids fit inside setup cards with zero overflow.
+[[nodiscard]] PortraitPickerCellHeight compute_portrait_picker_cell_height(
+    int rows,
+    bool compact_card) noexcept;
 
 }  // namespace edgecase::app

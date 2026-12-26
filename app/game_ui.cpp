@@ -754,7 +754,7 @@ void draw_local_setup_screen(
             const float avail_w = ImGui::GetContentRegionAvail().x;
             const float gap = 10.0f;
             const float card_w = std::floor((avail_w - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols));
-            const float card_h = (pcount <= 2) ? std::max(256.0f, std::min(300.0f, grid_h - 4.0f)) : 268.0f;
+            const float card_h = (pcount <= 2) ? std::max(256.0f, std::min(324.0f, grid_h - 4.0f)) : 312.0f;
             auto& slots = input.slots();
 
             for (int p = 0; p < pcount; ++p) {
@@ -812,8 +812,6 @@ void draw_local_setup_screen(
                             ui.show_setup_move_list = true;
                         }
                     }
-
-                    ImGui::Spacing();
 
                     // Visual Fighter Portrait Cards (0 dropdowns)
                     const float port_w = (pcount <= 2) ? 62.0f : ((pcount <= 4) ? 58.0f : 50.0f);
@@ -1623,13 +1621,23 @@ bool draw_fighter_portrait_card_picker(
     const float avail_w = std::max(card_w, ImGui::GetContentRegionAvail().x);
     const int cols = compute_portrait_picker_columns(
         avail_w, card_w, gap, sim::kBuiltInCharacterCount);
-    const float eff_w = std::max(44.0f, std::floor((avail_w - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols)));
-    const float label_h = 15.0f;
-    const float full_h = card_h + label_h;
+    const int rows = static_cast<int>(
+        (sim::kBuiltInCharacterCount + static_cast<std::size_t>(cols) - 1u) /
+        static_cast<std::size_t>(cols));
+    const bool compact_card = (card_h < 50.0f);
+    const PortraitPickerCellHeight cell = compute_portrait_picker_cell_height(rows, compact_card);
+    const float row_gap = cell.gap;
+    const float eff_port_h = cell.port_h;
+    const float label_h = cell.label_h;
+    const float eff_w = std::max(
+        44.0f,
+        std::floor((avail_w - row_gap * static_cast<float>(cols - 1)) / static_cast<float>(cols)));
+    const float full_h = eff_port_h + label_h;
 
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(row_gap, row_gap));
     for (std::size_t ci = 0u; ci < sim::kBuiltInCharacterCount; ++ci) {
         if (ci > 0u && (static_cast<int>(ci) % cols) != 0) {
-            ImGui::SameLine(0.0f, gap);
+            ImGui::SameLine(0.0f, row_gap);
         }
         const auto cid = static_cast<sim::CharacterId>(ci);
         const FighterProfileMeta& meta = fighter_profile_meta(cid);
@@ -1653,14 +1661,14 @@ bool draw_fighter_portrait_card_picker(
 
         const uint32_t tex = ui.fighter_portrait_tex[ci];
         const ImVec2 ip0(p0.x + 2.0f, p0.y + 2.0f);
-        const ImVec2 ip1(p1.x - 2.0f, p0.y + card_h);
+        const ImVec2 ip1(p1.x - 2.0f, p0.y + eff_port_h);
         if (tex != 0u) {
             dl->AddImage(gl_tex_to_imgui(tex), ip0, ip1, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
         } else {
             dl->AddRectFilled(ip0, ip1, ui::to_col32(acc.with_alpha(0.24f)), 3.0f);
             char init[2]{meta.name[0], '\0'};
             ImFont* bf = (ui.fonts.heading != nullptr) ? ui.fonts.heading : ImGui::GetFont();
-            const float bpx = std::min(card_h * 0.52f, bf->FontSize * 1.25f);
+            const float bpx = std::min(eff_port_h * 0.52f, bf->FontSize * 1.25f);
             const ImVec2 isz = bf->CalcTextSizeA(bpx, FLT_MAX, 0.0f, init, nullptr);
             dl->AddText(
                 bf, bpx,
@@ -1675,7 +1683,7 @@ bool draw_fighter_portrait_card_picker(
             ui::to_col32(sel ? acc.with_alpha(0.28f) : ui::kBgPanel.with_alpha(0.95f)),
             2.0f);
         ImFont* mf = (ui.fonts.mono != nullptr) ? ui.fonts.mono : ImGui::GetFont();
-        const float npx = std::max(9.5f, mf->FontSize * 0.78f);
+        const float npx = std::min(label_h - 1.5f, std::max(9.5f, mf->FontSize * 0.78f));
         const std::string short_n = truncate_ui_label(meta.name, eff_w < 56.0f ? 6u : 9u);
         const ImVec2 tsz = mf->CalcTextSizeA(npx, FLT_MAX, 0.0f, short_n.c_str(), nullptr);
         dl->AddText(
@@ -1707,6 +1715,7 @@ bool draw_fighter_portrait_card_picker(
             }
         }
     }
+    ImGui::PopStyleVar();
     ImGui::PopID();
     return changed;
 }
