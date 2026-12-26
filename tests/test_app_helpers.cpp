@@ -10166,7 +10166,7 @@ EDGECASE_TEST(CivicMoveListTwoColumnFitKoLabelsAndCustomSlotBadges) {
         format_ko_feed_line(KoEvent{3600u, kProjMoveIdBowlingCore, 1120u, 0, 1u, 2u, 0u}, mr, names, false),
         std::string("1:00  Civic KO'd Vanguard (Gravity Bowling Core \xC2\xB7 112%)"));
 
-    // 5. Custom slot badges map Custom1..Custom6 (8..13) to "C1".."C6" (never "C2".."C7")
+    // 5. Custom slot badges map Custom1..Custom6 (9..14) to "C1".."C6" (never "C2".."C7")
     for (std::size_t ci = 0u; ci < kBuiltInCharacterCount; ++ci) {
         EXPECT_EQ(format_custom_slot_badge(ci), std::string(""));
     }

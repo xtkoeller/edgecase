@@ -1624,6 +1624,7 @@ bool draw_fighter_portrait_card_picker(
     const int rows = static_cast<int>(
         (sim::kBuiltInCharacterCount + static_cast<std::size_t>(cols) - 1u) /
         static_cast<std::size_t>(cols));
+    // Compact-card heuristic: 54px (2P) uses full cards; 44px (3-6P) / 48px (Online) use compact cards.
     const bool compact_card = (card_h < 50.0f);
     const PortraitPickerCellHeight cell = compute_portrait_picker_cell_height(rows, compact_card);
     const float row_gap = cell.gap;

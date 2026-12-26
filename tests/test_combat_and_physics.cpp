@@ -9093,6 +9093,102 @@ EDGECASE_TEST(FluxoHydroStanceStreamSlideAndSpiral) {
         EXPECT_EQ(st.fighters[1].last_hit_move_id, kProjMoveIdHydroSpiral);
         EXPECT_TRUE(became_helpless);
     }
+
+    // 4. HydroStream special_charge clears immediately on melee hit and grab interrupt (Fluxo & Zephyr copy).
+    {
+        // 4a. Fluxo interrupted by enemy melee hit while charging HydroStream.
+        GameState st = init_game_state(9014u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(90, 100), Fixed32::zero()};
+        st.fighters[1].facing = -1;
+        FrameInputs hold_b{};
+        hold_b.players[0].buttons = InputButton::Special;
+        for (int f = 0; f < 15; ++f) {
+            step_frame(st, hold_b, rules);
+        }
+        EXPECT_TRUE(st.fighters[0].action_state == ActionState::Attack);
+        EXPECT_TRUE(st.fighters[0].special_phase == 0u);
+        EXPECT_TRUE(st.fighters[0].special_charge > 10u);
+        FrameInputs hit_in = hold_b;
+        hit_in.players[1].buttons = InputButton::Attack;
+        bool got_hit = false;
+        for (int f = 0; f < 16; ++f) {
+            step_frame(st, hit_in, rules);
+            hit_in.players[1].buttons = 0u;
+            if (st.fighters[0].damage > Fixed32::zero()) {
+                got_hit = true;
+                EXPECT_EQ(st.fighters[0].special_charge, static_cast<uint8_t>(0u));
+                break;
+            }
+        }
+        EXPECT_TRUE(got_hit);
+    }
+    {
+        // 4b. Fluxo interrupted by enemy grab while charging HydroStream.
+        GameState st = init_game_state(9015u, 2u, roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(85, 100), Fixed32::zero()};
+        st.fighters[1].facing = -1;
+        FrameInputs hold_b{};
+        hold_b.players[0].buttons = InputButton::Special;
+        for (int f = 0; f < 15; ++f) {
+            step_frame(st, hold_b, rules);
+        }
+        EXPECT_TRUE(st.fighters[0].action_state == ActionState::Attack);
+        EXPECT_TRUE(st.fighters[0].special_phase == 0u);
+        EXPECT_TRUE(st.fighters[0].special_charge > 10u);
+        FrameInputs grab_in = hold_b;
+        grab_in.players[1].buttons = InputButton::Grab;
+        bool got_grabbed = false;
+        for (int f = 0; f < 16; ++f) {
+            step_frame(st, grab_in, rules);
+            grab_in.players[1].buttons = 0u;
+            if (st.fighters[0].action_state == ActionState::Grabbed) {
+                got_grabbed = true;
+                EXPECT_EQ(st.fighters[0].special_charge, static_cast<uint8_t>(0u));
+                break;
+            }
+        }
+        EXPECT_TRUE(got_grabbed);
+    }
+    {
+        // 4c. Zephyr copying HydroStream interrupted by enemy melee hit clears special_charge.
+        const std::array<CharacterId, kMaxPlayers> z_roster = {
+            CharacterId::Zephyr, CharacterId::Base, CharacterId::Base,
+            CharacterId::Base, CharacterId::Base, CharacterId::Base,
+        };
+        GameState st = init_game_state(9016u, 2u, z_roster, 3u, StageId::FinalGrid, rules, false, ItemsMode::Off, false);
+        st.fighters[0].copied_character = static_cast<int8_t>(CharacterId::Fluxo);
+        st.fighters[0].weapon_holstered = kFluxoFormHydro;
+        st.fighters[0].pos = Vec2{Fixed32::zero(), Fixed32::zero()};
+        st.fighters[0].facing = 1;
+        st.fighters[1].pos = Vec2{Fixed32::from_ratio(90, 100), Fixed32::zero()};
+        st.fighters[1].facing = -1;
+        FrameInputs hold_b{};
+        hold_b.players[0].buttons = InputButton::Special;
+        for (int f = 0; f < 15; ++f) {
+            step_frame(st, hold_b, rules);
+        }
+        EXPECT_TRUE(st.fighters[0].action_state == ActionState::Attack);
+        EXPECT_TRUE((st.fighters[0].special_flags & kSpecialFlagUsingCopy) != 0u);
+        EXPECT_TRUE(st.fighters[0].special_phase == 0u);
+        EXPECT_TRUE(st.fighters[0].special_charge > 10u);
+        FrameInputs hit_in = hold_b;
+        hit_in.players[1].buttons = InputButton::Attack;
+        bool got_hit = false;
+        for (int f = 0; f < 16; ++f) {
+            step_frame(st, hit_in, rules);
+            hit_in.players[1].buttons = 0u;
+            if (st.fighters[0].damage > Fixed32::zero()) {
+                got_hit = true;
+                EXPECT_EQ(st.fighters[0].special_charge, static_cast<uint8_t>(0u));
+                break;
+            }
+        }
+        EXPECT_TRUE(got_hit);
+    }
 }
 
 EDGECASE_TEST(FluxoBioStanceSolarBurstBioDiscMaxOneAndGrab) {

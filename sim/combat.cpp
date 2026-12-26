@@ -1276,6 +1276,7 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                     (df.pos.y + dc.ecb_height) >= by0 &&
                     df.pos.y <= by1;
                 if (overlap) {
+                    // projectile_slot=0 is a non-negative sentinel (>= 0) to suppress attacker hitlag freeze; never indexed into state.projectiles.
                     pending[d] = PendingHit{true, static_cast<int8_t>(i), atk.facing, 0, 0u,
                                             kProjMoveIdUltimate, 0u, hb};
                 }
@@ -1921,7 +1922,10 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
                 atk_f.special_aux = 0u;
                 atk_f.special_flags = static_cast<uint8_t>(atk_f.special_flags & kClearActiveSpecialFlags);
 
-                if (def_f.action_state == ActionState::SpecialCharge && def_f.special_phase == 1u) {
+                if ((def_f.action_state == ActionState::SpecialCharge && def_f.special_phase == 1u) ||
+                    (def_f.action_state == ActionState::Attack &&
+                     effective_move_def(def_f, static_cast<MoveId>(def_f.active_move_id), rules).special_behavior ==
+                         SpecialBehavior::HydroStream)) {
                     def_f.special_charge = 0u;
                 }
                 clear_channeling_psi_flash(state, d, rules);
@@ -2076,7 +2080,10 @@ void step_combat(GameState& state, const SimRules& rules) noexcept {
             def_f.special_charge = 0u;
             def_f.special_flags = static_cast<uint8_t>(def_f.special_flags | kSpecialFlagCopyBurst);
         }
-        if (def_f.action_state == ActionState::SpecialCharge && def_f.special_phase == 1u) {
+        if ((def_f.action_state == ActionState::SpecialCharge && def_f.special_phase == 1u) ||
+            (def_f.action_state == ActionState::Attack &&
+             effective_move_def(def_f, static_cast<MoveId>(def_f.active_move_id), rules).special_behavior ==
+                 SpecialBehavior::HydroStream)) {
             def_f.special_charge = 0u;
         }
         def_f.release_charge = 0u;

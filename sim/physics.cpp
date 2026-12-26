@@ -4184,6 +4184,9 @@ void step_physics_pre_combat(GameState& state, const FrameInputs& inputs, const 
                                 const uint8_t next_form =
                                     static_cast<uint8_t>((fluxo_form(f) + 1u) % kFluxoFormCount);
                                 f.weapon_holstered = make_fluxo_state(next_form, kFluxoSwapCooldownTicks);
+                                if (f.special_charge > 0u) {
+                                    f.special_charge = 0u;
+                                }
                                 f.special_phase = 1u;
                                 f.special_flags = static_cast<uint8_t>(
                                     f.special_flags | kSpecialFlagSpecialBurst);

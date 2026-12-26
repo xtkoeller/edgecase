@@ -1196,17 +1196,26 @@ bool draw_match_hud_and_lab_ui(
                     }
                 }
 
-                // Sleek rounded ChargePunch windup gauge stacked cleanly above Shield gauge
+                // Sleek rounded HydroStream / ChargePunch windup gauge stacked cleanly above Shield gauge
                 const sim::SpecialBehavior own_nb =
-                    session.rules().move(f.character_id, sim::MoveId::NeutralSpecial).special_behavior;
+                    sim::effective_move_def(f, sim::MoveId::NeutralSpecial, session.rules()).special_behavior;
                 const bool copied_charge =
                     (f.copied_character >= 0 &&
                      static_cast<std::size_t>(f.copied_character) < sim::kCharacterCount &&
                      session.rules().move(
                          static_cast<sim::CharacterId>(f.copied_character),
                          sim::MoveId::NeutralSpecial).special_behavior == sim::SpecialBehavior::ChargePunch);
-                if (f.special_charge > 0u || own_nb == sim::SpecialBehavior::ChargePunch || copied_charge) {
-                    const float chg_ratio = std::clamp(static_cast<float>(f.special_charge) / 100.0f, 0.0f, 1.0f);
+                const bool is_charge_punch =
+                    (own_nb == sim::SpecialBehavior::ChargePunch || copied_charge);
+                const bool is_hydro_charge =
+                    (f.special_charge > 0u &&
+                     f.action_state == sim::ActionState::Attack &&
+                     sim::effective_move_def(f, static_cast<sim::MoveId>(f.active_move_id), session.rules())
+                             .special_behavior == sim::SpecialBehavior::HydroStream &&
+                     f.special_phase == 0u);
+                if (is_hydro_charge || is_charge_punch) {
+                    const float max_chg = is_hydro_charge ? 45.0f : 100.0f;
+                    const float chg_ratio = std::clamp(static_cast<float>(f.special_charge) / max_chg, 0.0f, 1.0f);
                     const float cx0 = win_pos.x + 8.0f;
                     const float cx1 = win_pos.x + hud.card_w - 8.0f;
                     const float cy0 = win_pos.y + hud.card_h - 15.0f;
@@ -1215,9 +1224,11 @@ bool draw_match_hud_and_lab_ui(
                     if (chg_ratio > 0.0f) {
                         const bool ready = (f.special_charge >= 100u);
                         const float pulse = ready ? (0.78f + 0.22f * std::sin(static_cast<float>(now_ms) * 0.015f)) : 1.0f;
-                        const ui::UiColor chg_col = ready
-                            ? ui::UiColor{1.0f, 0.92f * pulse, 0.30f * pulse, 1.0f}
-                            : ui::kAccentAmber;
+                        const ui::UiColor chg_col = is_hydro_charge
+                            ? ui::rgba_hex(0x00D4FFu)
+                            : (ready
+                                ? ui::UiColor{1.0f, 0.92f * pulse, 0.30f * pulse, 1.0f}
+                                : ui::kAccentAmber);
                         dl->AddRectFilled(
                             ImVec2(cx0, cy0),
                             ImVec2(cx0 + (cx1 - cx0) * chg_ratio, cy1),
@@ -2756,7 +2767,7 @@ bool draw_match_hud_and_lab_ui(
                     ui::ScopedFont mf(ui.fonts.mono);
                     ImGui::Text("Fighter: %s (%s)",
                                 ui.content_meta.character_names[cid_idx].c_str(),
-                                anim_style_name(session.rules().character(f.character_id).anim_style));
+                                anim_style_name(sim::effective_character_def(f, session.rules()).anim_style));
                     ImGui::Text("State:   %s (f=%u)", action_state_name(f.action_state), f.state_frame);
                     if (f.action_state == sim::ActionState::LedgeClimb) {
                         ImGui::Text("Move:    Ledge #%u", static_cast<unsigned>(f.active_move_id + 1u));
